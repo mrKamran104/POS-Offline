@@ -1,24 +1,35 @@
-import { Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Package, Users, ShoppingCart } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { LayoutDashboard, Package, Users, ShoppingCart, LogOut, Shield, UserIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
-
-const navigation = [
-  { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-  { name: 'Products', href: '/products', icon: Package },
-  { name: 'Customers', href: '/customers', icon: Users },
-  { name: 'POS', href: '/pos', icon: ShoppingCart },
-];
+import { useAuth } from '@/contexts/AuthContext';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, role, isAdmin, signOut } = useAuth();
+
+  const navigation = [
+    { name: 'Dashboard', href: '/', icon: LayoutDashboard },
+    { name: 'Products', href: '/products', icon: Package },
+    { name: 'Customers', href: '/customers', icon: Users },
+    { name: 'POS', href: '/pos', icon: ShoppingCart },
+    ...(isAdmin ? [{ name: 'Users', href: '/users', icon: Shield }] : []),
+  ];
+
+  const handleLogout = async () => {
+    await signOut();
+    navigate('/auth');
+  };
 
   return (
     <div className="min-h-screen flex">
-      <aside className="w-64 bg-card border-r border-border">
+      <aside className="w-64 bg-card border-r border-border flex flex-col">
         <div className="p-6">
           <h1 className="text-2xl font-bold text-primary">POS System</h1>
         </div>
-        <nav className="space-y-1 px-3">
+        <nav className="space-y-1 px-3 flex-1">
           {navigation.map((item) => {
             const Icon = item.icon;
             const isActive = location.pathname === item.href;
@@ -39,6 +50,26 @@ export function Layout({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
+        
+        {user && (
+          <div className="p-4 border-t border-border space-y-3">
+            <div className="flex items-center gap-2 px-2">
+              <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
+                <UserIcon className="w-4 h-4 text-primary" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium truncate">{user.email}</p>
+                <Badge variant={isAdmin ? 'default' : 'secondary'} className="text-xs">
+                  {role || 'user'}
+                </Badge>
+              </div>
+            </div>
+            <Button variant="outline" size="sm" className="w-full" onClick={handleLogout}>
+              <LogOut className="w-4 h-4 mr-2" />
+              Sign Out
+            </Button>
+          </div>
+        )}
       </aside>
       <main className="flex-1 overflow-auto">
         {children}
