@@ -1,16 +1,21 @@
 import { useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Plus, Pencil, Trash2 } from 'lucide-react';
+import { Plus, Pencil, Trash2, Search, Users, Phone, Mail, MapPin } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 export default function Customers() {
-  const { customers, addCustomer, updateCustomer, deleteCustomer } = usePOS();
+  const { customers, invoices, addCustomer, updateCustomer, deleteCustomer } = usePOS();
+  const { isAdmin } = useAuth();
   const { toast } = useToast();
+  
+  const [searchTerm, setSearchTerm] = useState('');
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<string | null>(null);
   const [formData, setFormData] = useState({
@@ -19,6 +24,21 @@ export default function Customers() {
     phone: '',
     address: '',
   });
+
+  const filteredCustomers = customers.filter(customer => 
+    customer.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    customer.phone.includes(searchTerm) ||
+    customer.email?.toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
+  const getCustomerStats = (customerId: string) => {
+    const customerInvoices = invoices.filter(i => i.customerId === customerId);
+    const totalSpent = customerInvoices.reduce((sum, inv) => sum + inv.total, 0);
+    return { 
+      totalOrders: customerInvoices.length, 
+      totalSpent 
+    };
+  };
 
   const resetForm = () => {
     setFormData({
@@ -30,19 +50,34 @@ export default function Customers() {
     setEditingCustomer(null);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (editingCustomer) {
-      updateCustomer(editingCustomer, formData);
-      toast({ title: 'Customer updated successfully' });
-    } else {
-      addCustomer(formData);
-      toast({ title: 'Customer added successfully' });
+    const customerData = {
+      name: formData.name.trim(),
+      email: formData.email.trim() || undefined,
+      phone: formData.phone.trim(),
+      address: formData.address.trim() || undefined,
+    };
+
+    if (!customerData.name || !customerData.phone) {
+      toast({ title: 'Name and phone are required', variant: 'destructive' });
+      return;
     }
 
-    setIsDialogOpen(false);
-    resetForm();
+    try {
+      if (editingCustomer) {
+        await updateCustomer(editingCustomer, customerData);
+        toast({ title: 'Customer updated successfully' });
+      } else {
+        await addCustomer(customerData);
+        toast({ title: 'Customer added successfully' });
+      }
+      setIsDialogOpen(false);
+      resetForm();
+    } catch (error: any) {
+      toast({ title: error.message || 'Error saving customer', variant: 'destructive' });
+    }
   };
 
   const handleEdit = (customer: any) => {
@@ -56,17 +91,23 @@ export default function Customers() {
     setIsDialogOpen(true);
   };
 
-  const handleDelete = (id: string) => {
-    deleteCustomer(id);
-    toast({ title: 'Customer deleted successfully' });
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteCustomer(id);
+      toast({ title: 'Customer deleted successfully' });
+    } catch (error: any) {
+      toast({ title: error.message || 'Error deleting customer', variant: 'destructive' });
+    }
   };
 
   return (
     <div className="p-8">
-      <div className="flex items-center justify-between mb-8">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
         <div>
           <h1 className="text-3xl font-bold text-foreground">Customers</h1>
-          <p className="text-muted-foreground mt-1">Manage your customer database</p>
+          <p className="text-muted-foreground mt-1">
+            Manage your customer database ({customers.length} customers)
+          </p>
         </div>
         <Dialog open={isDialogOpen} onOpenChange={(open) => {
           setIsDialogOpen(open);
@@ -84,21 +125,24 @@ export default function Customers() {
             </DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="name">Name</Label>
+                <Label htmlFor="name">Name *</Label>
                 <Input
                   id="name"
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   required
+                  placeholder="Customer name"
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="phone">Phone</Label>
+                <Label htmlFor="phone">Phone *</Label>
                 <Input
                   id="phone"
+                  type="tel"
                   value={formData.phone}
                   onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                   required
+                  placeholder="+1 234 567 8900"
                 />
               </div>
               <div className="space-y-2">
@@ -108,14 +152,17 @@ export default function Customers() {
                   type="email"
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  placeholder="customer@example.com"
                 />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="address">Address</Label>
-                <Input
+                <Textarea
                   id="address"
                   value={formData.address}
                   onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                  placeholder="Street, City, Country"
+                  rows={3}
                 />
               </div>
               <div className="flex justify-end gap-2">
@@ -131,39 +178,86 @@ export default function Customers() {
         </Dialog>
       </div>
 
+      {/* Search */}
+      <Card className="mb-6">
+        <CardContent className="pt-6">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground w-4 h-4" />
+            <Input
+              placeholder="Search by name, phone, or email..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="pl-10"
+            />
+          </div>
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
-          <CardTitle>Customer List</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Users className="w-5 h-5" />
+            Customer List ({filteredCustomers.length})
+          </CardTitle>
         </CardHeader>
         <CardContent>
-          {customers.length === 0 ? (
+          {filteredCustomers.length === 0 ? (
             <p className="text-muted-foreground text-center py-8">
-              No customers yet. Add your first customer to get started.
+              {customers.length === 0 
+                ? 'No customers yet. Add your first customer to get started.'
+                : 'No customers match your search criteria.'}
             </p>
           ) : (
-            <div className="space-y-2">
-              {customers.map((customer) => (
-                <div
-                  key={customer.id}
-                  className="flex items-center justify-between p-4 border border-border rounded-lg hover:bg-accent/50 transition-colors"
-                >
-                  <div>
-                    <p className="font-medium">{customer.name}</p>
-                    <p className="text-sm text-muted-foreground">{customer.phone}</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredCustomers.map((customer) => {
+                const stats = getCustomerStats(customer.id);
+                
+                return (
+                  <div
+                    key={customer.id}
+                    className="p-4 border border-border rounded-lg hover:bg-accent/50 transition-colors"
+                  >
+                    <div className="flex items-start justify-between mb-3">
+                      <div>
+                        <p className="font-medium text-lg">{customer.name}</p>
+                        <div className="flex items-center gap-1 text-sm text-muted-foreground mt-1">
+                          <Phone className="w-3 h-3" />
+                          {customer.phone}
+                        </div>
+                      </div>
+                      <div className="flex gap-1">
+                        <Button size="sm" variant="ghost" onClick={() => handleEdit(customer)}>
+                          <Pencil className="w-4 h-4" />
+                        </Button>
+                        {isAdmin && (
+                          <Button size="sm" variant="ghost" onClick={() => handleDelete(customer.id)}>
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    
                     {customer.email && (
-                      <p className="text-sm text-muted-foreground">{customer.email}</p>
+                      <div className="flex items-center gap-1 text-sm text-muted-foreground mb-1">
+                        <Mail className="w-3 h-3" />
+                        <span className="truncate">{customer.email}</span>
+                      </div>
                     )}
+                    
+                    {customer.address && (
+                      <div className="flex items-center gap-1 text-sm text-muted-foreground mb-3">
+                        <MapPin className="w-3 h-3 flex-shrink-0" />
+                        <span className="line-clamp-1">{customer.address}</span>
+                      </div>
+                    )}
+                    
+                    <div className="pt-3 border-t border-border flex justify-between text-sm">
+                      <span className="text-muted-foreground">{stats.totalOrders} orders</span>
+                      <span className="font-medium">${stats.totalSpent.toFixed(2)} spent</span>
+                    </div>
                   </div>
-                  <div className="flex gap-2">
-                    <Button size="sm" variant="outline" onClick={() => handleEdit(customer)}>
-                      <Pencil className="w-4 h-4" />
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => handleDelete(customer.id)}>
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </CardContent>
