@@ -42,7 +42,7 @@ export interface Invoice {
   total: number;
   profit: number;
   paymentMethod: 'cash' | 'card' | 'other';
-  status: 'paid' | 'pending' | 'cancelled';
+  status: 'paid' | 'pending' | 'cancelled' | 'refunded' | 'partial-return';
   createdAt: string;
   notes?: string;
 }

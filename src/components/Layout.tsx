@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Package, Users, ShoppingCart, LogOut, Shield, UserIcon } from 'lucide-react';
+import { LayoutDashboard, Package, Users, ShoppingCart, LogOut, Shield, UserIcon, FileText, BarChart3, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -12,9 +12,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const navigation = [
     { name: 'Dashboard', href: '/', icon: LayoutDashboard },
+    { name: 'POS', href: '/pos', icon: ShoppingCart },
     { name: 'Products', href: '/products', icon: Package },
     { name: 'Customers', href: '/customers', icon: Users },
-    { name: 'POS', href: '/pos', icon: ShoppingCart },
+    { name: 'Invoices', href: '/invoices', icon: FileText },
+    { name: 'Analytics', href: '/analytics', icon: BarChart3 },
     ...(isAdmin ? [{ name: 'Users', href: '/users', icon: Shield }] : []),
   ];
 
@@ -53,7 +55,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
         
         {user && (
           <div className="p-4 border-t border-border space-y-3">
-            <div className="flex items-center gap-2 px-2">
+            <Link
+              to="/profile"
+              className={cn(
+                'flex items-center gap-2 px-2 py-2 rounded-lg transition-colors',
+                location.pathname === '/profile' ? 'bg-accent' : 'hover:bg-accent/50'
+              )}
+            >
               <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
                 <UserIcon className="w-4 h-4 text-primary" />
               </div>
@@ -63,7 +71,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   {role || 'user'}
                 </Badge>
               </div>
-            </div>
+              <Settings className="w-4 h-4 text-muted-foreground" />
+            </Link>
             <Button variant="outline" size="sm" className="w-full" onClick={handleLogout}>
               <LogOut className="w-4 h-4 mr-2" />
               Sign Out

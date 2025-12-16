@@ -11,6 +11,9 @@ import Dashboard from "./pages/Dashboard";
 import Products from "./pages/Products";
 import Customers from "./pages/Customers";
 import POS from "./pages/POS";
+import Invoices from "./pages/Invoices";
+import Analytics from "./pages/Analytics";
+import Profile from "./pages/Profile";
 import Users from "./pages/Users";
 import Auth from "./pages/Auth";
 import NotFound from "./pages/NotFound";
@@ -45,6 +48,21 @@ const App = () => (
               <Route path="/pos" element={
                 <ProtectedRoute>
                   <Layout><POS /></Layout>
+                </ProtectedRoute>
+              } />
+              <Route path="/invoices" element={
+                <ProtectedRoute>
+                  <Layout><Invoices /></Layout>
+                </ProtectedRoute>
+              } />
+              <Route path="/analytics" element={
+                <ProtectedRoute>
+                  <Layout><Analytics /></Layout>
+                </ProtectedRoute>
+              } />
+              <Route path="/profile" element={
+                <ProtectedRoute>
+                  <Layout><Profile /></Layout>
                 </ProtectedRoute>
               } />
               <Route path="/users" element={
