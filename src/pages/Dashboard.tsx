@@ -1,6 +1,5 @@
 import { usePOS } from '@/contexts/POSContext';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { DollarSign, TrendingUp, Package, Users, ShoppingCart, AlertTriangle } from 'lucide-react';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
@@ -10,16 +9,14 @@ export default function Dashboard() {
 
   const today = new Date().toDateString();
   const todaySales = invoices.filter(i => 
-    new Date(i.createdAt).toDateString() === today && i.status !== 'refunded'
+    new Date(i.createdAt).toDateString() === today
   );
 
   const totalRevenue = todaySales.reduce((sum, inv) => sum + inv.total, 0);
   const totalProfit = todaySales.reduce((sum, inv) => sum + inv.profit, 0);
   const profitMargin = totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0;
 
-  const allTimeRevenue = invoices
-    .filter(i => i.status !== 'refunded')
-    .reduce((sum, inv) => sum + inv.total, 0);
+  const allTimeRevenue = invoices.reduce((sum, inv) => sum + inv.total, 0);
   
   const lowStockProducts = products.filter(p => p.stock < 10);
   const outOfStockProducts = products.filter(p => p.stock === 0);
@@ -51,26 +48,16 @@ export default function Dashboard() {
       value: customers.length,
       icon: Users,
       description: 'Registered customers',
-      color: 'text-accent',
+      color: 'text-primary',
     },
   ];
 
   const recentInvoices = [...invoices].slice(0, 5);
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'paid': return 'bg-green-500/10 text-green-500 border-green-500/20';
-      case 'pending': return 'bg-yellow-500/10 text-yellow-500 border-yellow-500/20';
-      case 'partial-return': return 'bg-blue-500/10 text-blue-500 border-blue-500/20';
-      case 'refunded': return 'bg-red-500/10 text-red-500 border-red-500/20';
-      default: return 'bg-muted text-muted-foreground';
-    }
-  };
-
   return (
-    <div className="p-8">
+    <div className="p-4 md:p-8">
       <div className="mb-8">
-        <h1 className="text-3xl font-bold text-foreground">Dashboard</h1>
+        <h1 className="text-2xl md:text-3xl font-bold text-foreground">Dashboard</h1>
         <p className="text-muted-foreground mt-1">Overview of your business performance</p>
       </div>
 
@@ -103,7 +90,7 @@ export default function Dashboard() {
       )}
 
       {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-8">
         {stats.map((stat) => {
           const Icon = stat.icon;
           return (
@@ -126,7 +113,7 @@ export default function Dashboard() {
       </div>
 
       {/* Quick Stats */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6 mb-8">
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -137,7 +124,7 @@ export default function Dashboard() {
           <CardContent>
             <p className="text-3xl font-bold">${allTimeRevenue.toFixed(2)}</p>
             <p className="text-sm text-muted-foreground mt-1">
-              From {invoices.filter(i => i.status !== 'refunded').length} total transactions
+              From {invoices.length} total transactions
             </p>
           </CardContent>
         </Card>
@@ -152,7 +139,7 @@ export default function Dashboard() {
           <CardContent>
             <p className="text-3xl font-bold">
               ${invoices.length > 0 
-                ? (allTimeRevenue / invoices.filter(i => i.status !== 'refunded').length).toFixed(2)
+                ? (allTimeRevenue / invoices.length).toFixed(2)
                 : '0.00'}
             </p>
             <p className="text-sm text-muted-foreground mt-1">
@@ -195,7 +182,7 @@ export default function Dashboard() {
               {recentInvoices.map((invoice) => (
                 <div
                   key={invoice.id}
-                  className="flex items-center justify-between p-4 border border-border rounded-lg hover:bg-accent/50 transition-colors"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between p-4 border border-border rounded-lg hover:bg-accent/50 transition-colors gap-3"
                 >
                   <div className="flex items-center gap-4">
                     <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
@@ -208,10 +195,7 @@ export default function Dashboard() {
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-4">
-                    <Badge variant="outline" className={getStatusColor(invoice.status)}>
-                      {invoice.status}
-                    </Badge>
+                  <div className="flex items-center gap-4 ml-14 sm:ml-0">
                     <div className="text-right">
                       <p className="font-medium">${invoice.total.toFixed(2)}</p>
                       <p className="text-xs text-green-500">

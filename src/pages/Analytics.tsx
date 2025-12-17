@@ -1,9 +1,7 @@
 import { useState, useMemo } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { 
@@ -11,11 +9,9 @@ import {
   TrendingUp, 
   TrendingDown, 
   Package, 
-  Users, 
   ShoppingCart,
   Calendar,
-  BarChart3,
-  PieChart
+  BarChart3
 } from 'lucide-react';
 import { format, startOfDay, endOfDay, subDays, startOfMonth, endOfMonth, isWithinInterval, parseISO } from 'date-fns';
 import { 
@@ -26,18 +22,11 @@ import {
   CartesianGrid, 
   Tooltip, 
   ResponsiveContainer,
-  BarChart,
-  Bar,
-  PieChart as RechartsPieChart,
-  Pie,
-  Cell,
   Legend
 } from 'recharts';
 
-const CHART_COLORS = ['hsl(var(--primary))', 'hsl(var(--accent))', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
-
 export default function Analytics() {
-  const { invoices, products, customers } = usePOS();
+  const { invoices, products } = usePOS();
   
   const [dateRange, setDateRange] = useState<'today' | 'week' | 'month' | 'custom'>('month');
   const [customStart, setCustomStart] = useState(format(subDays(new Date(), 30), 'yyyy-MM-dd'));
@@ -60,7 +49,7 @@ export default function Analytics() {
   const filteredInvoices = useMemo(() => {
     return invoices.filter(inv => {
       const invDate = new Date(inv.createdAt);
-      return isWithinInterval(invDate, dateFilter) && inv.status !== 'refunded';
+      return isWithinInterval(invDate, dateFilter);
     });
   }, [invoices, dateFilter]);
 
@@ -79,7 +68,7 @@ export default function Analytics() {
     
     const prevInvoices = invoices.filter(inv => {
       const invDate = new Date(inv.createdAt);
-      return isWithinInterval(invDate, { start: prevStart, end: prevEnd }) && inv.status !== 'refunded';
+      return isWithinInterval(invDate, { start: prevStart, end: prevEnd });
     });
     
     const prevRevenue = prevInvoices.reduce((sum, inv) => sum + inv.total, 0);
@@ -133,28 +122,14 @@ export default function Analytics() {
       .slice(0, 5);
   }, [filteredInvoices]);
 
-  // Payment method distribution
-  const paymentDistribution = useMemo(() => {
-    const distribution: Record<string, number> = {};
-    
-    filteredInvoices.forEach(inv => {
-      distribution[inv.paymentMethod] = (distribution[inv.paymentMethod] || 0) + inv.total;
-    });
-
-    return Object.entries(distribution).map(([name, value]) => ({ 
-      name: name.charAt(0).toUpperCase() + name.slice(1), 
-      value 
-    }));
-  }, [filteredInvoices]);
-
   // Low stock products
   const lowStockProducts = products.filter(p => p.stock < 10).slice(0, 5);
 
   return (
-    <div className="p-8">
+    <div className="p-4 md:p-8">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
         <div>
-          <h1 className="text-3xl font-bold text-foreground">Analytics</h1>
+          <h1 className="text-2xl md:text-3xl font-bold text-foreground">Analytics</h1>
           <p className="text-muted-foreground mt-1">Business insights and performance metrics</p>
         </div>
         
@@ -193,7 +168,7 @@ export default function Analytics() {
       </div>
 
       {/* Key Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-8">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium">Total Revenue</CardTitle>
@@ -218,7 +193,7 @@ export default function Analytics() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium">Total Profit</CardTitle>
-            <TrendingUp className="w-4 h-4 text-accent" />
+            <TrendingUp className="w-4 h-4 text-green-500" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">${metrics.totalProfit.toFixed(2)}</div>
@@ -244,7 +219,7 @@ export default function Analytics() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium">Active Products</CardTitle>
-            <Package className="w-4 h-4 text-accent" />
+            <Package className="w-4 h-4 text-primary" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{products.length}</div>
@@ -255,87 +230,41 @@ export default function Analytics() {
         </Card>
       </div>
 
-      {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <BarChart3 className="w-5 h-5" />
-              Sales Trend
-            </CardTitle>
-            <CardDescription>Revenue and profit over time</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {salesTrendData.length > 0 ? (
-              <ResponsiveContainer width="100%" height={300}>
-                <LineChart data={salesTrendData}>
-                  <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-                  <XAxis dataKey="date" className="text-muted-foreground" fontSize={12} />
-                  <YAxis className="text-muted-foreground" fontSize={12} />
-                  <Tooltip 
-                    contentStyle={{ 
-                      backgroundColor: 'hsl(var(--card))', 
-                      border: '1px solid hsl(var(--border))',
-                      borderRadius: '8px'
-                    }}
-                  />
-                  <Legend />
-                  <Line type="monotone" dataKey="revenue" name="Revenue" stroke="hsl(var(--primary))" strokeWidth={2} />
-                  <Line type="monotone" dataKey="profit" name="Profit" stroke="hsl(var(--accent))" strokeWidth={2} />
-                </LineChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-[300px] flex items-center justify-center text-muted-foreground">
-                No data for selected period
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <PieChart className="w-5 h-5" />
-              Payment Methods
-            </CardTitle>
-            <CardDescription>Revenue by payment type</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {paymentDistribution.length > 0 ? (
-              <ResponsiveContainer width="100%" height={300}>
-                <RechartsPieChart>
-                  <Pie
-                    data={paymentDistribution}
-                    cx="50%"
-                    cy="50%"
-                    labelLine={false}
-                    label={({ name, percent }) => `${name} (${(percent * 100).toFixed(0)}%)`}
-                    outerRadius={100}
-                    fill="#8884d8"
-                    dataKey="value"
-                  >
-                    {paymentDistribution.map((_, index) => (
-                      <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip 
-                    formatter={(value: number) => `$${value.toFixed(2)}`}
-                    contentStyle={{ 
-                      backgroundColor: 'hsl(var(--card))', 
-                      border: '1px solid hsl(var(--border))',
-                      borderRadius: '8px'
-                    }}
-                  />
-                </RechartsPieChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-[300px] flex items-center justify-center text-muted-foreground">
-                No data for selected period
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+      {/* Chart */}
+      <Card className="mb-8">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <BarChart3 className="w-5 h-5" />
+            Sales Trend
+          </CardTitle>
+          <CardDescription>Revenue and profit over time</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {salesTrendData.length > 0 ? (
+            <ResponsiveContainer width="100%" height={300}>
+              <LineChart data={salesTrendData}>
+                <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+                <XAxis dataKey="date" className="text-muted-foreground" fontSize={12} />
+                <YAxis className="text-muted-foreground" fontSize={12} />
+                <Tooltip 
+                  contentStyle={{ 
+                    backgroundColor: 'hsl(var(--card))', 
+                    border: '1px solid hsl(var(--border))',
+                    borderRadius: '8px'
+                  }}
+                />
+                <Legend />
+                <Line type="monotone" dataKey="revenue" name="Revenue" stroke="hsl(var(--primary))" strokeWidth={2} />
+                <Line type="monotone" dataKey="profit" name="Profit" stroke="#10b981" strokeWidth={2} />
+              </LineChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-[300px] flex items-center justify-center text-muted-foreground">
+              No data for selected period
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Top Products & Low Stock */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

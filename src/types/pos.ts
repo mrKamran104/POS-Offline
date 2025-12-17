@@ -37,12 +37,18 @@ export interface Invoice {
   customerName: string;
   items: InvoiceItem[];
   subtotal: number;
-  tax: number;
   discount: number;
   total: number;
   profit: number;
-  paymentMethod: 'cash' | 'card' | 'other';
-  status: 'paid' | 'pending' | 'cancelled' | 'refunded' | 'partial-return';
   createdAt: string;
   notes?: string;
+}
+
+export interface InvoiceSettings {
+  id: string;
+  companyName: string;
+  address: string;
+  phone: string;
+  email: string;
+  footerText: string;
 }
