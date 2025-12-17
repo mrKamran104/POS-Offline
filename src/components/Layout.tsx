@@ -17,7 +17,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
     { name: 'Customers', href: '/customers', icon: Users },
     { name: 'Invoices', href: '/invoices', icon: FileText },
     { name: 'Analytics', href: '/analytics', icon: BarChart3 },
-    ...(isAdmin ? [{ name: 'Users', href: '/users', icon: Shield }] : []),
+    ...(isAdmin ? [
+      { name: 'Users', href: '/users', icon: Shield },
+      { name: 'Invoice Template', href: '/invoice-settings', icon: Settings },
+    ] : []),
   ];
 
   const handleLogout = async () => {

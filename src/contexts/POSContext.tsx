@@ -56,12 +56,9 @@ const dbToInvoice = (row: any): Invoice => ({
   customerName: row.customer_name,
   items: row.items as InvoiceItem[],
   subtotal: Number(row.subtotal),
-  tax: Number(row.tax),
   discount: Number(row.discount),
   total: Number(row.total),
   profit: Number(row.profit),
-  paymentMethod: row.payment_method,
-  status: row.status,
   createdAt: row.created_at,
   notes: row.notes,
 });
@@ -218,12 +215,12 @@ export function POSProvider({ children }: { children: ReactNode }) {
       customer_name: invoice.customerName,
       items: JSON.parse(JSON.stringify(invoice.items)) as Json,
       subtotal: invoice.subtotal,
-      tax: invoice.tax,
+      tax: 0,
       discount: invoice.discount,
       total: invoice.total,
       profit: invoice.profit,
-      payment_method: invoice.paymentMethod,
-      status: invoice.status,
+      payment_method: 'cash',
+      status: 'paid',
       notes: invoice.notes,
     };
 
@@ -250,12 +247,9 @@ export function POSProvider({ children }: { children: ReactNode }) {
     if (updates.customerName !== undefined) dbUpdates.customer_name = updates.customerName;
     if (updates.items !== undefined) dbUpdates.items = JSON.parse(JSON.stringify(updates.items));
     if (updates.subtotal !== undefined) dbUpdates.subtotal = updates.subtotal;
-    if (updates.tax !== undefined) dbUpdates.tax = updates.tax;
     if (updates.discount !== undefined) dbUpdates.discount = updates.discount;
     if (updates.total !== undefined) dbUpdates.total = updates.total;
     if (updates.profit !== undefined) dbUpdates.profit = updates.profit;
-    if (updates.paymentMethod !== undefined) dbUpdates.payment_method = updates.paymentMethod;
-    if (updates.status !== undefined) dbUpdates.status = updates.status;
     if (updates.notes !== undefined) dbUpdates.notes = updates.notes;
 
     const { error } = await supabase
