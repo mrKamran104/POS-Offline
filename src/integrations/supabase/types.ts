@@ -14,6 +14,33 @@ export type Database = {
   }
   public: {
     Tables: {
+      about_settings: {
+        Row: {
+          additional_info: string | null
+          company_description: string | null
+          created_at: string
+          id: string
+          logo_url: string | null
+          updated_at: string
+        }
+        Insert: {
+          additional_info?: string | null
+          company_description?: string | null
+          created_at?: string
+          id?: string
+          logo_url?: string | null
+          updated_at?: string
+        }
+        Update: {
+          additional_info?: string | null
+          company_description?: string | null
+          created_at?: string
+          id?: string
+          logo_url?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
       customers: {
         Row: {
           address: string | null

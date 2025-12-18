@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { Plus, Pencil, Trash2, Search, Users, Phone, Mail, MapPin } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
@@ -101,10 +102,10 @@ export default function Customers() {
   };
 
   return (
-    <div className="p-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+    <div className="p-4 md:p-8">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 md:mb-8">
         <div>
-          <h1 className="text-3xl font-bold text-foreground">Customers</h1>
+          <h1 className="text-2xl md:text-3xl font-bold text-foreground">Customers</h1>
           <p className="text-muted-foreground mt-1">
             Manage your customer database ({customers.length} customers)
           </p>
@@ -114,12 +115,12 @@ export default function Customers() {
           if (!open) resetForm();
         }}>
           <DialogTrigger asChild>
-            <Button>
+            <Button className="w-full sm:w-auto">
               <Plus className="w-4 h-4 mr-2" />
               Add Customer
             </Button>
           </DialogTrigger>
-          <DialogContent>
+          <DialogContent className="max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{editingCustomer ? 'Edit Customer' : 'Add New Customer'}</DialogTitle>
             </DialogHeader>
@@ -165,11 +166,11 @@ export default function Customers() {
                   rows={3}
                 />
               </div>
-              <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
+              <div className="flex flex-col sm:flex-row justify-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)} className="w-full sm:w-auto">
                   Cancel
                 </Button>
-                <Button type="submit">
+                <Button type="submit" className="w-full sm:w-auto">
                   {editingCustomer ? 'Update' : 'Add'} Customer
                 </Button>
               </div>
@@ -194,7 +195,7 @@ export default function Customers() {
       </Card>
 
       <Card>
-        <CardHeader>
+        <CardHeader className="pb-4">
           <CardTitle className="flex items-center gap-2">
             <Users className="w-5 h-5" />
             Customer List ({filteredCustomers.length})
@@ -208,57 +209,59 @@ export default function Customers() {
                 : 'No customers match your search criteria.'}
             </p>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredCustomers.map((customer) => {
-                const stats = getCustomerStats(customer.id);
-                
-                return (
-                  <div
-                    key={customer.id}
-                    className="p-4 border border-border rounded-lg hover:bg-accent/50 transition-colors"
-                  >
-                    <div className="flex items-start justify-between mb-3">
-                      <div>
-                        <p className="font-medium text-lg">{customer.name}</p>
-                        <div className="flex items-center gap-1 text-sm text-muted-foreground mt-1">
-                          <Phone className="w-3 h-3" />
-                          {customer.phone}
+            <ScrollArea className="h-[calc(100vh-380px)]">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {filteredCustomers.map((customer) => {
+                  const stats = getCustomerStats(customer.id);
+                  
+                  return (
+                    <div
+                      key={customer.id}
+                      className="p-4 border border-border rounded-lg hover:bg-accent/50 transition-colors"
+                    >
+                      <div className="flex items-start justify-between mb-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="font-medium text-lg truncate">{customer.name}</p>
+                          <div className="flex items-center gap-1 text-sm text-muted-foreground mt-1">
+                            <Phone className="w-3 h-3 flex-shrink-0" />
+                            <span className="truncate">{customer.phone}</span>
+                          </div>
+                        </div>
+                        <div className="flex gap-1 flex-shrink-0">
+                          <Button size="sm" variant="ghost" onClick={() => handleEdit(customer)}>
+                            <Pencil className="w-4 h-4" />
+                          </Button>
+                          {isAdmin && (
+                            <Button size="sm" variant="ghost" onClick={() => handleDelete(customer.id)}>
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
+                          )}
                         </div>
                       </div>
-                      <div className="flex gap-1">
-                        <Button size="sm" variant="ghost" onClick={() => handleEdit(customer)}>
-                          <Pencil className="w-4 h-4" />
-                        </Button>
-                        {isAdmin && (
-                          <Button size="sm" variant="ghost" onClick={() => handleDelete(customer.id)}>
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        )}
+                      
+                      {customer.email && (
+                        <div className="flex items-center gap-1 text-sm text-muted-foreground mb-1">
+                          <Mail className="w-3 h-3 flex-shrink-0" />
+                          <span className="truncate">{customer.email}</span>
+                        </div>
+                      )}
+                      
+                      {customer.address && (
+                        <div className="flex items-center gap-1 text-sm text-muted-foreground mb-3">
+                          <MapPin className="w-3 h-3 flex-shrink-0" />
+                          <span className="line-clamp-1">{customer.address}</span>
+                        </div>
+                      )}
+                      
+                      <div className="pt-3 border-t border-border flex justify-between text-sm">
+                        <span className="text-muted-foreground">{stats.totalOrders} orders</span>
+                        <span className="font-medium">${stats.totalSpent.toFixed(2)} spent</span>
                       </div>
                     </div>
-                    
-                    {customer.email && (
-                      <div className="flex items-center gap-1 text-sm text-muted-foreground mb-1">
-                        <Mail className="w-3 h-3" />
-                        <span className="truncate">{customer.email}</span>
-                      </div>
-                    )}
-                    
-                    {customer.address && (
-                      <div className="flex items-center gap-1 text-sm text-muted-foreground mb-3">
-                        <MapPin className="w-3 h-3 flex-shrink-0" />
-                        <span className="line-clamp-1">{customer.address}</span>
-                      </div>
-                    )}
-                    
-                    <div className="pt-3 border-t border-border flex justify-between text-sm">
-                      <span className="text-muted-foreground">{stats.totalOrders} orders</span>
-                      <span className="font-medium">${stats.totalSpent.toFixed(2)} spent</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            </ScrollArea>
           )}
         </CardContent>
       </Card>

@@ -15,7 +15,7 @@ interface POSContextType {
   addCustomer: (customer: Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   updateCustomer: (id: string, customer: Partial<Customer>) => Promise<void>;
   deleteCustomer: (id: string) => Promise<void>;
-  addInvoice: (invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>) => Promise<void>;
+  addInvoice: (invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>) => Promise<{ invoiceNumber: string; id: string }>;
   updateInvoice: (id: string, invoice: Partial<Invoice>) => Promise<void>;
   deleteInvoice: (id: string) => Promise<void>;
   refreshData: () => Promise<void>;
@@ -201,7 +201,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     await fetchCustomers();
   };
 
-  const addInvoice = async (invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>) => {
+  const addInvoice = async (invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>): Promise<{ invoiceNumber: string; id: string }> => {
     // Generate invoice number
     const { count } = await supabase
       .from('invoices')
@@ -224,7 +224,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       notes: invoice.notes,
     };
 
-    const { error } = await supabase.from('invoices').insert([insertData]);
+    const { data, error } = await supabase.from('invoices').insert([insertData]).select('id').single();
     
     if (error) throw error;
 
@@ -240,6 +240,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
     }
 
     await Promise.all([fetchInvoices(), fetchProducts()]);
+    
+    return { invoiceNumber, id: data?.id || '' };
   };
 
   const updateInvoice = async (id: string, updates: Partial<Invoice>) => {
