@@ -29,10 +29,10 @@ export default function Auth() {
   const [fullName, setFullName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
-  const [checkingSetup, setCheckingSetup] = useState(true);
+  const [showSetupForm, setShowSetupForm] = useState(false);
 
+  // Check if admin exists on mount (background check)
   useEffect(() => {
-    // Check if admin exists
     const checkAdmin = async () => {
       const { data } = await supabase
         .from('user_roles')
@@ -41,12 +41,11 @@ export default function Auth() {
         .limit(1);
       
       setNeedsSetup(!data || data.length === 0);
-      setCheckingSetup(false);
     };
     checkAdmin();
   }, []);
 
-  if (loading || checkingSetup) {
+  if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -60,6 +59,12 @@ export default function Auth() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    
+    // If no admin exists and user tries to login, show setup form
+    if (needsSetup) {
+      setShowSetupForm(true);
+      return;
+    }
     
     const validation = loginSchema.safeParse({ email, password });
     if (!validation.success) {
@@ -120,6 +125,7 @@ export default function Auth() {
       });
 
       setNeedsSetup(false);
+      setShowSetupForm(false);
       setPassword('');
       setFullName('');
     } catch (error: unknown) {
@@ -134,7 +140,8 @@ export default function Auth() {
     }
   };
 
-  if (needsSetup) {
+  // Show setup form
+  if (showSetupForm) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
         <Card className="w-full max-w-md shadow-xl">
@@ -143,7 +150,7 @@ export default function Auth() {
               <Shield className="w-8 h-8 text-primary-foreground" />
             </div>
             <CardTitle className="text-2xl font-bold">Initial Setup</CardTitle>
-            <CardDescription>Create your admin account to get started</CardDescription>
+            <CardDescription>No admin account found. Create one to get started.</CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSetup} className="space-y-4">
@@ -192,6 +199,14 @@ export default function Auth() {
                   'Create Admin Account'
                 )}
               </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full"
+                onClick={() => setShowSetupForm(false)}
+              >
+                Back to Login
+              </Button>
             </form>
           </CardContent>
         </Card>
@@ -199,6 +214,7 @@ export default function Auth() {
     );
   }
 
+  // Default: Show login form first
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
       <Card className="w-full max-w-md shadow-xl">

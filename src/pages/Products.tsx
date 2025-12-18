@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { Plus, Pencil, Trash2, Search, Package, AlertTriangle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
@@ -118,10 +119,10 @@ export default function Products() {
   const lowStockCount = products.filter(p => p.stock < 10).length;
 
   return (
-    <div className="p-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+    <div className="p-4 md:p-8">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 md:mb-8">
         <div>
-          <h1 className="text-3xl font-bold text-foreground">Products</h1>
+          <h1 className="text-2xl md:text-3xl font-bold text-foreground">Products</h1>
           <p className="text-muted-foreground mt-1">
             Manage your inventory ({products.length} products)
           </p>
@@ -132,17 +133,17 @@ export default function Products() {
             if (!open) resetForm();
           }}>
             <DialogTrigger asChild>
-              <Button>
+              <Button className="w-full sm:w-auto">
                 <Plus className="w-4 h-4 mr-2" />
                 Add Product
               </Button>
             </DialogTrigger>
-            <DialogContent className="max-w-2xl">
+            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>{editingProduct ? 'Edit Product' : 'Add New Product'}</DialogTitle>
               </DialogHeader>
               <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label htmlFor="name">Product Name *</Label>
                     <Input
@@ -232,11 +233,11 @@ export default function Products() {
                     </p>
                   </div>
                 )}
-                <div className="flex justify-end gap-2">
-                  <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
+                <div className="flex flex-col sm:flex-row justify-end gap-2">
+                  <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)} className="w-full sm:w-auto">
                     Cancel
                   </Button>
-                  <Button type="submit">
+                  <Button type="submit" className="w-full sm:w-auto">
                     {editingProduct ? 'Update' : 'Add'} Product
                   </Button>
                 </div>
@@ -260,7 +261,7 @@ export default function Products() {
               />
             </div>
             <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-              <SelectTrigger className="w-[180px]">
+              <SelectTrigger className="w-full sm:w-[180px]">
                 <SelectValue placeholder="All Categories" />
               </SelectTrigger>
               <SelectContent>
@@ -273,7 +274,7 @@ export default function Products() {
           </div>
           {lowStockCount > 0 && (
             <div className="mt-4 p-3 bg-destructive/10 border border-destructive/20 rounded-lg flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-destructive" />
+              <AlertTriangle className="w-4 h-4 text-destructive flex-shrink-0" />
               <span className="text-sm text-destructive">
                 {lowStockCount} product(s) with low stock (below 10 units)
               </span>
@@ -283,7 +284,7 @@ export default function Products() {
       </Card>
 
       <Card>
-        <CardHeader>
+        <CardHeader className="pb-4">
           <CardTitle className="flex items-center gap-2">
             <Package className="w-5 h-5" />
             Product List ({filteredProducts.length})
@@ -297,64 +298,66 @@ export default function Products() {
                 : 'No products match your search criteria.'}
             </p>
           ) : (
-            <div className="space-y-2">
-              {filteredProducts.map((product) => {
-                const profitMargin = ((product.sellingPrice - product.costPrice) / product.sellingPrice * 100).toFixed(1);
-                const isLowStock = product.stock < 10;
-                
-                return (
-                  <div
-                    key={product.id}
-                    className={`flex items-center justify-between p-4 border rounded-lg transition-colors ${
-                      isLowStock ? 'border-destructive/50 bg-destructive/5' : 'border-border hover:bg-accent/50'
-                    }`}
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-medium truncate">{product.name}</p>
-                        {product.category && (
-                          <Badge variant="secondary" className="text-xs">
-                            {product.category}
-                          </Badge>
-                        )}
-                        {isLowStock && (
-                          <Badge variant="destructive" className="text-xs">
-                            Low Stock
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="text-sm text-muted-foreground">SKU: {product.sku}</p>
-                    </div>
-                    <div className="flex items-center gap-4 sm:gap-6">
-                      <div className="text-right hidden sm:block">
-                        <p className="text-xs text-muted-foreground">Stock</p>
-                        <p className={`font-medium ${isLowStock ? 'text-destructive' : ''}`}>
-                          {product.stock}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-xs text-muted-foreground">Price</p>
-                        <p className="font-medium">${product.sellingPrice.toFixed(2)}</p>
-                      </div>
-                      <div className="text-right hidden md:block">
-                        <p className="text-xs text-muted-foreground">Margin</p>
-                        <p className="font-medium text-accent">{profitMargin}%</p>
-                      </div>
-                      {isAdmin && (
-                        <div className="flex gap-1">
-                          <Button size="sm" variant="ghost" onClick={() => handleEdit(product)}>
-                            <Pencil className="w-4 h-4" />
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => handleDelete(product.id)}>
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
+            <ScrollArea className="h-[calc(100vh-420px)] md:h-[calc(100vh-380px)]">
+              <div className="space-y-2">
+                {filteredProducts.map((product) => {
+                  const profitMargin = ((product.sellingPrice - product.costPrice) / product.sellingPrice * 100).toFixed(1);
+                  const isLowStock = product.stock < 10;
+                  
+                  return (
+                    <div
+                      key={product.id}
+                      className={`flex flex-col sm:flex-row sm:items-center justify-between p-4 border rounded-lg transition-colors gap-3 ${
+                        isLowStock ? 'border-destructive/50 bg-destructive/5' : 'border-border hover:bg-accent/50'
+                      }`}
+                    >
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-medium truncate">{product.name}</p>
+                          {product.category && (
+                            <Badge variant="secondary" className="text-xs">
+                              {product.category}
+                            </Badge>
+                          )}
+                          {isLowStock && (
+                            <Badge variant="destructive" className="text-xs">
+                              Low Stock
+                            </Badge>
+                          )}
                         </div>
-                      )}
+                        <p className="text-sm text-muted-foreground">SKU: {product.sku}</p>
+                      </div>
+                      <div className="flex items-center gap-3 sm:gap-6 justify-between sm:justify-end">
+                        <div className="text-left sm:text-right">
+                          <p className="text-xs text-muted-foreground">Stock</p>
+                          <p className={`font-medium ${isLowStock ? 'text-destructive' : ''}`}>
+                            {product.stock}
+                          </p>
+                        </div>
+                        <div className="text-left sm:text-right">
+                          <p className="text-xs text-muted-foreground">Price</p>
+                          <p className="font-medium">${product.sellingPrice.toFixed(2)}</p>
+                        </div>
+                        <div className="text-left sm:text-right hidden md:block">
+                          <p className="text-xs text-muted-foreground">Margin</p>
+                          <p className="font-medium text-accent">{profitMargin}%</p>
+                        </div>
+                        {isAdmin && (
+                          <div className="flex gap-1">
+                            <Button size="sm" variant="ghost" onClick={() => handleEdit(product)}>
+                              <Pencil className="w-4 h-4" />
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => handleDelete(product.id)}>
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            </ScrollArea>
           )}
         </CardContent>
       </Card>
