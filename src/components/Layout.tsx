@@ -1,6 +1,19 @@
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Package, Users, ShoppingCart, LogOut, Shield, UserIcon, FileText, BarChart3, Settings, Menu, X, Info } from 'lucide-react';
+import { 
+  LayoutDashboard, 
+  Package, 
+  Users, 
+  ShoppingCart, 
+  LogOut, 
+  Shield, 
+  UserIcon, 
+  FileText, 
+  BarChart3, 
+  Menu, 
+  Info,
+  Settings
+} from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -13,19 +26,22 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const { user, role, isAdmin, signOut } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const navigation = [
+  // Main navigation (visible to all users)
+  const mainNavigation = [
     { name: 'Dashboard', href: '/', icon: LayoutDashboard },
     { name: 'POS', href: '/pos', icon: ShoppingCart },
     { name: 'Products', href: '/products', icon: Package },
     { name: 'Customers', href: '/customers', icon: Users },
     { name: 'Invoices', href: '/invoices', icon: FileText },
     { name: 'Analytics', href: '/analytics', icon: BarChart3 },
-    ...(isAdmin ? [
-      { name: 'Users', href: '/users', icon: Shield },
-      { name: 'Invoice Template', href: '/invoice-settings', icon: Settings },
-      { name: 'About', href: '/about-settings', icon: Info },
-    ] : []),
+    { name: 'About', href: '/about', icon: Info },
   ];
+
+  // Admin-only navigation
+  const adminNavigation = isAdmin ? [
+    { name: 'Users', href: '/users', icon: Shield },
+    { name: 'Admin', href: '/admin', icon: Settings },
+  ] : [];
 
   const handleLogout = async () => {
     await signOut();
@@ -38,7 +54,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <h1 className="text-xl md:text-2xl font-bold text-primary">POS System</h1>
       </div>
       <nav className="space-y-1 px-3 flex-1">
-        {navigation.map((item) => {
+        {/* Main Navigation */}
+        {mainNavigation.map((item) => {
           const Icon = item.icon;
           const isActive = location.pathname === item.href;
           return (
@@ -58,6 +75,37 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </Link>
           );
         })}
+
+        {/* Admin Section */}
+        {adminNavigation.length > 0 && (
+          <>
+            <div className="pt-4 pb-2">
+              <p className="px-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                Admin
+              </p>
+            </div>
+            {adminNavigation.map((item) => {
+              const Icon = item.icon;
+              const isActive = location.pathname === item.href;
+              return (
+                <Link
+                  key={item.name}
+                  to={item.href}
+                  onClick={onNavigate}
+                  className={cn(
+                    'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
+                    isActive
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+                  )}
+                >
+                  <Icon className="w-5 h-5" />
+                  {item.name}
+                </Link>
+              );
+            })}
+          </>
+        )}
       </nav>
       
       {user && (
@@ -79,7 +127,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 {role || 'user'}
               </Badge>
             </div>
-            <Settings className="w-4 h-4 text-muted-foreground" />
           </Link>
           <Button variant="outline" size="sm" className="w-full" onClick={handleLogout}>
             <LogOut className="w-4 h-4 mr-2" />
