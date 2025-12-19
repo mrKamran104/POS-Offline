@@ -28,24 +28,31 @@ export default function Auth() {
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
-  const [showSetupForm, setShowSetupForm] = useState(false);
+  const [checkingAdmin, setCheckingAdmin] = useState(true);
+  const [needsSetup, setNeedsSetup] = useState(false);
 
-  // Check if admin exists on mount (background check)
+  // Check if admin exists FIRST before showing any form
   useEffect(() => {
     const checkAdmin = async () => {
-      const { data } = await supabase
-        .from('user_roles')
-        .select('id')
-        .eq('role', 'admin')
-        .limit(1);
-      
-      setNeedsSetup(!data || data.length === 0);
+      try {
+        const { data } = await supabase
+          .from('user_roles')
+          .select('id')
+          .eq('role', 'admin')
+          .limit(1);
+        
+        setNeedsSetup(!data || data.length === 0);
+      } catch {
+        setNeedsSetup(false);
+      } finally {
+        setCheckingAdmin(false);
+      }
     };
     checkAdmin();
   }, []);
 
-  if (loading) {
+  // Show loading while checking auth or admin status
+  if (loading || checkingAdmin) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -59,12 +66,6 @@ export default function Auth() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    
-    // If no admin exists and user tries to login, show setup form
-    if (needsSetup) {
-      setShowSetupForm(true);
-      return;
-    }
     
     const validation = loginSchema.safeParse({ email, password });
     if (!validation.success) {
@@ -125,7 +126,6 @@ export default function Auth() {
       });
 
       setNeedsSetup(false);
-      setShowSetupForm(false);
       setPassword('');
       setFullName('');
     } catch (error: unknown) {
@@ -140,11 +140,11 @@ export default function Auth() {
     }
   };
 
-  // Show setup form
-  if (showSetupForm) {
+  // Show setup form if no admin exists
+  if (needsSetup) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
-        <Card className="w-full max-w-md shadow-xl">
+        <Card className="w-full max-w-md shadow-xl animate-fade-in">
           <CardHeader className="text-center space-y-4">
             <div className="mx-auto w-16 h-16 bg-primary rounded-2xl flex items-center justify-center">
               <Shield className="w-8 h-8 text-primary-foreground" />
@@ -199,14 +199,6 @@ export default function Auth() {
                   'Create Admin Account'
                 )}
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                className="w-full"
-                onClick={() => setShowSetupForm(false)}
-              >
-                Back to Login
-              </Button>
             </form>
           </CardContent>
         </Card>
@@ -214,10 +206,10 @@ export default function Auth() {
     );
   }
 
-  // Default: Show login form first
+  // Default: Show login form (admin exists)
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
-      <Card className="w-full max-w-md shadow-xl">
+      <Card className="w-full max-w-md shadow-xl animate-fade-in">
         <CardHeader className="text-center space-y-4">
           <div className="mx-auto w-16 h-16 bg-primary rounded-2xl flex items-center justify-center">
             <ShoppingCart className="w-8 h-8 text-primary-foreground" />

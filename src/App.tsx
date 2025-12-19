@@ -15,8 +15,8 @@ import Invoices from "./pages/Invoices";
 import Analytics from "./pages/Analytics";
 import Profile from "./pages/Profile";
 import Users from "./pages/Users";
-import InvoiceSettings from "./pages/InvoiceSettings";
-import AboutSettings from "./pages/AboutSettings";
+import Admin from "./pages/Admin";
+import About from "./pages/About";
 import Auth from "./pages/Auth";
 import NotFound from "./pages/NotFound";
 
@@ -67,22 +67,21 @@ const App = () => (
                   <Layout><Profile /></Layout>
                 </ProtectedRoute>
               } />
+              <Route path="/about" element={
+                <ProtectedRoute>
+                  <Layout><About /></Layout>
+                </ProtectedRoute>
+              } />
               <Route path="/users" element={
                 <ProtectedRoute requireAdmin>
                   <Layout><Users /></Layout>
                 </ProtectedRoute>
               } />
-              <Route path="/invoice-settings" element={
+              <Route path="/admin" element={
                 <ProtectedRoute requireAdmin>
-                  <Layout><InvoiceSettings /></Layout>
+                  <Layout><Admin /></Layout>
                 </ProtectedRoute>
               } />
-              <Route path="/about-settings" element={
-                <ProtectedRoute requireAdmin>
-                  <Layout><AboutSettings /></Layout>
-                </ProtectedRoute>
-              } />
-              {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
               <Route path="*" element={<NotFound />} />
             </Routes>
           </BrowserRouter>

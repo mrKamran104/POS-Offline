@@ -7,6 +7,16 @@ interface InvoiceTemplateProps {
   settings: InvoiceSettings;
 }
 
+// Helper to escape HTML and convert newlines to <br> tags
+const formatMultiline = (text: string | null | undefined): string => {
+  if (!text) return '';
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\n/g, '<br>');
+};
+
 export const InvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>(
   ({ invoice, settings }, ref) => {
     return (
@@ -14,7 +24,9 @@ export const InvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>(
         {/* Header */}
         <div className="text-center border-b-2 border-gray-800 pb-6 mb-6">
           <h1 className="text-3xl font-bold mb-2">{settings.companyName}</h1>
-          {settings.address && <p className="text-sm text-gray-600">{settings.address}</p>}
+          {settings.address && (
+            <p className="text-sm text-gray-600 whitespace-pre-wrap">{settings.address}</p>
+          )}
           <div className="flex justify-center gap-4 text-sm text-gray-600 mt-1">
             {settings.phone && <span>Tel: {settings.phone}</span>}
             {settings.email && <span>Email: {settings.email}</span>}
@@ -80,7 +92,7 @@ export const InvoiceTemplate = forwardRef<HTMLDivElement, InvoiceTemplateProps>(
         {/* Footer */}
         {settings.footerText && (
           <div className="text-center text-sm text-gray-600 border-t pt-4 mt-8">
-            <p>{settings.footerText}</p>
+            <p className="whitespace-pre-wrap">{settings.footerText}</p>
           </div>
         )}
       </div>
@@ -104,7 +116,7 @@ export const printInvoice = (invoice: Invoice, settings: InvoiceSettings) => {
         body { font-family: Arial, sans-serif; padding: 40px; max-width: 800px; margin: 0 auto; color: #000; }
         .header { text-align: center; border-bottom: 2px solid #000; padding-bottom: 24px; margin-bottom: 24px; }
         .header h1 { font-size: 28px; font-weight: bold; margin-bottom: 8px; }
-        .header p { font-size: 14px; color: #666; }
+        .header .address { font-size: 14px; color: #666; white-space: pre-wrap; }
         .contact-info { display: flex; justify-content: center; gap: 16px; font-size: 14px; color: #666; margin-top: 4px; }
         .invoice-info { display: flex; justify-content: space-between; margin-bottom: 24px; }
         .invoice-info h2 { font-size: 20px; font-weight: 600; margin-bottom: 8px; }
@@ -124,7 +136,7 @@ export const printInvoice = (invoice: Invoice, settings: InvoiceSettings) => {
         .totals-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #ddd; }
         .totals-row.discount { color: #dc2626; }
         .totals-row.total { font-size: 20px; font-weight: bold; border-top: 2px solid #000; padding-top: 12px; border-bottom: none; }
-        .footer { text-align: center; font-size: 14px; color: #666; border-top: 1px solid #ddd; padding-top: 16px; margin-top: 32px; }
+        .footer { text-align: center; font-size: 14px; color: #666; border-top: 1px solid #ddd; padding-top: 16px; margin-top: 32px; white-space: pre-wrap; }
         @media print {
           body { padding: 20px; }
           @page { margin: 0.5in; }
@@ -134,7 +146,7 @@ export const printInvoice = (invoice: Invoice, settings: InvoiceSettings) => {
     <body>
       <div class="header">
         <h1>${settings.companyName}</h1>
-        ${settings.address ? `<p>${settings.address}</p>` : ''}
+        ${settings.address ? `<p class="address">${formatMultiline(settings.address)}</p>` : ''}
         <div class="contact-info">
           ${settings.phone ? `<span>Tel: ${settings.phone}</span>` : ''}
           ${settings.email ? `<span>Email: ${settings.email}</span>` : ''}
@@ -195,9 +207,7 @@ export const printInvoice = (invoice: Invoice, settings: InvoiceSettings) => {
       </div>
 
       ${settings.footerText ? `
-        <div class="footer">
-          <p>${settings.footerText}</p>
-        </div>
+        <div class="footer">${formatMultiline(settings.footerText)}</div>
       ` : ''}
     </body>
     </html>
