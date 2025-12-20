@@ -139,8 +139,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row">
-      {/* Mobile Header */}
-      <header className="md:hidden flex items-center justify-between p-4 border-b border-border bg-card">
+      {/* Mobile Header - Fixed/Sticky */}
+      <header className="md:hidden fixed top-0 left-0 right-0 z-50 flex items-center justify-between p-4 border-b border-border bg-card">
         <h1 className="text-xl font-bold text-primary">POS System</h1>
         <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
           <SheetTrigger asChild>
@@ -154,12 +154,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </Sheet>
       </header>
 
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex w-64 bg-card border-r border-border flex-col">
+      {/* Desktop Sidebar - Fixed/Sticky */}
+      <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 w-64 bg-card border-r border-border flex-col z-40">
         <NavContent />
       </aside>
       
-      <main className="flex-1 overflow-auto">
+      {/* Main Content - with proper offset for fixed nav */}
+      <main className="flex-1 overflow-auto pt-[65px] md:pt-0 md:ml-64">
         {children}
       </main>
     </div>

@@ -29,9 +29,10 @@ export default function Auth() {
   const [fullName, setFullName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [checkingAdmin, setCheckingAdmin] = useState(true);
-  const [needsSetup, setNeedsSetup] = useState(false);
+  const [adminExists, setAdminExists] = useState(true);
+  const [showSetup, setShowSetup] = useState(false);
 
-  // Check if admin exists FIRST before showing any form
+  // Check if admin exists on mount
   useEffect(() => {
     const checkAdmin = async () => {
       try {
@@ -41,9 +42,9 @@ export default function Auth() {
           .eq('role', 'admin')
           .limit(1);
         
-        setNeedsSetup(!data || data.length === 0);
+        setAdminExists(data && data.length > 0);
       } catch {
-        setNeedsSetup(false);
+        setAdminExists(true);
       } finally {
         setCheckingAdmin(false);
       }
@@ -125,7 +126,8 @@ export default function Auth() {
         description: 'You can now sign in with your credentials.',
       });
 
-      setNeedsSetup(false);
+      setAdminExists(true);
+      setShowSetup(false);
       setPassword('');
       setFullName('');
     } catch (error: unknown) {
@@ -140,8 +142,8 @@ export default function Auth() {
     }
   };
 
-  // Show setup form if no admin exists
-  if (needsSetup) {
+  // Show setup form if user clicked setup button
+  if (showSetup) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
         <Card className="w-full max-w-md shadow-xl animate-fade-in">
@@ -150,7 +152,7 @@ export default function Auth() {
               <Shield className="w-8 h-8 text-primary-foreground" />
             </div>
             <CardTitle className="text-2xl font-bold">Initial Setup</CardTitle>
-            <CardDescription>No admin account found. Create one to get started.</CardDescription>
+            <CardDescription>Create the first admin account to get started.</CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSetup} className="space-y-4">
@@ -199,6 +201,14 @@ export default function Auth() {
                   'Create Admin Account'
                 )}
               </Button>
+              <Button 
+                type="button" 
+                variant="ghost" 
+                className="w-full" 
+                onClick={() => setShowSetup(false)}
+              >
+                Back to Login
+              </Button>
             </form>
           </CardContent>
         </Card>
@@ -206,7 +216,7 @@ export default function Auth() {
     );
   }
 
-  // Default: Show login form (admin exists)
+  // Default: Show login form
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
       <Card className="w-full max-w-md shadow-xl animate-fade-in">
@@ -254,6 +264,21 @@ export default function Auth() {
               )}
             </Button>
           </form>
+          
+          {/* Show setup button only if no admin exists */}
+          {!adminExists && (
+            <div className="mt-6 pt-4 border-t border-border text-center">
+              <p className="text-sm text-muted-foreground mb-3">No admin account found</p>
+              <Button 
+                variant="outline" 
+                className="w-full"
+                onClick={() => setShowSetup(true)}
+              >
+                <Shield className="w-4 h-4 mr-2" />
+                Setup Admin Account
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>
