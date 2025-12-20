@@ -24,36 +24,39 @@ const setupSchema = z.object({
 export default function Auth() {
   const { user, loading, signIn } = useAuth();
   const { toast } = useToast();
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [checkingAdmin, setCheckingAdmin] = useState(true);
-  const [adminExists, setAdminExists] = useState(true);
+
+  // null = still checking
+  const [adminExists, setAdminExists] = useState<boolean | null>(null);
   const [showSetup, setShowSetup] = useState(false);
 
-  // Check if admin exists on mount
+  // Always show login first; run admin existence check in background.
   useEffect(() => {
+    let cancelled = false;
+
     const checkAdmin = async () => {
       try {
-        const { data } = await supabase
-          .from('user_roles')
-          .select('id')
-          .eq('role', 'admin')
-          .limit(1);
-        
-        setAdminExists(data && data.length > 0);
+        const { data, error } = await supabase.functions.invoke('admin-exists');
+        if (error) throw error;
+        if (!cancelled) setAdminExists(Boolean(data?.adminExists));
       } catch {
-        setAdminExists(true);
-      } finally {
-        setCheckingAdmin(false);
+        // Safe default: hide setup if we cannot verify.
+        if (!cancelled) setAdminExists(true);
       }
     };
+
     checkAdmin();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Show loading while checking auth or admin status
-  if (loading || checkingAdmin) {
+  if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -67,7 +70,7 @@ export default function Auth() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     const validation = loginSchema.safeParse({ email, password });
     if (!validation.success) {
       toast({
@@ -86,16 +89,17 @@ export default function Auth() {
       toast({
         variant: 'destructive',
         title: 'Login Failed',
-        description: error.message === 'Invalid login credentials' 
-          ? 'Invalid email or password. Please try again.'
-          : error.message,
+        description:
+          error.message === 'Invalid login credentials'
+            ? 'Invalid email or password. Please try again.'
+            : error.message,
       });
     }
   };
 
   const handleSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     const validation = setupSchema.safeParse({ email, password, fullName });
     if (!validation.success) {
       toast({
@@ -142,7 +146,6 @@ export default function Auth() {
     }
   };
 
-  // Show setup form if user clicked setup button
   if (showSetup) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
@@ -201,12 +204,7 @@ export default function Auth() {
                   'Create Admin Account'
                 )}
               </Button>
-              <Button 
-                type="button" 
-                variant="ghost" 
-                className="w-full" 
-                onClick={() => setShowSetup(false)}
-              >
+              <Button type="button" variant="ghost" className="w-full" onClick={() => setShowSetup(false)}>
                 Back to Login
               </Button>
             </form>
@@ -216,7 +214,6 @@ export default function Auth() {
     );
   }
 
-  // Default: Show login form
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
       <Card className="w-full max-w-md shadow-xl animate-fade-in">
@@ -264,16 +261,12 @@ export default function Auth() {
               )}
             </Button>
           </form>
-          
-          {/* Show setup button only if no admin exists */}
-          {!adminExists && (
+
+          {/* Show setup CTA only if the backend confirms no admin exists */}
+          {adminExists === false && (
             <div className="mt-6 pt-4 border-t border-border text-center">
               <p className="text-sm text-muted-foreground mb-3">No admin account found</p>
-              <Button 
-                variant="outline" 
-                className="w-full"
-                onClick={() => setShowSetup(true)}
-              >
+              <Button variant="outline" className="w-full" onClick={() => setShowSetup(true)}>
                 <Shield className="w-4 h-4 mr-2" />
                 Setup Admin Account
               </Button>

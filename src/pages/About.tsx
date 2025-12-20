@@ -12,7 +12,11 @@ export default function About() {
     );
   }
 
-  const hasContent = settings.logoUrl || settings.companyDescription || settings.additionalInfo;
+  const content = [settings.companyDescription, settings.additionalInfo]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const hasContent = Boolean(settings.logoUrl || content);
 
   return (
     <div className="p-4 md:p-8 max-w-3xl mx-auto">
@@ -20,21 +24,16 @@ export default function About() {
         <div className="text-center py-16">
           <Building2 className="w-16 h-16 mx-auto text-muted-foreground mb-6" />
           <h1 className="text-2xl font-semibold text-foreground mb-2">About</h1>
-          <p className="text-muted-foreground">
-            No company information has been added yet.
-          </p>
-          <p className="text-sm text-muted-foreground mt-1">
-            Contact your administrator to update this section.
-          </p>
+          <p className="text-muted-foreground">No company information has been added yet.</p>
+          <p className="text-sm text-muted-foreground mt-1">Contact your administrator to update this section.</p>
         </div>
       ) : (
-        <div className="space-y-8">
-          {/* Logo */}
+        <article className="space-y-8">
           {settings.logoUrl && (
             <div className="flex justify-center">
-              <img 
-                src={settings.logoUrl} 
-                alt="Company Logo" 
+              <img
+                src={settings.logoUrl}
+                alt="Company logo"
                 className="max-h-32 object-contain"
                 onError={(e) => {
                   (e.target as HTMLImageElement).style.display = 'none';
@@ -43,26 +42,15 @@ export default function About() {
             </div>
           )}
 
-          {/* Company Description */}
-          {settings.companyDescription && (
-            <div className="space-y-3">
-              <h1 className="text-2xl md:text-3xl font-bold text-foreground">About Us</h1>
+          <header className="space-y-3">
+            <h1 className="text-2xl md:text-3xl font-bold text-foreground">About</h1>
+            {content && (
               <p className="text-foreground/80 whitespace-pre-wrap leading-relaxed text-base md:text-lg">
-                {settings.companyDescription}
+                {content}
               </p>
-            </div>
-          )}
-
-          {/* Additional Info */}
-          {settings.additionalInfo && (
-            <div className="space-y-3 pt-4 border-t border-border">
-              <h2 className="text-xl font-semibold text-foreground">Additional Information</h2>
-              <p className="text-foreground/80 whitespace-pre-wrap leading-relaxed">
-                {settings.additionalInfo}
-              </p>
-            </div>
-          )}
-        </div>
+            )}
+          </header>
+        </article>
       )}
     </div>
   );
