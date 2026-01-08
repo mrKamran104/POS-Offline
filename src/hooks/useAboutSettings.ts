@@ -7,6 +7,7 @@ export interface AboutSettings {
   logoUrl: string | null;
   companyDescription: string | null;
   additionalInfo: string | null;
+  developerFooterHtml: string | null;
 }
 
 export function useAboutSettings() {
@@ -16,6 +17,7 @@ export function useAboutSettings() {
     logoUrl: null,
     companyDescription: 'Welcome to our Point of Sale system.',
     additionalInfo: null,
+    developerFooterHtml: null,
   });
   const [loading, setLoading] = useState(true);
 
@@ -44,6 +46,7 @@ export function useAboutSettings() {
         logoUrl: data.logo_url,
         companyDescription: data.company_description,
         additionalInfo: data.additional_info,
+        developerFooterHtml: data.developer_footer_html,
       });
     }
     setLoading(false);
@@ -54,6 +57,7 @@ export function useAboutSettings() {
     if (updates.logoUrl !== undefined) dbUpdates.logo_url = updates.logoUrl;
     if (updates.companyDescription !== undefined) dbUpdates.company_description = updates.companyDescription;
     if (updates.additionalInfo !== undefined) dbUpdates.additional_info = updates.additionalInfo;
+    if (updates.developerFooterHtml !== undefined) dbUpdates.developer_footer_html = updates.developerFooterHtml;
 
     const { error } = await supabase
       .from('about_settings')

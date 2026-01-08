@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
-import { Save, FileText, Info, Image, Loader2, Settings } from 'lucide-react';
+import { Save, FileText, Info, Image, Loader2, Settings, Code } from 'lucide-react';
 
 export default function Admin() {
   const { isAdmin, loading: authLoading } = useAuth();
@@ -33,6 +33,7 @@ export default function Admin() {
     logoUrl: '',
     companyDescription: '',
     additionalInfo: '',
+    developerFooterHtml: '',
   });
   const [savingAbout, setSavingAbout] = useState(false);
 
@@ -54,6 +55,7 @@ export default function Admin() {
         logoUrl: aboutSettings.logoUrl || '',
         companyDescription: aboutSettings.companyDescription || '',
         additionalInfo: aboutSettings.additionalInfo || '',
+        developerFooterHtml: aboutSettings.developerFooterHtml || '',
       });
     }
   }, [aboutLoading, aboutSettings]);
@@ -84,6 +86,7 @@ export default function Admin() {
         logoUrl: aboutForm.logoUrl || null,
         companyDescription: aboutForm.companyDescription || null,
         additionalInfo: aboutForm.additionalInfo || null,
+        developerFooterHtml: aboutForm.developerFooterHtml || null,
       });
       toast({ title: 'About settings updated successfully' });
     } catch {
@@ -293,6 +296,42 @@ export default function Admin() {
                     rows={4}
                   />
                 </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Code className="w-5 h-5" />
+                  Developer Footer
+                </CardTitle>
+                <CardDescription>Add developer/credits information shown at the bottom of the About page (HTML supported)</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="developerFooterHtml">Footer HTML</Label>
+                  <Textarea
+                    id="developerFooterHtml"
+                    value={aboutForm.developerFooterHtml}
+                    onChange={(e) => setAboutForm({ ...aboutForm, developerFooterHtml: e.target.value })}
+                    placeholder='Developed by <a href="https://example.com" target="_blank" class="underline text-primary">Your Company</a>'
+                    rows={4}
+                    className="font-mono text-sm"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Enter raw HTML. It will be rendered as-is in the sticky footer on the About page.
+                  </p>
+                </div>
+                
+                {aboutForm.developerFooterHtml && (
+                  <div className="p-4 bg-accent/50 rounded-lg">
+                    <p className="text-sm text-muted-foreground mb-2">Preview:</p>
+                    <div 
+                      className="text-sm text-muted-foreground"
+                      dangerouslySetInnerHTML={{ __html: aboutForm.developerFooterHtml }}
+                    />
+                  </div>
+                )}
               </CardContent>
             </Card>
 
