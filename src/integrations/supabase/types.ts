@@ -19,6 +19,7 @@ export type Database = {
           additional_info: string | null
           company_description: string | null
           created_at: string
+          developer_footer_html: string | null
           id: string
           logo_url: string | null
           updated_at: string
@@ -27,6 +28,7 @@ export type Database = {
           additional_info?: string | null
           company_description?: string | null
           created_at?: string
+          developer_footer_html?: string | null
           id?: string
           logo_url?: string | null
           updated_at?: string
@@ -35,6 +37,7 @@ export type Database = {
           additional_info?: string | null
           company_description?: string | null
           created_at?: string
+          developer_footer_html?: string | null
           id?: string
           logo_url?: string | null
           updated_at?: string
