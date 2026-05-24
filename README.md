@@ -1,73 +1,244 @@
-# Welcome to your Lovable project
+# POS System - Full Stack Application
 
-## Project info
+A complete Point of Sale (POS) system built with Express.js backend and SQLite database.
 
-**URL**: https://lovable.dev/projects/6e7f0819-0258-45ab-9436-cc30fc0fbd02
+## Architecture
 
-## How can I edit this code?
+- **Frontend**: React + TypeScript + Vite + Tailwind CSS
+- **Backend**: Node.js + Express.js
+- **Database**: SQLite (better-sqlite3)
+- **API**: RESTful API
 
-There are several ways of editing your application.
+## Getting Started
 
-**Use Lovable**
+### Prerequisites
 
-Simply visit the [Lovable Project](https://lovable.dev/projects/6e7f0819-0258-45ab-9436-cc30fc0fbd02) and start prompting.
+- Node.js 18+ installed
+- npm or yarn
 
-Changes made via Lovable will be committed automatically to this repo.
+### 1. Install Backend Dependencies
 
-**Use your preferred IDE**
+```bash
+cd backend
+npm install
+```
 
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
+### 2. Start Backend Server
 
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
+```bash
+cd backend
+npm start
+```
 
-Follow these steps:
+The backend will start on `http://localhost:3001`
 
-```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
+First time startup will automatically:
+- Create the SQLite database (`backend/data/pos.db`)
+- Initialize all tables
+- Seed default settings
 
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
+### 3. Install Frontend Dependencies
 
-# Step 3: Install the necessary dependencies.
-npm i
+```bash
+cd ..
+npm install
+```
 
-# Step 4: Start the development server with auto-reloading and an instant preview.
+### 4. Start Frontend Development Server
+
+```bash
 npm run dev
 ```
 
-**Edit a file directly in GitHub**
+The frontend will start on `http://localhost:5173`
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+### 5. First Time Setup
 
-**Use GitHub Codespaces**
+1. Open `http://localhost:5173` in your browser
+2. You'll see "No admin account found"
+3. Click "Setup Admin Account"
+4. Enter admin credentials
+5. Login with the created admin account
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+## Features
 
-## What technologies are used for this project?
+### Core Features
+- User Authentication (Admin/User roles)
+- Product Management (CRUD operations)
+- Customer Management
+- Invoice Generation & Printing
+- Dashboard Analytics
+- Settings Management
 
-This project is built with:
+### User Roles
 
-- Vite
+**Admin:**
+- Full access to all features
+- User management
+- Product management
+- Invoice management
+- Settings configuration
+
+**User:**
+- View products and customers
+- Create invoices
+- View own profile
+
+## Database Schema
+
+### Tables
+
+1. **users** - User accounts with authentication
+2. **products** - Product inventory
+3. **customers** - Customer database
+4. **invoices** - Invoice records with items
+5. **invoice_settings** - Invoice template settings
+6. **about_settings** - About page settings
+
+## API Endpoints
+
+### Authentication
+```
+GET  /api/auth/admin-exists    - Check if admin exists
+POST /api/auth/login           - User login
+POST /api/auth/register        - Register new user
+PUT  /api/auth/password/:id    - Update password
+```
+
+### Users
+```
+GET    /api/users      - Get all users
+GET    /api/users/:id   - Get user by ID
+PUT    /api/users/:id   - Update user
+DELETE /api/users/:id   - Delete user
+```
+
+### Products
+```
+GET    /api/products      - Get all products
+GET    /api/products/:id   - Get product by ID
+POST   /api/products      - Create product
+PUT    /api/products/:id   - Update product
+DELETE /api/products/:id   - Delete product
+```
+
+### Customers
+```
+GET    /api/customers      - Get all customers
+POST   /api/customers      - Create customer
+PUT    /api/customers/:id   - Update customer
+DELETE /api/customers/:id   - Delete customer
+```
+
+### Invoices
+```
+GET    /api/invoices       - Get all invoices
+GET    /api/invoices/count - Get invoice count
+POST   /api/invoices       - Create invoice
+DELETE /api/invoices/:id   - Delete invoice
+```
+
+### Settings
+```
+GET /api/settings/invoice      - Get invoice settings
+PUT /api/settings/invoice/:id  - Update invoice settings
+GET /api/settings/about        - Get about settings
+PUT /api/settings/about/:id    - Update about settings
+```
+
+## File Structure
+
+```
+project/
+├── backend/
+│   ├── data/
+│   │   └── pos.db          # SQLite database
+│   ├── server.js           # Express server
+│   └── package.json
+├── src/
+│   ├── components/         # React components
+│   ├── contexts/          # React contexts
+│   ├── hooks/             # Custom hooks
+│   ├── lib/
+│   │   └── api.ts         # API client
+│   ├── pages/            # Page components
+│   └── types/            # TypeScript types
+├── package.json
+├── .env                  # Environment variables
+└── README.md
+```
+
+## Environment Variables
+
+Create `.env` file in root:
+
+```env
+VITE_API_URL=http://localhost:3001/api
+```
+
+## Production Build
+
+Build frontend for production:
+
+```bash
+npm run build
+```
+
+Built files will be in `dist/` folder.
+
+## Tech Stack
+
+### Frontend
+- React 18
 - TypeScript
-- React
-- shadcn-ui
 - Tailwind CSS
+- shadcn/ui components
+- Lucide icons
+- date-fns
 
-## How can I deploy this project?
+### Backend
+- Node.js
+- Express.js
+- better-sqlite3
+- uuid
+- cors
 
-Simply open [Lovable](https://lovable.dev/projects/6e7f0819-0258-45ab-9436-cc30fc0fbd02) and click on Share -> Publish.
+## Data Storage
 
-## Can I connect a custom domain to my Lovable project?
+All data is stored locally in SQLite database at:
+```
+backend/data/pos.db
+```
 
-Yes, you can!
+**Note:** This database file is not included in version control. It's created automatically on first run.
 
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
+## Backup
 
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+To backup your data, simply copy the SQLite database file:
+```bash
+cp backend/data/pos.db backend/data/pos-backup.db
+```
+
+## Troubleshooting
+
+### Port 3001 already in use
+Change port in `backend/server.js`:
+```javascript
+const PORT = 3002; // or any available port
+```
+
+Update `.env`:
+```
+VITE_API_URL=http://localhost:3002/api
+```
+
+### Database errors
+Delete database and restart server:
+```bash
+rm backend/data/pos.db
+cd backend && npm start
+```
+
+## License
+
+MIT
