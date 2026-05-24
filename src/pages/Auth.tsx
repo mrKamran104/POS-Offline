@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
-import { initDatabase, dbApi, simpleHash, generateUUID } from '@/lib/database';
+import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -22,7 +22,7 @@ const setupSchema = z.object({
 });
 
 export default function Auth() {
-  const { user, loading, signIn, signUp } = useAuth();
+  const { user, loading, signIn } = useAuth();
   const { toast } = useToast();
 
   const [email, setEmail] = useState('');
@@ -38,9 +38,8 @@ export default function Auth() {
 
     const checkAdmin = async () => {
       try {
-        await initDatabase();
-        const exists = await dbApi.adminExists();
-        if (!cancelled) setAdminExists(exists);
+        const data = await api.adminExists();
+        if (!cancelled) setAdminExists(data.adminExists);
       } catch {
         if (!cancelled) setAdminExists(true);
       }
@@ -107,20 +106,7 @@ export default function Auth() {
     setIsSubmitting(true);
 
     try {
-      await initDatabase();
-
-      const existingUser = await dbApi.getUserByEmail(email);
-      if (existingUser) {
-        throw new Error('User with this email already exists');
-      }
-
-      const id = generateUUID();
-      const passwordHash = simpleHash(password);
-
-      await dbApi.run(
-        `INSERT INTO users (id, email, password_hash, full_name, role) VALUES (?, ?, ?, ?, ?)`,
-        [id, email, passwordHash, fullName, 'admin']
-      );
+      await api.register(email, password, fullName, 'admin');
 
       toast({
         title: 'Admin Created',

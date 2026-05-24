@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { initDatabase, dbApi, simpleHash, generateUUID, DbUser } from '@/lib/database';
+import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -24,9 +24,9 @@ const userSchema = z.object({
 interface UserWithRole {
   id: string;
   email: string;
-  fullName: string | null;
+  full_name: string | null;
   role: 'admin' | 'user';
-  createdAt: string;
+  created_at: string;
 }
 
 export default function Users() {
@@ -48,19 +48,12 @@ export default function Users() {
 
   const fetchUsers = async () => {
     setLoading(true);
-    await initDatabase();
-
-    const dbUsers = await dbApi.query<DbUser>('SELECT * FROM users ORDER BY created_at DESC');
-
-    const usersWithRoles: UserWithRole[] = dbUsers.map(u => ({
-      id: u.id,
-      email: u.email,
-      fullName: u.full_name,
-      role: u.role as 'admin' | 'user',
-      createdAt: u.created_at,
-    }));
-
-    setUsers(usersWithRoles);
+    try {
+      const data = await api.getUsers();
+      setUsers(data);
+    } catch (error) {
+      console.error('Error fetching users:', error);
+    }
     setLoading(false);
   };
 
@@ -91,19 +84,7 @@ export default function Users() {
     setIsSubmitting(true);
 
     try {
-      await initDatabase();
-
-      const existingUser = await dbApi.getUserByEmail(email);
-      if (existingUser) {
-        throw new Error('User with this email already exists');
-      }
-
-      const passwordHash = simpleHash(password);
-
-      await dbApi.run(
-        `INSERT INTO users (id, email, password_hash, full_name, role) VALUES (?, ?, ?, ?, ?)`,
-        [generateUUID(), email, passwordHash, fullName, role]
-      );
+      await api.register(email, password, fullName, role);
 
       setDialogOpen(false);
       resetForm();
@@ -137,7 +118,7 @@ export default function Users() {
     }
 
     try {
-      await dbApi.run('DELETE FROM users WHERE id = ?', [userId]);
+      await api.deleteUser(userId);
 
       toast({
         title: 'User Deleted',
@@ -157,10 +138,7 @@ export default function Users() {
 
   const handleRoleChange = async (userId: string, newRole: 'admin' | 'user') => {
     try {
-      await dbApi.run(
-        `UPDATE users SET role = ?, updated_at = datetime('now') WHERE id = ?`,
-        [newRole, userId]
-      );
+      await api.updateUser(userId, { role: newRole });
 
       toast({
         title: 'Role Updated',
@@ -276,7 +254,7 @@ export default function Users() {
               <TableBody>
                 {users.map((user) => (
                   <TableRow key={user.id}>
-                    <TableCell className="font-medium">{user.fullName || '-'}</TableCell>
+                    <TableCell className="font-medium">{user.full_name || '-'}</TableCell>
                     <TableCell>{user.email}</TableCell>
                     <TableCell>
                       <Select
@@ -298,12 +276,12 @@ export default function Users() {
                         </SelectContent>
                       </Select>
                     </TableCell>
-                    <TableCell>{new Date(user.createdAt).toLocaleDateString()}</TableCell>
+                    <TableCell>{new Date(user.created_at).toLocaleDateString()}</TableCell>
                     <TableCell className="text-right">
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => handleDeleteUser(user.id, user.fullName || user.email)}
+                        onClick={() => handleDeleteUser(user.id, user.full_name || user.email)}
                         disabled={user.id === currentUser?.id}
                       >
                         <Trash2 className="w-4 h-4 text-destructive" />

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { dbApi, initDatabase } from '@/lib/database';
+import { api } from '@/lib/api';
 import { InvoiceSettings } from '@/types/pos';
 
 const defaultSettings: InvoiceSettings = {
@@ -16,18 +16,18 @@ export function useInvoiceSettings() {
   const [loading, setLoading] = useState(true);
 
   const fetchSettings = useCallback(async () => {
-    await initDatabase();
-    const data = await dbApi.getInvoiceSettings();
-
-    if (data) {
+    try {
+      const data = await api.getInvoiceSettings();
       setSettings({
         id: data.id,
-        companyName: data.company_name,
+        companyName: data.companyName,
         address: data.address || '',
         phone: data.phone || '',
         email: data.email || '',
-        footerText: data.footer_text || '',
+        footerText: data.footerText || '',
       });
+    } catch (error) {
+      console.error('Error fetching invoice settings:', error);
     }
     setLoading(false);
   }, []);
@@ -37,14 +37,13 @@ export function useInvoiceSettings() {
   }, [fetchSettings]);
 
   const updateSettings = async (updates: Partial<InvoiceSettings>) => {
-    const dbUpdates: Record<string, any> = {};
-    if (updates.companyName !== undefined) dbUpdates.company_name = updates.companyName;
-    if (updates.address !== undefined) dbUpdates.address = updates.address;
-    if (updates.phone !== undefined) dbUpdates.phone = updates.phone;
-    if (updates.email !== undefined) dbUpdates.email = updates.email;
-    if (updates.footerText !== undefined) dbUpdates.footer_text = updates.footerText;
-
-    await dbApi.updateInvoiceSettings(settings.id, dbUpdates);
+    await api.updateInvoiceSettings(settings.id, {
+      companyName: updates.companyName,
+      address: updates.address,
+      phone: updates.phone,
+      email: updates.email,
+      footerText: updates.footerText,
+    });
     await fetchSettings();
   };
 

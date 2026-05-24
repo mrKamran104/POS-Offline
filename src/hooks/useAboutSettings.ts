@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { dbApi, initDatabase } from '@/lib/database';
+import { api } from '@/lib/api';
 
 export interface AboutSettings {
   id: string;
@@ -20,32 +20,32 @@ export function useAboutSettings() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    initDatabase().then(() => fetchSettings());
+    fetchSettings();
   }, []);
 
   const fetchSettings = async () => {
-    const data = await dbApi.getAboutSettings();
-
-    if (data) {
+    try {
+      const data = await api.getAboutSettings();
       setSettings({
         id: data.id,
-        logoUrl: data.logo_url,
-        companyDescription: data.company_description,
-        additionalInfo: data.additional_info,
-        developerFooterHtml: data.developer_footer_html,
+        logoUrl: data.logoUrl,
+        companyDescription: data.companyDescription,
+        additionalInfo: data.additionalInfo,
+        developerFooterHtml: data.developerFooterHtml,
       });
+    } catch (error) {
+      console.error('Error fetching about settings:', error);
     }
     setLoading(false);
   };
 
   const updateSettings = async (updates: Partial<Omit<AboutSettings, 'id'>>) => {
-    const dbUpdates: Record<string, any> = {};
-    if (updates.logoUrl !== undefined) dbUpdates.logo_url = updates.logoUrl;
-    if (updates.companyDescription !== undefined) dbUpdates.company_description = updates.companyDescription;
-    if (updates.additionalInfo !== undefined) dbUpdates.additional_info = updates.additionalInfo;
-    if (updates.developerFooterHtml !== undefined) dbUpdates.developer_footer_html = updates.developerFooterHtml;
-
-    await dbApi.updateAboutSettings(settings.id, dbUpdates);
+    await api.updateAboutSettings(settings.id, {
+      logoUrl: updates.logoUrl,
+      companyDescription: updates.companyDescription,
+      additionalInfo: updates.additionalInfo,
+      developerFooterHtml: updates.developerFooterHtml,
+    });
     await fetchSettings();
   };
 

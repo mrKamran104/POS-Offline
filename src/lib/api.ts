@@ -1,0 +1,208 @@
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
+
+async function fetchAPI(endpoint: string, options: RequestInit = {}) {
+  const url = `${API_BASE_URL}${endpoint}`;
+
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.error || 'An error occurred');
+  }
+
+  return data;
+}
+
+export const api = {
+  // Auth
+  async adminExists() {
+    return fetchAPI('/auth/admin-exists');
+  },
+
+  async login(email: string, password: string) {
+    return fetchAPI('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+  },
+
+  async register(email: string, password: string, fullName: string, role: string = 'user') {
+    return fetchAPI('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, fullName, role }),
+    });
+  },
+
+  async updatePassword(userId: string, newPassword: string) {
+    return fetchAPI(`/auth/password/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ newPassword }),
+    });
+  },
+
+  // Users
+  async getUsers() {
+    return fetchAPI('/users');
+  },
+
+  async getUser(id: string) {
+    return fetchAPI(`/users/${id}`);
+  },
+
+  async updateUser(id: string, updates: { fullName?: string; avatarUrl?: string; role?: string }) {
+    return fetchAPI(`/users/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async deleteUser(id: string) {
+    return fetchAPI(`/users/${id}`, { method: 'DELETE' });
+  },
+
+  // Products
+  async getProducts() {
+    return fetchAPI('/products');
+  },
+
+  async getProduct(id: string) {
+    return fetchAPI(`/products/${id}`);
+  },
+
+  async createProduct(product: {
+    name: string;
+    sku: string;
+    costPrice: number;
+    sellingPrice: number;
+    stock: number;
+    category?: string;
+    description?: string;
+  }) {
+    return fetchAPI('/products', {
+      method: 'POST',
+      body: JSON.stringify(product),
+    });
+  },
+
+  async updateProduct(id: string, updates: {
+    name?: string;
+    sku?: string;
+    costPrice?: number;
+    sellingPrice?: number;
+    stock?: number;
+    category?: string;
+    description?: string;
+  }) {
+    return fetchAPI(`/products/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async deleteProduct(id: string) {
+    return fetchAPI(`/products/${id}`, { method: 'DELETE' });
+  },
+
+  // Customers
+  async getCustomers() {
+    return fetchAPI('/customers');
+  },
+
+  async createCustomer(customer: {
+    name: string;
+    email?: string;
+    phone: string;
+    address?: string;
+  }) {
+    return fetchAPI('/customers', {
+      method: 'POST',
+      body: JSON.stringify(customer),
+    });
+  },
+
+  async updateCustomer(id: string, updates: {
+    name?: string;
+    email?: string;
+    phone?: string;
+    address?: string;
+  }) {
+    return fetchAPI(`/customers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async deleteCustomer(id: string) {
+    return fetchAPI(`/customers/${id}`, { method: 'DELETE' });
+  },
+
+  // Invoices
+  async getInvoices() {
+    return fetchAPI('/invoices');
+  },
+
+  async getInvoiceCount() {
+    return fetchAPI('/invoices/count');
+  },
+
+  async createInvoice(invoice: {
+    customerId?: string;
+    customerName: string;
+    items: any[];
+    subtotal: number;
+    discount: number;
+    total: number;
+    profit: number;
+    notes?: string;
+  }) {
+    return fetchAPI('/invoices', {
+      method: 'POST',
+      body: JSON.stringify(invoice),
+    });
+  },
+
+  async deleteInvoice(id: string) {
+    return fetchAPI(`/invoices/${id}`, { method: 'DELETE' });
+  },
+
+  // Settings
+  async getInvoiceSettings() {
+    return fetchAPI('/settings/invoice');
+  },
+
+  async updateInvoiceSettings(id: string, updates: {
+    companyName?: string;
+    address?: string;
+    phone?: string;
+    email?: string;
+    footerText?: string;
+  }) {
+    return fetchAPI(`/settings/invoice/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async getAboutSettings() {
+    return fetchAPI('/settings/about');
+  },
+
+  async updateAboutSettings(id: string, updates: {
+    logoUrl?: string;
+    companyDescription?: string;
+    additionalInfo?: string;
+    developerFooterHtml?: string;
+  }) {
+    return fetchAPI(`/settings/about/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+};

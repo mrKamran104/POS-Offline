@@ -1,6 +1,6 @@
 import React, { createContext, useContext, ReactNode, useState, useEffect, useCallback } from 'react';
 import { Product, Customer, Invoice, InvoiceItem } from '@/types/pos';
-import { initDatabase, dbApi } from '@/lib/database';
+import { api } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 
 interface POSContextType {
@@ -22,43 +22,6 @@ interface POSContextType {
 
 const POSContext = createContext<POSContextType | undefined>(undefined);
 
-const dbToProduct = (row: any): Product => ({
-  id: row.id,
-  name: row.name,
-  sku: row.sku,
-  costPrice: Number(row.cost_price),
-  sellingPrice: Number(row.selling_price),
-  stock: row.stock,
-  category: row.category || '',
-  description: row.description,
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
-});
-
-const dbToCustomer = (row: any): Customer => ({
-  id: row.id,
-  name: row.name,
-  email: row.email,
-  phone: row.phone,
-  address: row.address,
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
-});
-
-const dbToInvoice = (row: any): Invoice => ({
-  id: row.id,
-  invoiceNumber: row.invoice_number,
-  customerId: row.customer_id,
-  customerName: row.customer_name,
-  items: JSON.parse(row.items || '[]') as InvoiceItem[],
-  subtotal: Number(row.subtotal),
-  discount: Number(row.discount),
-  total: Number(row.total),
-  profit: Number(row.profit),
-  createdAt: row.created_at,
-  notes: row.notes,
-});
-
 export function POSProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
@@ -67,18 +30,18 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const fetchProducts = async () => {
-    const data = await dbApi.getProducts();
-    setProducts(data.map(dbToProduct));
+    const data = await api.getProducts();
+    setProducts(data);
   };
 
   const fetchCustomers = async () => {
-    const data = await dbApi.getCustomers();
-    setCustomers(data.map(dbToCustomer));
+    const data = await api.getCustomers();
+    setCustomers(data);
   };
 
   const fetchInvoices = async () => {
-    const data = await dbApi.getInvoices();
-    setInvoices(data.map(dbToInvoice));
+    const data = await api.getInvoices();
+    setInvoices(data);
   };
 
   const refreshData = useCallback(async () => {
@@ -89,32 +52,22 @@ export function POSProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   useEffect(() => {
-    const init = async () => {
-      await initDatabase();
-      if (user) {
-        await refreshData();
-      } else {
-        setProducts([]);
-        setCustomers([]);
-        setInvoices([]);
-        setLoading(false);
-      }
-    };
-
-    init();
+    if (user) {
+      refreshData();
+    } else {
+      setProducts([]);
+      setCustomers([]);
+      setInvoices([]);
+      setLoading(false);
+    }
   }, [user, refreshData]);
 
   const addProduct = async (product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) => {
-    const existing = await dbApi.getProductBySku(product.sku);
-    if (existing) {
-      throw new Error('A product with this SKU already exists');
-    }
-
-    await dbApi.createProduct({
+    await api.createProduct({
       name: product.name,
       sku: product.sku,
-      cost_price: product.costPrice,
-      selling_price: product.sellingPrice,
+      costPrice: product.costPrice,
+      sellingPrice: product.sellingPrice,
       stock: product.stock,
       category: product.category,
       description: product.description,
@@ -123,18 +76,11 @@ export function POSProvider({ children }: { children: ReactNode }) {
   };
 
   const updateProduct = async (id: string, updates: Partial<Product>) => {
-    if (updates.sku) {
-      const existing = await dbApi.getProductBySku(updates.sku);
-      if (existing && existing.id !== id) {
-        throw new Error('A product with this SKU already exists');
-      }
-    }
-
-    await dbApi.updateProduct(id, {
+    await api.updateProduct(id, {
       name: updates.name,
       sku: updates.sku,
-      cost_price: updates.costPrice,
-      selling_price: updates.sellingPrice,
+      costPrice: updates.costPrice,
+      sellingPrice: updates.sellingPrice,
       stock: updates.stock,
       category: updates.category,
       description: updates.description,
@@ -143,12 +89,12 @@ export function POSProvider({ children }: { children: ReactNode }) {
   };
 
   const deleteProduct = async (id: string) => {
-    await dbApi.deleteProduct(id);
+    await api.deleteProduct(id);
     await fetchProducts();
   };
 
   const addCustomer = async (customer: Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>) => {
-    await dbApi.createCustomer({
+    await api.createCustomer({
       name: customer.name,
       email: customer.email,
       phone: customer.phone,
@@ -158,7 +104,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
   };
 
   const updateCustomer = async (id: string, updates: Partial<Customer>) => {
-    await dbApi.updateCustomer(id, {
+    await api.updateCustomer(id, {
       name: updates.name,
       email: updates.email,
       phone: updates.phone,
@@ -168,72 +114,33 @@ export function POSProvider({ children }: { children: ReactNode }) {
   };
 
   const deleteCustomer = async (id: string) => {
-    await dbApi.deleteCustomer(id);
+    await api.deleteCustomer(id);
     await fetchCustomers();
   };
 
   const addInvoice = async (invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>): Promise<{ invoiceNumber: string; id: string }> => {
-    await initDatabase();
-
-    const count = await dbApi.getInvoiceCount();
-    const invoiceNumber = `INV-${String(count + 1).padStart(6, '0')}`;
-
-    const dbInvoice = await dbApi.createInvoice({
-      customer_id: invoice.customerId || null,
-      customer_name: invoice.customerName,
-      items: JSON.stringify(invoice.items),
+    const data = await api.createInvoice({
+      customerId: invoice.customerId || undefined,
+      customerName: invoice.customerName,
+      items: invoice.items,
       subtotal: invoice.subtotal,
-      tax: 0,
       discount: invoice.discount,
       total: invoice.total,
       profit: invoice.profit,
-      payment_method: 'cash',
-      status: 'paid',
       notes: invoice.notes,
-    }, invoiceNumber);
-
-    for (const item of invoice.items) {
-      const product = products.find(p => p.id === item.productId);
-      if (product) {
-        await dbApi.updateProduct(item.productId, {
-          stock: product.stock - item.quantity,
-        });
-      }
-    }
+    });
 
     await Promise.all([fetchInvoices(), fetchProducts()]);
 
-    return { invoiceNumber, id: dbInvoice.id };
+    return { invoiceNumber: data.invoiceNumber, id: data.id };
   };
 
   const updateInvoice = async (id: string, updates: Partial<Invoice>) => {
-    await dbApi.updateInvoice(id, {
-      customer_id: updates.customerId,
-      customer_name: updates.customerName,
-      items: updates.items ? JSON.stringify(updates.items) : undefined,
-      subtotal: updates.subtotal,
-      discount: updates.discount,
-      total: updates.total,
-      profit: updates.profit,
-      notes: updates.notes,
-    });
-    await fetchInvoices();
+    console.log('Update invoice not implemented');
   };
 
   const deleteInvoice = async (id: string) => {
-    const invoice = invoices.find(i => i.id === id);
-    if (invoice) {
-      for (const item of invoice.items) {
-        const product = products.find(p => p.id === item.productId);
-        if (product) {
-          await dbApi.updateProduct(item.productId, {
-            stock: product.stock + item.quantity,
-          });
-        }
-      }
-    }
-
-    await dbApi.deleteInvoice(id);
+    await api.deleteInvoice(id);
     await Promise.all([fetchInvoices(), fetchProducts()]);
   };
 

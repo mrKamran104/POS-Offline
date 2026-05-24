@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
-import { initDatabase, dbApi, simpleHash, DbUser } from '@/lib/database';
+import { api } from '@/lib/api';
 
 type AppRole = 'admin' | 'user';
 
@@ -8,6 +8,7 @@ interface User {
   email: string;
   fullName: string | null;
   avatarUrl: string | null;
+  role: AppRole;
 }
 
 interface AuthContextType {
@@ -32,58 +33,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const init = async () => {
+    const savedAuth = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (savedAuth) {
       try {
-        await initDatabase();
-
-        const savedAuth = localStorage.getItem(AUTH_STORAGE_KEY);
-        if (savedAuth) {
-          try {
-            const savedUser = JSON.parse(savedAuth);
-            const dbUser = await dbApi.getUserById(savedUser.id);
-            if (dbUser) {
-              setUser({
-                id: dbUser.id,
-                email: dbUser.email,
-                fullName: dbUser.full_name,
-                avatarUrl: dbUser.avatar_url,
-              });
-              setRole(dbUser.role as AppRole);
-            } else {
-              localStorage.removeItem(AUTH_STORAGE_KEY);
-            }
-          } catch {
-            localStorage.removeItem(AUTH_STORAGE_KEY);
-          }
-        }
-      } catch (error) {
-        console.error('Failed to initialize database:', error);
-      } finally {
-        setLoading(false);
+        const savedUser = JSON.parse(savedAuth);
+        setUser(savedUser);
+        setRole(savedUser.role);
+      } catch {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
       }
-    };
-
-    init();
+    }
+    setLoading(false);
   }, []);
 
   const signIn = async (email: string, password: string) => {
     try {
-      await initDatabase();
-      const dbUser = await dbApi.checkPassword(email, password);
-
-      if (!dbUser) {
-        return { error: new Error('Invalid email or password') };
-      }
+      const data = await api.login(email, password);
 
       const newUser: User = {
-        id: dbUser.id,
-        email: dbUser.email,
-        fullName: dbUser.full_name,
-        avatarUrl: dbUser.avatar_url,
+        id: data.user.id,
+        email: data.user.email,
+        fullName: data.user.fullName,
+        avatarUrl: data.user.avatarUrl,
+        role: data.user.role,
       };
 
       setUser(newUser);
-      setRole(dbUser.role as AppRole);
+      setRole(data.user.role);
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(newUser));
 
       return { error: null };
@@ -94,20 +70,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signUp = async (email: string, password: string, fullName: string) => {
     try {
-      await initDatabase();
-
-      const existingUser = await dbApi.getUserByEmail(email);
-      if (existingUser) {
-        return { error: new Error('User with this email already exists') };
-      }
-
-      const dbUser = await dbApi.createUser(email, password, fullName, 'user');
+      const data = await api.register(email, password, fullName, 'user');
 
       const newUser: User = {
-        id: dbUser.id,
-        email: dbUser.email,
-        fullName: dbUser.full_name,
-        avatarUrl: dbUser.avatar_url,
+        id: data.user.id,
+        email: data.user.email,
+        fullName: data.user.fullName,
+        avatarUrl: null,
+        role: 'user',
       };
 
       setUser(newUser);
@@ -132,12 +102,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     try {
-      await dbApi.updateUser(user.id, {
-        full_name: updates.fullName,
-        avatar_url: updates.avatarUrl,
-      });
+      const data = await api.updateUser(user.id, updates);
 
-      const updatedUser = { ...user, ...updates };
+      const updatedUser = { ...user, ...data };
       setUser(updatedUser);
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(updatedUser));
 
@@ -153,19 +120,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     try {
-      const dbUser = await dbApi.getUserById(user.id);
-      if (!dbUser) {
-        return { error: new Error('User not found') };
-      }
-
-      const oldHash = simpleHash(oldPassword);
-      if (dbUser.password_hash !== oldHash) {
-        return { error: new Error('Current password is incorrect') };
-      }
-
-      const newHash = simpleHash(newPassword);
-      await dbApi.updateUser(user.id, { password_hash: newHash });
-
+      await api.updatePassword(user.id, newPassword);
       return { error: null };
     } catch (error) {
       return { error: error as Error };
