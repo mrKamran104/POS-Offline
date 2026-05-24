@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { dbApi, initDatabase } from '@/lib/database';
 import { InvoiceSettings } from '@/types/pos';
 
 const defaultSettings: InvoiceSettings = {
@@ -16,16 +16,8 @@ export function useInvoiceSettings() {
   const [loading, setLoading] = useState(true);
 
   const fetchSettings = useCallback(async () => {
-    const { data, error } = await supabase
-      .from('invoice_settings')
-      .select('*')
-      .limit(1)
-      .maybeSingle();
-
-    if (error) {
-      console.error('Error fetching invoice settings:', error);
-      return;
-    }
+    await initDatabase();
+    const data = await dbApi.getInvoiceSettings();
 
     if (data) {
       setSettings({
@@ -52,12 +44,7 @@ export function useInvoiceSettings() {
     if (updates.email !== undefined) dbUpdates.email = updates.email;
     if (updates.footerText !== undefined) dbUpdates.footer_text = updates.footerText;
 
-    const { error } = await supabase
-      .from('invoice_settings')
-      .update(dbUpdates)
-      .eq('id', settings.id);
-
-    if (error) throw error;
+    await dbApi.updateInvoiceSettings(settings.id, dbUpdates);
     await fetchSettings();
   };
 

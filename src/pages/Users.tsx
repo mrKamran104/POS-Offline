@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { supabase } from '@/integrations/supabase/client';
+import { initDatabase, dbApi, simpleHash, generateUUID, DbUser } from '@/lib/database';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Trash2, Loader2, Shield, User } from 'lucide-react';
+import { Plus, Trash2, Loader as Loader2, Shield, User } from 'lucide-react';
 import { z } from 'zod';
 import { Navigate } from 'react-router-dom';
 
@@ -24,9 +24,9 @@ const userSchema = z.object({
 interface UserWithRole {
   id: string;
   email: string;
-  full_name: string | null;
-  role: 'admin' | 'user' | null;
-  created_at: string;
+  fullName: string | null;
+  role: 'admin' | 'user';
+  createdAt: string;
 }
 
 export default function Users() {
@@ -36,49 +36,29 @@ export default function Users() {
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  
-  // Form state
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState<'admin' | 'user'>('user');
 
-  // Redirect non-admins
   if (!isAdmin) {
     return <Navigate to="/" replace />;
   }
 
   const fetchUsers = async () => {
     setLoading(true);
-    
-    // Fetch profiles with roles
-    const { data: profiles, error: profilesError } = await supabase
-      .from('profiles')
-      .select('id, email, full_name, created_at');
-    
-    if (profilesError) {
-      console.error('Error fetching profiles:', profilesError);
-      setLoading(false);
-      return;
-    }
+    await initDatabase();
 
-    const { data: roles, error: rolesError } = await supabase
-      .from('user_roles')
-      .select('user_id, role');
+    const dbUsers = await dbApi.query<DbUser>('SELECT * FROM users ORDER BY created_at DESC');
 
-    if (rolesError) {
-      console.error('Error fetching roles:', rolesError);
-    }
-
-    const rolesMap = new Map(roles?.map(r => [r.user_id, r.role]) || []);
-    
-    const usersWithRoles: UserWithRole[] = profiles?.map(profile => ({
-      id: profile.id,
-      email: profile.email,
-      full_name: profile.full_name,
-      role: rolesMap.get(profile.id) as 'admin' | 'user' | null,
-      created_at: profile.created_at,
-    })) || [];
+    const usersWithRoles: UserWithRole[] = dbUsers.map(u => ({
+      id: u.id,
+      email: u.email,
+      fullName: u.full_name,
+      role: u.role as 'admin' | 'user',
+      createdAt: u.created_at,
+    }));
 
     setUsers(usersWithRoles);
     setLoading(false);
@@ -97,7 +77,7 @@ export default function Users() {
 
   const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     const validation = userSchema.safeParse({ email, password, fullName, role });
     if (!validation.success) {
       toast({
@@ -110,48 +90,40 @@ export default function Users() {
 
     setIsSubmitting(true);
 
-    // Create user via auth
-    const { data: authData, error: authError } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        emailRedirectTo: `${window.location.origin}/`,
-        data: { full_name: fullName },
-      },
-    });
+    try {
+      await initDatabase();
 
-    if (authError) {
-      setIsSubmitting(false);
+      const existingUser = await dbApi.getUserByEmail(email);
+      if (existingUser) {
+        throw new Error('User with this email already exists');
+      }
+
+      const passwordHash = simpleHash(password);
+
+      await dbApi.run(
+        `INSERT INTO users (id, email, password_hash, full_name, role) VALUES (?, ?, ?, ?, ?)`,
+        [generateUUID(), email, passwordHash, fullName, role]
+      );
+
+      setDialogOpen(false);
+      resetForm();
+
+      toast({
+        title: 'User Created',
+        description: `${fullName} has been added successfully.`,
+      });
+
+      fetchUsers();
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Failed to create user';
       toast({
         variant: 'destructive',
         title: 'Failed to Create User',
-        description: authError.message,
+        description: message,
       });
-      return;
+    } finally {
+      setIsSubmitting(false);
     }
-
-    if (authData.user) {
-      // Assign role
-      const { error: roleError } = await supabase
-        .from('user_roles')
-        .insert({ user_id: authData.user.id, role });
-
-      if (roleError) {
-        console.error('Error assigning role:', roleError);
-      }
-    }
-
-    setIsSubmitting(false);
-    setDialogOpen(false);
-    resetForm();
-    
-    toast({
-      title: 'User Created',
-      description: `${fullName} has been added successfully.`,
-    });
-    
-    // Refresh users list
-    setTimeout(fetchUsers, 1000);
   };
 
   const handleDeleteUser = async (userId: string, userName: string) => {
@@ -164,68 +136,46 @@ export default function Users() {
       return;
     }
 
-    // Note: Deleting from auth.users requires admin API - for now we just remove profile
-    const { error } = await supabase
-      .from('profiles')
-      .delete()
-      .eq('id', userId);
+    try {
+      await dbApi.run('DELETE FROM users WHERE id = ?', [userId]);
 
-    if (error) {
+      toast({
+        title: 'User Deleted',
+        description: `${userName} has been removed.`,
+      });
+
+      fetchUsers();
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Failed to delete user';
       toast({
         variant: 'destructive',
         title: 'Delete Failed',
-        description: error.message,
+        description: message,
       });
-      return;
     }
-
-    toast({
-      title: 'User Deleted',
-      description: `${userName} has been removed.`,
-    });
-    
-    fetchUsers();
   };
 
   const handleRoleChange = async (userId: string, newRole: 'admin' | 'user') => {
-    // First check if role exists
-    const { data: existing } = await supabase
-      .from('user_roles')
-      .select('id')
-      .eq('user_id', userId)
-      .maybeSingle();
+    try {
+      await dbApi.run(
+        `UPDATE users SET role = ?, updated_at = datetime('now') WHERE id = ?`,
+        [newRole, userId]
+      );
 
-    let error;
-    if (existing) {
-      // Update existing role
-      const result = await supabase
-        .from('user_roles')
-        .update({ role: newRole })
-        .eq('user_id', userId);
-      error = result.error;
-    } else {
-      // Insert new role
-      const result = await supabase
-        .from('user_roles')
-        .insert({ user_id: userId, role: newRole });
-      error = result.error;
-    }
+      toast({
+        title: 'Role Updated',
+        description: `User role has been changed to ${newRole}.`,
+      });
 
-    if (error) {
+      fetchUsers();
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Failed to update role';
       toast({
         variant: 'destructive',
         title: 'Update Failed',
-        description: error.message,
+        description: message,
       });
-      return;
     }
-
-    toast({
-      title: 'Role Updated',
-      description: `User role has been changed to ${newRole}.`,
-    });
-    
-    fetchUsers();
   };
 
   return (
@@ -326,7 +276,7 @@ export default function Users() {
               <TableBody>
                 {users.map((user) => (
                   <TableRow key={user.id}>
-                    <TableCell className="font-medium">{user.full_name || '-'}</TableCell>
+                    <TableCell className="font-medium">{user.fullName || '-'}</TableCell>
                     <TableCell>{user.email}</TableCell>
                     <TableCell>
                       <Select
@@ -348,12 +298,12 @@ export default function Users() {
                         </SelectContent>
                       </Select>
                     </TableCell>
-                    <TableCell>{new Date(user.created_at).toLocaleDateString()}</TableCell>
+                    <TableCell>{new Date(user.createdAt).toLocaleDateString()}</TableCell>
                     <TableCell className="text-right">
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => handleDeleteUser(user.id, user.full_name || user.email)}
+                        onClick={() => handleDeleteUser(user.id, user.fullName || user.email)}
                         disabled={user.id === currentUser?.id}
                       >
                         <Trash2 className="w-4 h-4 text-destructive" />

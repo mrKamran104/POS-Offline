@@ -10,25 +10,24 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Search, Eye, Printer, Trash2, FileText, AlertTriangle } from 'lucide-react';
+import { Search, Eye, Printer, Trash2, FileText, TriangleAlert as AlertTriangle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { Invoice } from '@/types/pos';
 import { format } from 'date-fns';
-import { supabase } from '@/integrations/supabase/client';
 
 export default function Invoices() {
   const { invoices, products, deleteInvoice, refreshData } = usePOS();
   const { isAdmin } = useAuth();
   const { settings } = useInvoiceSettings();
   const { toast } = useToast();
-  
+
   const [searchTerm, setSearchTerm] = useState('');
   const [viewingInvoice, setViewingInvoice] = useState<Invoice | null>(null);
   const [deleteDialog, setDeleteDialog] = useState<Invoice | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const filteredInvoices = useMemo(() => {
-    return invoices.filter(invoice => 
+    return invoices.filter(invoice =>
       invoice.invoiceNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
       invoice.customerName.toLowerCase().includes(searchTerm.toLowerCase())
     );
@@ -40,21 +39,10 @@ export default function Invoices() {
 
   const handleDelete = async () => {
     if (!deleteDialog) return;
-    
-    setDeleting(true);
-    
-    try {
-      // Restore stock for all items
-      for (const item of deleteDialog.items) {
-        const product = products.find(p => p.id === item.productId);
-        if (product) {
-          await supabase
-            .from('products')
-            .update({ stock: product.stock + item.quantity })
-            .eq('id', item.productId);
-        }
-      }
 
+    setDeleting(true);
+
+    try {
       await deleteInvoice(deleteDialog.id);
       await refreshData();
       toast({ title: 'Invoice deleted and stock restored' });
@@ -142,9 +130,9 @@ export default function Invoices() {
                           <Printer className="w-4 h-4" />
                         </Button>
                         {isAdmin && (
-                          <Button 
-                            size="sm" 
-                            variant="ghost" 
+                          <Button
+                            size="sm"
+                            variant="ghost"
                             className="text-destructive hover:text-destructive"
                             onClick={() => setDeleteDialog(invoice)}
                           >
@@ -229,8 +217,8 @@ export default function Invoices() {
                     Print
                   </Button>
                   {isAdmin && (
-                    <Button 
-                      variant="destructive" 
+                    <Button
+                      variant="destructive"
                       onClick={() => {
                         setDeleteDialog(viewingInvoice);
                       }}

@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
-import { supabase } from '@/integrations/supabase/client';
+import { initDatabase, dbApi, simpleHash, generateUUID } from '@/lib/database';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2, ShoppingCart, Shield } from 'lucide-react';
+import { Loader as Loader2, ShoppingCart, Shield } from 'lucide-react';
 import { z } from 'zod';
 
 const loginSchema = z.object({
@@ -22,7 +22,7 @@ const setupSchema = z.object({
 });
 
 export default function Auth() {
-  const { user, loading, signIn } = useAuth();
+  const { user, loading, signIn, signUp } = useAuth();
   const { toast } = useToast();
 
   const [email, setEmail] = useState('');
@@ -30,21 +30,18 @@ export default function Auth() {
   const [fullName, setFullName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // null = still checking
   const [adminExists, setAdminExists] = useState<boolean | null>(null);
   const [showSetup, setShowSetup] = useState(false);
 
-  // Always show login first; run admin existence check in background.
   useEffect(() => {
     let cancelled = false;
 
     const checkAdmin = async () => {
       try {
-        const { data, error } = await supabase.functions.invoke('admin-exists');
-        if (error) throw error;
-        if (!cancelled) setAdminExists(Boolean(data?.adminExists));
+        await initDatabase();
+        const exists = await dbApi.adminExists();
+        if (!cancelled) setAdminExists(exists);
       } catch {
-        // Safe default: hide setup if we cannot verify.
         if (!cancelled) setAdminExists(true);
       }
     };
@@ -89,10 +86,7 @@ export default function Auth() {
       toast({
         variant: 'destructive',
         title: 'Login Failed',
-        description:
-          error.message === 'Invalid login credentials'
-            ? 'Invalid email or password. Please try again.'
-            : error.message,
+        description: error.message,
       });
     }
   };
@@ -113,17 +107,20 @@ export default function Auth() {
     setIsSubmitting(true);
 
     try {
-      const response = await supabase.functions.invoke('setup-admin', {
-        body: { email, password, fullName },
-      });
+      await initDatabase();
 
-      if (response.error) {
-        throw new Error(response.error.message);
+      const existingUser = await dbApi.getUserByEmail(email);
+      if (existingUser) {
+        throw new Error('User with this email already exists');
       }
 
-      if (response.data?.error) {
-        throw new Error(response.data.error);
-      }
+      const id = generateUUID();
+      const passwordHash = simpleHash(password);
+
+      await dbApi.run(
+        `INSERT INTO users (id, email, password_hash, full_name, role) VALUES (?, ?, ?, ?, ?)`,
+        [id, email, passwordHash, fullName, 'admin']
+      );
 
       toast({
         title: 'Admin Created',
@@ -262,7 +259,6 @@ export default function Auth() {
             </Button>
           </form>
 
-          {/* Show setup CTA only if the backend confirms no admin exists */}
           {adminExists === false && (
             <div className="mt-6 pt-4 border-t border-border text-center">
               <p className="text-sm text-muted-foreground mb-3">No admin account found</p>

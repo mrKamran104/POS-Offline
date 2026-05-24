@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
-import { supabase } from '@/integrations/supabase/client';
-import { useAuth } from '@/contexts/AuthContext';
+import { dbApi, initDatabase } from '@/lib/database';
 
 export interface AboutSettings {
   id: string;
@@ -11,7 +10,6 @@ export interface AboutSettings {
 }
 
 export function useAboutSettings() {
-  const { user } = useAuth();
   const [settings, setSettings] = useState<AboutSettings>({
     id: '',
     logoUrl: null,
@@ -22,24 +20,12 @@ export function useAboutSettings() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (user) {
-      fetchSettings();
-    }
-  }, [user]);
+    initDatabase().then(() => fetchSettings());
+  }, []);
 
   const fetchSettings = async () => {
-    const { data, error } = await supabase
-      .from('about_settings')
-      .select('*')
-      .limit(1)
-      .maybeSingle();
-    
-    if (error) {
-      console.error('Error fetching about settings:', error);
-      setLoading(false);
-      return;
-    }
-    
+    const data = await dbApi.getAboutSettings();
+
     if (data) {
       setSettings({
         id: data.id,
@@ -59,14 +45,8 @@ export function useAboutSettings() {
     if (updates.additionalInfo !== undefined) dbUpdates.additional_info = updates.additionalInfo;
     if (updates.developerFooterHtml !== undefined) dbUpdates.developer_footer_html = updates.developerFooterHtml;
 
-    const { error } = await supabase
-      .from('about_settings')
-      .update(dbUpdates)
-      .eq('id', settings.id);
-
-    if (error) throw error;
-    
-    setSettings(prev => ({ ...prev, ...updates }));
+    await dbApi.updateAboutSettings(settings.id, dbUpdates);
+    await fetchSettings();
   };
 
   return { settings, loading, updateSettings, refetch: fetchSettings };

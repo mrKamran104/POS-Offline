@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -10,70 +9,49 @@ import { useToast } from '@/hooks/use-toast';
 import { Save, Key, User } from 'lucide-react';
 
 export default function Profile() {
-  const { user } = useAuth();
+  const { user, updateProfile, changePassword } = useAuth();
   const { toast } = useToast();
-  
+
   const [loading, setLoading] = useState(false);
   const [profile, setProfile] = useState({
-    full_name: '',
+    fullName: '',
     email: '',
   });
   const [passwords, setPasswords] = useState({
+    currentPassword: '',
     newPassword: '',
     confirmPassword: '',
   });
 
   useEffect(() => {
     if (user) {
-      fetchProfile();
-    }
-  }, [user]);
-
-  const fetchProfile = async () => {
-    if (!user) return;
-    
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', user.id)
-      .maybeSingle();
-    
-    if (error) {
-      console.error('Error fetching profile:', error);
-      return;
-    }
-    
-    if (data) {
       setProfile({
-        full_name: data.full_name || '',
-        email: data.email || '',
+        fullName: user.fullName || '',
+        email: user.email || '',
       });
     }
-  };
+  }, [user]);
 
   const handleProfileUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
 
     setLoading(true);
-    
-    const { error } = await supabase
-      .from('profiles')
-      .update({ full_name: profile.full_name })
-      .eq('id', user.id);
+
+    const { error } = await updateProfile({ fullName: profile.fullName });
 
     if (error) {
-      toast({ title: 'Error updating profile', variant: 'destructive' });
+      toast({ title: error.message, variant: 'destructive' });
     } else {
       toast({ title: 'Profile updated successfully' });
     }
-    
+
     setLoading(false);
   };
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     if (passwords.newPassword !== passwords.confirmPassword) {
       toast({ title: 'Passwords do not match', variant: 'destructive' });
       return;
@@ -85,23 +63,21 @@ export default function Profile() {
     }
 
     setLoading(true);
-    
-    const { error } = await supabase.auth.updateUser({
-      password: passwords.newPassword,
-    });
+
+    const { error } = await changePassword(passwords.currentPassword, passwords.newPassword);
 
     if (error) {
-      toast({ title: 'Error changing password', variant: 'destructive' });
+      toast({ title: error.message, variant: 'destructive' });
     } else {
       toast({ title: 'Password changed successfully' });
-      setPasswords({ newPassword: '', confirmPassword: '' });
+      setPasswords({ currentPassword: '', newPassword: '', confirmPassword: '' });
     }
-    
+
     setLoading(false);
   };
 
-  const initials = profile.full_name
-    ? profile.full_name.split(' ').map(n => n[0]).join('').toUpperCase()
+  const initials = profile.fullName
+    ? profile.fullName.split(' ').map(n => n[0]).join('').toUpperCase()
     : profile.email?.[0]?.toUpperCase() || 'U';
 
   return (
@@ -129,22 +105,22 @@ export default function Profile() {
                   </AvatarFallback>
                 </Avatar>
                 <div className="flex-1">
-                  <p className="font-medium">{profile.full_name || 'No name set'}</p>
+                  <p className="font-medium">{profile.fullName || 'No name set'}</p>
                   <p className="text-sm text-muted-foreground">{profile.email}</p>
                 </div>
               </div>
 
               <div className="space-y-4">
                 <div className="space-y-2">
-                  <Label htmlFor="full_name">Full Name</Label>
+                  <Label htmlFor="fullName">Full Name</Label>
                   <Input
-                    id="full_name"
-                    value={profile.full_name}
-                    onChange={(e) => setProfile(prev => ({ ...prev, full_name: e.target.value }))}
+                    id="fullName"
+                    value={profile.fullName}
+                    onChange={(e) => setProfile(prev => ({ ...prev, fullName: e.target.value }))}
                     placeholder="Enter your full name"
                   />
                 </div>
-                
+
                 <div className="space-y-2">
                   <Label htmlFor="email">Email</Label>
                   <Input
@@ -176,6 +152,18 @@ export default function Profile() {
           <CardContent>
             <form onSubmit={handlePasswordChange} className="space-y-4">
               <div className="space-y-2">
+                <Label htmlFor="currentPassword">Current Password</Label>
+                <Input
+                  id="currentPassword"
+                  type="password"
+                  value={passwords.currentPassword}
+                  onChange={(e) => setPasswords(prev => ({ ...prev, currentPassword: e.target.value }))}
+                  placeholder="Enter current password"
+                  required
+                />
+              </div>
+
+              <div className="space-y-2">
                 <Label htmlFor="newPassword">New Password</Label>
                 <Input
                   id="newPassword"
@@ -186,7 +174,7 @@ export default function Profile() {
                   minLength={6}
                 />
               </div>
-              
+
               <div className="space-y-2">
                 <Label htmlFor="confirmPassword">Confirm Password</Label>
                 <Input
