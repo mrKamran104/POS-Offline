@@ -21,6 +21,11 @@ async function fetchAPI(endpoint: string, options: RequestInit = {}) {
 }
 
 export const api = {
+  // App info
+  async getAppInfo() {
+    return fetchAPI('/app/info');
+  },
+
   // Auth
   async adminExists() {
     return fetchAPI('/auth/admin-exists');

@@ -1,0 +1,102 @@
+# Payilo POS — Desktop App
+
+Professional desktop build with **safe database updates** and **app versioning**.
+
+## How it works
+
+| Layer | Location | Updates? |
+|-------|----------|----------|
+| App (UI + API code) | Program Files / `.app` | Yes — new installer |
+| Shop database | User data folder (`pos.db`) | No — stays on PC |
+| Schema migrations | Run automatically on startup | Yes — upgrades DB structure only |
+
+### Data folder (per computer)
+
+- **Windows:** `%APPDATA%\Payilo POS\`
+- **macOS:** `~/Library/Application Support/Payilo POS/`
+- **Linux:** `~/.config/Payilo POS/`
+
+Your invoices, products, and users live in `pos.db` here — **not** inside the app install folder.
+
+Before each DB schema upgrade, a backup is created: `pos.db.backup-pre-v{N}-{timestamp}`.
+
+---
+
+## Development
+
+### Web (browser)
+
+```bash
+npm run dev
+```
+
+Open http://localhost:8080 — DB in `backend/data/pos.db`.
+
+### Desktop (development)
+
+```bash
+npm install
+cd backend && npm install && cd ..
+npm run electron:dev
+```
+
+Starts Vite + Electron. DB uses Electron userData folder.
+
+---
+
+## Build installers
+
+```bash
+npm run electron:build
+```
+
+Output: `release/` folder (`.exe` / `.dmg` / `.AppImage` depending on OS).
+
+---
+
+## Versioning
+
+1. **App version** — bump in root `package.json` `"version"` (e.g. `1.0.0` → `1.1.0`).
+2. **Database schema** — bump `CURRENT_SCHEMA_VERSION` in `backend/migrate.js` and add a new `migrationVN()` function.
+3. Rebuild and distribute installers.
+
+Users install the new version; on first launch migrations run automatically; shop data is preserved.
+
+---
+
+## Auto-updates (optional)
+
+Configured via `electron-updater` in `package.json` → `build.publish`.
+
+1. Create a GitHub repo for releases.
+2. Update `build.publish` with your `owner` and `repo`.
+3. Build and publish:
+
+```bash
+npm run electron:build -- --publish always
+```
+
+Users see **About → Check for updates** in the desktop app.
+
+Without GitHub publish config, users can still **manually download** new installers from you.
+
+---
+
+## Release checklist
+
+- [ ] Bump `package.json` version
+- [ ] Add DB migration if schema changed (`backend/migrate.js`)
+- [ ] `npm run build` (test web build)
+- [ ] `npm run electron:build`
+- [ ] Test install on a machine with **existing** `pos.db` (upgrade path)
+- [ ] Upload installer to website / GitHub Releases
+
+---
+
+## Troubleshooting
+
+**Port in use:** Close other `npm run dev` instances.
+
+**DB reset in dev only:** Delete `backend/data/pos.db` (web dev) or Electron userData folder (desktop).
+
+**Migration failed:** Restore from `pos.db.backup-pre-v*` in the data folder.

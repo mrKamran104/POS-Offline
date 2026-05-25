@@ -5,20 +5,22 @@ import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import { runMigrations, CURRENT_SCHEMA_VERSION } from './migrate.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+const APP_VERSION = process.env.APP_VERSION || '1.0.0';
 const MAX_USERS = 2;
 
 // Middleware
 app.use(cors());
 app.use(express.json());
 
-// Ensure SQLite data directory exists
-const dataDir = path.join(__dirname, 'data');
+// User data outside app folder (desktop updates won't overwrite shop DB)
+const dataDir = process.env.POS_DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
 // Initialize SQLite database
@@ -26,150 +28,9 @@ const dbPath = path.join(dataDir, 'pos.db');
 const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
 
-// Create tables
 function initializeDatabase() {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      email TEXT UNIQUE NOT NULL,
-      password_hash TEXT NOT NULL,
-      full_name TEXT,
-      avatar_url TEXT,
-      role TEXT DEFAULT 'cashier' CHECK(role IN ('admin', 'cashier')),
-      created_at TEXT DEFAULT (datetime('now')),
-      updated_at TEXT DEFAULT (datetime('now'))
-    )
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS products (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      sku TEXT UNIQUE NOT NULL,
-      cost_price REAL DEFAULT 0,
-      selling_price REAL DEFAULT 0,
-      stock INTEGER DEFAULT 0,
-      category TEXT DEFAULT '',
-      description TEXT,
-      created_at TEXT DEFAULT (datetime('now')),
-      updated_at TEXT DEFAULT (datetime('now'))
-    )
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS customers (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT,
-      phone TEXT NOT NULL,
-      address TEXT,
-      created_at TEXT DEFAULT (datetime('now')),
-      updated_at TEXT DEFAULT (datetime('now'))
-    )
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS invoices (
-      id TEXT PRIMARY KEY,
-      invoice_number TEXT UNIQUE NOT NULL,
-      customer_id TEXT,
-      customer_name TEXT NOT NULL,
-      items TEXT NOT NULL DEFAULT '[]',
-      subtotal REAL DEFAULT 0,
-      tax REAL DEFAULT 0,
-      discount REAL DEFAULT 0,
-      total REAL DEFAULT 0,
-      profit REAL DEFAULT 0,
-      payment_method TEXT DEFAULT 'cash',
-      status TEXT DEFAULT 'paid',
-      notes TEXT,
-      created_at TEXT DEFAULT (datetime('now')),
-      FOREIGN KEY (customer_id) REFERENCES customers(id)
-    )
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS returns (
-      id TEXT PRIMARY KEY,
-      return_number TEXT UNIQUE NOT NULL,
-      invoice_id TEXT NOT NULL,
-      invoice_number TEXT NOT NULL,
-      customer_id TEXT,
-      customer_name TEXT NOT NULL,
-      items TEXT NOT NULL DEFAULT '[]',
-      subtotal REAL DEFAULT 0,
-      total REAL DEFAULT 0,
-      profit_reversed REAL DEFAULT 0,
-      notes TEXT,
-      created_at TEXT DEFAULT (datetime('now')),
-      FOREIGN KEY (invoice_id) REFERENCES invoices(id)
-    )
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS invoice_settings (
-      id TEXT PRIMARY KEY,
-      company_name TEXT DEFAULT 'My Company',
-      address TEXT DEFAULT '',
-      phone TEXT DEFAULT '',
-      email TEXT DEFAULT '',
-      footer_text TEXT DEFAULT 'Thank you for your business!',
-      created_at TEXT DEFAULT (datetime('now')),
-      updated_at TEXT DEFAULT (datetime('now'))
-    )
-  `);
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS about_settings (
-      id TEXT PRIMARY KEY,
-      logo_url TEXT,
-      company_description TEXT,
-      additional_info TEXT,
-      developer_footer_html TEXT,
-      created_at TEXT DEFAULT (datetime('now')),
-      updated_at TEXT DEFAULT (datetime('now'))
-    )
-  `);
-
-  // Seed default settings if not exists
-  const invoiceSettingsExists = db.prepare('SELECT COUNT(*) as count FROM invoice_settings').get();
-  if (invoiceSettingsExists.count === 0) {
-    db.prepare('INSERT INTO invoice_settings (id, company_name, address, phone, email, footer_text) VALUES (?, ?, ?, ?, ?, ?)').run(uuidv4(), 'POS System', '', '', '', 'Thank you for your business!');
-  }
-
-  const aboutSettingsExists = db.prepare('SELECT COUNT(*) as count FROM about_settings').get();
-  if (aboutSettingsExists.count === 0) {
-    db.prepare('INSERT INTO about_settings (id, company_description, additional_info) VALUES (?, ?, ?)').run(uuidv4(), 'Welcome to our Point of Sale system.', null);
-  }
-
-  migrateUserRoles();
-  console.log('Database initialized successfully');
-}
-
-function migrateUserRoles() {
-  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get();
-  if (!table?.sql || !table.sql.includes("'user'")) return;
-
-  db.exec(`
-    CREATE TABLE users_new (
-      id TEXT PRIMARY KEY,
-      email TEXT UNIQUE NOT NULL,
-      password_hash TEXT NOT NULL,
-      full_name TEXT,
-      avatar_url TEXT,
-      role TEXT DEFAULT 'cashier' CHECK(role IN ('admin', 'cashier')),
-      created_at TEXT DEFAULT (datetime('now')),
-      updated_at TEXT DEFAULT (datetime('now'))
-    );
-    INSERT INTO users_new (id, email, password_hash, full_name, avatar_url, role, created_at, updated_at)
-    SELECT id, email, password_hash, full_name, avatar_url,
-      CASE WHEN role = 'user' THEN 'cashier' ELSE role END,
-      created_at, updated_at
-    FROM users;
-    DROP TABLE users;
-    ALTER TABLE users_new RENAME TO users;
-  `);
-  console.log('Migrated user roles: user -> cashier');
+  runMigrations(db, dbPath);
+  console.log('Database ready:', dbPath);
 }
 
 function formatUser(row) {
@@ -908,6 +769,22 @@ app.put('/api/settings/about/:id', (req, res) => {
 // Health check
 app.get('/api/health', (req, res) => {
   res.json({ ok: true });
+});
+
+// App & database version (desktop updates / support)
+app.get('/api/app/info', (req, res) => {
+  try {
+    const schemaRow = db.prepare('SELECT version FROM schema_version ORDER BY id DESC LIMIT 1').get();
+    res.json({
+      appVersion: APP_VERSION,
+      schemaVersion: schemaRow?.version ?? CURRENT_SCHEMA_VERSION,
+      targetSchemaVersion: CURRENT_SCHEMA_VERSION,
+      isDesktop: process.env.IS_DESKTOP === '1',
+      dataDir,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 // Serve frontend build in production

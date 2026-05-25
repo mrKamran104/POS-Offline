@@ -2,6 +2,8 @@
 
 Single-shop Point of Sale: **1 admin** + **1 cashier**, file-based SQLite database (offline-ready).
 
+**Desktop app (installers + auto-update):** see [DESKTOP.md](./DESKTOP.md)
+
 ## Quick Start
 
 From project root (starts backend, then frontend automatically):

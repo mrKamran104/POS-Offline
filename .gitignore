@@ -13,6 +13,7 @@ backend/data/*.db
 backend/data/*.db-*
 dist
 dist-ssr
+release
 *.local
 
 # Editor directories and files
