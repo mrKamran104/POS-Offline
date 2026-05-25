@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { api } from '@/lib/api';
 
-type AppRole = 'admin' | 'user';
+type AppRole = 'admin' | 'cashier';
 
 interface User {
   id: string;
@@ -15,6 +15,7 @@ interface AuthContextType {
   user: User | null;
   role: AppRole | null;
   isAdmin: boolean;
+  isCashier: boolean;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signUp: (email: string, password: string, fullName: string) => Promise<{ error: Error | null }>;
@@ -37,6 +38,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (savedAuth) {
       try {
         const savedUser = JSON.parse(savedAuth);
+        if (savedUser.role === 'user') {
+          savedUser.role = 'cashier';
+        }
         setUser(savedUser);
         setRole(savedUser.role);
       } catch {
@@ -70,18 +74,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signUp = async (email: string, password: string, fullName: string) => {
     try {
-      const data = await api.register(email, password, fullName, 'user');
+      const data = await api.register(email, password, fullName, 'cashier');
 
       const newUser: User = {
         id: data.user.id,
         email: data.user.email,
         fullName: data.user.fullName,
         avatarUrl: null,
-        role: 'user',
+        role: 'cashier',
       };
 
       setUser(newUser);
-      setRole('user');
+      setRole('cashier');
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(newUser));
 
       return { error: null };
@@ -104,8 +108,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const data = await api.updateUser(user.id, updates);
 
-      const updatedUser = { ...user, ...data };
+      const updatedUser: User = {
+        ...user,
+        fullName: data.fullName ?? user.fullName,
+        avatarUrl: data.avatarUrl ?? user.avatarUrl,
+        role: data.role ?? user.role,
+      };
       setUser(updatedUser);
+      setRole(updatedUser.role);
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(updatedUser));
 
       return { error: null };
@@ -120,7 +130,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     try {
-      await api.updatePassword(user.id, newPassword);
+      await api.updatePassword(user.id, oldPassword, newPassword);
       return { error: null };
     } catch (error) {
       return { error: error as Error };
@@ -133,6 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         role,
         isAdmin: role === 'admin',
+        isCashier: role === 'cashier',
         loading,
         signIn,
         signUp,

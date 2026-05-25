@@ -1,5 +1,13 @@
 import { useState, useMemo } from 'react';
 import { usePOS } from '@/contexts/POSContext';
+import {
+  getNetSales,
+  getNetProfit,
+  getItemsSoldCount,
+  getItemsReturnedCount,
+  getReturnAmount,
+  getGrossSales,
+} from '@/lib/metrics';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -26,7 +34,7 @@ import {
 } from 'recharts';
 
 export default function Analytics() {
-  const { invoices, products } = usePOS();
+  const { invoices, returns, products } = usePOS();
   
   const [dateRange, setDateRange] = useState<'today' | 'week' | 'month' | 'custom'>('month');
   const [customStart, setCustomStart] = useState(format(subDays(new Date(), 30), 'yyyy-MM-dd'));
@@ -53,60 +61,90 @@ export default function Analytics() {
     });
   }, [invoices, dateFilter]);
 
-  // Calculate metrics
+  const filteredReturns = useMemo(() => {
+    return returns.filter(ret => {
+      const retDate = new Date(ret.createdAt);
+      return isWithinInterval(retDate, dateFilter);
+    });
+  }, [returns, dateFilter]);
+
+  // Calculate metrics (net of returns)
   const metrics = useMemo(() => {
-    const totalRevenue = filteredInvoices.reduce((sum, inv) => sum + inv.total, 0);
-    const totalProfit = filteredInvoices.reduce((sum, inv) => sum + inv.profit, 0);
+    const grossRevenue = getGrossSales(filteredInvoices);
+    const totalRevenue = getNetSales(filteredInvoices, filteredReturns);
+    const totalProfit = getNetProfit(filteredInvoices, filteredReturns);
+    const totalRefunds = getReturnAmount(filteredReturns);
+    const itemsSold = getItemsSoldCount(filteredInvoices);
+    const itemsReturned = getItemsReturnedCount(filteredReturns);
     const totalTransactions = filteredInvoices.length;
+    const totalReturns = filteredReturns.length;
     const avgTransactionValue = totalTransactions > 0 ? totalRevenue / totalTransactions : 0;
     const profitMargin = totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0;
-    
-    // Previous period comparison
+
     const periodLength = dateFilter.end.getTime() - dateFilter.start.getTime();
     const prevStart = new Date(dateFilter.start.getTime() - periodLength);
     const prevEnd = new Date(dateFilter.start.getTime() - 1);
-    
+
     const prevInvoices = invoices.filter(inv => {
       const invDate = new Date(inv.createdAt);
       return isWithinInterval(invDate, { start: prevStart, end: prevEnd });
     });
-    
-    const prevRevenue = prevInvoices.reduce((sum, inv) => sum + inv.total, 0);
+    const prevReturns = returns.filter(ret => {
+      const retDate = new Date(ret.createdAt);
+      return isWithinInterval(retDate, { start: prevStart, end: prevEnd });
+    });
+
+    const prevRevenue = getNetSales(prevInvoices, prevReturns);
     const revenueChange = prevRevenue > 0 ? ((totalRevenue - prevRevenue) / prevRevenue) * 100 : 0;
 
     return {
+      grossRevenue,
       totalRevenue,
       totalProfit,
+      totalRefunds,
+      itemsSold,
+      itemsReturned,
       totalTransactions,
+      totalReturns,
       avgTransactionValue,
       profitMargin,
       revenueChange,
     };
-  }, [filteredInvoices, dateFilter, invoices]);
+  }, [filteredInvoices, filteredReturns, dateFilter, invoices, returns]);
 
   // Sales trend data
   const salesTrendData = useMemo(() => {
-    const groupedByDate: Record<string, { revenue: number; profit: number; transactions: number }> = {};
-    
+    const groupedByDate: Record<string, { revenue: number; profit: number; transactions: number; returns: number }> = {};
+
     filteredInvoices.forEach(inv => {
       const date = format(new Date(inv.createdAt), 'MMM dd');
       if (!groupedByDate[date]) {
-        groupedByDate[date] = { revenue: 0, profit: 0, transactions: 0 };
+        groupedByDate[date] = { revenue: 0, profit: 0, transactions: 0, returns: 0 };
       }
       groupedByDate[date].revenue += inv.total;
       groupedByDate[date].profit += inv.profit;
       groupedByDate[date].transactions += 1;
     });
 
+    filteredReturns.forEach(ret => {
+      const date = format(new Date(ret.createdAt), 'MMM dd');
+      if (!groupedByDate[date]) {
+        groupedByDate[date] = { revenue: 0, profit: 0, transactions: 0, returns: 0 };
+      }
+      groupedByDate[date].revenue -= ret.total;
+      groupedByDate[date].profit -= ret.profitReversed;
+      groupedByDate[date].returns += 1;
+    });
+
     return Object.entries(groupedByDate)
       .map(([date, data]) => ({ date, ...data }))
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-  }, [filteredInvoices]);
+  }, [filteredInvoices, filteredReturns]);
 
-  // Top selling products
+  // Top selling products (net of returns)
   const topProducts = useMemo(() => {
     const productSales: Record<string, { name: string; quantity: number; revenue: number }> = {};
-    
+
     filteredInvoices.forEach(inv => {
       inv.items.forEach(item => {
         if (!productSales[item.productId]) {
@@ -117,10 +155,20 @@ export default function Analytics() {
       });
     });
 
+    filteredReturns.forEach(ret => {
+      ret.items.forEach(item => {
+        if (productSales[item.productId]) {
+          productSales[item.productId].quantity -= item.quantity;
+          productSales[item.productId].revenue -= item.total;
+        }
+      });
+    });
+
     return Object.values(productSales)
+      .filter((p) => p.quantity > 0)
       .sort((a, b) => b.quantity - a.quantity)
       .slice(0, 5);
-  }, [filteredInvoices]);
+  }, [filteredInvoices, filteredReturns]);
 
   // Low stock products
   const lowStockProducts = products.filter(p => p.stock < 10).slice(0, 5);
@@ -171,11 +219,14 @@ export default function Analytics() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-8">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium">Total Revenue</CardTitle>
+            <CardTitle className="text-sm font-medium">Net Revenue</CardTitle>
             <DollarSign className="w-4 h-4 text-primary" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">${metrics.totalRevenue.toFixed(2)}</div>
+            {metrics.totalRefunds > 0 && (
+              <p className="text-xs text-orange-600 mt-1">-${metrics.totalRefunds.toFixed(2)} returns</p>
+            )}
             <div className="flex items-center text-xs text-muted-foreground mt-1">
               {metrics.revenueChange >= 0 ? (
                 <TrendingUp className="w-3 h-3 text-green-500 mr-1" />
@@ -192,7 +243,7 @@ export default function Analytics() {
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium">Total Profit</CardTitle>
+            <CardTitle className="text-sm font-medium">Net Profit</CardTitle>
             <TrendingUp className="w-4 h-4 text-green-500" />
           </CardHeader>
           <CardContent>
@@ -211,6 +262,7 @@ export default function Analytics() {
           <CardContent>
             <div className="text-2xl font-bold">{metrics.totalTransactions}</div>
             <p className="text-xs text-muted-foreground mt-1">
+              {metrics.totalReturns > 0 && `${metrics.totalReturns} return(s) • `}
               Avg: ${metrics.avgTransactionValue.toFixed(2)}
             </p>
           </CardContent>
@@ -218,13 +270,13 @@ export default function Analytics() {
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium">Active Products</CardTitle>
+            <CardTitle className="text-sm font-medium">Net Items Sold</CardTitle>
             <Package className="w-4 h-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{products.length}</div>
+            <div className="text-2xl font-bold">{metrics.itemsSold - metrics.itemsReturned}</div>
             <p className="text-xs text-muted-foreground mt-1">
-              {lowStockProducts.length} low stock alerts
+              net items sold ({metrics.itemsReturned} returned)
             </p>
           </CardContent>
         </Card>

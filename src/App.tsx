@@ -12,6 +12,7 @@ import Products from "./pages/Products";
 import Customers from "./pages/Customers";
 import POS from "./pages/POS";
 import Invoices from "./pages/Invoices";
+import Returns from "./pages/Returns";
 import Analytics from "./pages/Analytics";
 import Profile from "./pages/Profile";
 import Users from "./pages/Users";
@@ -38,7 +39,7 @@ const App = () => (
                 </ProtectedRoute>
               } />
               <Route path="/products" element={
-                <ProtectedRoute>
+                <ProtectedRoute requireAdmin>
                   <Layout><Products /></Layout>
                 </ProtectedRoute>
               } />
@@ -57,8 +58,13 @@ const App = () => (
                   <Layout><Invoices /></Layout>
                 </ProtectedRoute>
               } />
-              <Route path="/analytics" element={
+              <Route path="/returns" element={
                 <ProtectedRoute>
+                  <Layout><Returns /></Layout>
+                </ProtectedRoute>
+              } />
+              <Route path="/analytics" element={
+                <ProtectedRoute requireAdmin>
                   <Layout><Analytics /></Layout>
                 </ProtectedRoute>
               } />

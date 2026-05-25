@@ -1,106 +1,77 @@
 # POS System - Full Stack with SQLite
 
-This is a Point of Sale (POS) system with an Express.js backend and SQLite database.
+Single-shop Point of Sale: **1 admin** + **1 cashier**, file-based SQLite database (offline-ready).
 
-## Architecture
+## Quick Start
 
-- **Frontend**: React + TypeScript + Vite
-- **Backend**: Express.js + Node.js
-- **Database**: SQLite (better-sqlite3)
-
-## Getting Started
-
-### 1. Start the Backend Server
-
-```bash
-cd backend
-npm install
-npm start
-```
-
-The backend server will run on `http://localhost:3001`
-
-### 2. Start the Frontend Development Server
+From project root (starts backend, then frontend automatically):
 
 ```bash
 npm install
+cd backend && npm install && cd ..
 npm run dev
 ```
 
-The frontend will run on `http://localhost:5173`
+- **Backend API**: http://localhost:3001
+- **Frontend UI**: http://localhost:8080
+- **Database file**: `backend/data/pos.db` (see note below about `.db-wal` / `.db-shm`)
 
-## Environment Variables
+### SQLite files (not multiple databases)
 
-Create a `.env` file in the project root (optional):
+SQLite WAL mode creates **one** database with helper files:
+
+| File | What it is |
+|------|------------|
+| `pos.db` | Main database (your data) |
+| `pos.db-wal` | Write-ahead log (temporary, safe to ignore) |
+| `pos.db-shm` | Shared memory for WAL (temporary) |
+
+Do **not** delete `.wal` / `.shm` while the server is running. Backup only `pos.db` (stop server first for a clean copy).
+
+## First Run
+
+1. Open **http://localhost:8080** (not port 3001 — that is API only in dev)
+2. Click **Setup Admin Account** (only shown when no admin exists)
+3. Sign in as admin
+4. Go to **Users** → **Add Cashier** (max 2 accounts total)
+
+## Roles
+
+| Role    | Access |
+|---------|--------|
+| Admin   | Products, Analytics, Users, Settings, everything |
+| Cashier | Dashboard, POS, Customers, Invoices, Profile |
+
+## Scripts
+
+| Command | Description |
+|---------|-------------|
+| `npm run dev` | Backend + frontend together |
+| `npm run dev:backend` | API only |
+| `npm run dev:frontend` | UI only (needs backend running) |
+| `npm run build` | Build frontend to `dist/` |
+| `npm start` | Build + serve API + static UI on port 3001 |
+
+## Environment
+
+Optional `.env` in project root:
 
 ```
-VITE_API_URL=http://localhost:3001/api
+VITE_API_URL=/api
 ```
 
-## Features
+Vite proxies `/api` → `http://localhost:3001` in development.
 
-- User Authentication (Admin/User roles)
-- Product Management
-- Customer Management
-- Invoice Generation
-- Invoice Printing
-- Dashboard Analytics
-- Settings Management
+## API Overview
 
-## API Endpoints
-
-### Auth
-- `GET /api/auth/admin-exists` - Check if admin exists
-- `POST /api/auth/login` - Login
-- `POST /api/auth/register` - Register new user
-- `PUT /api/auth/password/:userId` - Update password
-
-### Users
-- `GET /api/users` - Get all users
-- `GET /api/users/:id` - Get user by ID
-- `PUT /api/users/:id` - Update user
-- `DELETE /api/users/:id` - Delete user
-
-### Products
-- `GET /api/products` - Get all products
-- `GET /api/products/:id` - Get product by ID
-- `POST /api/products` - Create product
-- `PUT /api/products/:id` - Update product
-- `DELETE /api/products/:id` - Delete product
-
-### Customers
-- `GET /api/customers` - Get all customers
-- `POST /api/customers` - Create customer
-- `PUT /api/customers/:id` - Update customer
-- `DELETE /api/customers/:id` - Delete customer
-
-### Invoices
-- `GET /api/invoices` - Get all invoices
-- `GET /api/invoices/count` - Get invoice count
-- `POST /api/invoices` - Create invoice
-- `DELETE /api/invoices/:id` - Delete invoice
-
-### Settings
-- `GET /api/settings/invoice` - Get invoice settings
-- `PUT /api/settings/invoice/:id` - Update invoice settings
-- `GET /api/settings/about` - Get about settings
-- `PUT /api/settings/about/:id` - Update about settings
-
-## Database
-
-The SQLite database is stored in `backend/data/pos.db`
-
-## Build
-
-```bash
-npm run build
-```
-
-Builds the frontend for production to the `dist` folder.
+- `GET /api/health` — server status
+- `GET /api/auth/admin-exists`
+- `POST /api/auth/login` / `register`
+- CRUD: `/api/products`, `/api/customers`, `/api/invoices`, `/api/users`
+- Settings: `/api/settings/invoice`, `/api/settings/about`
 
 ## Tech Stack
 
-- **Frontend**: React 18, TypeScript, Tailwind CSS, shadcn/ui
-- **Backend**: Express.js, better-sqlite3
-- **Icons**: Lucide React
-- **Date Handling**: date-fns
+- **Frontend**: React, TypeScript, Vite, Tailwind, shadcn/ui
+- **Backend**: Express, better-sqlite3
+- **DB**: SQLite (WAL mode) — copy `pos.db` for backup or offline sync later

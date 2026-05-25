@@ -12,7 +12,8 @@ import {
   BarChart3, 
   Menu, 
   Info,
-  Settings
+  Settings,
+  RotateCcw
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
@@ -26,22 +27,29 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const { user, role, isAdmin, signOut } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Main navigation (visible to all users)
-  const mainNavigation = [
+  const cashierNavigation = [
     { name: 'Dashboard', href: '/', icon: LayoutDashboard },
     { name: 'POS', href: '/pos', icon: ShoppingCart },
-    { name: 'Products', href: '/products', icon: Package },
     { name: 'Customers', href: '/customers', icon: Users },
     { name: 'Invoices', href: '/invoices', icon: FileText },
-    { name: 'Analytics', href: '/analytics', icon: BarChart3 },
+    { name: 'Returns', href: '/returns', icon: RotateCcw },
     { name: 'About', href: '/about', icon: Info },
   ];
 
-  // Admin-only navigation
-  const adminNavigation = isAdmin ? [
-    { name: 'Users', href: '/users', icon: Shield },
-    { name: 'Admin', href: '/admin', icon: Settings },
-  ] : [];
+  const adminMainNavigation = [
+    ...cashierNavigation,
+    { name: 'Products', href: '/products', icon: Package },
+    { name: 'Analytics', href: '/analytics', icon: BarChart3 },
+  ];
+
+  const mainNavigation = isAdmin ? adminMainNavigation : cashierNavigation;
+
+  const adminSectionNav = isAdmin
+    ? [
+        { name: 'Users', href: '/users', icon: Shield },
+        { name: 'Admin', href: '/admin', icon: Settings },
+      ]
+    : [];
 
   const handleLogout = async () => {
     await signOut();
@@ -78,14 +86,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
         })}
 
         {/* Admin Section */}
-        {adminNavigation.length > 0 && (
+        {adminSectionNav.length > 0 && (
           <>
             <div className="pt-4 pb-2">
               <p className="px-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                 Admin
               </p>
             </div>
-            {adminNavigation.map((item) => {
+            {adminSectionNav.map((item) => {
               const Icon = item.icon;
               const isActive = location.pathname === item.href;
               return (
@@ -125,7 +133,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium truncate">{user.email}</p>
               <Badge variant={isAdmin ? 'default' : 'secondary'} className="text-xs">
-                {role || 'user'}
+                {role || 'cashier'}
               </Badge>
             </div>
           </Link>

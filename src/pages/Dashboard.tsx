@@ -1,6 +1,13 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
+import {
+  getNetSales,
+  getNetProfit,
+  getItemsSoldCount,
+  getItemsReturnedCount,
+  getReturnAmount,
+} from '@/lib/metrics';
 import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -19,35 +26,64 @@ import {
   ArrowRight,
   Clock,
   Receipt,
-  AlertCircle
+  AlertCircle,
+  RotateCcw
 } from 'lucide-react';
 import { format, isToday, isThisWeek, startOfWeek } from 'date-fns';
 import { cn } from '@/lib/utils';
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { invoices, products, customers } = usePOS();
+  const { invoices, returns, products, customers } = usePOS();
   const { settings: invoiceSettings } = useInvoiceSettings();
   
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
-  // Today's metrics
+  // Today's metrics (net of returns)
   const todayInvoices = invoices.filter(i => isToday(new Date(i.createdAt)));
-  const todayRevenue = todayInvoices.reduce((sum, inv) => sum + inv.total, 0);
-  const todayProfit = todayInvoices.reduce((sum, inv) => sum + inv.profit, 0);
-  
+  const todayReturns = returns.filter(r => isToday(new Date(r.createdAt)));
+  const todayRevenue = getNetSales(todayInvoices, todayReturns);
+  const todayProfit = getNetProfit(todayInvoices, todayReturns);
+  const todayItemsSold = getItemsSoldCount(todayInvoices);
+  const todayItemsReturned = getItemsReturnedCount(todayReturns);
+  const todayRefundAmount = getReturnAmount(todayReturns);
+
   // This week's metrics
-  const weekStart = startOfWeek(new Date());
   const weekInvoices = invoices.filter(i => isThisWeek(new Date(i.createdAt), { weekStartsOn: 0 }));
-  const weekRevenue = weekInvoices.reduce((sum, inv) => sum + inv.total, 0);
+  const weekReturns = returns.filter(r => isThisWeek(new Date(r.createdAt), { weekStartsOn: 0 }));
+  const weekRevenue = getNetSales(weekInvoices, weekReturns);
 
   // Stock alerts
   const lowStockProducts = products.filter(p => p.stock > 0 && p.stock < 10);
   const outOfStockProducts = products.filter(p => p.stock === 0);
 
-  // Recent transactions (last 8)
-  const recentInvoices = [...invoices].slice(0, 8);
+  // Recent activity (sales + returns)
+  const recentActivity = useMemo(() => {
+    const sales = invoices.map((inv) => ({
+      type: 'sale' as const,
+      id: inv.id,
+      number: inv.invoiceNumber,
+      customerName: inv.customerName,
+      amount: inv.total,
+      profit: inv.profit,
+      createdAt: inv.createdAt,
+      data: inv,
+    }));
+    const refunds = returns.map((ret) => ({
+      type: 'return' as const,
+      id: ret.id,
+      number: ret.returnNumber,
+      customerName: ret.customerName,
+      amount: ret.total,
+      profit: ret.profitReversed,
+      createdAt: ret.createdAt,
+      data: ret,
+    }));
+    return [...sales, ...refunds]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 8);
+  }, [invoices, returns]);
 
   const handleTransactionClick = (invoice: Invoice) => {
     setSelectedInvoice(invoice);
@@ -121,13 +157,17 @@ export default function Dashboard() {
           <CardContent className="pt-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">Today's Sales</p>
+                <p className="text-sm font-medium text-muted-foreground">Today's Net Sales</p>
                 <p className="text-2xl lg:text-3xl font-bold text-foreground mt-1">
                   ${todayRevenue.toFixed(2)}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {todayInvoices.length} transaction{todayInvoices.length !== 1 ? 's' : ''}
+                  {todayInvoices.length} sale{todayInvoices.length !== 1 ? 's' : ''}
+                  {todayReturns.length > 0 && ` • ${todayReturns.length} return${todayReturns.length !== 1 ? 's' : ''}`}
                 </p>
+                {todayRefundAmount > 0 && (
+                  <p className="text-xs text-orange-600">-${todayRefundAmount.toFixed(2)} refunded</p>
+                )}
               </div>
               <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
                 <DollarSign className="w-6 h-6 text-primary" />
@@ -140,12 +180,12 @@ export default function Dashboard() {
           <CardContent className="pt-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">Today's Profit</p>
+                <p className="text-sm font-medium text-muted-foreground">Today's Net Profit</p>
                 <p className="text-2xl lg:text-3xl font-bold text-green-600 mt-1">
                   ${todayProfit.toFixed(2)}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {todayRevenue > 0 ? ((todayProfit / todayRevenue) * 100).toFixed(1) : 0}% margin
+                  {todayItemsSold - todayItemsReturned} net items sold
                 </p>
               </div>
               <div className="w-12 h-12 rounded-xl bg-green-500/10 flex items-center justify-center">
@@ -211,7 +251,7 @@ export default function Dashboard() {
             </Button>
           </CardHeader>
           <CardContent>
-            {recentInvoices.length === 0 ? (
+            {recentActivity.length === 0 ? (
               <div className="text-center py-12">
                 <ShoppingCart className="w-12 h-12 mx-auto text-muted-foreground mb-3" />
                 <p className="text-muted-foreground">No transactions yet</p>
@@ -221,30 +261,46 @@ export default function Dashboard() {
               </div>
             ) : (
               <div className="space-y-2">
-                {recentInvoices.map((invoice) => (
+                {recentActivity.map((activity) => (
                   <div
-                    key={invoice.id}
-                    onClick={() => handleTransactionClick(invoice)}
+                    key={`${activity.type}-${activity.id}`}
+                    onClick={() => activity.type === 'sale' && handleTransactionClick(activity.data as Invoice)}
                     className={cn(
-                      "flex items-center justify-between p-4 rounded-xl border cursor-pointer",
-                      "hover:bg-accent/50 hover:border-primary/30 transition-all duration-200",
-                      "group"
+                      "flex items-center justify-between p-4 rounded-xl border transition-all duration-200",
+                      activity.type === 'sale' && "cursor-pointer hover:bg-accent/50 hover:border-primary/30 group"
                     )}
                   >
                     <div className="flex items-center gap-4">
-                      <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center group-hover:bg-primary/20 transition-colors">
-                        <ShoppingCart className="w-5 h-5 text-primary" />
+                      <div className={cn(
+                        "w-10 h-10 rounded-full flex items-center justify-center",
+                        activity.type === 'sale' ? "bg-primary/10 group-hover:bg-primary/20" : "bg-orange-500/10"
+                      )}>
+                        {activity.type === 'sale' ? (
+                          <ShoppingCart className="w-5 h-5 text-primary" />
+                        ) : (
+                          <RotateCcw className="w-5 h-5 text-orange-600" />
+                        )}
                       </div>
                       <div>
-                        <p className="font-medium text-foreground">{invoice.invoiceNumber}</p>
+                        <p className="font-medium text-foreground">{activity.number}</p>
                         <p className="text-sm text-muted-foreground">
-                          {invoice.customerName} • {format(new Date(invoice.createdAt), 'MMM d, HH:mm')}
+                          {activity.customerName} • {format(new Date(activity.createdAt), 'MMM d, HH:mm')}
                         </p>
                       </div>
                     </div>
                     <div className="text-right">
-                      <p className="font-semibold">${invoice.total.toFixed(2)}</p>
-                      <p className="text-xs text-green-600">+${invoice.profit.toFixed(2)}</p>
+                      <p className={cn(
+                        "font-semibold",
+                        activity.type === 'return' && "text-orange-600"
+                      )}>
+                        {activity.type === 'return' ? '-' : ''}${activity.amount.toFixed(2)}
+                      </p>
+                      <p className={cn(
+                        "text-xs",
+                        activity.type === 'sale' ? "text-green-600" : "text-orange-600"
+                      )}>
+                        {activity.type === 'sale' ? '+' : '-'}${activity.profit.toFixed(2)} profit
+                      </p>
                     </div>
                   </div>
                 ))}

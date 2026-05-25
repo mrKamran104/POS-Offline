@@ -1,4 +1,4 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
+const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
 async function fetchAPI(endpoint: string, options: RequestInit = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
@@ -33,17 +33,17 @@ export const api = {
     });
   },
 
-  async register(email: string, password: string, fullName: string, role: string = 'user') {
+  async register(email: string, password: string, fullName: string, role: string = 'cashier') {
     return fetchAPI('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ email, password, fullName, role }),
     });
   },
 
-  async updatePassword(userId: string, newPassword: string) {
+  async updatePassword(userId: string, currentPassword: string, newPassword: string) {
     return fetchAPI(`/auth/password/${userId}`, {
       method: 'PUT',
-      body: JSON.stringify({ newPassword }),
+      body: JSON.stringify({ currentPassword, newPassword }),
     });
   },
 
@@ -170,6 +170,30 @@ export const api = {
 
   async deleteInvoice(id: string) {
     return fetchAPI(`/invoices/${id}`, { method: 'DELETE' });
+  },
+
+  // Returns
+  async getReturns() {
+    return fetchAPI('/returns');
+  },
+
+  async getReturnedQuantities(invoiceId: string) {
+    return fetchAPI(`/returns/invoice/${invoiceId}`);
+  },
+
+  async createReturn(data: {
+    invoiceId: string;
+    items: { productId: string; productName: string; quantity: number }[];
+    notes?: string;
+  }) {
+    return fetchAPI('/returns', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async deleteReturn(id: string) {
+    return fetchAPI(`/returns/${id}`, { method: 'DELETE' });
   },
 
   // Settings

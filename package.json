@@ -4,8 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev.mjs",
+    "dev:frontend": "vite",
+    "dev:backend": "npm run dev --prefix backend",
     "build": "vite build",
+    "start": "npm run build && npm start --prefix backend",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "preview": "vite preview"

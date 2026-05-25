@@ -1,5 +1,5 @@
 import React, { createContext, useContext, ReactNode, useState, useEffect, useCallback } from 'react';
-import { Product, Customer, Invoice, InvoiceItem } from '@/types/pos';
+import { Product, Customer, Invoice, ProductReturn } from '@/types/pos';
 import { api } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -7,6 +7,7 @@ interface POSContextType {
   products: Product[];
   customers: Customer[];
   invoices: Invoice[];
+  returns: ProductReturn[];
   loading: boolean;
   addProduct: (product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   updateProduct: (id: string, product: Partial<Product>) => Promise<void>;
@@ -17,6 +18,12 @@ interface POSContextType {
   addInvoice: (invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>) => Promise<{ invoiceNumber: string; id: string }>;
   updateInvoice: (id: string, invoice: Partial<Invoice>) => Promise<void>;
   deleteInvoice: (id: string) => Promise<void>;
+  addReturn: (data: {
+    invoiceId: string;
+    items: { productId: string; productName: string; quantity: number }[];
+    notes?: string;
+  }) => Promise<{ returnNumber: string; id: string }>;
+  deleteReturn: (id: string) => Promise<void>;
   refreshData: () => Promise<void>;
 }
 
@@ -27,6 +34,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [returns, setReturns] = useState<ProductReturn[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchProducts = async () => {
@@ -44,10 +52,15 @@ export function POSProvider({ children }: { children: ReactNode }) {
     setInvoices(data);
   };
 
+  const fetchReturns = async () => {
+    const data = await api.getReturns();
+    setReturns(data);
+  };
+
   const refreshData = useCallback(async () => {
     if (!user) return;
     setLoading(true);
-    await Promise.all([fetchProducts(), fetchCustomers(), fetchInvoices()]);
+    await Promise.all([fetchProducts(), fetchCustomers(), fetchInvoices(), fetchReturns()]);
     setLoading(false);
   }, [user]);
 
@@ -58,6 +71,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       setProducts([]);
       setCustomers([]);
       setInvoices([]);
+      setReturns([]);
       setLoading(false);
     }
   }, [user, refreshData]);
@@ -136,12 +150,27 @@ export function POSProvider({ children }: { children: ReactNode }) {
   };
 
   const updateInvoice = async (id: string, updates: Partial<Invoice>) => {
-    console.log('Update invoice not implemented');
+    console.log('Update invoice not implemented', id, updates);
   };
 
   const deleteInvoice = async (id: string) => {
     await api.deleteInvoice(id);
     await Promise.all([fetchInvoices(), fetchProducts()]);
+  };
+
+  const addReturn = async (data: {
+    invoiceId: string;
+    items: { productId: string; productName: string; quantity: number }[];
+    notes?: string;
+  }): Promise<{ returnNumber: string; id: string }> => {
+    const result = await api.createReturn(data);
+    await Promise.all([fetchReturns(), fetchProducts(), fetchInvoices()]);
+    return { returnNumber: result.returnNumber, id: result.id };
+  };
+
+  const deleteReturn = async (id: string) => {
+    await api.deleteReturn(id);
+    await Promise.all([fetchReturns(), fetchProducts()]);
   };
 
   return (
@@ -150,6 +179,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
         products,
         customers,
         invoices,
+        returns,
         loading,
         addProduct,
         updateProduct,
@@ -160,6 +190,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
         addInvoice,
         updateInvoice,
         deleteInvoice,
+        addReturn,
+        deleteReturn,
         refreshData,
       }}
     >

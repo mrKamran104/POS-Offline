@@ -44,6 +44,30 @@ export interface Invoice {
   notes?: string;
 }
 
+export interface ReturnItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  costPrice: number;
+  sellingPrice: number;
+  total: number;
+}
+
+export interface ProductReturn {
+  id: string;
+  returnNumber: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  customerId?: string;
+  customerName: string;
+  items: ReturnItem[];
+  subtotal: number;
+  total: number;
+  profitReversed: number;
+  createdAt: string;
+  notes?: string;
+}
+
 export interface InvoiceSettings {
   id: string;
   companyName: string;

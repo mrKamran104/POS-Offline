@@ -3,6 +3,7 @@ import cors from 'cors';
 import Database from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -10,13 +11,18 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+const MAX_USERS = 2;
 
 // Middleware
 app.use(cors());
 app.use(express.json());
 
+// Ensure SQLite data directory exists
+const dataDir = path.join(__dirname, 'data');
+fs.mkdirSync(dataDir, { recursive: true });
+
 // Initialize SQLite database
-const dbPath = path.join(__dirname, 'data', 'pos.db');
+const dbPath = path.join(dataDir, 'pos.db');
 const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
 
@@ -29,7 +35,7 @@ function initializeDatabase() {
       password_hash TEXT NOT NULL,
       full_name TEXT,
       avatar_url TEXT,
-      role TEXT DEFAULT 'user' CHECK(role IN ('admin', 'user')),
+      role TEXT DEFAULT 'cashier' CHECK(role IN ('admin', 'cashier')),
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     )
@@ -83,6 +89,24 @@ function initializeDatabase() {
   `);
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS returns (
+      id TEXT PRIMARY KEY,
+      return_number TEXT UNIQUE NOT NULL,
+      invoice_id TEXT NOT NULL,
+      invoice_number TEXT NOT NULL,
+      customer_id TEXT,
+      customer_name TEXT NOT NULL,
+      items TEXT NOT NULL DEFAULT '[]',
+      subtotal REAL DEFAULT 0,
+      total REAL DEFAULT 0,
+      profit_reversed REAL DEFAULT 0,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (invoice_id) REFERENCES invoices(id)
+    )
+  `);
+
+  db.exec(`
     CREATE TABLE IF NOT EXISTS invoice_settings (
       id TEXT PRIMARY KEY,
       company_name TEXT DEFAULT 'My Company',
@@ -118,7 +142,46 @@ function initializeDatabase() {
     db.prepare('INSERT INTO about_settings (id, company_description, additional_info) VALUES (?, ?, ?)').run(uuidv4(), 'Welcome to our Point of Sale system.', null);
   }
 
+  migrateUserRoles();
   console.log('Database initialized successfully');
+}
+
+function migrateUserRoles() {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get();
+  if (!table?.sql || !table.sql.includes("'user'")) return;
+
+  db.exec(`
+    CREATE TABLE users_new (
+      id TEXT PRIMARY KEY,
+      email TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      full_name TEXT,
+      avatar_url TEXT,
+      role TEXT DEFAULT 'cashier' CHECK(role IN ('admin', 'cashier')),
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+    INSERT INTO users_new (id, email, password_hash, full_name, avatar_url, role, created_at, updated_at)
+    SELECT id, email, password_hash, full_name, avatar_url,
+      CASE WHEN role = 'user' THEN 'cashier' ELSE role END,
+      created_at, updated_at
+    FROM users;
+    DROP TABLE users;
+    ALTER TABLE users_new RENAME TO users;
+  `);
+  console.log('Migrated user roles: user -> cashier');
+}
+
+function formatUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    email: row.email,
+    fullName: row.full_name,
+    avatarUrl: row.avatar_url,
+    role: row.role,
+    createdAt: row.created_at,
+  };
 }
 
 // Simple hash function for passwords
@@ -156,24 +219,45 @@ app.post('/api/auth/login', (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    res.json({
-      user: {
-        id: user.id,
-        email: user.email,
-        fullName: user.full_name,
-        avatarUrl: user.avatar_url,
-        role: user.role
-      }
-    });
+    res.json({ user: formatUser(user) });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
+function normalizeRole(role) {
+  if (role === 'admin') return 'admin';
+  return 'cashier';
+}
+
 // Create user (register)
 app.post('/api/auth/register', (req, res) => {
   try {
-    const { email, password, fullName, role = 'user' } = req.body;
+    const { email, password, fullName, role: rawRole = 'cashier' } = req.body;
+    const role = normalizeRole(rawRole);
+
+    const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get();
+    if (userCount.count >= MAX_USERS) {
+      return res.status(400).json({ error: 'Maximum 2 users allowed (1 admin + 1 cashier)' });
+    }
+
+    if (role === 'admin') {
+      const adminCount = db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'admin'").get();
+      if (adminCount.count > 0) {
+        return res.status(400).json({ error: 'Admin account already exists' });
+      }
+    }
+
+    if (role === 'cashier') {
+      const adminExists = db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'admin'").get();
+      if (adminExists.count === 0) {
+        return res.status(400).json({ error: 'Create admin account first' });
+      }
+      const cashierCount = db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'cashier'").get();
+      if (cashierCount.count > 0) {
+        return res.status(400).json({ error: 'Cashier account already exists' });
+      }
+    }
 
     const existingUser = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
     if (existingUser) {
@@ -190,8 +274,8 @@ app.post('/api/auth/register', (req, res) => {
         id,
         email,
         fullName,
-        role
-      }
+        role,
+      },
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -202,7 +286,23 @@ app.post('/api/auth/register', (req, res) => {
 app.put('/api/auth/password/:userId', (req, res) => {
   try {
     const { userId } = req.params;
-    const { newPassword } = req.body;
+    const { currentPassword, newPassword } = req.body;
+
+    if (!newPassword || newPassword.length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters' });
+    }
+
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    if (!user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    if (currentPassword) {
+      const currentHash = simpleHash(currentPassword);
+      if (user.password_hash !== currentHash) {
+        return res.status(401).json({ error: 'Current password is incorrect' });
+      }
+    }
 
     const passwordHash = simpleHash(newPassword);
     db.prepare("UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?").run(passwordHash, userId);
@@ -218,8 +318,8 @@ app.put('/api/auth/password/:userId', (req, res) => {
 // Get all users
 app.get('/api/users', (req, res) => {
   try {
-    const users = db.prepare('SELECT id, email, full_name, role, created_at FROM users ORDER BY created_at DESC').all();
-    res.json(users);
+    const users = db.prepare('SELECT id, email, full_name, avatar_url, role, created_at FROM users ORDER BY created_at DESC').all();
+    res.json(users.map(formatUser));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -228,11 +328,11 @@ app.get('/api/users', (req, res) => {
 // Get user by ID
 app.get('/api/users/:id', (req, res) => {
   try {
-    const user = db.prepare('SELECT id, email, full_name, avatar_url, role, created_at FROM users WHERE id = ?').get(req.params.id);
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
     }
-    res.json(user);
+    res.json(formatUser(user));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -242,7 +342,7 @@ app.get('/api/users/:id', (req, res) => {
 app.put('/api/users/:id', (req, res) => {
   try {
     const { id } = req.params;
-    const { fullName, avatarUrl, role } = req.body;
+    const { fullName, avatarUrl, role: rawRole } = req.body;
 
     if (fullName !== undefined) {
       db.prepare("UPDATE users SET full_name = ?, updated_at = datetime('now') WHERE id = ?").run(fullName, id);
@@ -250,12 +350,16 @@ app.put('/api/users/:id', (req, res) => {
     if (avatarUrl !== undefined) {
       db.prepare("UPDATE users SET avatar_url = ?, updated_at = datetime('now') WHERE id = ?").run(avatarUrl, id);
     }
-    if (role !== undefined) {
+    if (rawRole !== undefined) {
+      const role = normalizeRole(rawRole);
       db.prepare("UPDATE users SET role = ?, updated_at = datetime('now') WHERE id = ?").run(role, id);
     }
 
-    const user = db.prepare('SELECT id, email, full_name, avatar_url, role FROM users WHERE id = ?').get(id);
-    res.json(user);
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    if (!user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    res.json(formatUser(user));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -558,6 +662,171 @@ app.delete('/api/invoices/:id', (req, res) => {
   }
 });
 
+// ===================== RETURN ROUTES =====================
+
+function formatReturn(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    returnNumber: row.return_number,
+    invoiceId: row.invoice_id,
+    invoiceNumber: row.invoice_number,
+    customerId: row.customer_id,
+    customerName: row.customer_name,
+    items: JSON.parse(row.items || '[]'),
+    subtotal: row.subtotal,
+    total: row.total,
+    profitReversed: row.profit_reversed,
+    notes: row.notes,
+    createdAt: row.created_at,
+  };
+}
+
+function getReturnedQtyByInvoice(invoiceId) {
+  const rows = db.prepare('SELECT items FROM returns WHERE invoice_id = ?').all(invoiceId);
+  const map = {};
+  for (const row of rows) {
+    const items = JSON.parse(row.items || '[]');
+    for (const item of items) {
+      map[item.productId] = (map[item.productId] || 0) + item.quantity;
+    }
+  }
+  return map;
+}
+
+// Returned quantities per product for an invoice
+app.get('/api/returns/invoice/:invoiceId', (req, res) => {
+  try {
+    const returned = getReturnedQtyByInvoice(req.params.invoiceId);
+    res.json({ returned });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get all returns
+app.get('/api/returns', (req, res) => {
+  try {
+    const rows = db.prepare('SELECT * FROM returns ORDER BY created_at DESC').all();
+    res.json(rows.map(formatReturn));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Create return
+app.post('/api/returns', (req, res) => {
+  try {
+    const { invoiceId, items, notes } = req.body;
+
+    if (!invoiceId || !items?.length) {
+      return res.status(400).json({ error: 'Invoice and at least one item are required' });
+    }
+
+    const invoice = db.prepare('SELECT * FROM invoices WHERE id = ?').get(invoiceId);
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' });
+    }
+
+    const soldItems = JSON.parse(invoice.items || '[]');
+    const returnedMap = getReturnedQtyByInvoice(invoiceId);
+    const returnItems = [];
+
+    for (const item of items) {
+      const sold = soldItems.find((s) => s.productId === item.productId);
+      if (!sold) {
+        return res.status(400).json({ error: `Product "${item.productName || item.productId}" was not on this invoice` });
+      }
+
+      const alreadyReturned = returnedMap[item.productId] || 0;
+      const maxReturn = sold.quantity - alreadyReturned;
+
+      if (item.quantity <= 0) {
+        return res.status(400).json({ error: 'Return quantity must be greater than 0' });
+      }
+      if (item.quantity > maxReturn) {
+        return res.status(400).json({
+          error: `Cannot return ${item.quantity} of "${sold.productName}". Max returnable: ${maxReturn}`,
+        });
+      }
+
+      const lineTotal = sold.sellingPrice * item.quantity;
+      returnItems.push({
+        productId: sold.productId,
+        productName: sold.productName,
+        quantity: item.quantity,
+        costPrice: sold.costPrice,
+        sellingPrice: sold.sellingPrice,
+        total: lineTotal,
+      });
+    }
+
+    const subtotal = returnItems.reduce((sum, i) => sum + i.total, 0);
+    const total = subtotal;
+    const profitReversed = returnItems.reduce(
+      (sum, i) => sum + (i.sellingPrice - i.costPrice) * i.quantity,
+      0
+    );
+
+    const countResult = db.prepare('SELECT COUNT(*) as count FROM returns').get();
+    const returnNumber = `RET-${String(countResult.count + 1).padStart(6, '0')}`;
+    const id = uuidv4();
+
+    db.prepare(
+      `INSERT INTO returns (id, return_number, invoice_id, invoice_number, customer_id, customer_name, items, subtotal, total, profit_reversed, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      returnNumber,
+      invoiceId,
+      invoice.invoice_number,
+      invoice.customer_id,
+      invoice.customer_name,
+      JSON.stringify(returnItems),
+      subtotal,
+      total,
+      profitReversed,
+      notes || null
+    );
+
+    for (const item of returnItems) {
+      db.prepare("UPDATE products SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?").run(
+        item.quantity,
+        item.productId
+      );
+    }
+
+    const row = db.prepare('SELECT * FROM returns WHERE id = ?').get(id);
+    res.status(201).json(formatReturn(row));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Delete return (admin reversal — removes stock again)
+app.delete('/api/returns/:id', (req, res) => {
+  try {
+    const { id } = req.params;
+    const row = db.prepare('SELECT items FROM returns WHERE id = ?').get(id);
+    if (!row) {
+      return res.status(404).json({ error: 'Return not found' });
+    }
+
+    const items = JSON.parse(row.items || '[]');
+    for (const item of items) {
+      db.prepare("UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?").run(
+        item.quantity,
+        item.productId
+      );
+    }
+
+    db.prepare('DELETE FROM returns WHERE id = ?').run(id);
+    res.json({ message: 'Return deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // ===================== SETTINGS ROUTES =====================
 
 // Get invoice settings
@@ -635,6 +904,34 @@ app.put('/api/settings/about/:id', (req, res) => {
     res.status(500).json({ error: error.message });
   }
 });
+
+// Health check
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true });
+});
+
+// Serve frontend build in production
+const distPath = path.join(__dirname, '..', 'dist');
+if (fs.existsSync(distPath)) {
+  app.use(express.static(distPath));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(distPath, 'index.html'));
+  });
+} else {
+  // Dev: API-only — UI runs on Vite (port 8080)
+  app.get('/', (req, res) => {
+    res.type('html').send(`
+      <!DOCTYPE html>
+      <html><body style="font-family:sans-serif;padding:2rem">
+        <h1>POS API Server</h1>
+        <p>Backend is running. Open the app UI at:
+          <a href="http://localhost:8080"><strong>http://localhost:8080</strong></a>
+        </p>
+      </body></html>
+    `);
+  });
+}
 
 // Initialize and start server
 initializeDatabase();
