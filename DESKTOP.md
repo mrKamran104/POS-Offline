@@ -95,8 +95,19 @@ Without GitHub publish config, users can still **manually download** new install
 
 ## Troubleshooting
 
+**App closes immediately / `spawn ENOTDIR`:** Rebuild with latest `electron/main.cjs` (uses `fork` + `Resources/backend`). Run:
+```bash
+npm run build
+cd backend && npm install && cd ..
+npm run electron:build
+```
+
+**`Cannot GET /` in desktop app:** Frontend must be in `Resources/dist` (included via `extraResources`). Always run `npm run build` before `electron:build`.
+
 **Port in use:** Close other `npm run dev` instances.
 
 **DB reset in dev only:** Delete `backend/data/pos.db` (web dev) or Electron userData folder (desktop).
 
 **Migration failed:** Restore from `pos.db.backup-pre-v*` in the data folder.
+
+**First install — no database needed:** App creates `pos.db` automatically in user data folder on first launch.

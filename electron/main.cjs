@@ -1,7 +1,9 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
 const path = require('path');
-const { spawn } = require('child_process');
+const fs = require('fs');
+const { fork } = require('child_process');
 const http = require('http');
+const license = require('./license/index.cjs');
 
 const IS_DEV = !app.isPackaged;
 const BACKEND_PORT = process.env.PORT || '3001';
@@ -15,33 +17,94 @@ function getUserDataDir() {
   return app.getPath('userData');
 }
 
+/** Dev: project folder. Production: Contents/Resources (outside app.asar). */
+function getBackendPaths() {
+  if (IS_DEV) {
+    const projectRoot = path.join(__dirname, '..');
+    return {
+      backendDir: path.join(projectRoot, 'backend'),
+      serverEntry: path.join(projectRoot, 'backend', 'server.js'),
+      distDir: path.join(projectRoot, 'dist'),
+    };
+  }
+
+  const resourcesPath = process.resourcesPath;
+  return {
+    backendDir: path.join(resourcesPath, 'backend'),
+    serverEntry: path.join(resourcesPath, 'backend', 'server.js'),
+    distDir: path.join(resourcesPath, 'dist'),
+  };
+}
+
 function startBackend() {
   return new Promise((resolve, reject) => {
     const userData = getUserDataDir();
-    const backendEntry = path.join(__dirname, '..', 'backend', 'server.js');
-    const projectRoot = path.join(__dirname, '..');
+    const { backendDir, serverEntry, distDir } = getBackendPaths();
 
-    backendProcess = spawn(process.execPath, [backendEntry], {
-      cwd: projectRoot,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '1',
-        POS_DATA_DIR: userData,
-        PORT: BACKEND_PORT,
-        APP_VERSION,
-        IS_DESKTOP: '1',
-      },
-      stdio: 'inherit',
+    if (!fs.existsSync(serverEntry)) {
+      reject(
+        new Error(
+          `Backend server not found at:\n${serverEntry}\n\nRebuild the app or reinstall Payilo POS.`
+        )
+      );
+      return;
+    }
+
+    if (!IS_DEV && !fs.existsSync(distDir)) {
+      reject(
+        new Error(
+          `Frontend build not found at:\n${distDir}\n\nRun "npm run build" before "npm run electron:build".`
+        )
+      );
+      return;
+    }
+
+    const backendEnv = {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      POS_DATA_DIR: userData,
+      PORT: String(BACKEND_PORT),
+      APP_VERSION,
+      IS_DESKTOP: '1',
+      DIST_PATH: distDir,
+    };
+
+    // fork + execPath works reliably in packaged .app (avoids spawn ENOTDIR)
+    backendProcess = fork(serverEntry, [], {
+      cwd: backendDir,
+      env: backendEnv,
+      execPath: process.execPath,
+      stdio: IS_DEV ? 'inherit' : 'pipe',
     });
 
     backendProcess.on('error', reject);
-    backendProcess.on('exit', (code) => {
+
+    if (!IS_DEV && backendProcess.stdout) {
+      backendProcess.stdout.on('data', (d) => console.log(`[backend] ${d}`));
+    }
+    if (!IS_DEV && backendProcess.stderr) {
+      backendProcess.stderr.on('data', (d) => console.error(`[backend] ${d}`));
+    }
+
+    backendProcess.on('exit', (code, signal) => {
       if (code !== null && code !== 0) {
-        console.error(`Backend exited with code ${code}`);
+        console.error(`Backend exited (code=${code}, signal=${signal})`);
+        if (mainWindow) {
+          dialog.showErrorBox(
+            'Payilo POS — Server stopped',
+            `The database server exited unexpectedly (code ${code}).\n\nYour data is saved in:\n${userData}`
+          );
+        }
       }
     });
 
-    waitForHealth(60, 500).then(resolve).catch(reject);
+    waitForHealth(80, 500).then(resolve).catch((err) => {
+      reject(
+        new Error(
+          `${err.message}\n\nPaths:\n  Backend: ${serverEntry}\n  Data: ${userData}/pos.db`
+        )
+      );
+    });
   });
 }
 
@@ -67,7 +130,7 @@ function waitForHealth(maxAttempts, delayMs) {
     const retry = () => {
       attempts += 1;
       if (attempts >= maxAttempts) {
-        reject(new Error('Backend failed to start'));
+        reject(new Error('Backend failed to start within timeout'));
         return;
       }
       setTimeout(check, delayMs);
@@ -93,6 +156,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 640,
     title: 'Payilo POS',
+    show: false,
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -105,6 +169,10 @@ function createWindow() {
     : `http://127.0.0.1:${BACKEND_PORT}`;
 
   mainWindow.loadURL(url);
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+  });
 
   if (IS_DEV) {
     mainWindow.webContents.openDevTools({ mode: 'detach' });
@@ -221,6 +289,22 @@ ipcMain.handle('open-data-folder', () => {
   shell.openPath(getUserDataDir());
 });
 
+ipcMain.handle('get-license-status', async () => {
+  return license.getLicenseStatus(getUserDataDir());
+});
+
+ipcMain.handle('get-device-info', async () => {
+  return license.getDeviceInfo(getUserDataDir());
+});
+
+ipcMain.handle('activate-license', async (_event, token) => {
+  return license.activateLicense(getUserDataDir(), token);
+});
+
+ipcMain.handle('register-device', async (_event, shopName) => {
+  return license.registerDeviceOnline(getUserDataDir(), APP_VERSION, shopName);
+});
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -237,8 +321,16 @@ if (!gotLock) {
       await startBackend();
       createWindow();
       setupAutoUpdater();
+
+      license.registerDeviceOnline(getUserDataDir(), APP_VERSION).catch((err) => {
+        console.warn('[license] Device registration:', err.message);
+      });
     } catch (err) {
       console.error(err);
+      dialog.showErrorBox(
+        'Payilo POS could not start',
+        err.message || String(err)
+      );
       app.exit(1);
     }
   });
@@ -250,9 +342,16 @@ if (!gotLock) {
     }
   });
 
-  app.on('activate', () => {
+  app.on('activate', async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+      try {
+        if (!backendProcess) {
+          await startBackend();
+        }
+        createWindow();
+      } catch (err) {
+        dialog.showErrorBox('Payilo POS could not start', err.message || String(err));
+      }
     }
   });
 

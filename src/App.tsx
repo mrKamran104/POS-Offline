@@ -6,6 +6,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { POSProvider } from "./contexts/POSContext";
 import { AuthProvider } from "./contexts/AuthContext";
 import { ProtectedRoute } from "./components/ProtectedRoute";
+import { LicenseGate } from "./components/LicenseGate";
 import { Layout } from "./components/Layout";
 import Dashboard from "./pages/Dashboard";
 import Products from "./pages/Products";
@@ -19,6 +20,7 @@ import Users from "./pages/Users";
 import Admin from "./pages/Admin";
 import About from "./pages/About";
 import Auth from "./pages/Auth";
+import LicenseActivate from "./pages/LicenseActivate";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -31,8 +33,10 @@ const App = () => (
           <Toaster />
           <Sonner />
           <BrowserRouter>
+            <LicenseGate>
             <Routes>
               <Route path="/auth" element={<Auth />} />
+              <Route path="/license" element={<LicenseActivate />} />
               <Route path="/" element={
                 <ProtectedRoute>
                   <Layout><Dashboard /></Layout>
@@ -90,6 +94,7 @@ const App = () => (
               } />
               <Route path="*" element={<NotFound />} />
             </Routes>
+            </LicenseGate>
           </BrowserRouter>
         </TooltipProvider>
       </POSProvider>

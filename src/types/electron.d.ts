@@ -15,9 +15,30 @@ export interface UpdateStatusPayload {
   percent?: number;
 }
 
+export interface LicenseStatus {
+  status: 'valid' | 'grace' | 'missing' | 'expired' | 'invalid' | 'skipped';
+  valid: boolean;
+  locked: boolean;
+  message?: string;
+  expiresAt?: string;
+  graceEndsAt?: string;
+  accountName?: string;
+  deviceId?: string;
+}
+
+export interface DeviceInfo {
+  deviceId: string;
+  createdAt?: string;
+  fingerprintMeta?: Record<string, string>;
+}
+
 export interface ElectronAPI {
   isDesktop: boolean;
   getAppInfo: () => Promise<AppInfo>;
+  getLicenseStatus: () => Promise<LicenseStatus>;
+  getDeviceInfo: () => Promise<DeviceInfo>;
+  activateLicense: (token: string) => Promise<LicenseStatus>;
+  registerDevice: (shopName?: string) => Promise<unknown>;
   checkForUpdates: () => Promise<{ status: string; message?: string; updateInfo?: string }>;
   downloadUpdate: () => Promise<{ status: string }>;
   installUpdate: () => Promise<{ status: string }>;

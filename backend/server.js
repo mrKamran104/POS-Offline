@@ -787,16 +787,18 @@ app.get('/api/app/info', (req, res) => {
   }
 });
 
-// Serve frontend build in production
-const distPath = path.join(__dirname, '..', 'dist');
-if (fs.existsSync(distPath)) {
+// Serve frontend (desktop: DIST_PATH from Electron; dev web: ../dist or Vite on :8080)
+const distPath = process.env.DIST_PATH || path.join(__dirname, '..', 'dist');
+const indexHtml = path.join(distPath, 'index.html');
+
+if (fs.existsSync(indexHtml)) {
   app.use(express.static(distPath));
-  app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api')) return next();
-    res.sendFile(path.join(distPath, 'index.html'));
+  // SPA fallback — must not use next() or "Cannot GET /" appears for client routes
+  app.get(/^(?!\/api).*/, (req, res) => {
+    res.sendFile(indexHtml);
   });
-} else {
-  // Dev: API-only — UI runs on Vite (port 8080)
+  console.log('Serving UI from:', distPath);
+} else if (process.env.IS_DESKTOP !== '1') {
   app.get('/', (req, res) => {
     res.type('html').send(`
       <!DOCTYPE html>
@@ -808,6 +810,8 @@ if (fs.existsSync(distPath)) {
       </body></html>
     `);
   });
+} else {
+  console.error('Desktop mode but dist not found at:', distPath);
 }
 
 // Initialize and start server

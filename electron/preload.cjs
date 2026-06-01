@@ -7,6 +7,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   downloadUpdate: () => ipcRenderer.invoke('download-update'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
+  getLicenseStatus: () => ipcRenderer.invoke('get-license-status'),
+  getDeviceInfo: () => ipcRenderer.invoke('get-device-info'),
+  activateLicense: (token) => ipcRenderer.invoke('activate-license', token),
+  registerDevice: (shopName) => ipcRenderer.invoke('register-device', shopName),
   onUpdateStatus: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('update-status', handler);
