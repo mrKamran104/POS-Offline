@@ -1,7 +1,5 @@
+import '../env.js';
 import pg from 'pg';
-import dotenv from 'dotenv';
-
-dotenv.config();
 
 const { Pool } = pg;
 
@@ -9,7 +7,7 @@ let pool = null;
 
 export function getPool() {
   if (!process.env.DATABASE_URL) {
-    throw new Error('DATABASE_URL is not set. Add your Neon connection string to license-platform/server/.env');
+    throw new Error('DATABASE_URL is not set. Add your Neon connection string to .env (repo root).');
   }
   if (!pool) {
     pool = new Pool({
