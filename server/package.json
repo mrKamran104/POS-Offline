@@ -7,7 +7,8 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "db:migrate": "node src/db/migrate.js",
-    "keys:generate": "node scripts/generate-keys.js"
+    "keys:generate": "node scripts/generate-keys.js",
+    "keys:print-env": "node scripts/print-keys-for-env.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

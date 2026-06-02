@@ -1,0 +1,26 @@
+# Render Blueprint — use branch `license-platform` (repo root = this app, no Root Directory needed).
+
+services:
+  - type: web
+    name: payilo-license-platform
+    runtime: node
+    buildCommand: npm install && npm run build && npm run db:migrate
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_JWT_SECRET
+        generateValue: true
+      - key: POS_REGISTRATION_KEY
+        generateValue: true
+      - key: RSA_PRIVATE_KEY
+        sync: false
+      - key: RSA_PUBLIC_KEY
+        sync: false
+      - key: DEFAULT_ADMIN_EMAIL
+        value: admin@payilo.com
+      - key: DEFAULT_ADMIN_PASSWORD
+        sync: false

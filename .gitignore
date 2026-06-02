@@ -5,3 +5,5 @@ dist/
 server/keys/private.pem
 *.log
 .DS_Store
+*.tsbuildinfo
+client/dist/
