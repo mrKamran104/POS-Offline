@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { fork } = require('child_process');
 const http = require('http');
+require('./loadEnv.cjs').loadLicenseEnv();
 const license = require('./license/index.cjs');
 
 const IS_DEV = !app.isPackaged;

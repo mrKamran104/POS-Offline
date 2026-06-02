@@ -37,10 +37,28 @@ Open http://localhost:8080 — DB in `backend/data/pos.db`.
 ```bash
 npm install
 cd backend && npm install && cd ..
+cp .env.license.example .env.license
+# Edit .env.license — set POS_REGISTRATION_KEY (same as Render)
+npm run license:copy-public-key
 npm run electron:dev
 ```
 
 Starts Vite + Electron. DB uses Electron userData folder.
+
+### License (desktop only)
+
+| Item | Value |
+|------|--------|
+| License admin | https://pos-offline.onrender.com |
+| Config file | `.env.license` (see `.env.license.example`) |
+
+1. Copy `.env.license.example` → `.env.license` and set `POS_REGISTRATION_KEY` (must match Render).
+2. Run `npm run license:copy-public-key` before `electron:build` (fetches public key from license server).
+3. Desktop app: **Register device** → issue license in admin portal → paste token.
+
+Web app (`npm run dev`) has **no license check**.
+
+Dev shortcut: `LICENSE_SKIP=1` in `.env.license`.
 
 ---
 

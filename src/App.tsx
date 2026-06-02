@@ -8,6 +8,7 @@ import { AuthProvider } from "./contexts/AuthContext";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { LicenseGate } from "./components/LicenseGate";
 import { Layout } from "./components/Layout";
+import { isDesktopApp } from "./lib/isDesktop";
 import Dashboard from "./pages/Dashboard";
 import Products from "./pages/Products";
 import Customers from "./pages/Customers";
@@ -24,6 +25,72 @@ import LicenseActivate from "./pages/LicenseActivate";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
+const isDesktop = isDesktopApp();
+
+function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/auth" element={<Auth />} />
+      {isDesktop && <Route path="/license" element={<LicenseActivate />} />}
+      <Route path="/" element={
+        <ProtectedRoute>
+          <Layout><Dashboard /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/products" element={
+        <ProtectedRoute requireAdmin>
+          <Layout><Products /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/customers" element={
+        <ProtectedRoute>
+          <Layout><Customers /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/pos" element={
+        <ProtectedRoute>
+          <Layout><POS /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/invoices" element={
+        <ProtectedRoute>
+          <Layout><Invoices /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/returns" element={
+        <ProtectedRoute>
+          <Layout><Returns /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/analytics" element={
+        <ProtectedRoute requireAdmin>
+          <Layout><Analytics /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/profile" element={
+        <ProtectedRoute>
+          <Layout><Profile /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/about" element={
+        <ProtectedRoute>
+          <Layout><About /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/users" element={
+        <ProtectedRoute requireAdmin>
+          <Layout><Users /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/admin" element={
+        <ProtectedRoute requireAdmin>
+          <Layout><Admin /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="*" element={<NotFound />} />
+    </Routes>
+  );
+}
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
@@ -33,68 +100,13 @@ const App = () => (
           <Toaster />
           <Sonner />
           <BrowserRouter>
-            <LicenseGate>
-            <Routes>
-              <Route path="/auth" element={<Auth />} />
-              <Route path="/license" element={<LicenseActivate />} />
-              <Route path="/" element={
-                <ProtectedRoute>
-                  <Layout><Dashboard /></Layout>
-                </ProtectedRoute>
-              } />
-              <Route path="/products" element={
-                <ProtectedRoute requireAdmin>
-                  <Layout><Products /></Layout>
-                </ProtectedRoute>
-              } />
-              <Route path="/customers" element={
-                <ProtectedRoute>
-                  <Layout><Customers /></Layout>
-                </ProtectedRoute>
-              } />
-              <Route path="/pos" element={
-                <ProtectedRoute>
-                  <Layout><POS /></Layout>
-                </ProtectedRoute>
-              } />
-              <Route path="/invoices" element={
-                <ProtectedRoute>
-                  <Layout><Invoices /></Layout>
-                </ProtectedRoute>
-              } />
-              <Route path="/returns" element={
-                <ProtectedRoute>
-                  <Layout><Returns /></Layout>
-                </ProtectedRoute>
-              } />
-              <Route path="/analytics" element={
-                <ProtectedRoute requireAdmin>
-                  <Layout><Analytics /></Layout>
-                </ProtectedRoute>
-              } />
-              <Route path="/profile" element={
-                <ProtectedRoute>
-                  <Layout><Profile /></Layout>
-                </ProtectedRoute>
-              } />
-              <Route path="/about" element={
-                <ProtectedRoute>
-                  <Layout><About /></Layout>
-                </ProtectedRoute>
-              } />
-              <Route path="/users" element={
-                <ProtectedRoute requireAdmin>
-                  <Layout><Users /></Layout>
-                </ProtectedRoute>
-              } />
-              <Route path="/admin" element={
-                <ProtectedRoute requireAdmin>
-                  <Layout><Admin /></Layout>
-                </ProtectedRoute>
-              } />
-              <Route path="*" element={<NotFound />} />
-            </Routes>
-            </LicenseGate>
+            {isDesktop ? (
+              <LicenseGate>
+                <AppRoutes />
+              </LicenseGate>
+            ) : (
+              <AppRoutes />
+            )}
           </BrowserRouter>
         </TooltipProvider>
       </POSProvider>

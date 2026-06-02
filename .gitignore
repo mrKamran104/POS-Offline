@@ -15,9 +15,7 @@ dist
 dist-ssr
 release
 *.local
-license-platform/server/keys/private.pem
-license-platform/server/.env
-license-platform/client/.env
+.env.license
 electron/license/public.pem
 
 # Editor directories and files

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Navigate } from 'react-router-dom';
 import { KeyRound, Monitor, Copy, RefreshCw } from 'lucide-react';
 import { useLicense } from '@/hooks/useLicense';
 import { Button } from '@/components/ui/button';
@@ -10,12 +10,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { useToast } from '@/hooks/use-toast';
 
 export default function LicenseActivate() {
-  const { status, device, activate, registerDevice, refresh, isLocked } = useLicense();
+  const { status, device, activate, registerDevice, refresh, isLocked, isDesktop } = useLicense();
   const [token, setToken] = useState('');
   const [shopName, setShopName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
+
+  if (!isDesktop) {
+    return <Navigate to="/auth" replace />;
+  }
 
   const handleActivate = async (e: React.FormEvent) => {
     e.preventDefault();

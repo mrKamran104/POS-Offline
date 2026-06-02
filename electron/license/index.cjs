@@ -85,6 +85,9 @@ async function activateLicense(userDataDir, token) {
 }
 
 async function registerDeviceOnline(userDataDir, appVersion, shopName) {
+  if (!config.registrationKey) {
+    throw new Error('POS_REGISTRATION_KEY is not set. Add it to .env.license (same value as Render).');
+  }
   const { deviceId, fingerprintMeta } = getOrCreateDeviceId(userDataDir);
   const base = config.licenseServerUrl.replace(/\/$/, '');
   const url = `${base}/api/v1/devices/register`;

@@ -6,7 +6,7 @@ const PUBLIC_KEY_PATH = path.join(__dirname, 'public.pem');
 async function verifyToken(token) {
   if (!fs.existsSync(PUBLIC_KEY_PATH)) {
     throw new Error(
-      'License public key missing. Run: npm run license:copy-public-key (after keys:generate on license server)'
+      'License public key missing. Run: npm run license:copy-public-key'
     );
   }
 
