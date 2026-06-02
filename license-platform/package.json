@@ -1,0 +1,19 @@
+{
+  "name": "payilo-license-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Payilo license API + admin UI (single deploy for Render)",
+  "scripts": {
+    "postinstall": "npm install --prefix server && npm install --prefix client",
+    "build": "cd client && VITE_API_URL=/api/v1 npm run build",
+    "start": "node server/src/index.js",
+    "db:migrate": "npm run db:migrate --prefix server",
+    "keys:generate": "npm run keys:generate --prefix server",
+    "keys:print-env": "npm run keys:print-env --prefix server",
+    "dev:server": "npm run dev --prefix server",
+    "dev:client": "npm run dev --prefix client"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,4 +1,6 @@
-const API = import.meta.env.VITE_API_URL || 'http://localhost:4000/api/v1';
+const API =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? '/api/v1' : 'http://localhost:4000/api/v1');
 
 function getToken() {
   return localStorage.getItem('license_admin_token');

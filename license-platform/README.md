@@ -85,21 +85,53 @@ LICENSE_SKIP=1 npm run electron:dev
 
 ## Production deployment
 
-Deploy **server** and **client** on separate hosts (recommended):
+### Option A — Single service on Render (recommended)
+
+One Node process serves **API + admin UI** from `license-platform/`:
+
+1. [Render](https://render.com) → **New Web Service** → connect repo.
+2. **Root Directory:** `license-platform`
+3. **Build:** `npm install && npm run build && npm run db:migrate`
+4. **Start:** `npm start`
+5. **Health check path:** `/api/health`
+
+Or use **Blueprint** with `license-platform/render.yaml`.
+
+**Environment variables** (Render dashboard):
+
+| Variable | Notes |
+|----------|--------|
+| `DATABASE_URL` | Neon connection string |
+| `ADMIN_JWT_SECRET` | Min 32 random chars |
+| `POS_REGISTRATION_KEY` | Same as POS desktop builds |
+| `RSA_PRIVATE_KEY` / `RSA_PUBLIC_KEY` | PEM text (`\n` for newlines). Generate locally: `npm run keys:generate` in `server/`, then paste. **Keep the same keys across deploys** or issued licenses break. |
+| `DEFAULT_ADMIN_PASSWORD` | Change after first login |
+
+After deploy, open `https://your-service.onrender.com` for the admin portal. POS apps use:
+
+```bash
+LICENSE_SERVER_URL=https://your-service.onrender.com
+```
+
+**Local production smoke test:**
+
+```bash
+cd license-platform
+cp .env.example .env   # fill DATABASE_URL + secrets
+npm install
+cd server && npm run keys:generate && cd ..
+npm run build
+NODE_ENV=production npm start
+```
+
+### Option B — Split API and admin UI
 
 | Service | Example |
 |---------|---------|
 | API | `https://license-api.payilo.com` |
 | Admin UI | `https://license.payilo.com` |
 
-**Server `.env`:**
-
-- `DATABASE_URL` — Neon connection string (you will add later)
-- `ADMIN_JWT_SECRET` — min 32 random chars
-- `POS_REGISTRATION_KEY` — shared secret with POS builds
-- `CORS_ORIGINS` — admin portal URL(s)
-
-**Client build:**
+Set `SERVE_CLIENT=false` on the API host. Build client with:
 
 ```bash
 VITE_API_URL=https://license-api.payilo.com/api/v1 npm run build

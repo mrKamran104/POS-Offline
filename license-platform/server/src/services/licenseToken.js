@@ -10,16 +10,28 @@ const KEYS_DIR = path.join(__dirname, '../../keys');
 let privateKey = null;
 let publicKeyPem = null;
 
+function readPem(envName, fileName) {
+  const fromEnv = process.env[envName];
+  if (fromEnv) return fromEnv.replace(/\\n/g, '\n');
+  const filePath = path.join(KEYS_DIR, fileName);
+  if (!fs.existsSync(filePath)) {
+    throw new Error(
+      `Missing ${fileName}. Run npm run keys:generate locally, or set ${envName} in production (Render env).`
+    );
+  }
+  return fs.readFileSync(filePath, 'utf8');
+}
+
 async function loadPrivateKey() {
   if (privateKey) return privateKey;
-  const pem = fs.readFileSync(path.join(KEYS_DIR, 'private.pem'), 'utf8');
+  const pem = readPem('RSA_PRIVATE_KEY', 'private.pem');
   privateKey = await importPKCS8(pem, 'RS256');
   return privateKey;
 }
 
 export function getPublicKeyPem() {
   if (!publicKeyPem) {
-    publicKeyPem = fs.readFileSync(path.join(KEYS_DIR, 'public.pem'), 'utf8');
+    publicKeyPem = readPem('RSA_PUBLIC_KEY', 'public.pem');
   }
   return publicKeyPem;
 }
