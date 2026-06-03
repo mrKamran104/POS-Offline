@@ -4,11 +4,13 @@ Professional desktop build with **safe database updates** and **app versioning**
 
 ## How it works
 
-| Layer | Location | Updates? |
-|-------|----------|----------|
-| App (UI + API code) | Program Files / `.app` | Yes — new installer |
-| Shop database | User data folder (`pos.db`) | No — stays on PC |
-| Schema migrations | Run automatically on startup | Yes — upgrades DB structure only |
+
+| Layer               | Location                     | Updates?                         |
+| ------------------- | ---------------------------- | -------------------------------- |
+| App (UI + API code) | Program Files / `.app`       | Yes — new installer              |
+| Shop database       | User data folder (`pos.db`)  | No — stays on PC                 |
+| Schema migrations   | Run automatically on startup | Yes — upgrades DB structure only |
+
 
 ### Data folder (per computer)
 
@@ -30,7 +32,7 @@ Before each DB schema upgrade, a backup is created: `pos.db.backup-pre-v{N}-{tim
 npm run dev
 ```
 
-Open http://localhost:8080 — DB in `backend/data/pos.db`.
+Open [http://localhost:8080](http://localhost:8080) — DB in `backend/data/pos.db`.
 
 ### Desktop (development)
 
@@ -47,10 +49,12 @@ Starts Vite + Electron. DB uses Electron userData folder.
 
 ### License (desktop only)
 
-| Item | Value |
-|------|--------|
-| License admin | https://pos-offline.onrender.com |
-| Config file | `.env.license` (see `.env.license.example`) |
+
+| Item          | Value                                                                |
+| ------------- | -------------------------------------------------------------------- |
+| License admin | [https://pos-offline.onrender.com](https://pos-offline.onrender.com) |
+| Config file   | `.env.license` (see `.env.license.example`)                          |
+
 
 1. Copy `.env.license.example` → `.env.license` and set `POS_REGISTRATION_KEY` (must match Render).
 2. Run `npm run license:copy-public-key` before `electron:build` (fetches public key from license server).
@@ -102,30 +106,31 @@ Without GitHub publish config, users can still **manually download** new install
 
 ## Release checklist
 
-- [ ] Bump `package.json` version
-- [ ] Add DB migration if schema changed (`backend/migrate.js`)
-- [ ] `npm run build` (test web build)
-- [ ] `npm run electron:build`
-- [ ] Test install on a machine with **existing** `pos.db` (upgrade path)
-- [ ] Upload installer to website / GitHub Releases
+- Bump `package.json` version
+- Add DB migration if schema changed (`backend/migrate.js`)
+- `npm run build` (test web build)
+- `npm run electron:build`
+- Test install on a machine with **existing** `pos.db` (upgrade path)
+- Upload installer to website / GitHub Releases
 
 ---
 
 ## Troubleshooting
 
 **App closes immediately / `spawn ENOTDIR`:** Rebuild with latest `electron/main.cjs` (uses `fork` + `Resources/backend`). Run:
+
 ```bash
 npm run build
 cd backend && npm install && cd ..
 npm run electron:build
 ```
 
-**`Cannot GET /` in desktop app:** Frontend must be in `Resources/dist` (included via `extraResources`). Always run `npm run build` before `electron:build`.
+`**Cannot GET /` in desktop app:** Frontend must be in `Resources/dist` (included via `extraResources`). Always run `npm run build` before `electron:build`.
 
 **Port in use:** Close other `npm run dev` instances.
 
 **DB reset in dev only:** Delete `backend/data/pos.db` (web dev) or Electron userData folder (desktop).
 
-**Migration failed:** Restore from `pos.db.backup-pre-v*` in the data folder.
+**Migration failed:** Restore from `pos.db.backup-pre-v`* in the data folder.
 
 **First install — no database needed:** App creates `pos.db` automatically in user data folder on first launch.

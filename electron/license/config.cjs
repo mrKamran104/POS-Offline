@@ -1,4 +1,4 @@
-require('./loadEnv.cjs').loadLicenseEnv();
+require('../loadEnv.cjs').loadLicenseEnv();
 
 module.exports = {
   licenseServerUrl: process.env.LICENSE_SERVER_URL || 'https://pos-offline.onrender.com',
