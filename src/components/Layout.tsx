@@ -34,16 +34,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
     { name: 'Customers', href: '/customers', icon: Users },
     { name: 'Invoices', href: '/invoices', icon: FileText },
     { name: 'Returns', href: '/returns', icon: RotateCcw },
-    { name: 'About', href: '/about', icon: Info },
   ];
+
+  const aboutItem = { name: 'About', href: '/about', icon: Info };
 
   const adminMainNavigation = [
     ...cashierNavigation,
     { name: 'Products', href: '/products', icon: Package },
     { name: 'Analytics', href: '/analytics', icon: BarChart3 },
+    aboutItem,
   ];
 
-  const mainNavigation = isAdmin ? adminMainNavigation : cashierNavigation;
+  const mainNavigation = isAdmin ? adminMainNavigation : [...cashierNavigation, aboutItem];
 
   const adminSectionNav = isAdmin
     ? [
