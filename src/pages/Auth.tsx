@@ -7,7 +7,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2, ShoppingCart, Shield } from 'lucide-react';
+import { Loader2, Shield } from 'lucide-react';
+import { BrandHeader } from '@/components/BrandLogo';
+import { BRAND } from '@/lib/branding';
 import { z } from 'zod';
 
 const loginSchema = z.object({
@@ -134,9 +136,7 @@ export default function Auth() {
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
         <Card className="w-full max-w-md shadow-xl animate-fade-in">
           <CardHeader className="text-center space-y-4">
-            <div className="mx-auto w-16 h-16 bg-primary rounded-2xl flex items-center justify-center">
-              <Shield className="w-8 h-8 text-primary-foreground" />
-            </div>
+            <BrandHeader layout="wordmark" />
             <CardTitle className="text-2xl font-bold">Initial Setup</CardTitle>
             <CardDescription>Create the first admin account to get started.</CardDescription>
           </CardHeader>
@@ -201,10 +201,8 @@ export default function Auth() {
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
       <Card className="w-full max-w-md shadow-xl animate-fade-in">
         <CardHeader className="text-center space-y-4">
-          <div className="mx-auto w-16 h-16 bg-primary rounded-2xl flex items-center justify-center">
-            <ShoppingCart className="w-8 h-8 text-primary-foreground" />
-          </div>
-          <CardTitle className="text-2xl font-bold">POS System</CardTitle>
+          <BrandHeader layout="wordmark" />
+          <CardTitle className="text-2xl font-bold">{BRAND.name}</CardTitle>
           <CardDescription>Sign in to access your account</CardDescription>
         </CardHeader>
         <CardContent>

@@ -148,8 +148,17 @@ function stopBackend() {
   }
 }
 
+function getAppIconPath() {
+  const candidates = [
+    path.join(__dirname, '..', 'build', 'icon.png'),
+    path.join(__dirname, '..', 'public', 'favicon.ico'),
+  ];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
 function createWindow() {
   const preloadPath = path.join(__dirname, 'preload.cjs');
+  const iconPath = getAppIconPath();
 
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -158,6 +167,7 @@ function createWindow() {
     minHeight: 640,
     title: 'Payilo POS',
     show: false,
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,

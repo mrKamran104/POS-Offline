@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
-import { KeyRound, Monitor, Copy, RefreshCw } from 'lucide-react';
+import { Monitor, Copy, RefreshCw } from 'lucide-react';
 import { useLicense } from '@/hooks/useLicense';
+import { BrandLogo } from '@/components/BrandLogo';
+import { BRAND } from '@/lib/branding';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
@@ -68,9 +70,9 @@ export default function LicenseActivate() {
       <Card className="w-full max-w-lg">
         <CardHeader>
           <div className="flex items-center gap-3">
-            <KeyRound className="h-10 w-10 text-primary" />
+            <BrandLogo variant="mark" className="h-10 w-10" />
             <div>
-              <CardTitle>Activate Payilo POS</CardTitle>
+              <CardTitle>Activate {BRAND.name}</CardTitle>
               <CardDescription>
                 {isLocked
                   ? 'Your license has expired. Paste a new license token from your provider.'

@@ -1,0 +1,29 @@
+{
+  "name": "Payilo POS",
+  "short_name": "Payilo",
+  "description": "Smart billing and sales management for shops",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.ico",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/PayiloLogo_1.png",
+      "sizes": "288x256",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

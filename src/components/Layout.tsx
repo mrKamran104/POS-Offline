@@ -20,6 +20,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
+import { BrandHeader } from '@/components/BrandLogo';
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
@@ -58,10 +59,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const NavContent = ({ onNavigate }: { onNavigate?: () => void }) => (
     <>
-      <div className="p-4 md:p-6 flex items-center gap-2">
-        <img src="/favicon.ico" alt="POS" className="w-7 h-7" />
-        <h1 className="text-xl md:text-2xl font-bold text-primary">POS System</h1>
-      </div>
+      <BrandHeader className="p-4 md:p-6" titleClassName="text-xl md:text-2xl" />
       <nav className="space-y-1 px-3 flex-1">
         {/* Main Navigation */}
         {mainNavigation.map((item) => {
@@ -150,10 +148,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen flex flex-col md:flex-row">
       {/* Mobile Header - Fixed/Sticky */}
       <header className="md:hidden fixed top-0 left-0 right-0 z-50 flex items-center justify-between p-4 border-b border-border bg-card">
-        <div className="flex items-center gap-2">
-          <img src="/favicon.ico" alt="POS" className="w-6 h-6" />
-          <h1 className="text-xl font-bold text-primary">POS System</h1>
-        </div>
+        <BrandHeader titleClassName="text-xl" />
         <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
           <SheetTrigger asChild>
             <Button variant="ghost" size="icon">
