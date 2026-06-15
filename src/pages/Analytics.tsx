@@ -12,14 +12,18 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { usePrintAssets } from '@/hooks/usePrintAssets';
+import { printA4Report, SalesReportData } from '@/lib/print';
 import { 
-  DollarSign, 
+  DollarSign,
   TrendingUp, 
   TrendingDown, 
   Package, 
   ShoppingCart,
   Calendar,
-  BarChart3
+  BarChart3,
+  Printer,
 } from 'lucide-react';
 import { format, startOfDay, endOfDay, subDays, startOfMonth, endOfMonth, isWithinInterval, parseISO } from 'date-fns';
 import { 
@@ -35,6 +39,7 @@ import {
 
 export default function Analytics() {
   const { invoices, returns, products } = usePOS();
+  const { settings, logoUrl } = usePrintAssets();
   
   const [dateRange, setDateRange] = useState<'today' | 'week' | 'month' | 'custom'>('month');
   const [customStart, setCustomStart] = useState(format(subDays(new Date(), 30), 'yyyy-MM-dd'));
@@ -173,6 +178,38 @@ export default function Analytics() {
   // Low stock products
   const lowStockProducts = products.filter(p => p.stock < 10).slice(0, 5);
 
+  const periodLabel = useMemo(() => {
+    if (dateRange === 'custom') {
+      return `${format(parseISO(customStart), 'dd MMM yyyy')} — ${format(parseISO(customEnd), 'dd MMM yyyy')}`;
+    }
+    if (dateRange === 'today') return format(new Date(), 'dd MMM yyyy');
+    if (dateRange === 'week') return `Last 7 days · ${format(dateFilter.start, 'dd MMM')} — ${format(dateFilter.end, 'dd MMM yyyy')}`;
+    return format(dateFilter.start, 'MMMM yyyy');
+  }, [dateRange, customStart, customEnd, dateFilter]);
+
+  const handlePrintReport = () => {
+    const report: SalesReportData = {
+      periodLabel,
+      generatedAt: format(new Date(), 'PPpp'),
+      grossRevenue: metrics.grossRevenue,
+      totalRevenue: metrics.totalRevenue,
+      totalProfit: metrics.totalProfit,
+      totalRefunds: metrics.totalRefunds,
+      totalTransactions: metrics.totalTransactions,
+      totalReturns: metrics.totalReturns,
+      itemsSold: metrics.itemsSold - metrics.itemsReturned,
+      invoices: filteredInvoices.map((inv) => ({
+        invoiceNumber: inv.invoiceNumber,
+        date: format(new Date(inv.createdAt), 'dd MMM yyyy HH:mm'),
+        customerName: inv.customerName,
+        itemCount: inv.items.length,
+        total: inv.total,
+      })),
+      topProducts,
+    };
+    printA4Report(report, settings, logoUrl);
+  };
+
   return (
     <div className="p-4 md:p-8">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
@@ -212,6 +249,10 @@ export default function Analytics() {
               />
             </div>
           )}
+          <Button variant="outline" onClick={handlePrintReport}>
+            <Printer className="w-4 h-4 mr-2" />
+            Print A4 report
+          </Button>
         </div>
       </div>
 

@@ -1,0 +1,80 @@
+export type ThermalPaperWidth = '58mm' | '80mm';
+
+export interface ThermalTemplateConfig {
+  paperWidth: ThermalPaperWidth;
+  receiptLabel: string;
+  headerLine: string;
+  thankYouLine: string;
+  footerLine: string;
+  showAddress: boolean;
+  showPhone: boolean;
+  showCustomer: boolean;
+  showCashierLine: boolean;
+}
+
+export interface A4TemplateConfig {
+  invoiceTitle: string;
+  reportTitle: string;
+  reportFooter: string;
+  showLogo: boolean;
+}
+
+export interface PrintTemplateConfig {
+  currencySymbol: string;
+  thermal: ThermalTemplateConfig;
+  a4: A4TemplateConfig;
+}
+
+export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
+  currencySymbol: 'Rs',
+  thermal: {
+    paperWidth: '80mm',
+    receiptLabel: 'SALE RECEIPT',
+    headerLine: '',
+    thankYouLine: 'Thank you for shopping with us!',
+    footerLine: '',
+    showAddress: true,
+    showPhone: true,
+    showCustomer: true,
+    showCashierLine: false,
+  },
+  a4: {
+    invoiceTitle: 'TAX INVOICE',
+    reportTitle: 'SALES REPORT',
+    reportFooter: 'This is a computer-generated report.',
+    showLogo: true,
+  },
+};
+
+export function mergePrintTemplate(
+  partial?: Partial<PrintTemplateConfig> | null
+): PrintTemplateConfig {
+  if (!partial) return { ...DEFAULT_PRINT_TEMPLATE, thermal: { ...DEFAULT_PRINT_TEMPLATE.thermal }, a4: { ...DEFAULT_PRINT_TEMPLATE.a4 } };
+  return {
+    currencySymbol: partial.currencySymbol ?? DEFAULT_PRINT_TEMPLATE.currencySymbol,
+    thermal: { ...DEFAULT_PRINT_TEMPLATE.thermal, ...partial.thermal },
+    a4: { ...DEFAULT_PRINT_TEMPLATE.a4, ...partial.a4 },
+  };
+}
+
+export interface SalesReportRow {
+  invoiceNumber: string;
+  date: string;
+  customerName: string;
+  itemCount: number;
+  total: number;
+}
+
+export interface SalesReportData {
+  periodLabel: string;
+  generatedAt: string;
+  grossRevenue: number;
+  totalRevenue: number;
+  totalProfit: number;
+  totalRefunds: number;
+  totalTransactions: number;
+  totalReturns: number;
+  itemsSold: number;
+  invoices: SalesReportRow[];
+  topProducts: { name: string; quantity: number; revenue: number }[];
+}

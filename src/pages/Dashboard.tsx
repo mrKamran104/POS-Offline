@@ -8,7 +8,7 @@ import {
   getItemsReturnedCount,
   getReturnAmount,
 } from '@/lib/metrics';
-import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
+import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -35,7 +35,7 @@ import { cn } from '@/lib/utils';
 export default function Dashboard() {
   const navigate = useNavigate();
   const { invoices, returns, products, customers } = usePOS();
-  const { settings: invoiceSettings } = useInvoiceSettings();
+  const { settings: invoiceSettings, logoUrl } = usePrintAssets();
   
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -376,6 +376,7 @@ export default function Dashboard() {
       <InvoiceDetailModal
         invoice={selectedInvoice}
         settings={invoiceSettings}
+        logoUrl={logoUrl}
         open={modalOpen}
         onOpenChange={setModalOpen}
       />

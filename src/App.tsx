@@ -19,6 +19,7 @@ import Analytics from "./pages/Analytics";
 import Profile from "./pages/Profile";
 import Users from "./pages/Users";
 import Admin from "./pages/Admin";
+import Templates from "./pages/Templates";
 import About from "./pages/About";
 import Auth from "./pages/Auth";
 import LicenseActivate from "./pages/LicenseActivate";
@@ -85,6 +86,11 @@ function AppRoutes() {
       <Route path="/admin" element={
         <ProtectedRoute requireAdmin>
           <Layout><Admin /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/templates" element={
+        <ProtectedRoute requireAdmin>
+          <Layout><Templates /></Layout>
         </ProtectedRoute>
       } />
       <Route path="*" element={<NotFound />} />

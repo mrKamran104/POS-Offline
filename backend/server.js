@@ -694,13 +694,22 @@ app.delete('/api/returns/:id', (req, res) => {
 app.get('/api/settings/invoice', (req, res) => {
   try {
     const settings = db.prepare('SELECT * FROM invoice_settings LIMIT 1').get();
+    let templateConfig = {};
+    if (settings.template_config) {
+      try {
+        templateConfig = JSON.parse(settings.template_config);
+      } catch {
+        templateConfig = {};
+      }
+    }
     res.json({
       id: settings.id,
       companyName: settings.company_name,
       address: settings.address,
       phone: settings.phone,
       email: settings.email,
-      footerText: settings.footer_text
+      footerText: settings.footer_text,
+      templateConfig,
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -711,18 +720,38 @@ app.get('/api/settings/invoice', (req, res) => {
 app.put('/api/settings/invoice/:id', (req, res) => {
   try {
     const { id } = req.params;
-    const { companyName, address, phone, email, footerText } = req.body;
+    const { companyName, address, phone, email, footerText, templateConfig } = req.body;
 
-    db.prepare("UPDATE invoice_settings SET company_name = ?, address = ?, phone = ?, email = ?, footer_text = ?, updated_at = datetime('now') WHERE id = ?").run(companyName, address, phone, email, footerText, id);
+    const templateJson =
+      templateConfig !== undefined ? JSON.stringify(templateConfig) : undefined;
+
+    if (templateJson !== undefined) {
+      db.prepare(
+        "UPDATE invoice_settings SET company_name = ?, address = ?, phone = ?, email = ?, footer_text = ?, template_config = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(companyName, address, phone, email, footerText, templateJson, id);
+    } else {
+      db.prepare(
+        "UPDATE invoice_settings SET company_name = ?, address = ?, phone = ?, email = ?, footer_text = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(companyName, address, phone, email, footerText, id);
+    }
 
     const settings = db.prepare('SELECT * FROM invoice_settings WHERE id = ?').get(id);
+    let parsedTemplate = {};
+    if (settings.template_config) {
+      try {
+        parsedTemplate = JSON.parse(settings.template_config);
+      } catch {
+        parsedTemplate = {};
+      }
+    }
     res.json({
       id: settings.id,
       companyName: settings.company_name,
       address: settings.address,
       phone: settings.phone,
       email: settings.email,
-      footerText: settings.footer_text
+      footerText: settings.footer_text,
+      templateConfig: parsedTemplate,
     });
   } catch (error) {
     res.status(500).json({ error: error.message });

@@ -1,8 +1,8 @@
 import { useState, useMemo } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { useAuth } from '@/contexts/AuthContext';
-import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
-import { printInvoice } from '@/components/InvoiceTemplate';
+import { usePrintAssets } from '@/hooks/usePrintAssets';
+import { printThermalReceipt, printA4Invoice } from '@/lib/print';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -18,7 +18,7 @@ import { format } from 'date-fns';
 export default function Invoices() {
   const { invoices, products, deleteInvoice, refreshData } = usePOS();
   const { isAdmin } = useAuth();
-  const { settings } = useInvoiceSettings();
+  const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -33,8 +33,12 @@ export default function Invoices() {
     );
   }, [invoices, searchTerm]);
 
-  const handlePrint = (invoice: Invoice) => {
-    printInvoice(invoice, settings);
+  const handlePrintReceipt = (invoice: Invoice) => {
+    printThermalReceipt(invoice, settings);
+  };
+
+  const handlePrintA4 = (invoice: Invoice) => {
+    printA4Invoice(invoice, settings, logoUrl);
   };
 
   const handleDelete = async () => {
@@ -126,7 +130,7 @@ export default function Invoices() {
                         <Button size="sm" variant="ghost" onClick={() => setViewingInvoice(invoice)}>
                           <Eye className="w-4 h-4" />
                         </Button>
-                        <Button size="sm" variant="ghost" onClick={() => handlePrint(invoice)}>
+                        <Button size="sm" variant="ghost" onClick={() => handlePrintReceipt(invoice)} title="Thermal receipt">
                           <Printer className="w-4 h-4" />
                         </Button>
                         {isAdmin && (
@@ -212,9 +216,12 @@ export default function Invoices() {
                 </div>
 
                 <div className="flex justify-end gap-2 pt-4">
-                  <Button variant="outline" onClick={() => handlePrint(viewingInvoice)}>
+                  <Button variant="outline" onClick={() => handlePrintReceipt(viewingInvoice)}>
                     <Printer className="w-4 h-4 mr-2" />
-                    Print
+                    Receipt
+                  </Button>
+                  <Button variant="secondary" onClick={() => handlePrintA4(viewingInvoice)}>
+                    A4
                   </Button>
                   {isAdmin && (
                     <Button

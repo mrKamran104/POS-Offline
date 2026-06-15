@@ -3,7 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 /** Bump when adding a new migration below */
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 function getSchemaVersion(db) {
   const table = db
@@ -188,10 +188,18 @@ function migrationV3(db) {
   `);
 }
 
+function migrationV4(db) {
+  const cols = db.prepare('PRAGMA table_info(invoice_settings)').all();
+  if (!cols.some((c) => c.name === 'template_config')) {
+    db.exec(`ALTER TABLE invoice_settings ADD COLUMN template_config TEXT DEFAULT '{}'`);
+  }
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
   3: migrationV3,
+  4: migrationV4,
 };
 
 /**

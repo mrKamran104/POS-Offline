@@ -212,6 +212,7 @@ export const api = {
     phone?: string;
     email?: string;
     footerText?: string;
+    templateConfig?: Record<string, unknown>;
   }) {
     return fetchAPI(`/settings/invoice/${id}`, {
       method: 'PUT',

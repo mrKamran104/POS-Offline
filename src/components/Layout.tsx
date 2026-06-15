@@ -13,7 +13,8 @@ import {
   Menu, 
   Info,
   Settings,
-  RotateCcw
+  RotateCcw,
+  LayoutTemplate
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
@@ -49,6 +50,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const adminSectionNav = isAdmin
     ? [
+        { name: 'Templates', href: '/templates', icon: LayoutTemplate },
         { name: 'Users', href: '/users', icon: Shield },
         { name: 'Admin', href: '/admin', icon: Settings },
       ]

@@ -75,4 +75,5 @@ export interface InvoiceSettings {
   phone: string;
   email: string;
   footerText: string;
+  templateConfig?: import('@/lib/print/types').PrintTemplateConfig;
 }

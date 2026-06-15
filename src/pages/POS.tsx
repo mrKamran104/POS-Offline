@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { usePOS } from '@/contexts/POSContext';
-import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
-import { printInvoice } from '@/components/InvoiceTemplate';
+import { usePrintAssets } from '@/hooks/usePrintAssets';
+import { printThermalReceipt } from '@/lib/print';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -16,7 +16,7 @@ import { InvoiceItem, Invoice } from '@/types/pos';
 
 export default function POS() {
   const { products, customers, addInvoice } = usePOS();
-  const { settings } = useInvoiceSettings();
+  const { settings } = usePrintAssets();
   const { toast } = useToast();
   
   const [cart, setCart] = useState<InvoiceItem[]>([]);
@@ -142,7 +142,7 @@ export default function POS() {
       setShowSuccessDialog(true);
       
       toast({ title: `Invoice ${invoiceNumber} created successfully` });
-      printInvoice(invoiceForPrint, settings);
+      printThermalReceipt(invoiceForPrint, settings);
       clearCart();
     } catch (error) {
       toast({ title: 'Failed to create invoice', variant: 'destructive' });
@@ -151,7 +151,7 @@ export default function POS() {
 
   const handlePrintAgain = () => {
     if (lastInvoice) {
-      printInvoice(lastInvoice, settings);
+      printThermalReceipt(lastInvoice, settings);
     }
   };
 
