@@ -8,6 +8,7 @@ import {
   getItemsReturnedCount,
   getReturnAmount,
 } from '@/lib/metrics';
+import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -29,20 +30,20 @@ import {
   AlertCircle,
   RotateCcw
 } from 'lucide-react';
-import { format, isToday, isThisWeek, startOfWeek } from 'date-fns';
 import { cn } from '@/lib/utils';
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const { invoices, returns, products, customers } = usePOS();
   const { settings: invoiceSettings, logoUrl } = usePrintAssets();
+  const { formatMoney, formatDate, isToday, isThisWeek } = useShopLocale();
   
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
   // Today's metrics (net of returns)
-  const todayInvoices = invoices.filter(i => isToday(new Date(i.createdAt)));
-  const todayReturns = returns.filter(r => isToday(new Date(r.createdAt)));
+  const todayInvoices = invoices.filter(i => isToday(i.createdAt));
+  const todayReturns = returns.filter(r => isToday(r.createdAt));
   const todayRevenue = getNetSales(todayInvoices, todayReturns);
   const todayProfit = getNetProfit(todayInvoices, todayReturns);
   const todayItemsSold = getItemsSoldCount(todayInvoices);
@@ -50,8 +51,8 @@ export default function Dashboard() {
   const todayRefundAmount = getReturnAmount(todayReturns);
 
   // This week's metrics
-  const weekInvoices = invoices.filter(i => isThisWeek(new Date(i.createdAt), { weekStartsOn: 0 }));
-  const weekReturns = returns.filter(r => isThisWeek(new Date(r.createdAt), { weekStartsOn: 0 }));
+  const weekInvoices = invoices.filter(i => isThisWeek(i.createdAt));
+  const weekReturns = returns.filter(r => isThisWeek(r.createdAt));
   const weekRevenue = getNetSales(weekInvoices, weekReturns);
 
   // Stock alerts
@@ -159,14 +160,14 @@ export default function Dashboard() {
               <div>
                 <p className="text-sm font-medium text-muted-foreground">Today's Net Sales</p>
                 <p className="text-2xl lg:text-3xl font-bold text-foreground mt-1">
-                  ${todayRevenue.toFixed(2)}
+                  {formatMoney(todayRevenue)}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
                   {todayInvoices.length} sale{todayInvoices.length !== 1 ? 's' : ''}
                   {todayReturns.length > 0 && ` • ${todayReturns.length} return${todayReturns.length !== 1 ? 's' : ''}`}
                 </p>
                 {todayRefundAmount > 0 && (
-                  <p className="text-xs text-orange-600">-${todayRefundAmount.toFixed(2)} refunded</p>
+                  <p className="text-xs text-orange-600">-{formatMoney(todayRefundAmount)} refunded</p>
                 )}
               </div>
               <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
@@ -182,7 +183,7 @@ export default function Dashboard() {
               <div>
                 <p className="text-sm font-medium text-muted-foreground">Today's Net Profit</p>
                 <p className="text-2xl lg:text-3xl font-bold text-green-600 mt-1">
-                  ${todayProfit.toFixed(2)}
+                  {formatMoney(todayProfit)}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
                   {todayItemsSold - todayItemsReturned} net items sold
@@ -201,7 +202,7 @@ export default function Dashboard() {
               <div>
                 <p className="text-sm font-medium text-muted-foreground">This Week</p>
                 <p className="text-2xl lg:text-3xl font-bold text-foreground mt-1">
-                  ${weekRevenue.toFixed(2)}
+                  {formatMoney(weekRevenue)}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
                   {weekInvoices.length} invoice{weekInvoices.length !== 1 ? 's' : ''}
@@ -284,7 +285,7 @@ export default function Dashboard() {
                       <div>
                         <p className="font-medium text-foreground">{activity.number}</p>
                         <p className="text-sm text-muted-foreground">
-                          {activity.customerName} • {format(new Date(activity.createdAt), 'MMM d, HH:mm')}
+                          {activity.customerName} • {formatDate(activity.createdAt, 'short')}
                         </p>
                       </div>
                     </div>
@@ -293,13 +294,13 @@ export default function Dashboard() {
                         "font-semibold",
                         activity.type === 'return' && "text-orange-600"
                       )}>
-                        {activity.type === 'return' ? '-' : ''}${activity.amount.toFixed(2)}
+                        {activity.type === 'return' ? '-' : ''}{formatMoney(activity.amount)}
                       </p>
                       <p className={cn(
                         "text-xs",
                         activity.type === 'sale' ? "text-green-600" : "text-orange-600"
                       )}>
-                        {activity.type === 'sale' ? '+' : '-'}${activity.profit.toFixed(2)} profit
+                        {activity.type === 'sale' ? '+' : '-'}{formatMoney(activity.profit)} profit
                       </p>
                     </div>
                   </div>
@@ -344,7 +345,7 @@ export default function Dashboard() {
                 <div className="flex justify-between items-center">
                   <span className="text-sm font-medium">Inventory Value</span>
                   <span className="font-semibold">
-                    ${products.reduce((sum, p) => sum + (p.costPrice * p.stock), 0).toFixed(2)}
+                    {formatMoney(products.reduce((sum, p) => sum + (p.costPrice * p.stock), 0))}
                   </span>
                 </div>
               </div>

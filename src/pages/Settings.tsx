@@ -61,30 +61,38 @@ export default function SettingsPage() {
 
   if (authLoading || invoiceLoading) {
     return (
-      <div className="p-4 md:p-8 flex items-center justify-center min-h-[400px]">
+      <div className="p-8 flex justify-center min-h-[400px] items-center">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
       </div>
     );
   }
 
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto min-h-[calc(100vh-5rem)]">
-      <div className="mb-6 md:mb-8">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">
-            <Settings className="w-5 h-5 text-primary" />
-          </div>
-          <div>
-            <h1 className="text-2xl md:text-3xl font-bold text-foreground">Settings</h1>
-            <p className="text-muted-foreground mt-0.5">
-              Currency and timezone for POS, invoices, stock, and reports
-            </p>
-          </div>
+    <div className="p-4 md:p-8 max-w-7xl mx-auto">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-bold">Settings</h1>
+          <p className="text-muted-foreground mt-1">
+            Currency and timezone for POS, invoices, stock, and reports
+          </p>
         </div>
+        <Button type="submit" form="shop-settings-form" disabled={saving}>
+          {saving ? (
+            <>
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              Saving...
+            </>
+          ) : (
+            <>
+              <Save className="w-4 h-4 mr-2" />
+              Save settings
+            </>
+          )}
+        </Button>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+      <form id="shop-settings-form" onSubmit={handleSubmit} className="space-y-6">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           <Card className="h-full shadow-sm">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -156,22 +164,6 @@ export default function SettingsPage() {
             </Button>
           </CardContent>
         </Card>
-
-        <div className="flex justify-end">
-          <Button type="submit" disabled={saving}>
-            {saving ? (
-              <>
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Saving...
-              </>
-            ) : (
-              <>
-                <Save className="w-4 h-4 mr-2" />
-                Save settings
-              </>
-            )}
-          </Button>
-        </div>
       </form>
     </div>
   );

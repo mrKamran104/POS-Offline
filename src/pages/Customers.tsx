@@ -10,10 +10,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Plus, Pencil, Trash2, Search, Users, Phone, Mail, MapPin } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { useShopLocale } from '@/hooks/useShopLocale';
 
 export default function Customers() {
   const { customers, invoices, addCustomer, updateCustomer, deleteCustomer } = usePOS();
   const { isAdmin } = useAuth();
+  const { formatMoney } = useShopLocale();
   const { toast } = useToast();
   
   const [searchTerm, setSearchTerm] = useState('');
@@ -255,7 +257,7 @@ export default function Customers() {
                       
                       <div className="pt-3 border-t border-border flex justify-between text-sm">
                         <span className="text-muted-foreground">{stats.totalOrders} orders</span>
-                        <span className="font-medium">${stats.totalSpent.toFixed(2)} spent</span>
+                        <span className="font-medium">{formatMoney(stats.totalSpent)} spent</span>
                       </div>
                     </div>
                   );

@@ -2,10 +2,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Invoice, InvoiceSettings } from '@/types/pos';
-import { format } from 'date-fns';
 import { Printer, X, Package, Calendar, User, Receipt, FileText } from 'lucide-react';
 import { printA4Invoice, printThermalReceipt } from '@/lib/print';
-import { mergePrintTemplate } from '@/lib/print/types';
+import { useShopLocale } from '@/hooks/useShopLocale';
 
 interface InvoiceDetailModalProps {
   invoice: Invoice | null;
@@ -22,9 +21,9 @@ export function InvoiceDetailModal({
   open,
   onOpenChange,
 }: InvoiceDetailModalProps) {
-  if (!invoice) return null;
+  const { formatMoney, formatDate } = useShopLocale();
 
-  const sym = mergePrintTemplate(settings.templateConfig).currencySymbol;
+  if (!invoice) return null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -57,9 +56,7 @@ export function InvoiceDetailModal({
                 <Calendar className="w-4 h-4" />
                 Date & Time
               </div>
-              <p className="font-medium">
-                {format(new Date(invoice.createdAt), 'PPP')} at {format(new Date(invoice.createdAt), 'p')}
-              </p>
+              <p className="font-medium">{formatDate(invoice.createdAt, 'long')}</p>
             </div>
           </div>
 
@@ -83,8 +80,8 @@ export function InvoiceDetailModal({
                     <tr key={index} className="border-t">
                       <td className="p-3">{item.productName}</td>
                       <td className="p-3 text-center">{item.quantity}</td>
-                      <td className="p-3 text-right">{sym} {item.sellingPrice.toFixed(2)}</td>
-                      <td className="p-3 text-right font-medium">{sym} {item.total.toFixed(2)}</td>
+                      <td className="p-3 text-right">{formatMoney(item.sellingPrice)}</td>
+                      <td className="p-3 text-right font-medium">{formatMoney(item.total)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -96,19 +93,19 @@ export function InvoiceDetailModal({
             <div className="w-64 space-y-2">
               <div className="flex justify-between py-2 border-b">
                 <span className="text-muted-foreground">Subtotal</span>
-                <span className="font-medium">{sym} {invoice.subtotal.toFixed(2)}</span>
+                <span className="font-medium">{formatMoney(invoice.subtotal)}</span>
               </div>
               {invoice.discount > 0 && (
                 <div className="flex justify-between py-2 border-b">
                   <span className="text-muted-foreground">Discount</span>
                   <Badge variant="destructive" className="font-medium">
-                    -{sym} {invoice.discount.toFixed(2)}
+                    -{formatMoney(invoice.discount)}
                   </Badge>
                 </div>
               )}
               <div className="flex justify-between py-3 text-lg font-bold border-t-2">
                 <span>Total</span>
-                <span className="text-primary">{sym} {invoice.total.toFixed(2)}</span>
+                <span className="text-primary">{formatMoney(invoice.total)}</span>
               </div>
             </div>
           </div>

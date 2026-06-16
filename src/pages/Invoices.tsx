@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
+import { useShopLocale } from '@/hooks/useShopLocale';
 import { printThermalReceipt, printA4Invoice } from '@/lib/print';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -13,12 +14,11 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Search, Eye, Printer, Trash2, FileText, TriangleAlert as AlertTriangle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { Invoice } from '@/types/pos';
-import { format } from 'date-fns';
-
 export default function Invoices() {
   const { invoices, products, deleteInvoice, refreshData } = usePOS();
   const { isAdmin } = useAuth();
   const { settings, logoUrl } = usePrintAssets();
+  const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -112,17 +112,17 @@ export default function Invoices() {
                         <span className="text-muted-foreground truncate">{invoice.customerName}</span>
                       </div>
                       <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <span>{format(new Date(invoice.createdAt), 'MMM d, yyyy h:mm a')}</span>
+                        <span>{formatDate(invoice.createdAt, 'short')}</span>
                         <span>•</span>
                         <span>{invoice.items.length} item(s)</span>
                       </div>
                     </div>
                     <div className="flex items-center gap-4">
                       <div className="text-right">
-                        <p className="font-bold text-lg">${invoice.total.toFixed(2)}</p>
+                        <p className="font-bold text-lg">{formatMoney(invoice.total)}</p>
                         {invoice.discount > 0 && (
                           <p className="text-xs text-muted-foreground">
-                            Discount: ${invoice.discount.toFixed(2)}
+                            Discount: {formatMoney(invoice.discount)}
                           </p>
                         )}
                       </div>
@@ -169,7 +169,7 @@ export default function Invoices() {
                   </div>
                   <div>
                     <p className="text-muted-foreground">Date</p>
-                    <p className="font-medium">{format(new Date(viewingInvoice.createdAt), 'PPpp')}</p>
+                    <p className="font-medium">{formatDate(viewingInvoice.createdAt, 'long')}</p>
                   </div>
                 </div>
 
@@ -187,8 +187,8 @@ export default function Invoices() {
                       <TableRow key={item.productId}>
                         <TableCell>{item.productName}</TableCell>
                         <TableCell className="text-right">{item.quantity}</TableCell>
-                        <TableCell className="text-right">${item.sellingPrice.toFixed(2)}</TableCell>
-                        <TableCell className="text-right">${item.total.toFixed(2)}</TableCell>
+                        <TableCell className="text-right">{formatMoney(item.sellingPrice)}</TableCell>
+                        <TableCell className="text-right">{formatMoney(item.total)}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -197,21 +197,21 @@ export default function Invoices() {
                 <div className="border-t pt-4 space-y-2 text-sm">
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Subtotal</span>
-                    <span>${viewingInvoice.subtotal.toFixed(2)}</span>
+                    <span>{formatMoney(viewingInvoice.subtotal)}</span>
                   </div>
                   {viewingInvoice.discount > 0 && (
                     <div className="flex justify-between text-destructive">
                       <span>Discount</span>
-                      <span>-${viewingInvoice.discount.toFixed(2)}</span>
+                      <span>-{formatMoney(viewingInvoice.discount)}</span>
                     </div>
                   )}
                   <div className="flex justify-between font-bold text-lg pt-2 border-t">
                     <span>Total</span>
-                    <span>${viewingInvoice.total.toFixed(2)}</span>
+                    <span>{formatMoney(viewingInvoice.total)}</span>
                   </div>
                   <div className="flex justify-between text-muted-foreground">
                     <span>Profit</span>
-                    <span className="text-green-600">${viewingInvoice.profit.toFixed(2)}</span>
+                    <span className="text-green-600">{formatMoney(viewingInvoice.profit)}</span>
                   </div>
                 </div>
 

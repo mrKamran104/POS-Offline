@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { useAuth } from '@/contexts/AuthContext';
+import { useShopLocale } from '@/hooks/useShopLocale';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -16,6 +17,7 @@ import { useToast } from '@/hooks/use-toast';
 export default function Products() {
   const { products, addProduct, updateProduct, deleteProduct } = usePOS();
   const { isAdmin } = useAuth();
+  const { formatMoney, currency } = useShopLocale();
   const { toast } = useToast();
   
   const [searchTerm, setSearchTerm] = useState('');
@@ -165,7 +167,7 @@ export default function Products() {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="costPrice">Cost Price ($)</Label>
+                    <Label htmlFor="costPrice">Cost Price ({currency})</Label>
                     <Input
                       id="costPrice"
                       type="number"
@@ -178,7 +180,7 @@ export default function Products() {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="sellingPrice">Selling Price ($)</Label>
+                    <Label htmlFor="sellingPrice">Selling Price ({currency})</Label>
                     <Input
                       id="sellingPrice"
                       type="number"
@@ -229,7 +231,7 @@ export default function Products() {
                       <span className="font-medium text-accent">
                         {(((parseFloat(formData.sellingPrice) - parseFloat(formData.costPrice)) / parseFloat(formData.sellingPrice)) * 100).toFixed(1)}%
                       </span>
-                      {' '}(${(parseFloat(formData.sellingPrice) - parseFloat(formData.costPrice)).toFixed(2)} per unit)
+                      {' '}({formatMoney(parseFloat(formData.sellingPrice) - parseFloat(formData.costPrice))} per unit)
                     </p>
                   </div>
                 )}
@@ -336,7 +338,7 @@ export default function Products() {
                         </div>
                         <div className="text-left sm:text-right">
                           <p className="text-xs text-muted-foreground">Price</p>
-                          <p className="font-medium">${product.sellingPrice.toFixed(2)}</p>
+                          <p className="font-medium">{formatMoney(product.sellingPrice)}</p>
                         </div>
                         <div className="text-left sm:text-right hidden md:block">
                           <p className="text-xs text-muted-foreground">Margin</p>

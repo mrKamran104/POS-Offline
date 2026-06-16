@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useToast } from '@/hooks/use-toast';
 import { Invoice, InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
-import { format } from 'date-fns';
+import { useShopLocale } from '@/hooks/useShopLocale';
 import {
   RotateCcw,
   Search,
@@ -33,6 +33,7 @@ interface ReturnCartItem extends ReturnItem {
 export default function Returns() {
   const { invoices, returns, addReturn, deleteReturn } = usePOS();
   const { isAdmin } = useAuth();
+  const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
 
   const [searchInvoice, setSearchInvoice] = useState('');
@@ -240,7 +241,7 @@ export default function Returns() {
                 <SelectContent>
                   {filteredInvoices.slice(0, 50).map((inv) => (
                     <SelectItem key={inv.id} value={inv.id}>
-                      {inv.invoiceNumber} — {inv.customerName} (${inv.total.toFixed(2)})
+                      {inv.invoiceNumber} — {inv.customerName} ({formatMoney(inv.total)})
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -254,7 +255,7 @@ export default function Returns() {
                 <CardTitle className="text-lg">2. Items to Return</CardTitle>
                 <CardDescription>
                   {selectedInvoice.invoiceNumber} • {selectedInvoice.customerName} •{' '}
-                  {format(new Date(selectedInvoice.createdAt), 'PPp')}
+                  {formatDate(selectedInvoice.createdAt, 'medium')}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -309,7 +310,7 @@ export default function Returns() {
                     <div>
                       <p className="font-medium">{item.productName}</p>
                       <p className="text-sm text-muted-foreground">
-                        ${item.sellingPrice.toFixed(2)} each
+                        {formatMoney(item.sellingPrice)} each
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -330,7 +331,7 @@ export default function Returns() {
                         <Plus className="w-4 h-4" />
                       </Button>
                       <span className="font-semibold w-20 text-right">
-                        ${item.total.toFixed(2)}
+                        {formatMoney(item.total)}
                       </span>
                       <Button
                         size="icon"
@@ -359,7 +360,7 @@ export default function Returns() {
                       {itemsCount} item{itemsCount !== 1 ? 's' : ''}
                     </p>
                     <p className="text-2xl font-bold text-orange-600">
-                      Refund: ${refundTotal.toFixed(2)}
+                      Refund: {formatMoney(refundTotal)}
                     </p>
                   </div>
                   <div className="flex gap-2">
@@ -393,7 +394,7 @@ export default function Returns() {
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">Refund amount</span>
-              <span className="font-bold text-orange-600">${refundTotal.toFixed(2)}</span>
+              <span className="font-bold text-orange-600">{formatMoney(refundTotal)}</span>
             </div>
             <p className="text-xs text-muted-foreground pt-2 border-t">
               On submit: product stock increases, dashboard sales & profit decrease automatically.
@@ -455,9 +456,9 @@ export default function Returns() {
                       </span>
                     </TableCell>
                     <TableCell className="font-semibold text-orange-600">
-                      -${ret.total.toFixed(2)}
+                      -{formatMoney(ret.total)}
                     </TableCell>
-                    <TableCell>{format(new Date(ret.createdAt), 'MMM d, yyyy HH:mm')}</TableCell>
+                    <TableCell>{formatDate(ret.createdAt, 'short')}</TableCell>
                     {isAdmin && (
                       <TableCell className="text-right">
                         <Button

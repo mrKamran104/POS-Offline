@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
+import { useShopLocale } from '@/hooks/useShopLocale';
 import { printThermalReceipt } from '@/lib/print';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -17,6 +18,7 @@ import { InvoiceItem, Invoice } from '@/types/pos';
 export default function POS() {
   const { products, customers, addInvoice } = usePOS();
   const { settings } = usePrintAssets();
+  const { formatMoney, currency } = useShopLocale();
   const { toast } = useToast();
   
   const [cart, setCart] = useState<InvoiceItem[]>([]);
@@ -212,7 +214,7 @@ export default function POS() {
                         <p className="text-xs text-muted-foreground hidden sm:block">{product.sku}</p>
                       </div>
                       <div className="flex items-end justify-between">
-                        <span className="text-sm sm:text-lg font-bold text-primary">${product.sellingPrice.toFixed(2)}</span>
+                        <span className="text-sm sm:text-lg font-bold text-primary">{formatMoney(product.sellingPrice)}</span>
                         <Badge 
                           variant={product.stock < 10 ? 'destructive' : 'secondary'}
                           className="text-xs"
@@ -290,7 +292,7 @@ export default function POS() {
                     <div className="flex-1 min-w-0">
                       <p className="font-medium text-xs sm:text-sm truncate">{item.productName}</p>
                       <p className="text-xs text-muted-foreground">
-                        ${item.sellingPrice.toFixed(2)} each
+                        {formatMoney(item.sellingPrice)} each
                       </p>
                     </div>
                     <div className="flex items-center gap-1">
@@ -313,7 +315,7 @@ export default function POS() {
                       </Button>
                     </div>
                     <div className="text-right min-w-[50px] sm:min-w-[60px]">
-                      <p className="font-semibold text-xs sm:text-sm">${item.total.toFixed(2)}</p>
+                      <p className="font-semibold text-xs sm:text-sm">{formatMoney(item.total)}</p>
                     </div>
                     <Button
                       size="icon"
@@ -333,7 +335,7 @@ export default function POS() {
           {cart.length > 0 && (
             <div className="mt-3 sm:mt-4 pt-3 sm:pt-4 border-t space-y-3 sm:space-y-4">
               <div>
-                <Label className="text-xs text-muted-foreground">Discount ($)</Label>
+                <Label className="text-xs text-muted-foreground">Discount ({currency})</Label>
                 <Input
                   type="number"
                   min="0"
@@ -348,21 +350,21 @@ export default function POS() {
               <div className="space-y-1 sm:space-y-2 text-sm">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Subtotal</span>
-                  <span className="font-medium">${subtotal.toFixed(2)}</span>
+                  <span className="font-medium">{formatMoney(subtotal)}</span>
                 </div>
                 {discount > 0 && (
                   <div className="flex justify-between text-destructive">
                     <span>Discount</span>
-                    <span>-${discount.toFixed(2)}</span>
+                    <span>-{formatMoney(discount)}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-base sm:text-lg font-bold pt-2 border-t">
                   <span>Total</span>
-                  <span>${total.toFixed(2)}</span>
+                  <span>{formatMoney(total)}</span>
                 </div>
                 <div className="flex justify-between text-xs text-muted-foreground">
                   <span>Profit</span>
-                  <span className="text-green-600">${profit.toFixed(2)}</span>
+                  <span className="text-green-600">{formatMoney(profit)}</span>
                 </div>
               </div>
 
@@ -403,7 +405,7 @@ export default function POS() {
                 </div>
                 <div className="flex justify-between text-base font-bold pt-2 border-t">
                   <span>Total</span>
-                  <span>${lastInvoice.total.toFixed(2)}</span>
+                  <span>{formatMoney(lastInvoice.total)}</span>
                 </div>
               </div>
             )}

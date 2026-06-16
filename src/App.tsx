@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { POSProvider } from "./contexts/POSContext";
 import { AuthProvider } from "./contexts/AuthContext";
+import { InvoiceSettingsProvider } from "./contexts/InvoiceSettingsContext";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { LicenseGate } from "./components/LicenseGate";
 import { Layout } from "./components/Layout";
@@ -101,7 +102,8 @@ function AppRoutes() {
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <AuthProvider>
-      <POSProvider>
+      <InvoiceSettingsProvider>
+        <POSProvider>
         <TooltipProvider>
           <Toaster />
           <Sonner />
@@ -115,7 +117,8 @@ const App = () => (
             )}
           </BrowserRouter>
         </TooltipProvider>
-      </POSProvider>
+        </POSProvider>
+      </InvoiceSettingsProvider>
     </AuthProvider>
   </QueryClientProvider>
 );

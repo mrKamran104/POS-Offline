@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
+import { useShopLocale } from '@/hooks/useShopLocale';
 import { printA4Report, SalesReportData } from '@/lib/print';
 import { 
   DollarSign,
@@ -25,7 +26,6 @@ import {
   BarChart3,
   Printer,
 } from 'lucide-react';
-import { format, startOfDay, endOfDay, subDays, startOfMonth, endOfMonth, isWithinInterval, parseISO } from 'date-fns';
 import { 
   LineChart, 
   Line, 
@@ -40,38 +40,86 @@ import {
 export default function Analytics() {
   const { invoices, returns, products } = usePOS();
   const { settings, logoUrl } = usePrintAssets();
-  
-  const [dateRange, setDateRange] = useState<'today' | 'week' | 'month' | 'custom'>('month');
-  const [customStart, setCustomStart] = useState(format(subDays(new Date(), 30), 'yyyy-MM-dd'));
-  const [customEnd, setCustomEnd] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const {
+    formatMoney,
+    formatDate,
+    isToday,
+    isInMonth,
+    isInRange,
+    nowParts,
+    todayKey,
+    subDaysFromKey,
+    dateKey,
+    timezone,
+  } = useShopLocale();
 
-  const dateFilter = useMemo(() => {
-    const now = new Date();
-    switch (dateRange) {
-      case 'today':
-        return { start: startOfDay(now), end: endOfDay(now) };
-      case 'week':
-        return { start: startOfDay(subDays(now, 7)), end: endOfDay(now) };
-      case 'month':
-        return { start: startOfMonth(now), end: endOfMonth(now) };
-      case 'custom':
-        return { start: startOfDay(parseISO(customStart)), end: endOfDay(parseISO(customEnd)) };
-    }
-  }, [dateRange, customStart, customEnd]);
+  const [dateRange, setDateRange] = useState<'today' | 'week' | 'month' | 'custom'>('month');
+  const [customStart, setCustomStart] = useState(() => {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' });
+    const [y, m, d] = today.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d - 30, 12, 0, 0));
+    return dt.toISOString().slice(0, 10);
+  });
+  const [customEnd, setCustomEnd] = useState(() =>
+    new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' })
+  );
+
+  const inSelectedPeriod = useMemo(() => {
+    const { year, month } = nowParts();
+    const today = todayKey();
+    return (date: Date | string) => {
+      switch (dateRange) {
+        case 'today':
+          return isToday(date);
+        case 'week':
+          return isInRange(date, subDaysFromKey(today, 6), today);
+        case 'month':
+          return isInMonth(date, year, month);
+        case 'custom':
+          return isInRange(date, customStart, customEnd);
+        default:
+          return true;
+      }
+    };
+  }, [dateRange, customStart, customEnd, isToday, isInMonth, isInRange, nowParts, todayKey, subDaysFromKey]);
+
+  const inPrevPeriod = useMemo(() => {
+    const { year, month } = nowParts();
+    const today = todayKey();
+    return (date: Date | string) => {
+      switch (dateRange) {
+        case 'today':
+          return dateKey(date) === subDaysFromKey(today, 1);
+        case 'week':
+          return isInRange(date, subDaysFromKey(today, 13), subDaysFromKey(today, 7));
+        case 'month': {
+          const prevMonth = month === 1 ? 12 : month - 1;
+          const prevYear = month === 1 ? year - 1 : year;
+          return isInMonth(date, prevYear, prevMonth);
+        }
+        case 'custom': {
+          const [sy, sm, sd] = customStart.split('-').map(Number);
+          const [ey, em, ed] = customEnd.split('-').map(Number);
+          const days = Math.round(
+            (Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86400000
+          );
+          const prevEnd = subDaysFromKey(customStart, 1);
+          const prevStart = subDaysFromKey(prevEnd, days);
+          return isInRange(date, prevStart, prevEnd);
+        }
+        default:
+          return false;
+      }
+    };
+  }, [dateRange, customStart, customEnd, isInMonth, isInRange, nowParts, todayKey, subDaysFromKey, dateKey]);
 
   const filteredInvoices = useMemo(() => {
-    return invoices.filter(inv => {
-      const invDate = new Date(inv.createdAt);
-      return isWithinInterval(invDate, dateFilter);
-    });
-  }, [invoices, dateFilter]);
+    return invoices.filter((inv) => inSelectedPeriod(inv.createdAt));
+  }, [invoices, inSelectedPeriod]);
 
   const filteredReturns = useMemo(() => {
-    return returns.filter(ret => {
-      const retDate = new Date(ret.createdAt);
-      return isWithinInterval(retDate, dateFilter);
-    });
-  }, [returns, dateFilter]);
+    return returns.filter((ret) => inSelectedPeriod(ret.createdAt));
+  }, [returns, inSelectedPeriod]);
 
   // Calculate metrics (net of returns)
   const metrics = useMemo(() => {
@@ -86,18 +134,8 @@ export default function Analytics() {
     const avgTransactionValue = totalTransactions > 0 ? totalRevenue / totalTransactions : 0;
     const profitMargin = totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0;
 
-    const periodLength = dateFilter.end.getTime() - dateFilter.start.getTime();
-    const prevStart = new Date(dateFilter.start.getTime() - periodLength);
-    const prevEnd = new Date(dateFilter.start.getTime() - 1);
-
-    const prevInvoices = invoices.filter(inv => {
-      const invDate = new Date(inv.createdAt);
-      return isWithinInterval(invDate, { start: prevStart, end: prevEnd });
-    });
-    const prevReturns = returns.filter(ret => {
-      const retDate = new Date(ret.createdAt);
-      return isWithinInterval(retDate, { start: prevStart, end: prevEnd });
-    });
+    const prevInvoices = invoices.filter((inv) => inPrevPeriod(inv.createdAt));
+    const prevReturns = returns.filter((ret) => inPrevPeriod(ret.createdAt));
 
     const prevRevenue = getNetSales(prevInvoices, prevReturns);
     const revenueChange = prevRevenue > 0 ? ((totalRevenue - prevRevenue) / prevRevenue) * 100 : 0;
@@ -115,14 +153,14 @@ export default function Analytics() {
       profitMargin,
       revenueChange,
     };
-  }, [filteredInvoices, filteredReturns, dateFilter, invoices, returns]);
+  }, [filteredInvoices, filteredReturns, inPrevPeriod, invoices, returns]);
 
   // Sales trend data
   const salesTrendData = useMemo(() => {
     const groupedByDate: Record<string, { revenue: number; profit: number; transactions: number; returns: number }> = {};
 
     filteredInvoices.forEach(inv => {
-      const date = format(new Date(inv.createdAt), 'MMM dd');
+      const date = formatDate(inv.createdAt, 'date');
       if (!groupedByDate[date]) {
         groupedByDate[date] = { revenue: 0, profit: 0, transactions: 0, returns: 0 };
       }
@@ -132,7 +170,7 @@ export default function Analytics() {
     });
 
     filteredReturns.forEach(ret => {
-      const date = format(new Date(ret.createdAt), 'MMM dd');
+      const date = formatDate(ret.createdAt, 'date');
       if (!groupedByDate[date]) {
         groupedByDate[date] = { revenue: 0, profit: 0, transactions: 0, returns: 0 };
       }
@@ -144,7 +182,7 @@ export default function Analytics() {
     return Object.entries(groupedByDate)
       .map(([date, data]) => ({ date, ...data }))
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-  }, [filteredInvoices, filteredReturns]);
+  }, [filteredInvoices, filteredReturns, formatDate]);
 
   // Top selling products (net of returns)
   const topProducts = useMemo(() => {
@@ -179,18 +217,26 @@ export default function Analytics() {
   const lowStockProducts = products.filter(p => p.stock < 10).slice(0, 5);
 
   const periodLabel = useMemo(() => {
+    const today = todayKey();
     if (dateRange === 'custom') {
-      return `${format(parseISO(customStart), 'dd MMM yyyy')} — ${format(parseISO(customEnd), 'dd MMM yyyy')}`;
+      return `${formatDate(customStart, 'date')} — ${formatDate(customEnd, 'date')}`;
     }
-    if (dateRange === 'today') return format(new Date(), 'dd MMM yyyy');
-    if (dateRange === 'week') return `Last 7 days · ${format(dateFilter.start, 'dd MMM')} — ${format(dateFilter.end, 'dd MMM yyyy')}`;
-    return format(dateFilter.start, 'MMMM yyyy');
-  }, [dateRange, customStart, customEnd, dateFilter]);
+    if (dateRange === 'today') return formatDate(new Date(), 'date');
+    if (dateRange === 'week') {
+      return `Last 7 days · ${formatDate(subDaysFromKey(today, 6), 'date')} — ${formatDate(today, 'date')}`;
+    }
+    const { year, month } = nowParts();
+    return new Intl.DateTimeFormat('en-PK', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: timezone,
+    }).format(new Date(Date.UTC(year, month - 1, 1, 12, 0, 0)));
+  }, [dateRange, customStart, customEnd, formatDate, todayKey, subDaysFromKey, nowParts, timezone]);
 
   const handlePrintReport = () => {
     const report: SalesReportData = {
       periodLabel,
-      generatedAt: format(new Date(), 'PPpp'),
+      generatedAt: formatDate(new Date(), 'long'),
       grossRevenue: metrics.grossRevenue,
       totalRevenue: metrics.totalRevenue,
       totalProfit: metrics.totalProfit,
@@ -200,7 +246,7 @@ export default function Analytics() {
       itemsSold: metrics.itemsSold - metrics.itemsReturned,
       invoices: filteredInvoices.map((inv) => ({
         invoiceNumber: inv.invoiceNumber,
-        date: format(new Date(inv.createdAt), 'dd MMM yyyy HH:mm'),
+        date: formatDate(inv.createdAt, 'datetime'),
         customerName: inv.customerName,
         itemCount: inv.items.length,
         total: inv.total,
@@ -264,9 +310,9 @@ export default function Analytics() {
             <DollarSign className="w-4 h-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">${metrics.totalRevenue.toFixed(2)}</div>
+            <div className="text-2xl font-bold">{formatMoney(metrics.totalRevenue)}</div>
             {metrics.totalRefunds > 0 && (
-              <p className="text-xs text-orange-600 mt-1">-${metrics.totalRefunds.toFixed(2)} returns</p>
+              <p className="text-xs text-orange-600 mt-1">-{formatMoney(metrics.totalRefunds)} returns</p>
             )}
             <div className="flex items-center text-xs text-muted-foreground mt-1">
               {metrics.revenueChange >= 0 ? (
@@ -288,7 +334,7 @@ export default function Analytics() {
             <TrendingUp className="w-4 h-4 text-green-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">${metrics.totalProfit.toFixed(2)}</div>
+            <div className="text-2xl font-bold">{formatMoney(metrics.totalProfit)}</div>
             <p className="text-xs text-muted-foreground mt-1">
               {metrics.profitMargin.toFixed(1)}% margin
             </p>
@@ -304,7 +350,7 @@ export default function Analytics() {
             <div className="text-2xl font-bold">{metrics.totalTransactions}</div>
             <p className="text-xs text-muted-foreground mt-1">
               {metrics.totalReturns > 0 && `${metrics.totalReturns} return(s) • `}
-              Avg: ${metrics.avgTransactionValue.toFixed(2)}
+              Avg: {formatMoney(metrics.avgTransactionValue)}
             </p>
           </CardContent>
         </Card>
@@ -383,7 +429,7 @@ export default function Analytics() {
                         <p className="text-sm text-muted-foreground">{product.quantity} units sold</p>
                       </div>
                     </div>
-                    <p className="font-medium">${product.revenue.toFixed(2)}</p>
+                    <p className="font-medium">{formatMoney(product.revenue)}</p>
                   </div>
                 ))}
               </div>
