@@ -11,7 +11,7 @@ const A4_CSS = `
   .brand p { font-size: 13px; color: #444; line-height: 1.5; }
   .logo { max-height: 64px; max-width: 180px; object-fit: contain; margin-bottom: 8px; }
   .doc-title { font-size: 22px; font-weight: 700; text-align: right; letter-spacing: 1px; }
-  .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px; }
+  .meta { display: grid; grid-template-columns: 1fr 0.8fr; gap: 16px; margin-bottom: 24px; }
   .meta-box { background: #f8f8f8; border-radius: 8px; padding: 14px 16px; }
   .meta-box h3 { font-size: 11px; text-transform: uppercase; color: #666; margin-bottom: 8px; letter-spacing: 0.5px; }
   .meta-box p { font-size: 14px; margin: 3px 0; }
@@ -59,8 +59,7 @@ export function renderA4InvoiceHtml(
       <div class="meta-box">
         <h3>Invoice Details</h3>
         <p><strong>No:</strong> ${escapeHtml(invoice.invoiceNumber)}</p>
-        <p><strong>Date:</strong> ${format(new Date(invoice.createdAt), 'PPP')}</p>
-        <p><strong>Time:</strong> ${format(new Date(invoice.createdAt), 'p')}</p>
+        <p><strong>Date:</strong> ${format(new Date(invoice.createdAt), 'PPP, p')}</p>
       </div>
       <div class="meta-box">
         <h3>Bill To</h3>

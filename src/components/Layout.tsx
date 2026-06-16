@@ -50,9 +50,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const adminSectionNav = isAdmin
     ? [
-        { name: 'Templates', href: '/templates', icon: LayoutTemplate },
         { name: 'Users', href: '/users', icon: Shield },
-        { name: 'Admin', href: '/admin', icon: Settings },
+        { name: 'Templates', href: '/templates', icon: LayoutTemplate },
+        { name: 'Settings', href: '/settings', icon: Settings },
       ]
     : [];
 
@@ -133,7 +133,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <UserIcon className="w-4 h-4 text-primary" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium truncate">{user.email}</p>
+              <p className="text-sm font-medium truncate">{user.fullName || user.email}</p>
               <Badge variant={isAdmin ? 'default' : 'secondary'} className="text-xs">
                 {role || 'cashier'}
               </Badge>

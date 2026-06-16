@@ -70,8 +70,7 @@ export function renderThermalReceiptHtml(
   lines.push('<div class="divider-bold"></div>');
 
   lines.push(`<div class="row"><span>Receipt #</span><span class="bold">${escapeHtml(invoice.invoiceNumber)}</span></div>`);
-  lines.push(`<div class="row"><span>Date</span><span>${format(new Date(invoice.createdAt), 'dd MMM yyyy')}</span></div>`);
-  lines.push(`<div class="row"><span>Time</span><span>${format(new Date(invoice.createdAt), 'h:mm a')}</span></div>`);
+  lines.push(`<div class="row"><span>Date</span><span>${format(new Date(invoice.createdAt), 'dd MMM yyyy, h:mm a')}</span></div>`);
 
   if (tpl.thermal.showCustomer) {
     lines.push(`<div class="row"><span>Customer</span><span>${escapeHtml(invoice.customerName)}</span></div>`);
@@ -108,8 +107,6 @@ export function renderThermalReceiptHtml(
   if (footerParts.length) {
     lines.push(`<div class="center footer">${multilineHtml(footerParts.join('\n'))}</div>`);
   }
-
-  lines.push(`<div class="center muted" style="margin-top:8px;">${escapeHtml(padLine('', invoice.invoiceNumber, charWidth))}</div>`);
 
   return wrapPrintDocument(
     `Receipt ${invoice.invoiceNumber}`,

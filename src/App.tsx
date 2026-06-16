@@ -18,7 +18,7 @@ import Returns from "./pages/Returns";
 import Analytics from "./pages/Analytics";
 import Profile from "./pages/Profile";
 import Users from "./pages/Users";
-import Admin from "./pages/Admin";
+import SettingsPage from "./pages/Settings";
 import Templates from "./pages/Templates";
 import About from "./pages/About";
 import Auth from "./pages/Auth";
@@ -83,9 +83,9 @@ function AppRoutes() {
           <Layout><Users /></Layout>
         </ProtectedRoute>
       } />
-      <Route path="/admin" element={
+      <Route path="/settings" element={
         <ProtectedRoute requireAdmin>
-          <Layout><Admin /></Layout>
+          <Layout><SettingsPage /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/templates" element={

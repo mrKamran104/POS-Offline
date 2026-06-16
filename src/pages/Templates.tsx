@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, Link } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
 import { useAboutSettings } from '@/hooks/useAboutSettings';
@@ -145,7 +145,10 @@ export default function Templates() {
     try {
       await updateSettings({
         ...companyForm,
-        templateConfig: templateForm,
+        templateConfig: {
+          ...templateForm,
+          currencySymbol: mergePrintTemplate(settings.templateConfig).currencySymbol,
+        },
       });
       toast({ title: 'Templates saved' });
     } catch {
@@ -212,15 +215,12 @@ export default function Templates() {
                     onChange={(e) => setCompanyForm({ ...companyForm, phone: e.target.value })}
                   />
                 </div>
-                <div className="space-y-2">
-                  <Label>Currency symbol</Label>
-                  <Input
-                    value={templateForm.currencySymbol}
-                    onChange={(e) => setTemplateForm({ ...templateForm, currencySymbol: e.target.value })}
-                    placeholder="Rs"
-                    className="w-24"
-                  />
-                </div>
+                <p className="text-xs text-muted-foreground sm:col-span-2">
+                  Currency symbol ({templateForm.currencySymbol}) — change in{' '}
+                  <Link to="/settings" className="text-primary underline">
+                    Settings
+                  </Link>
+                </p>
                 <div className="space-y-2 sm:col-span-2">
                   <Label>Address</Label>
                   <Textarea
