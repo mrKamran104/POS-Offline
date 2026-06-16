@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, Shield } from 'lucide-react';
 import { BrandHeader } from '@/components/BrandLogo';
+import { DeveloperFooter } from '@/components/DeveloperFooter';
 import { BRAND } from '@/lib/branding';
 import { z } from 'zod';
 
@@ -22,6 +23,17 @@ const setupSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters'),
   fullName: z.string().min(1, 'Name is required').max(100),
 });
+
+function AuthShell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen flex flex-col bg-gradient-to-br from-primary/10 via-background to-accent/10">
+      <div className="flex-1 flex items-center justify-center p-4">
+        {children}
+      </div>
+      <DeveloperFooter fixed={false} />
+    </div>
+  );
+}
 
 export default function Auth() {
   const { user, loading, signIn } = useAuth();
@@ -56,9 +68,9 @@ export default function Auth() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <AuthShell>
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
+      </AuthShell>
     );
   }
 
@@ -133,7 +145,7 @@ export default function Auth() {
 
   if (showSetup) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
+      <AuthShell>
         <Card className="w-full max-w-md shadow-xl animate-fade-in">
           <CardHeader className="text-center space-y-4">
             <BrandHeader layout="wordmark" />
@@ -193,12 +205,12 @@ export default function Auth() {
             </form>
           </CardContent>
         </Card>
-      </div>
+      </AuthShell>
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10 p-4">
+    <AuthShell>
       <Card className="w-full max-w-md shadow-xl animate-fade-in">
         <CardHeader className="text-center space-y-4">
           <BrandHeader layout="wordmark" />
@@ -254,6 +266,6 @@ export default function Auth() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </AuthShell>
   );
 }

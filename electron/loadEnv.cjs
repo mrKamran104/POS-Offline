@@ -17,17 +17,32 @@ function parseEnvFile(filePath) {
     ) {
       value = value.slice(1, -1);
     }
-    if (process.env[key] === undefined) {
+    const existing = process.env[key];
+    if (existing === undefined || existing === '') {
       process.env[key] = value;
     }
   }
 }
 
-/** Load `.env.license` then `.env` from project root (desktop builds only). */
-function loadLicenseEnv() {
-  const root = path.join(__dirname, '..');
-  parseEnvFile(path.join(root, '.env.license'));
-  parseEnvFile(path.join(root, '.env'));
+/**
+ * Load `.env.license` from project root, user data, and packaged resources.
+ * Also loads `.env` from project root (dev only).
+ */
+function loadLicenseEnv(options = {}) {
+  const roots = [path.join(__dirname, '..')];
+
+  if (options.userDataDir) {
+    roots.push(options.userDataDir);
+  }
+  if (options.resourcesPath) {
+    roots.push(options.resourcesPath);
+  }
+
+  for (const root of roots) {
+    parseEnvFile(path.join(root, '.env.license'));
+  }
+
+  parseEnvFile(path.join(roots[0], '.env'));
 }
 
 module.exports = { loadLicenseEnv, parseEnvFile };

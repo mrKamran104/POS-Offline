@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
+import { DeveloperFooter } from '@/components/DeveloperFooter';
 import {
   DEVELOPER,
   PAYILO_LOGO,
@@ -40,8 +41,6 @@ export default function About() {
     openDataFolder,
   } = useAppInfo();
   const { toast } = useToast();
-  const year = new Date().getFullYear();
-
   const handleCheckUpdates = async () => {
     const result = await checkForUpdates();
     if (result.status === 'dev' || result.status === 'web') {
@@ -210,34 +209,7 @@ export default function About() {
         </Card>
       </div>
 
-      {/* Fixed footer — does not scroll with content */}
-      <footer className="fixed bottom-0 left-0 right-0 md:left-64 z-30 border-t bg-background/95 backdrop-blur-md supports-[backdrop-filter]:bg-background/80 shadow-[0_-4px_24px_-8px_rgba(0,0,0,0.08)]">
-        <div className="max-w-7xl mx-auto px-4 md:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left">
-          <p className="text-xs text-muted-foreground">
-            © {year} {PRODUCT.name}. All rights reserved.
-          </p>
-          <p className="text-xs text-muted-foreground">
-            Developed by{' '}
-            <a
-              href={DEVELOPER.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-foreground/80 hover:text-primary transition-colors"
-            >
-              {DEVELOPER.name}
-            </a>
-            {' · '}
-            <a
-              href={PRODUCT.website}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-primary transition-colors"
-            >
-              {DEVELOPER.label}
-            </a>
-          </p>
-        </div>
-      </footer>
+      <DeveloperFooter withSidebar />
     </div>
   );
 }

@@ -2,10 +2,11 @@
 /**
  * Prepare desktop app icons + PWA touch icon from public branding assets.
  */
-import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import sharp from 'sharp';
+import png2icons from 'png2icons';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const publicDir = path.join(root, 'public');
@@ -14,19 +15,18 @@ const buildDir = path.join(root, 'build');
 const sourceIcon = path.join(publicDir, 'favicon.ico');
 const markPng = path.join(publicDir, 'PayiloLogo_1.png');
 
-function run(cmd) {
-  execSync(cmd, { stdio: 'inherit' });
-}
-
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
-function resize(input, size, output) {
-  run(`sips -z ${size} ${size} "${input}" --out "${output}"`);
+async function resize(input, size, output) {
+  await sharp(input)
+    .resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png()
+    .toFile(output);
 }
 
-function prepare() {
+async function prepare() {
   ensureDir(buildDir);
 
   const iconSource = fs.existsSync(sourceIcon) ? sourceIcon : markPng;
@@ -38,27 +38,20 @@ function prepare() {
   const buildIcon = path.join(buildDir, 'icon.png');
   const appleTouch = path.join(publicDir, 'apple-touch-icon.png');
 
-  resize(iconSource, 512, buildIcon);
-  resize(iconSource, 180, appleTouch);
+  await resize(iconSource, 512, buildIcon);
+  await resize(iconSource, 180, appleTouch);
 
-  if (process.platform === 'darwin') {
-    const iconset = path.join(buildDir, 'icon.iconset');
-    ensureDir(iconset);
+  const pngBuffer = fs.readFileSync(buildIcon);
 
-    const pairs = [
-      [16, 32],
-      [32, 64],
-      [128, 256],
-      [256, 512],
-    ];
+  const ico = png2icons.createICO(pngBuffer, png2icons.BICUBIC, 0, true);
+  if (ico) {
+    fs.writeFileSync(path.join(buildDir, 'icon.ico'), ico);
+    console.log('Windows: build/icon.ico');
+  }
 
-    for (const [size, size2x] of pairs) {
-      resize(buildIcon, size, path.join(iconset, `icon_${size}x${size}.png`));
-      resize(buildIcon, size2x, path.join(iconset, `icon_${size}x${size}@2x.png`));
-    }
-
-    run(`iconutil -c icns "${iconset}" -o "${path.join(buildDir, 'icon.icns')}"`);
-    fs.rmSync(iconset, { recursive: true, force: true });
+  const icns = png2icons.createICNS(pngBuffer, png2icons.BICUBIC, 0);
+  if (icns) {
+    fs.writeFileSync(path.join(buildDir, 'icon.icns'), icns);
     console.log('macOS: build/icon.icns');
   }
 
@@ -66,7 +59,7 @@ function prepare() {
 }
 
 try {
-  prepare();
+  await prepare();
 } catch (err) {
   console.error('Icon preparation failed:', err.message);
   process.exit(1);

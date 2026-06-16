@@ -3,6 +3,7 @@ import { useNavigate, Navigate } from 'react-router-dom';
 import { Monitor, Copy, RefreshCw } from 'lucide-react';
 import { useLicense } from '@/hooks/useLicense';
 import { BrandLogo } from '@/components/BrandLogo';
+import { DeveloperFooter } from '@/components/DeveloperFooter';
 import { BRAND } from '@/lib/branding';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -66,8 +67,9 @@ export default function LicenseActivate() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background to-muted p-4">
-      <Card className="w-full max-w-lg">
+    <div className="min-h-screen flex flex-col bg-gradient-to-br from-background to-muted">
+      <div className="flex-1 flex items-center justify-center p-4">
+        <Card className="w-full max-w-lg">
         <CardHeader>
           <div className="flex items-center gap-3">
             <BrandLogo variant="mark" className="h-10 w-10" />
@@ -144,6 +146,8 @@ export default function LicenseActivate() {
           </form>
         </CardContent>
       </Card>
+      </div>
+      <DeveloperFooter fixed={false} />
     </div>
   );
 }

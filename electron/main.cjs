@@ -3,7 +3,13 @@ const path = require('path');
 const fs = require('fs');
 const { fork } = require('child_process');
 const http = require('http');
-require('./loadEnv.cjs').loadLicenseEnv();
+const { loadLicenseEnv } = require('./loadEnv.cjs');
+
+loadLicenseEnv({
+  userDataDir: app.getPath('userData'),
+  resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
+});
+
 const license = require('./license/index.cjs');
 
 const IS_DEV = !app.isPackaged;
