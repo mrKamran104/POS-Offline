@@ -1,5 +1,5 @@
-import { format } from 'date-fns';
 import { Invoice, InvoiceSettings } from '@/types/pos';
+import { formatShopDate } from '@/lib/shopLocale';
 import { mergePrintTemplate } from './types';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, padLine, wrapPrintDocument } from './utils';
 
@@ -70,7 +70,7 @@ export function renderThermalReceiptHtml(
   lines.push('<div class="divider-bold"></div>');
 
   lines.push(`<div class="row"><span>Receipt #</span><span class="bold">${escapeHtml(invoice.invoiceNumber)}</span></div>`);
-  lines.push(`<div class="row"><span>Date</span><span>${format(new Date(invoice.createdAt), 'dd MMM yyyy, h:mm a')}</span></div>`);
+  lines.push(`<div class="row"><span>Date</span><span>${formatShopDate(invoice.createdAt, tpl.timezone, 'datetime')}</span></div>`);
 
   if (tpl.thermal.showCustomer) {
     lines.push(`<div class="row"><span>Customer</span><span>${escapeHtml(invoice.customerName)}</span></div>`);

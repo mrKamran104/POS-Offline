@@ -148,6 +148,7 @@ export default function Templates() {
         templateConfig: {
           ...templateForm,
           currencySymbol: mergePrintTemplate(settings.templateConfig).currencySymbol,
+          timezone: mergePrintTemplate(settings.templateConfig).timezone,
         },
       });
       toast({ title: 'Templates saved' });

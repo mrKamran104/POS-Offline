@@ -1,0 +1,56 @@
+import { useMemo } from 'react';
+import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
+import { mergePrintTemplate } from '@/lib/print/types';
+import {
+  DEFAULT_CURRENCY,
+  DEFAULT_TIMEZONE,
+  formatMoney as fmtMoney,
+  formatShopDate,
+  getShopNowParts,
+  getShopNowPreview,
+  getShopWeekStartKey,
+  isShopDateInRange,
+  isShopInMonth,
+  isShopThisWeek,
+  isShopToday,
+  isShopWithinDays,
+  subShopDateKey,
+  toShopDateKey,
+  type ShopDateStyle,
+} from '@/lib/shopLocale';
+
+export function useShopLocale() {
+  const { settings, loading, updateSettings, refetch } = useInvoiceSettings();
+  const tpl = mergePrintTemplate(settings.templateConfig);
+
+  const currency = tpl.currencySymbol || DEFAULT_CURRENCY;
+  const timezone = tpl.timezone || DEFAULT_TIMEZONE;
+
+  return useMemo(
+    () => ({
+      settings,
+      loading,
+      updateSettings,
+      refetch,
+      currency,
+      timezone,
+      formatMoney: (amount: number) => fmtMoney(amount, currency),
+      formatDate: (date: Date | string, style: ShopDateStyle = 'medium') =>
+        formatShopDate(date, timezone, style),
+      nowPreview: () => getShopNowPreview(timezone),
+      isToday: (date: Date | string) => isShopToday(date, timezone),
+      isThisWeek: (date: Date | string) => isShopThisWeek(date, timezone),
+      isWithinDays: (date: Date | string, days: number) => isShopWithinDays(date, timezone, days),
+      isInMonth: (date: Date | string, year: number, month: number) =>
+        isShopInMonth(date, year, month, timezone),
+      isInRange: (date: Date | string, startKey: string, endKey: string) =>
+        isShopDateInRange(date, startKey, endKey, timezone),
+      dateKey: (date: Date | string) => toShopDateKey(date, timezone),
+      todayKey: () => toShopDateKey(new Date(), timezone),
+      weekStartKey: () => getShopWeekStartKey(timezone),
+      subDaysFromKey: (key: string, days: number) => subShopDateKey(key, days),
+      nowParts: () => getShopNowParts(timezone),
+    }),
+    [settings, loading, updateSettings, refetch, currency, timezone]
+  );
+}

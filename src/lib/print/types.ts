@@ -21,12 +21,14 @@ export interface A4TemplateConfig {
 
 export interface PrintTemplateConfig {
   currencySymbol: string;
+  timezone: string;
   thermal: ThermalTemplateConfig;
   a4: A4TemplateConfig;
 }
 
 export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   currencySymbol: 'Rs',
+  timezone: 'Asia/Karachi',
   thermal: {
     paperWidth: '80mm',
     receiptLabel: 'SALE RECEIPT',
@@ -52,6 +54,7 @@ export function mergePrintTemplate(
   if (!partial) return { ...DEFAULT_PRINT_TEMPLATE, thermal: { ...DEFAULT_PRINT_TEMPLATE.thermal }, a4: { ...DEFAULT_PRINT_TEMPLATE.a4 } };
   return {
     currencySymbol: partial.currencySymbol ?? DEFAULT_PRINT_TEMPLATE.currencySymbol,
+    timezone: partial.timezone ?? DEFAULT_PRINT_TEMPLATE.timezone,
     thermal: { ...DEFAULT_PRINT_TEMPLATE.thermal, ...partial.thermal },
     a4: { ...DEFAULT_PRINT_TEMPLATE.a4, ...partial.a4 },
   };

@@ -1,5 +1,5 @@
-import { format } from 'date-fns';
 import { Invoice, InvoiceSettings } from '@/types/pos';
+import { formatShopDate } from '@/lib/shopLocale';
 import { mergePrintTemplate } from './types';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 
@@ -59,7 +59,7 @@ export function renderA4InvoiceHtml(
       <div class="meta-box">
         <h3>Invoice Details</h3>
         <p><strong>No:</strong> ${escapeHtml(invoice.invoiceNumber)}</p>
-        <p><strong>Date:</strong> ${format(new Date(invoice.createdAt), 'PPP, p')}</p>
+        <p><strong>Date:</strong> ${formatShopDate(invoice.createdAt, tpl.timezone, 'long')}</p>
       </div>
       <div class="meta-box">
         <h3>Bill To</h3>
