@@ -72,12 +72,12 @@ export default function About() {
               alt={PRODUCT.name}
               className="h-20 sm:h-28 md:h-36 w-auto max-w-[min(100%,420px)] object-contain drop-shadow-sm"
             />
-            <div className="space-y-2 max-w-2xl">
+            {/* <div className="space-y-2 max-w-2xl">
               <h1 className="text-3xl md:text-4xl font-bold tracking-tight text-foreground">
                 {PRODUCT.name}
               </h1>
               <p className="text-base md:text-lg text-muted-foreground">{PRODUCT.tagline}</p>
-            </div>
+            </div> */}
           </div>
         </section>
 
