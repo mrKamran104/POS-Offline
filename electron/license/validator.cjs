@@ -20,8 +20,85 @@ async function verifyToken(token) {
   return payload;
 }
 
+/** Signed start date from JWT — prevents client-side backdating */
+function parseStartsAt(payload) {
+  if (payload.startDate != null) {
+    if (typeof payload.startDate === 'number') {
+      return new Date(payload.startDate * 1000);
+    }
+    const d = new Date(payload.startDate);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (payload.nbf != null) {
+    return new Date(payload.nbf * 1000);
+  }
+  if (payload.iat != null) {
+    return new Date(payload.iat * 1000);
+  }
+  return null;
+}
+
+function ceilDaysBetween(from, to) {
+  return Math.max(0, Math.ceil((to.getTime() - from.getTime()) / 86400000));
+}
+
+function formatDateEn(isoDate) {
+  return new Date(isoDate).toLocaleDateString('en-PK', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function buildLicenseDetails(payload, stored) {
+  const startsAtDate = parseStartsAt(payload);
+  const expiresAt = new Date(payload.exp * 1000);
+  const graceDays = payload.graceDays ?? 7;
+  const graceEndsAt = new Date(expiresAt);
+  graceEndsAt.setDate(graceEndsAt.getDate() + graceDays);
+  const now = new Date();
+
+  let daysRemaining = 0;
+  let graceDaysRemaining = 0;
+  if (startsAtDate && now < startsAtDate) {
+    daysRemaining = ceilDaysBetween(startsAtDate, expiresAt);
+  } else if (now <= expiresAt) {
+    daysRemaining = ceilDaysBetween(now, expiresAt);
+    graceDaysRemaining = graceDays;
+  } else if (now <= graceEndsAt) {
+    graceDaysRemaining = ceilDaysBetween(now, graceEndsAt);
+  }
+
+  return {
+    startsAt:
+      startsAtDate && !Number.isNaN(startsAtDate.getTime())
+        ? startsAtDate.toISOString()
+        : undefined,
+    expiresAt: expiresAt.toISOString(),
+    graceEndsAt: graceEndsAt.toISOString(),
+    graceDays,
+    daysRemaining,
+    graceDaysRemaining,
+    accountName: payload.accountName,
+    deviceId: payload.deviceId,
+    licenseId: payload.licenseId,
+    activatedAt: stored?.activatedAt,
+  };
+}
+
+function assertLicenseStarted(payload) {
+  const startsAt = parseStartsAt(payload);
+  if (!startsAt) return;
+  const now = new Date();
+  if (now < startsAt) {
+    throw new Error(
+      `License is not active yet. It starts on ${formatDateEn(startsAt.toISOString())}.`
+    );
+  }
+}
+
 /**
- * @returns {{ status: string, valid: boolean, locked: boolean, expiresAt?: string, graceEndsAt?: string, accountName?: string, deviceId?: string, message?: string }}
+ * @returns {Promise<object>}
  */
 async function evaluateLicense(userDataDir, expectedDeviceId) {
   const { loadLicense } = require('./storage.cjs');
@@ -43,24 +120,29 @@ async function evaluateLicense(userDataDir, expectedDeviceId) {
       };
     }
 
-    const expSec = payload.exp;
-    const expiresAt = new Date(expSec * 1000);
-    const graceDays = payload.graceDays ?? 7;
-    const graceEndsAt = new Date(expiresAt);
-    graceEndsAt.setDate(graceEndsAt.getDate() + graceDays);
-
+    const details = buildLicenseDetails(payload, stored);
+    const startsAt = details.startsAt ? new Date(details.startsAt) : null;
+    const expiresAt = new Date(details.expiresAt);
+    const graceEndsAt = new Date(details.graceEndsAt);
     const now = new Date();
+
+    if (startsAt && now < startsAt) {
+      return {
+        status: 'pending',
+        valid: false,
+        locked: true,
+        message: `License starts on ${formatDateEn(details.startsAt)}`,
+        ...details,
+      };
+    }
 
     if (now <= expiresAt) {
       return {
         status: 'valid',
         valid: true,
         locked: false,
-        expiresAt: expiresAt.toISOString(),
-        graceEndsAt: graceEndsAt.toISOString(),
-        accountName: payload.accountName,
-        deviceId: payload.deviceId,
-        licenseId: payload.licenseId,
+        message: `${details.daysRemaining} day(s) remaining`,
+        ...details,
       };
     }
 
@@ -69,11 +151,8 @@ async function evaluateLicense(userDataDir, expectedDeviceId) {
         status: 'grace',
         valid: true,
         locked: false,
-        expiresAt: expiresAt.toISOString(),
-        graceEndsAt: graceEndsAt.toISOString(),
-        accountName: payload.accountName,
-        deviceId: payload.deviceId,
-        message: `License expired — ${graceDays} day grace period active`,
+        message: `License expired — ${details.graceDaysRemaining} grace day(s) left`,
+        ...details,
       };
     }
 
@@ -81,9 +160,10 @@ async function evaluateLicense(userDataDir, expectedDeviceId) {
       status: 'expired',
       valid: false,
       locked: true,
-      expiresAt: expiresAt.toISOString(),
-      graceEndsAt: graceEndsAt.toISOString(),
+      expiresAt: details.expiresAt,
+      graceEndsAt: details.graceEndsAt,
       message: 'License expired. Renew to continue using Payilo POS.',
+      ...details,
     };
   } catch (err) {
     return {
@@ -95,4 +175,10 @@ async function evaluateLicense(userDataDir, expectedDeviceId) {
   }
 }
 
-module.exports = { verifyToken, evaluateLicense };
+module.exports = {
+  verifyToken,
+  evaluateLicense,
+  assertLicenseStarted,
+  parseStartsAt,
+  buildLicenseDetails,
+};

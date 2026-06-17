@@ -16,14 +16,20 @@ export interface UpdateStatusPayload {
 }
 
 export interface LicenseStatus {
-  status: 'valid' | 'grace' | 'missing' | 'expired' | 'invalid' | 'skipped';
+  status: 'valid' | 'grace' | 'missing' | 'expired' | 'invalid' | 'skipped' | 'pending';
   valid: boolean;
   locked: boolean;
   message?: string;
+  startsAt?: string;
   expiresAt?: string;
   graceEndsAt?: string;
+  graceDays?: number;
+  daysRemaining?: number;
+  graceDaysRemaining?: number;
+  activatedAt?: string;
   accountName?: string;
   deviceId?: string;
+  licenseId?: string;
 }
 
 export interface DeviceInfo {

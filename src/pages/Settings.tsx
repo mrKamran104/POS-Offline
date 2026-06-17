@@ -17,6 +17,8 @@ import {
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { Save, Loader2, Settings, Coins, Clock, LayoutTemplate } from 'lucide-react';
+import { LicenseInfoCard } from '@/components/LicenseInfoCard';
+import { isDesktopApp } from '@/lib/isDesktop';
 
 export default function SettingsPage() {
   const { isAdmin, loading: authLoading } = useAuth();
@@ -26,6 +28,7 @@ export default function SettingsPage() {
   const [currencySymbol, setCurrencySymbol] = useState('Rs');
   const [timezone, setTimezone] = useState('Asia/Karachi');
   const [saving, setSaving] = useState(false);
+  const isDesktop = isDesktopApp();
 
   useEffect(() => {
     if (!invoiceLoading) {
@@ -73,7 +76,7 @@ export default function SettingsPage() {
         <div>
           <h1 className="text-2xl md:text-3xl font-bold">Settings</h1>
           <p className="text-muted-foreground mt-1">
-            Currency and timezone for POS, invoices, stock, and reports
+            Currency, timezone, and shop license
           </p>
         </div>
         <Button type="submit" form="shop-settings-form" disabled={saving}>
@@ -149,6 +152,10 @@ export default function SettingsPage() {
             </CardContent>
           </Card>
         </div>
+
+        {isDesktop && (
+          <LicenseInfoCard />
+        )}
 
         <Card className="border-dashed shadow-sm">
           <CardHeader>

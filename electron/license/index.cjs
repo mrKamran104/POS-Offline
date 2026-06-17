@@ -4,7 +4,7 @@ const { URL } = require('url');
 const config = require('./config.cjs');
 const { getOrCreateDeviceId } = require('./deviceId.cjs');
 const { loadLicense, saveLicense } = require('./storage.cjs');
-const { verifyToken, evaluateLicense } = require('./validator.cjs');
+const { verifyToken, evaluateLicense, assertLicenseStarted } = require('./validator.cjs');
 
 function httpRequest(url, options, body) {
   return new Promise((resolve, reject) => {
@@ -74,6 +74,8 @@ async function activateLicense(userDataDir, token) {
   if (payload.deviceId && payload.deviceId !== deviceId) {
     throw new Error('This license is for a different device');
   }
+
+  assertLicenseStarted(payload);
 
   saveLicense(userDataDir, {
     token: trimmed,

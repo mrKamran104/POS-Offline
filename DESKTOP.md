@@ -60,6 +60,8 @@ Starts Vite + Electron. DB uses Electron userData folder.
 2. Run `npm run license:copy-public-key` before `electron:build` (fetches public key from license server).
 3. Desktop app: **Register device** → issue license in admin portal → paste token.
 
+JWT license tokens must include a signed **`startDate`** (ISO string or Unix seconds) so the app cannot be used before the licensed period. Fallback order: `startDate` → `nbf` → `iat`. Expiry uses standard JWT `exp`.
+
 **Installed app (.exe):** `.env.license` is bundled at build time from your project root. Rebuild after changing the key. Alternatively, copy `.env.license` into the data folder (`%APPDATA%\Payilo POS\` on Windows).
 
 Web app (`npm run dev`) has **no license check**.
