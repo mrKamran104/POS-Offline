@@ -20,6 +20,7 @@
     "electron:rebuild-native": "node scripts/rebuild-backend-native.cjs",
     "license:copy-public-key": "node scripts/copy-license-public-key.cjs",
     "icons:prepare": "node scripts/prepare-icons.mjs",
+    "electron:publish": "node scripts/build-and-publish.mjs",
     "electron:build": "npm run icons:prepare && npm run build && npm run license:copy-public-key && npm run electron:rebuild-native && electron-builder",
     "electron:build:dir": "npm run icons:prepare && npm run build && npm run electron:rebuild-native && electron-builder --dir",
     "postinstall": "electron-builder install-app-deps"
@@ -169,8 +170,8 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "YOUR_GITHUB_USERNAME",
-        "repo": "YOUR_REPO_NAME"
+        "owner": "mrKamran104",
+        "repo": "payilo-pos-releases"
       }
     ]
   }
