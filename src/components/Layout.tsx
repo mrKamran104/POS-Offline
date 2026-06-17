@@ -28,7 +28,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const { user, role, isAdmin, signOut } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
+  
   const cashierNavigation = [
     { name: 'Dashboard', href: '/', icon: LayoutDashboard },
     { name: 'POS', href: '/pos', icon: ShoppingCart },
@@ -64,7 +64,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const NavContent = ({ onNavigate }: { onNavigate?: () => void }) => (
     <>
       <BrandHeader className="p-4 md:p-6" titleClassName="text-xl md:text-2xl" />
-      <nav className="space-y-1 px-3 flex-1">
+      <nav className="space-y-1 px-3 pb-4 flex-1 overflow-y-auto min-h-0">
         {/* Main Navigation */}
         {mainNavigation.map((item) => {
           const Icon = item.icon;
@@ -118,7 +118,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </>
         )}
       </nav>
-      
+
       {user && (
         <div className="p-4 border-t border-border space-y-3">
           <Link
@@ -143,8 +143,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <LogOut className="w-4 h-4 mr-2" />
             Sign Out
           </Button>
-        </div>
-      )}
+      </div>
+    )}
     </>
   );
 
@@ -169,7 +169,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 w-64 bg-card border-r border-border flex-col z-40">
         <NavContent />
       </aside>
-      
+
       {/* Main Content - with proper offset for fixed nav */}
       <main className="flex-1 overflow-auto pt-[65px] md:pt-0 md:ml-64">
         {children}
