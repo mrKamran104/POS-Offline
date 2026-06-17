@@ -112,7 +112,7 @@ export default function Invoices() {
                         <span className="text-muted-foreground truncate">{invoice.customerName}</span>
                       </div>
                       <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <span>{formatDate(invoice.createdAt, 'short')}</span>
+                        <span>{formatDate(invoice.createdAt, 'datetime')}</span>
                         <span>•</span>
                         <span>{invoice.items.length} item(s)</span>
                       </div>

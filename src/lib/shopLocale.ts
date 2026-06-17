@@ -14,8 +14,23 @@ export function formatMoney(amount: number, symbol: string = DEFAULT_CURRENCY): 
   return `${symbol} ${amount.toFixed(2)}`;
 }
 
+/** Parse API/DB timestamps (SQLite UTC strings, ISO) into a Date for shop-timezone display */
+export function parseStoredTimestamp(date: Date | string): Date {
+  if (date instanceof Date) return date;
+  const s = date.trim();
+  if (!s) return new Date(NaN);
+  if (/[zZ]$/.test(s) || /[+-]\d{2}:\d{2}$/.test(s)) {
+    return new Date(s);
+  }
+  if (s.includes('T')) {
+    return new Date(`${s}Z`);
+  }
+  // SQLite datetime('now') → "YYYY-MM-DD HH:MM:SS" (UTC, no suffix)
+  return new Date(`${s.replace(' ', 'T')}Z`);
+}
+
 export function toShopDateKey(date: Date | string, timeZone: string = DEFAULT_TIMEZONE): string {
-  const d = typeof date === 'string' ? new Date(date) : date;
+  const d = parseStoredTimestamp(date);
   return d.toLocaleDateString('en-CA', { timeZone });
 }
 
@@ -35,7 +50,7 @@ export function isShopWithinDays(date: Date | string, days: number, timeZone: st
 }
 
 export function isShopInMonth(date: Date | string, year: number, month: number, timeZone: string = DEFAULT_TIMEZONE): boolean {
-  const d = typeof date === 'string' ? new Date(date) : date;
+  const d = parseStoredTimestamp(date);
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
@@ -116,7 +131,8 @@ export function formatShopDate(
   timeZone: string = DEFAULT_TIMEZONE,
   style: ShopDateStyle = 'medium'
 ): string {
-  const d = typeof date === 'string' ? new Date(date) : date;
+  const d = parseStoredTimestamp(date);
+  if (Number.isNaN(d.getTime())) return '—';
   return new Intl.DateTimeFormat('en-PK', { ...DATE_STYLE_PRESETS[style], timeZone }).format(d);
 }
 
