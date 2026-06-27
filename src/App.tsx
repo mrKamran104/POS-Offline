@@ -35,62 +35,62 @@ function AppRoutes() {
       <Route path="/auth" element={<Auth />} />
       {isDesktop && <Route path="/license" element={<LicenseActivate />} />}
       <Route path="/" element={
-        <ProtectedRoute>
+        <ProtectedRoute page="dashboard">
           <Layout><Dashboard /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/products" element={
-        <ProtectedRoute requireAdmin>
+        <ProtectedRoute page="products">
           <Layout><Products /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/customers" element={
-        <ProtectedRoute>
+        <ProtectedRoute page="customers">
           <Layout><Customers /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/pos" element={
-        <ProtectedRoute>
+        <ProtectedRoute page="pos">
           <Layout><POS /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/invoices" element={
-        <ProtectedRoute>
+        <ProtectedRoute page="invoices">
           <Layout><Invoices /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/returns" element={
-        <ProtectedRoute>
+        <ProtectedRoute page="returns">
           <Layout><Returns /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/analytics" element={
-        <ProtectedRoute requireAdmin>
+        <ProtectedRoute page="analytics">
           <Layout><Analytics /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/profile" element={
-        <ProtectedRoute>
+        <ProtectedRoute page="profile">
           <Layout><Profile /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/about" element={
-        <ProtectedRoute>
+        <ProtectedRoute page="about">
           <Layout><About /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/users" element={
-        <ProtectedRoute requireAdmin>
+        <ProtectedRoute page="users">
           <Layout><Users /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/settings" element={
-        <ProtectedRoute requireAdmin>
+        <ProtectedRoute page="settings">
           <Layout><SettingsPage /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/templates" element={
-        <ProtectedRoute requireAdmin>
+        <ProtectedRoute page="templates">
           <Layout><Templates /></Layout>
         </ProtectedRoute>
       } />

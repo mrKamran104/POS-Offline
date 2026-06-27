@@ -14,47 +14,51 @@ import {
   Info,
   Settings,
   RotateCcw,
-  LayoutTemplate
+  LayoutTemplate,
+  type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
+import { usePermissions } from '@/hooks/usePermissions';
+import { type PageId } from '@/lib/permissions';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { BrandHeader } from '@/components/BrandLogo';
 
+type NavItem = {
+  name: string;
+  href: string;
+  icon: LucideIcon;
+  page: PageId;
+};
+
+const MAIN_NAV: NavItem[] = [
+  { name: 'Dashboard', href: '/', icon: LayoutDashboard, page: 'dashboard' },
+  { name: 'POS', href: '/pos', icon: ShoppingCart, page: 'pos' },
+  { name: 'Customers', href: '/customers', icon: Users, page: 'customers' },
+  { name: 'Invoices', href: '/invoices', icon: FileText, page: 'invoices' },
+  { name: 'Returns', href: '/returns', icon: RotateCcw, page: 'returns' },
+  { name: 'Products', href: '/products', icon: Package, page: 'products' },
+  { name: 'Analytics', href: '/analytics', icon: BarChart3, page: 'analytics' },
+  { name: 'About', href: '/about', icon: Info, page: 'about' },
+];
+
+const ADMIN_NAV: NavItem[] = [
+  { name: 'Shop Accounts', href: '/users', icon: Shield, page: 'users' },
+  { name: 'Templates', href: '/templates', icon: LayoutTemplate, page: 'templates' },
+  { name: 'Settings', href: '/settings', icon: Settings, page: 'settings' },
+];
+
 export function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, role, isAdmin, signOut } = useAuth();
+  const { canAccessPage } = usePermissions();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  
-  const cashierNavigation = [
-    { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-    { name: 'POS', href: '/pos', icon: ShoppingCart },
-    { name: 'Customers', href: '/customers', icon: Users },
-    { name: 'Invoices', href: '/invoices', icon: FileText },
-    { name: 'Returns', href: '/returns', icon: RotateCcw },
-  ];
 
-  const aboutItem = { name: 'About', href: '/about', icon: Info };
-
-  const adminMainNavigation = [
-    ...cashierNavigation,
-    { name: 'Products', href: '/products', icon: Package },
-    { name: 'Analytics', href: '/analytics', icon: BarChart3 },
-    aboutItem,
-  ];
-
-  const mainNavigation = isAdmin ? adminMainNavigation : [...cashierNavigation, aboutItem];
-
-  const adminSectionNav = isAdmin
-    ? [
-        { name: 'Users', href: '/users', icon: Shield },
-        { name: 'Templates', href: '/templates', icon: LayoutTemplate },
-        { name: 'Settings', href: '/settings', icon: Settings },
-      ]
-    : [];
+  const mainNavigation = MAIN_NAV.filter((item) => canAccessPage(item.page));
+  const adminSectionNav = ADMIN_NAV.filter((item) => canAccessPage(item.page));
 
   const handleLogout = async () => {
     await signOut();
@@ -65,7 +69,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <>
       <BrandHeader className="p-4 md:p-6" titleClassName="text-xl md:text-2xl" />
       <nav className="space-y-1 px-3 pb-4 flex-1 overflow-y-auto min-h-0">
-        {/* Main Navigation */}
         {mainNavigation.map((item) => {
           const Icon = item.icon;
           const isActive = location.pathname === item.href;
@@ -87,7 +90,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
           );
         })}
 
-        {/* Admin Section */}
         {adminSectionNav.length > 0 && (
           <>
             <div className="pt-4 pb-2">
@@ -134,7 +136,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium truncate">{user.fullName || user.email}</p>
-              <Badge variant={isAdmin ? 'default' : 'secondary'} className="text-xs">
+              <Badge variant={isAdmin ? 'default' : 'secondary'} className="text-xs capitalize">
                 {role || 'cashier'}
               </Badge>
             </div>
@@ -150,7 +152,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row">
-      {/* Mobile Header - Fixed/Sticky */}
       <header className="md:hidden fixed top-0 left-0 right-0 z-50 flex items-center justify-between p-4 border-b border-border bg-card">
         <BrandHeader titleClassName="text-xl" />
         <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
@@ -165,12 +166,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </Sheet>
       </header>
 
-      {/* Desktop Sidebar - Fixed/Sticky */}
       <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 w-64 bg-card border-r border-border flex-col z-40">
         <NavContent />
       </aside>
 
-      {/* Main Content - with proper offset for fixed nav */}
       <main className="flex-1 overflow-auto pt-[65px] md:pt-0 md:ml-64">
         {children}
       </main>

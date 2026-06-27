@@ -1,14 +1,23 @@
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
+import { canAccessPage, getDefaultRoute, type PageId } from '@/lib/permissions';
 import { Loader2 } from 'lucide-react';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
+  /** @deprecated Use `page` instead */
   requireAdmin?: boolean;
+  page?: PageId;
+  fallback?: string;
 }
 
-export function ProtectedRoute({ children, requireAdmin = false }: ProtectedRouteProps) {
-  const { user, isAdmin, loading } = useAuth();
+export function ProtectedRoute({
+  children,
+  requireAdmin = false,
+  page,
+  fallback,
+}: ProtectedRouteProps) {
+  const { user, role, loading } = useAuth();
 
   if (loading) {
     return (
@@ -22,8 +31,14 @@ export function ProtectedRoute({ children, requireAdmin = false }: ProtectedRout
     return <Navigate to="/auth" replace />;
   }
 
-  if (requireAdmin && !isAdmin) {
-    return <Navigate to="/" replace />;
+  const redirectTo = fallback ?? getDefaultRoute(role, user.permissions);
+
+  if (requireAdmin && role !== 'admin') {
+    return <Navigate to={redirectTo} replace />;
+  }
+
+  if (page && !canAccessPage(role, page, user.permissions)) {
+    return <Navigate to={redirectTo} replace />;
   }
 
   return <>{children}</>;

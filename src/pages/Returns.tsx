@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { usePOS } from '@/contexts/POSContext';
-import { useAuth } from '@/contexts/AuthContext';
+import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -32,7 +32,8 @@ interface ReturnCartItem extends ReturnItem {
 
 export default function Returns() {
   const { invoices, returns, addReturn, deleteReturn } = usePOS();
-  const { isAdmin } = useAuth();
+  const { can } = usePermissions();
+  const canDeleteReturns = can('returns.delete');
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
 
@@ -433,7 +434,7 @@ export default function Returns() {
                   <TableHead>Items</TableHead>
                   <TableHead>Refund</TableHead>
                   <TableHead>Date</TableHead>
-                  {isAdmin && <TableHead className="text-right">Actions</TableHead>}
+                  {canDeleteReturns && <TableHead className="text-right">Actions</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -459,7 +460,7 @@ export default function Returns() {
                       -{formatMoney(ret.total)}
                     </TableCell>
                     <TableCell>{formatDate(ret.createdAt, 'short')}</TableCell>
-                    {isAdmin && (
+                    {canDeleteReturns && (
                       <TableCell className="text-right">
                         <Button
                           variant="ghost"
@@ -475,7 +476,7 @@ export default function Returns() {
                 {filteredReturns.length === 0 && (
                   <TableRow>
                     <TableCell
-                      colSpan={isAdmin ? 7 : 6}
+                      colSpan={canDeleteReturns ? 7 : 6}
                       className="text-center text-muted-foreground py-8"
                     >
                       No returns yet

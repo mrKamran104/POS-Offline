@@ -11,7 +11,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { Minus, Plus, Trash2, ShoppingCart, Search, Package, Printer, X, CheckCircle } from 'lucide-react';
+import { usePermissions } from '@/hooks/usePermissions';
+import { Minus, Plus, Trash2, ShoppingCart, Search, Package, Printer, X, CheckCircle, Receipt, Tag } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { InvoiceItem, Invoice } from '@/types/pos';
 
@@ -20,6 +21,8 @@ export default function POS() {
   const { settings } = usePrintAssets();
   const { formatMoney, currency } = useShopLocale();
   const { toast } = useToast();
+  const { can, canViewProfit } = usePermissions();
+  const canApplyDiscount = can('discount.apply');
   
   const [cart, setCart] = useState<InvoiceItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<string>('');
@@ -237,30 +240,39 @@ export default function POS() {
       </div>
 
       {/* Cart Section */}
-      <Card className="w-full lg:w-[380px] xl:w-[420px] flex flex-col order-1 lg:order-2 max-h-[50vh] lg:max-h-none">
-        <CardHeader className="pb-2 px-3 sm:px-6">
+      <Card className="w-full lg:w-[400px] xl:w-[440px] flex flex-col order-1 lg:order-2 max-h-[50vh] lg:max-h-none border-0 shadow-xl overflow-hidden">
+        <div className="bg-gradient-to-br from-primary to-primary/80 px-4 py-4 text-primary-foreground">
           <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
-              <ShoppingCart className="w-5 h-5" />
-              Cart
-              {cart.length > 0 && (
-                <Badge variant="secondary" className="ml-1">{cart.length}</Badge>
-              )}
-            </CardTitle>
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-white/15 backdrop-blur-sm">
+                <ShoppingCart className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-semibold text-base leading-tight">Current Sale</h2>
+                <p className="text-xs text-primary-foreground/80">
+                  {cart.length === 0 ? 'No items yet' : `${cart.length} item${cart.length !== 1 ? 's' : ''} in cart`}
+                </p>
+              </div>
+            </div>
             {cart.length > 0 && (
-              <Button variant="ghost" size="sm" onClick={clearCart}>
-                <X className="w-4 h-4 mr-1" />
+              <Button
+                variant="secondary"
+                size="sm"
+                className="h-8 bg-white/15 text-primary-foreground border-0 hover:bg-white/25"
+                onClick={clearCart}
+              >
+                <X className="w-3.5 h-3.5 mr-1" />
                 Clear
               </Button>
             )}
           </div>
-        </CardHeader>
-        <CardContent className="flex-1 flex flex-col p-3 sm:p-4 pt-0 overflow-hidden">
-          {/* Customer Selection */}
-          <div className="mb-3 sm:mb-4">
-            <Label className="text-xs text-muted-foreground">Customer</Label>
+        </div>
+
+        <CardContent className="flex-1 flex flex-col p-4 pt-4 overflow-hidden bg-card">
+          <div className="mb-4 rounded-xl border bg-muted/30 p-3">
+            <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Customer</Label>
             <Select value={selectedCustomer} onValueChange={setSelectedCustomer}>
-              <SelectTrigger className="mt-1">
+              <SelectTrigger className="mt-2 border-0 bg-background shadow-sm">
                 <SelectValue placeholder="Walk-in Customer" />
               </SelectTrigger>
               <SelectContent>
@@ -274,106 +286,115 @@ export default function POS() {
             </Select>
           </div>
 
-          {/* Cart Items */}
-          <ScrollArea className="flex-1 -mx-3 sm:-mx-4 px-3 sm:px-4">
+          <ScrollArea className="flex-1 -mx-1 px-1">
             {cart.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-8 sm:py-12 text-muted-foreground">
-                <ShoppingCart className="w-10 sm:w-12 h-10 sm:h-12 mb-2 opacity-50" />
-                <p className="text-sm">Cart is empty</p>
-                <p className="text-xs">Tap products to add them</p>
+              <div className="flex flex-col items-center justify-center py-10 text-muted-foreground rounded-xl border border-dashed bg-muted/20">
+                <div className="p-4 rounded-full bg-muted/50 mb-3">
+                  <Receipt className="w-8 h-8 opacity-40" />
+                </div>
+                <p className="text-sm font-medium">Cart is empty</p>
+                <p className="text-xs mt-1">Select products to start a sale</p>
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {cart.map((item) => (
-                  <div 
-                    key={item.productId} 
-                    className="flex items-center gap-2 sm:gap-3 p-2 sm:p-3 bg-accent/50 rounded-lg"
+                  <div
+                    key={item.productId}
+                    className="group rounded-xl border bg-background p-3 shadow-sm hover:shadow-md transition-shadow"
                   >
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-xs sm:text-sm truncate">{item.productName}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatMoney(item.sellingPrice)} each
-                      </p>
+                    <div className="flex items-start justify-between gap-2 mb-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium text-sm leading-snug truncate">{item.productName}</p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          {formatMoney(item.sellingPrice)} × {item.quantity}
+                        </p>
+                      </div>
+                      <p className="font-semibold text-sm shrink-0">{formatMoney(item.total)}</p>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center justify-between">
+                      <div className="inline-flex items-center rounded-lg border bg-muted/40 p-0.5">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 rounded-md"
+                          onClick={() => updateQuantity(item.productId, -1)}
+                        >
+                          <Minus className="w-3 h-3" />
+                        </Button>
+                        <span className="w-8 text-center text-sm font-semibold tabular-nums">{item.quantity}</span>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 rounded-md"
+                          onClick={() => updateQuantity(item.productId, 1)}
+                        >
+                          <Plus className="w-3 h-3" />
+                        </Button>
+                      </div>
                       <Button
                         size="icon"
-                        variant="outline"
-                        className="h-7 w-7 sm:h-8 sm:w-8"
-                        onClick={() => updateQuantity(item.productId, -1)}
+                        variant="ghost"
+                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                        onClick={() => removeFromCart(item.productId)}
                       >
-                        <Minus className="w-3 h-3" />
-                      </Button>
-                      <span className="w-6 sm:w-8 text-center text-xs sm:text-sm font-medium">{item.quantity}</span>
-                      <Button
-                        size="icon"
-                        variant="outline"
-                        className="h-7 w-7 sm:h-8 sm:w-8"
-                        onClick={() => updateQuantity(item.productId, 1)}
-                      >
-                        <Plus className="w-3 h-3" />
+                        <Trash2 className="w-4 h-4" />
                       </Button>
                     </div>
-                    <div className="text-right min-w-[50px] sm:min-w-[60px]">
-                      <p className="font-semibold text-xs sm:text-sm">{formatMoney(item.total)}</p>
-                    </div>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-7 w-7 text-destructive hover:text-destructive"
-                      onClick={() => removeFromCart(item.productId)}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
                   </div>
                 ))}
               </div>
             )}
           </ScrollArea>
 
-          {/* Discount & Totals */}
           {cart.length > 0 && (
-            <div className="mt-3 sm:mt-4 pt-3 sm:pt-4 border-t space-y-3 sm:space-y-4">
-              <div>
-                <Label className="text-xs text-muted-foreground">Discount ({currency})</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={discount || ''}
-                  onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)}
-                  className="mt-1"
-                  placeholder="0.00"
-                />
-              </div>
+            <div className="mt-4 pt-4 border-t space-y-4">
+              {canApplyDiscount && (
+                <div className="rounded-xl border bg-muted/20 p-3">
+                  <Label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                    <Tag className="w-3.5 h-3.5" />
+                    Discount ({currency})
+                  </Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={discount || ''}
+                    onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)}
+                    className="mt-2 bg-background"
+                    placeholder="0.00"
+                  />
+                </div>
+              )}
 
-              <div className="space-y-1 sm:space-y-2 text-sm">
-                <div className="flex justify-between">
+              <div className="rounded-xl bg-muted/40 p-4 space-y-2.5">
+                <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">Subtotal</span>
-                  <span className="font-medium">{formatMoney(subtotal)}</span>
+                  <span className="font-medium tabular-nums">{formatMoney(subtotal)}</span>
                 </div>
                 {discount > 0 && (
-                  <div className="flex justify-between text-destructive">
+                  <div className="flex justify-between text-sm text-destructive">
                     <span>Discount</span>
-                    <span>-{formatMoney(discount)}</span>
+                    <span className="tabular-nums">-{formatMoney(discount)}</span>
                   </div>
                 )}
-                <div className="flex justify-between text-base sm:text-lg font-bold pt-2 border-t">
-                  <span>Total</span>
-                  <span>{formatMoney(total)}</span>
-                </div>
-                <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>Profit</span>
-                  <span className="text-green-600">{formatMoney(profit)}</span>
+                {canViewProfit && (
+                  <div className="flex justify-between text-xs text-muted-foreground pb-1">
+                    <span>Profit</span>
+                    <span className="text-emerald-600 font-medium tabular-nums">{formatMoney(profit)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between items-center pt-3 border-t border-border/60">
+                  <span className="font-semibold">Total</span>
+                  <span className="text-xl font-bold text-primary tabular-nums">{formatMoney(total)}</span>
                 </div>
               </div>
 
-              <Button 
-                className="w-full h-10 sm:h-12 text-sm sm:text-base" 
-                size="lg" 
+              <Button
+                className="w-full h-12 text-base font-semibold shadow-md"
+                size="lg"
                 onClick={handleCheckout}
               >
-                <Printer className="w-4 sm:w-5 h-4 sm:h-5 mr-2" />
+                <Printer className="w-5 h-5 mr-2" />
                 Complete Sale & Print
               </Button>
             </div>

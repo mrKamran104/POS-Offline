@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { usePOS } from '@/contexts/POSContext';
-import { useAuth } from '@/contexts/AuthContext';
+import { usePermissions } from '@/hooks/usePermissions';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { printThermalReceipt, printA4Invoice } from '@/lib/print';
@@ -16,7 +16,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Invoice } from '@/types/pos';
 export default function Invoices() {
   const { invoices, products, deleteInvoice, refreshData } = usePOS();
-  const { isAdmin } = useAuth();
+  const { can, canViewProfit } = usePermissions();
   const { settings, logoUrl } = usePrintAssets();
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
@@ -133,7 +133,7 @@ export default function Invoices() {
                         <Button size="sm" variant="ghost" onClick={() => handlePrintReceipt(invoice)} title="Thermal receipt">
                           <Printer className="w-4 h-4" />
                         </Button>
-                        {isAdmin && (
+                        {can('invoices.delete') && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -209,10 +209,12 @@ export default function Invoices() {
                     <span>Total</span>
                     <span>{formatMoney(viewingInvoice.total)}</span>
                   </div>
-                  <div className="flex justify-between text-muted-foreground">
-                    <span>Profit</span>
-                    <span className="text-green-600">{formatMoney(viewingInvoice.profit)}</span>
-                  </div>
+                  {canViewProfit && (
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Profit</span>
+                      <span className="text-green-600">{formatMoney(viewingInvoice.profit)}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex justify-end gap-2 pt-4">
@@ -223,7 +225,7 @@ export default function Invoices() {
                   <Button variant="secondary" onClick={() => handlePrintA4(viewingInvoice)}>
                     A4
                   </Button>
-                  {isAdmin && (
+                  {can('invoices.delete') && (
                     <Button
                       variant="destructive"
                       onClick={() => {

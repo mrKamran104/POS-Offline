@@ -1,4 +1,20 @@
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
+const AUTH_STORAGE_KEY = 'pos_auth_user';
+
+function getAuthHeaders(): HeadersInit {
+  try {
+    const saved = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (saved) {
+      const user = JSON.parse(saved);
+      if (user?.id) {
+        return { 'X-User-Id': user.id };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
 
 async function fetchAPI(endpoint: string, options: RequestInit = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
@@ -7,6 +23,7 @@ async function fetchAPI(endpoint: string, options: RequestInit = {}) {
     ...options,
     headers: {
       'Content-Type': 'application/json',
+      ...getAuthHeaders(),
       ...options.headers,
     },
   });
@@ -65,6 +82,13 @@ export const api = {
     return fetchAPI(`/users/${id}`, {
       method: 'PUT',
       body: JSON.stringify(updates),
+    });
+  },
+
+  async updateUserPermissions(id: string, permissions: { pages: string[]; actions: string[] }) {
+    return fetchAPI(`/users/${id}/permissions`, {
+      method: 'PUT',
+      body: JSON.stringify(permissions),
     });
   },
 

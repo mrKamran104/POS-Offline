@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
-import { useAuth } from '@/contexts/AuthContext';
+import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -14,7 +14,7 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 
 export default function Customers() {
   const { customers, invoices, addCustomer, updateCustomer, deleteCustomer } = usePOS();
-  const { isAdmin } = useAuth();
+  const { can } = usePermissions();
   const { formatMoney } = useShopLocale();
   const { toast } = useToast();
   
@@ -116,12 +116,14 @@ export default function Customers() {
           setIsDialogOpen(open);
           if (!open) resetForm();
         }}>
-          <DialogTrigger asChild>
-            <Button className="w-full sm:w-auto">
-              <Plus className="w-4 h-4 mr-2" />
-              Add Customer
-            </Button>
-          </DialogTrigger>
+          {can('customers.create') && (
+            <DialogTrigger asChild>
+              <Button className="w-full sm:w-auto">
+                <Plus className="w-4 h-4 mr-2" />
+                Add Customer
+              </Button>
+            </DialogTrigger>
+          )}
           <DialogContent className="max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{editingCustomer ? 'Edit Customer' : 'Add New Customer'}</DialogTitle>
@@ -230,10 +232,12 @@ export default function Customers() {
                           </div>
                         </div>
                         <div className="flex gap-1 flex-shrink-0">
-                          <Button size="sm" variant="ghost" onClick={() => handleEdit(customer)}>
-                            <Pencil className="w-4 h-4" />
-                          </Button>
-                          {isAdmin && (
+                          {can('customers.edit') && (
+                            <Button size="sm" variant="ghost" onClick={() => handleEdit(customer)}>
+                              <Pencil className="w-4 h-4" />
+                            </Button>
+                          )}
+                          {can('customers.delete') && (
                             <Button size="sm" variant="ghost" onClick={() => handleDelete(customer.id)}>
                               <Trash2 className="w-4 h-4" />
                             </Button>

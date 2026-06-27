@@ -11,6 +11,7 @@ import { Loader2, Shield } from 'lucide-react';
 import { BrandHeader } from '@/components/BrandLogo';
 import { DeveloperFooter } from '@/components/DeveloperFooter';
 import { BRAND } from '@/lib/branding';
+import { getDefaultRoute } from '@/lib/permissions';
 import { z } from 'zod';
 
 const loginSchema = z.object({
@@ -75,7 +76,7 @@ export default function Auth() {
   }
 
   if (user) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={getDefaultRoute(user.role, user.permissions)} replace />;
   }
 
   const handleLogin = async (e: React.FormEvent) => {

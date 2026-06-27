@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
-import { useAuth } from '@/contexts/AuthContext';
+import { usePermissions } from '@/hooks/usePermissions';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -16,7 +16,7 @@ import { useToast } from '@/hooks/use-toast';
 
 export default function Products() {
   const { products, addProduct, updateProduct, deleteProduct } = usePOS();
-  const { isAdmin } = useAuth();
+  const { can, canViewCostPrice } = usePermissions();
   const { formatMoney, currency } = useShopLocale();
   const { toast } = useToast();
   
@@ -129,7 +129,7 @@ export default function Products() {
             Manage your inventory ({products.length} products)
           </p>
         </div>
-        {isAdmin && (
+        {can('products.create') && (
           <Dialog open={isDialogOpen} onOpenChange={(open) => {
             setIsDialogOpen(open);
             if (!open) resetForm();
@@ -340,18 +340,24 @@ export default function Products() {
                           <p className="text-xs text-muted-foreground">Price</p>
                           <p className="font-medium">{formatMoney(product.sellingPrice)}</p>
                         </div>
+                        {canViewCostPrice && (
                         <div className="text-left sm:text-right hidden md:block">
                           <p className="text-xs text-muted-foreground">Margin</p>
                           <p className="font-medium text-accent">{profitMargin}%</p>
                         </div>
-                        {isAdmin && (
+                        )}
+                        {(can('products.edit') || can('products.delete')) && (
                           <div className="flex gap-1">
-                            <Button size="sm" variant="ghost" onClick={() => handleEdit(product)}>
-                              <Pencil className="w-4 h-4" />
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => handleDelete(product.id)}>
-                              <Trash2 className="w-4 h-4" />
-                            </Button>
+                            {can('products.edit') && (
+                              <Button size="sm" variant="ghost" onClick={() => handleEdit(product)}>
+                                <Pencil className="w-4 h-4" />
+                              </Button>
+                            )}
+                            {can('products.delete') && (
+                              <Button size="sm" variant="ghost" onClick={() => handleDelete(product.id)}>
+                                <Trash2 className="w-4 h-4" />
+                              </Button>
+                            )}
                           </div>
                         )}
                       </div>

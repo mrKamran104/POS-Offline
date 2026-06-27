@@ -3,7 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 /** Bump when adding a new migration below */
-export const CURRENT_SCHEMA_VERSION = 4;
+export const CURRENT_SCHEMA_VERSION = 5;
 
 function getSchemaVersion(db) {
   const table = db
@@ -195,11 +195,19 @@ function migrationV4(db) {
   }
 }
 
+function migrationV5(db) {
+  const cols = db.prepare('PRAGMA table_info(users)').all();
+  if (!cols.some((c) => c.name === 'permissions')) {
+    db.exec(`ALTER TABLE users ADD COLUMN permissions TEXT DEFAULT NULL`);
+  }
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
   3: migrationV3,
   4: migrationV4,
+  5: migrationV5,
 };
 
 /**

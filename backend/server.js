@@ -6,6 +6,17 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { runMigrations, CURRENT_SCHEMA_VERSION } from './migrate.js';
+import {
+  resolvePermissions,
+  sanitizePermissionsPayload,
+  stripInvoice,
+  canReadProducts,
+  canReadCustomers,
+  canReadInvoices,
+  canPerformAction,
+  canAccessPage,
+} from './permissions.js';
+import { createAuthMiddleware } from './middleware/auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,6 +44,9 @@ function initializeDatabase() {
   console.log('Database ready:', dbPath);
 }
 
+const { attachUser, requireAdmin, requirePage, requireAction, requireSelfOrAdmin } =
+  createAuthMiddleware(db);
+
 function formatUser(row) {
   if (!row) return null;
   return {
@@ -42,6 +56,7 @@ function formatUser(row) {
     avatarUrl: row.avatar_url,
     role: row.role,
     createdAt: row.created_at,
+    permissions: resolvePermissions(row.role, row.permissions),
   };
 }
 
@@ -131,12 +146,9 @@ app.post('/api/auth/register', (req, res) => {
     db.prepare('INSERT INTO users (id, email, password_hash, full_name, role) VALUES (?, ?, ?, ?, ?)').run(id, email, passwordHash, fullName, role);
 
     res.status(201).json({
-      user: {
-        id,
-        email,
-        fullName,
-        role,
-      },
+      user: formatUser(
+        db.prepare('SELECT * FROM users WHERE id = ?').get(id)
+      ),
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -144,7 +156,7 @@ app.post('/api/auth/register', (req, res) => {
 });
 
 // Update password
-app.put('/api/auth/password/:userId', (req, res) => {
+app.put('/api/auth/password/:userId', attachUser, requireSelfOrAdmin('userId'), (req, res) => {
   try {
     const { userId } = req.params;
     const { currentPassword, newPassword } = req.body;
@@ -177,9 +189,9 @@ app.put('/api/auth/password/:userId', (req, res) => {
 // ===================== USER ROUTES =====================
 
 // Get all users
-app.get('/api/users', (req, res) => {
+app.get('/api/users', attachUser, requireAdmin, (req, res) => {
   try {
-    const users = db.prepare('SELECT id, email, full_name, avatar_url, role, created_at FROM users ORDER BY created_at DESC').all();
+    const users = db.prepare('SELECT id, email, full_name, avatar_url, role, permissions, created_at FROM users ORDER BY created_at DESC').all();
     res.json(users.map(formatUser));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -187,7 +199,7 @@ app.get('/api/users', (req, res) => {
 });
 
 // Get user by ID
-app.get('/api/users/:id', (req, res) => {
+app.get('/api/users/:id', attachUser, requireSelfOrAdmin(), (req, res) => {
   try {
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
     if (!user) {
@@ -200,7 +212,7 @@ app.get('/api/users/:id', (req, res) => {
 });
 
 // Update user
-app.put('/api/users/:id', (req, res) => {
+app.put('/api/users/:id', attachUser, requireSelfOrAdmin(), (req, res) => {
   try {
     const { id } = req.params;
     const { fullName, avatarUrl, role: rawRole } = req.body;
@@ -212,6 +224,9 @@ app.put('/api/users/:id', (req, res) => {
       db.prepare("UPDATE users SET avatar_url = ?, updated_at = datetime('now') WHERE id = ?").run(avatarUrl, id);
     }
     if (rawRole !== undefined) {
+      if (req.user.role !== 'admin') {
+        return res.status(403).json({ error: 'Only admin can change roles' });
+      }
       const role = normalizeRole(rawRole);
       db.prepare("UPDATE users SET role = ?, updated_at = datetime('now') WHERE id = ?").run(role, id);
     }
@@ -226,8 +241,35 @@ app.put('/api/users/:id', (req, res) => {
   }
 });
 
+// Update cashier permissions (admin only)
+app.put('/api/users/:id/permissions', attachUser, requireAdmin, (req, res) => {
+  try {
+    const { id } = req.params;
+    const { pages, actions } = req.body;
+
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    if (!user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    if (user.role === 'admin') {
+      return res.status(400).json({ error: 'Admin always has full access' });
+    }
+
+    const sanitized = sanitizePermissionsPayload(pages, actions);
+    db.prepare("UPDATE users SET permissions = ?, updated_at = datetime('now') WHERE id = ?").run(
+      JSON.stringify(sanitized),
+      id
+    );
+
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    res.json(formatUser(updated));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // Delete user
-app.delete('/api/users/:id', (req, res) => {
+app.delete('/api/users/:id', attachUser, requireAdmin, (req, res) => {
   try {
     db.prepare('DELETE FROM users WHERE id = ?').run(req.params.id);
     res.json({ message: 'User deleted successfully' });
@@ -239,10 +281,13 @@ app.delete('/api/users/:id', (req, res) => {
 // ===================== PRODUCT ROUTES =====================
 
 // Get all products
-app.get('/api/products', (req, res) => {
+app.get('/api/products', attachUser, (req, res) => {
   try {
+    if (!canReadProducts(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
     const products = db.prepare('SELECT * FROM products ORDER BY created_at DESC').all();
-    res.json(products.map(p => ({
+    res.json(products.map((p) => ({
       id: p.id,
       name: p.name,
       sku: p.sku,
@@ -260,8 +305,11 @@ app.get('/api/products', (req, res) => {
 });
 
 // Get product by ID
-app.get('/api/products/:id', (req, res) => {
+app.get('/api/products/:id', attachUser, (req, res) => {
   try {
+    if (!canReadProducts(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
     const product = db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id);
     if (!product) {
       return res.status(404).json({ error: 'Product not found' });
@@ -284,7 +332,7 @@ app.get('/api/products/:id', (req, res) => {
 });
 
 // Create product
-app.post('/api/products', (req, res) => {
+app.post('/api/products', attachUser, requireAction('products.create'), (req, res) => {
   try {
     const { name, sku, costPrice, sellingPrice, stock, category, description } = req.body;
 
@@ -315,7 +363,7 @@ app.post('/api/products', (req, res) => {
 });
 
 // Update product
-app.put('/api/products/:id', (req, res) => {
+app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, res) => {
   try {
     const { id } = req.params;
     const { name, sku, costPrice, sellingPrice, stock, category, description } = req.body;
@@ -348,7 +396,7 @@ app.put('/api/products/:id', (req, res) => {
 });
 
 // Delete product
-app.delete('/api/products/:id', (req, res) => {
+app.delete('/api/products/:id', attachUser, requireAction('products.delete'), (req, res) => {
   try {
     db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
     res.json({ message: 'Product deleted successfully' });
@@ -360,8 +408,11 @@ app.delete('/api/products/:id', (req, res) => {
 // ===================== CUSTOMER ROUTES =====================
 
 // Get all customers
-app.get('/api/customers', (req, res) => {
+app.get('/api/customers', attachUser, (req, res) => {
   try {
+    if (!canReadCustomers(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
     const customers = db.prepare('SELECT * FROM customers ORDER BY created_at DESC').all();
     res.json(customers.map(c => ({
       id: c.id,
@@ -378,7 +429,7 @@ app.get('/api/customers', (req, res) => {
 });
 
 // Create customer
-app.post('/api/customers', (req, res) => {
+app.post('/api/customers', attachUser, requireAction('customers.create'), (req, res) => {
   try {
     const { name, email, phone, address } = req.body;
     const id = uuidv4();
@@ -401,7 +452,7 @@ app.post('/api/customers', (req, res) => {
 });
 
 // Update customer
-app.put('/api/customers/:id', (req, res) => {
+app.put('/api/customers/:id', attachUser, requireAction('customers.edit'), (req, res) => {
   try {
     const { id } = req.params;
     const { name, email, phone, address } = req.body;
@@ -424,7 +475,7 @@ app.put('/api/customers/:id', (req, res) => {
 });
 
 // Delete customer
-app.delete('/api/customers/:id', (req, res) => {
+app.delete('/api/customers/:id', attachUser, requireAction('customers.delete'), (req, res) => {
   try {
     db.prepare('DELETE FROM customers WHERE id = ?').run(req.params.id);
     res.json({ message: 'Customer deleted successfully' });
@@ -435,31 +486,41 @@ app.delete('/api/customers/:id', (req, res) => {
 
 // ===================== INVOICE ROUTES =====================
 
+function mapInvoice(row, perms) {
+  return stripInvoice({
+    id: row.id,
+    invoiceNumber: row.invoice_number,
+    customerId: row.customer_id,
+    customerName: row.customer_name,
+    items: JSON.parse(row.items || '[]'),
+    subtotal: row.subtotal,
+    discount: row.discount,
+    total: row.total,
+    profit: row.profit,
+    createdAt: row.created_at,
+    notes: row.notes
+  }, perms);
+}
+
 // Get all invoices
-app.get('/api/invoices', (req, res) => {
+app.get('/api/invoices', attachUser, (req, res) => {
   try {
+    if (!canReadInvoices(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
     const invoices = db.prepare('SELECT * FROM invoices ORDER BY created_at DESC').all();
-    res.json(invoices.map(i => ({
-      id: i.id,
-      invoiceNumber: i.invoice_number,
-      customerId: i.customer_id,
-      customerName: i.customer_name,
-      items: JSON.parse(i.items || '[]'),
-      subtotal: i.subtotal,
-      discount: i.discount,
-      total: i.total,
-      profit: i.profit,
-      createdAt: i.created_at,
-      notes: i.notes
-    })));
+    res.json(invoices.map((i) => mapInvoice(i, req.perms)));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
 // Get invoice count
-app.get('/api/invoices/count', (req, res) => {
+app.get('/api/invoices/count', attachUser, (req, res) => {
   try {
+    if (!canReadInvoices(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
     const result = db.prepare('SELECT COUNT(*) as count FROM invoices').get();
     res.json({ count: result.count });
   } catch (error) {
@@ -468,9 +529,13 @@ app.get('/api/invoices/count', (req, res) => {
 });
 
 // Create invoice
-app.post('/api/invoices', (req, res) => {
+app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
   try {
     const { customerId, customerName, items, subtotal, discount, total, profit, notes } = req.body;
+
+    if (discount > 0 && !req.perms.actions.includes('discount.apply') && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Discount not allowed for this account' });
+    }
 
     const countResult = db.prepare('SELECT COUNT(*) as count FROM invoices').get();
     const invoiceNumber = `INV-${String(countResult.count + 1).padStart(6, '0')}`;
@@ -484,26 +549,14 @@ app.post('/api/invoices', (req, res) => {
     }
 
     const invoice = db.prepare('SELECT * FROM invoices WHERE id = ?').get(id);
-    res.status(201).json({
-      id: invoice.id,
-      invoiceNumber: invoice.invoice_number,
-      customerId: invoice.customer_id,
-      customerName: invoice.customer_name,
-      items: JSON.parse(invoice.items || '[]'),
-      subtotal: invoice.subtotal,
-      discount: invoice.discount,
-      total: invoice.total,
-      profit: invoice.profit,
-      createdAt: invoice.created_at,
-      notes: invoice.notes
-    });
+    res.status(201).json(mapInvoice(invoice, req.perms));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
 // Delete invoice
-app.delete('/api/invoices/:id', (req, res) => {
+app.delete('/api/invoices/:id', attachUser, requireAction('invoices.delete'), (req, res) => {
   try {
     const { id } = req.params;
 
@@ -556,8 +609,14 @@ function getReturnedQtyByInvoice(invoiceId) {
 }
 
 // Returned quantities per product for an invoice
-app.get('/api/returns/invoice/:invoiceId', (req, res) => {
+app.get('/api/returns/invoice/:invoiceId', attachUser, (req, res) => {
   try {
+    if (
+      !canAccessPage(req.perms, 'returns') &&
+      !canPerformAction(req.perms, 'returns.create')
+    ) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
     const returned = getReturnedQtyByInvoice(req.params.invoiceId);
     res.json({ returned });
   } catch (error) {
@@ -566,7 +625,7 @@ app.get('/api/returns/invoice/:invoiceId', (req, res) => {
 });
 
 // Get all returns
-app.get('/api/returns', (req, res) => {
+app.get('/api/returns', attachUser, requirePage('returns', 'dashboard', 'analytics'), (req, res) => {
   try {
     const rows = db.prepare('SELECT * FROM returns ORDER BY created_at DESC').all();
     res.json(rows.map(formatReturn));
@@ -576,7 +635,7 @@ app.get('/api/returns', (req, res) => {
 });
 
 // Create return
-app.post('/api/returns', (req, res) => {
+app.post('/api/returns', attachUser, requireAction('returns.create'), (req, res) => {
   try {
     const { invoiceId, items, notes } = req.body;
 
@@ -665,7 +724,7 @@ app.post('/api/returns', (req, res) => {
 });
 
 // Delete return (admin reversal — removes stock again)
-app.delete('/api/returns/:id', (req, res) => {
+app.delete('/api/returns/:id', attachUser, requireAction('returns.delete'), (req, res) => {
   try {
     const { id } = req.params;
     const row = db.prepare('SELECT items FROM returns WHERE id = ?').get(id);
@@ -691,7 +750,7 @@ app.delete('/api/returns/:id', (req, res) => {
 // ===================== SETTINGS ROUTES =====================
 
 // Get invoice settings
-app.get('/api/settings/invoice', (req, res) => {
+app.get('/api/settings/invoice', attachUser, (req, res) => {
   try {
     const settings = db.prepare('SELECT * FROM invoice_settings LIMIT 1').get();
     let templateConfig = {};
@@ -717,7 +776,7 @@ app.get('/api/settings/invoice', (req, res) => {
 });
 
 // Update invoice settings
-app.put('/api/settings/invoice/:id', (req, res) => {
+app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templates'), (req, res) => {
   try {
     const { id } = req.params;
     const { companyName, address, phone, email, footerText, templateConfig } = req.body;
@@ -759,7 +818,7 @@ app.put('/api/settings/invoice/:id', (req, res) => {
 });
 
 // Get about settings
-app.get('/api/settings/about', (req, res) => {
+app.get('/api/settings/about', attachUser, (req, res) => {
   try {
     const settings = db.prepare('SELECT * FROM about_settings LIMIT 1').get();
     res.json({
@@ -775,7 +834,7 @@ app.get('/api/settings/about', (req, res) => {
 });
 
 // Update about settings
-app.put('/api/settings/about/:id', (req, res) => {
+app.put('/api/settings/about/:id', attachUser, requirePage('settings'), (req, res) => {
   try {
     const { id } = req.params;
     const { logoUrl, companyDescription, additionalInfo, developerFooterHtml } = req.body;

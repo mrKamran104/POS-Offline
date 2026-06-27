@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { api } from '@/lib/api';
-
-type AppRole = 'admin' | 'cashier';
+import { parseUserPermissions, type AppRole, type UserPermissions } from '@/lib/permissions';
 
 interface User {
   id: string;
@@ -9,6 +8,7 @@ interface User {
   fullName: string | null;
   avatarUrl: string | null;
   role: AppRole;
+  permissions?: UserPermissions | null;
 }
 
 interface AuthContextType {
@@ -28,6 +28,31 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const AUTH_STORAGE_KEY = 'pos_auth_user';
 
+function normalizeStoredUser(raw: Record<string, unknown>): User {
+  if (raw.role === 'user') {
+    raw.role = 'cashier';
+  }
+  return {
+    id: String(raw.id),
+    email: String(raw.email),
+    fullName: (raw.fullName as string | null) ?? null,
+    avatarUrl: (raw.avatarUrl as string | null) ?? null,
+    role: raw.role as AppRole,
+    permissions: parseUserPermissions(raw.permissions),
+  };
+}
+
+function mapApiUser(data: Record<string, unknown>): User {
+  return {
+    id: String(data.id),
+    email: String(data.email),
+    fullName: (data.fullName as string | null) ?? null,
+    avatarUrl: (data.avatarUrl as string | null) ?? null,
+    role: data.role as AppRole,
+    permissions: parseUserPermissions(data.permissions),
+  };
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [role, setRole] = useState<AppRole | null>(null);
@@ -37,10 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const savedAuth = localStorage.getItem(AUTH_STORAGE_KEY);
     if (savedAuth) {
       try {
-        const savedUser = JSON.parse(savedAuth);
-        if (savedUser.role === 'user') {
-          savedUser.role = 'cashier';
-        }
+        const savedUser = normalizeStoredUser(JSON.parse(savedAuth));
         setUser(savedUser);
         setRole(savedUser.role);
       } catch {
@@ -50,22 +72,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(false);
   }, []);
 
+  const persistUser = (nextUser: User) => {
+    setUser(nextUser);
+    setRole(nextUser.role);
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(nextUser));
+  };
+
   const signIn = async (email: string, password: string) => {
     try {
       const data = await api.login(email, password);
-
-      const newUser: User = {
-        id: data.user.id,
-        email: data.user.email,
-        fullName: data.user.fullName,
-        avatarUrl: data.user.avatarUrl,
-        role: data.user.role,
-      };
-
-      setUser(newUser);
-      setRole(data.user.role);
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(newUser));
-
+      const newUser = mapApiUser(data.user);
+      persistUser(newUser);
       return { error: null };
     } catch (error) {
       return { error: error as Error };
@@ -75,19 +92,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signUp = async (email: string, password: string, fullName: string) => {
     try {
       const data = await api.register(email, password, fullName, 'cashier');
-
-      const newUser: User = {
-        id: data.user.id,
-        email: data.user.email,
-        fullName: data.user.fullName,
-        avatarUrl: null,
-        role: 'cashier',
-      };
-
-      setUser(newUser);
-      setRole('cashier');
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(newUser));
-
+      const newUser = mapApiUser({ ...data.user, fullName, avatarUrl: null });
+      persistUser(newUser);
       return { error: null };
     } catch (error) {
       return { error: error as Error };
@@ -107,17 +113,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     try {
       const data = await api.updateUser(user.id, updates);
-
-      const updatedUser: User = {
-        ...user,
-        fullName: data.fullName ?? user.fullName,
-        avatarUrl: data.avatarUrl ?? user.avatarUrl,
-        role: data.role ?? user.role,
-      };
-      setUser(updatedUser);
-      setRole(updatedUser.role);
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(updatedUser));
-
+      const updatedUser = mapApiUser({ ...user, ...data });
+      persistUser(updatedUser);
       return { error: null };
     } catch (error) {
       return { error: error as Error };
