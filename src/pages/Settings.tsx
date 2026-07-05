@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Navigate, Link } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
-import { mergePrintTemplate } from '@/lib/print/types';
+import { mergePrintTemplate, DEFAULT_LOW_STOCK_THRESHOLD } from '@/lib/print/types';
 import { getShopNowPreview, TIMEZONE_OPTIONS } from '@/lib/shopLocale';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -16,8 +16,9 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { Save, Loader2, Settings, Coins, Clock, LayoutTemplate } from 'lucide-react';
+import { Save, Loader2, Coins, Clock, LayoutTemplate, Package } from 'lucide-react';
 import { LicenseInfoCard } from '@/components/LicenseInfoCard';
+import { SoftwareInfoCard } from '@/components/SoftwareInfoCard';
 import { isDesktopApp } from '@/lib/isDesktop';
 
 export default function SettingsPage() {
@@ -27,6 +28,7 @@ export default function SettingsPage() {
     useInvoiceSettings();
   const [currencySymbol, setCurrencySymbol] = useState('Rs');
   const [timezone, setTimezone] = useState('Asia/Karachi');
+  const [lowStockThreshold, setLowStockThreshold] = useState(String(DEFAULT_LOW_STOCK_THRESHOLD));
   const [saving, setSaving] = useState(false);
   const isDesktop = isDesktopApp();
 
@@ -35,6 +37,7 @@ export default function SettingsPage() {
       const tpl = mergePrintTemplate(invoiceSettings.templateConfig);
       setCurrencySymbol(tpl.currencySymbol || 'Rs');
       setTimezone(tpl.timezone || 'Asia/Karachi');
+      setLowStockThreshold(String(tpl.lowStockThreshold));
     }
   }, [invoiceLoading, invoiceSettings]);
 
@@ -46,14 +49,20 @@ export default function SettingsPage() {
     e.preventDefault();
     setSaving(true);
     try {
+      const parsedThreshold = Math.min(
+        9999,
+        Math.max(1, Math.floor(Number(lowStockThreshold)) || DEFAULT_LOW_STOCK_THRESHOLD)
+      );
       const tpl = mergePrintTemplate(invoiceSettings.templateConfig);
       await updateInvoice({
         templateConfig: {
           ...tpl,
           currencySymbol: currencySymbol.trim() || 'Rs',
           timezone: timezone || 'Asia/Karachi',
+          lowStockThreshold: parsedThreshold,
         },
       });
+      setLowStockThreshold(String(parsedThreshold));
       toast({ title: 'Settings saved' });
     } catch {
       toast({ title: 'Failed to save settings', variant: 'destructive' });
@@ -76,7 +85,7 @@ export default function SettingsPage() {
         <div>
           <h1 className="text-2xl md:text-3xl font-bold">Settings</h1>
           <p className="text-muted-foreground mt-1">
-            Currency, timezone, and shop license
+            Currency, inventory alerts, software info & license
           </p>
         </div>
         <Button type="submit" form="shop-settings-form" disabled={saving}>
@@ -151,7 +160,36 @@ export default function SettingsPage() {
               </div>
             </CardContent>
           </Card>
+
+          <Card className="h-full shadow-sm">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Package className="w-5 h-5 text-primary" />
+                Inventory alerts
+              </CardTitle>
+              <CardDescription>Low-stock warnings on Products, Dashboard & Analytics</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="lowStockThreshold">Alert when stock is below (units)</Label>
+                <Input
+                  id="lowStockThreshold"
+                  type="number"
+                  min={1}
+                  max={9999}
+                  value={lowStockThreshold}
+                  onChange={(e) => setLowStockThreshold(e.target.value)}
+                  className="max-w-[140px]"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Products with stock from 1 to {Math.max(0, (Number(lowStockThreshold) || DEFAULT_LOW_STOCK_THRESHOLD) - 1)} show as low stock.
+                </p>
+              </div>
+            </CardContent>
+          </Card>
         </div>
+
+        <SoftwareInfoCard />
 
         {isDesktop && (
           <LicenseInfoCard />

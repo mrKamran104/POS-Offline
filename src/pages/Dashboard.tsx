@@ -36,7 +36,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const { invoices, returns, products, customers } = usePOS();
   const { settings: invoiceSettings, logoUrl } = usePrintAssets();
-  const { formatMoney, formatDate, isToday, isThisWeek } = useShopLocale();
+  const { formatMoney, formatDate, isToday, isThisWeek, isLowStock, isHealthyStock } = useShopLocale();
   
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -56,7 +56,7 @@ export default function Dashboard() {
   const weekRevenue = getNetSales(weekInvoices, weekReturns);
 
   // Stock alerts
-  const lowStockProducts = products.filter(p => p.stock > 0 && p.stock < 10);
+  const lowStockProducts = products.filter((p) => isLowStock(p.stock));
   const outOfStockProducts = products.filter(p => p.stock === 0);
 
   // Recent activity (sales + returns)
@@ -328,7 +328,7 @@ export default function Dashboard() {
               <div className="flex justify-between items-center">
                 <span className="text-sm text-muted-foreground">In Stock</span>
                 <Badge variant="default" className="bg-green-500">
-                  {products.filter(p => p.stock > 10).length}
+                  {products.filter((p) => isHealthyStock(p.stock)).length}
                 </Badge>
               </div>
               <div className="flex justify-between items-center">

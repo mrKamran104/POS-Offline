@@ -17,7 +17,7 @@ import { useToast } from '@/hooks/use-toast';
 export default function Products() {
   const { products, addProduct, updateProduct, deleteProduct } = usePOS();
   const { can, canViewCostPrice } = usePermissions();
-  const { formatMoney, currency } = useShopLocale();
+  const { formatMoney, currency, isLowStock, lowStockThreshold } = useShopLocale();
   const { toast } = useToast();
   
   const [searchTerm, setSearchTerm] = useState('');
@@ -118,7 +118,7 @@ export default function Products() {
     }
   };
 
-  const lowStockCount = products.filter(p => p.stock < 10).length;
+  const lowStockCount = products.filter((p) => isLowStock(p.stock)).length;
 
   return (
     <div className="p-4 md:p-8">
@@ -278,7 +278,7 @@ export default function Products() {
             <div className="mt-4 p-3 bg-destructive/10 border border-destructive/20 rounded-lg flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-destructive flex-shrink-0" />
               <span className="text-sm text-destructive">
-                {lowStockCount} product(s) with low stock (below 10 units)
+                {lowStockCount} product(s) with low stock (below {lowStockThreshold} units)
               </span>
             </div>
           )}
@@ -304,13 +304,13 @@ export default function Products() {
               <div className="space-y-2">
                 {filteredProducts.map((product) => {
                   const profitMargin = ((product.sellingPrice - product.costPrice) / product.sellingPrice * 100).toFixed(1);
-                  const isLowStock = product.stock < 10;
-                  
+                  const isProductLowStock = isLowStock(product.stock);
+                  const isOutOfStock = product.stock === 0;
                   return (
                     <div
                       key={product.id}
                       className={`flex flex-col sm:flex-row sm:items-center justify-between p-4 border rounded-lg transition-colors gap-3 ${
-                        isLowStock ? 'border-destructive/50 bg-destructive/5' : 'border-border hover:bg-accent/50'
+                        isProductLowStock || isOutOfStock ? 'border-destructive/50 bg-destructive/5' : 'border-border hover:bg-accent/50'
                       }`}
                     >
                       <div className="flex-1 min-w-0">
@@ -321,9 +321,14 @@ export default function Products() {
                               {product.category}
                             </Badge>
                           )}
-                          {isLowStock && (
+                          {isProductLowStock && (
                             <Badge variant="destructive" className="text-xs">
                               Low Stock
+                            </Badge>
+                          )}
+                          {isOutOfStock && (
+                            <Badge variant="destructive" className="text-xs">
+                              Out of Stock
                             </Badge>
                           )}
                         </div>
@@ -332,7 +337,7 @@ export default function Products() {
                       <div className="flex items-center gap-3 sm:gap-6 justify-between sm:justify-end">
                         <div className="text-left sm:text-right">
                           <p className="text-xs text-muted-foreground">Stock</p>
-                          <p className={`font-medium ${isLowStock ? 'text-destructive' : ''}`}>
+                          <p className={`font-medium ${isProductLowStock || isOutOfStock ? 'text-destructive' : ''}`}>
                             {product.stock}
                           </p>
                         </div>

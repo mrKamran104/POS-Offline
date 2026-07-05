@@ -19,9 +19,12 @@ export interface A4TemplateConfig {
   showLogo: boolean;
 }
 
+export const DEFAULT_LOW_STOCK_THRESHOLD = 10;
+
 export interface PrintTemplateConfig {
   currencySymbol: string;
   timezone: string;
+  lowStockThreshold: number;
   thermal: ThermalTemplateConfig;
   a4: A4TemplateConfig;
 }
@@ -29,6 +32,7 @@ export interface PrintTemplateConfig {
 export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   currencySymbol: 'Rs',
   timezone: 'Asia/Karachi',
+  lowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
   thermal: {
     paperWidth: '80mm',
     receiptLabel: 'SALE RECEIPT',
@@ -52,9 +56,15 @@ export function mergePrintTemplate(
   partial?: Partial<PrintTemplateConfig> | null
 ): PrintTemplateConfig {
   if (!partial) return { ...DEFAULT_PRINT_TEMPLATE, thermal: { ...DEFAULT_PRINT_TEMPLATE.thermal }, a4: { ...DEFAULT_PRINT_TEMPLATE.a4 } };
+  const lowStockThreshold =
+    typeof partial.lowStockThreshold === 'number' && partial.lowStockThreshold >= 1
+      ? Math.min(9999, Math.floor(partial.lowStockThreshold))
+      : DEFAULT_PRINT_TEMPLATE.lowStockThreshold;
+
   return {
     currencySymbol: partial.currencySymbol ?? DEFAULT_PRINT_TEMPLATE.currencySymbol,
     timezone: partial.timezone ?? DEFAULT_PRINT_TEMPLATE.timezone,
+    lowStockThreshold,
     thermal: { ...DEFAULT_PRINT_TEMPLATE.thermal, ...partial.thermal },
     a4: { ...DEFAULT_PRINT_TEMPLATE.a4, ...partial.a4 },
   };

@@ -51,6 +51,7 @@ export default function Analytics() {
     subDaysFromKey,
     dateKey,
     timezone,
+    isLowStock,
   } = useShopLocale();
 
   const [dateRange, setDateRange] = useState<'today' | 'week' | 'month' | 'custom'>('month');
@@ -214,7 +215,7 @@ export default function Analytics() {
   }, [filteredInvoices, filteredReturns]);
 
   // Low stock products
-  const lowStockProducts = products.filter(p => p.stock < 10).slice(0, 5);
+  const lowStockProducts = products.filter((p) => isLowStock(p.stock)).slice(0, 5);
 
   const periodLabel = useMemo(() => {
     const today = todayKey();
