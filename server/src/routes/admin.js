@@ -27,6 +27,75 @@ router.post('/login', async (req, res) => {
 
 router.use(requireAdmin);
 
+router.get('/me', async (req, res) => {
+  try {
+    const result = await query('SELECT id, email, full_name, created_at FROM admin_users WHERE id = $1', [
+      req.admin.id,
+    ]);
+    if (!result.rows.length) return res.status(404).json({ error: 'Admin not found' });
+    const admin = result.rows[0];
+    res.json({
+      id: admin.id,
+      email: admin.email,
+      fullName: admin.full_name,
+      createdAt: admin.created_at,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.patch('/me', async (req, res) => {
+  try {
+    const { fullName, email, currentPassword, newPassword } = req.body;
+    const result = await query('SELECT * FROM admin_users WHERE id = $1', [req.admin.id]);
+    const admin = result.rows[0];
+    if (!admin) return res.status(404).json({ error: 'Admin not found' });
+
+    if (newPassword) {
+      if (!currentPassword) {
+        return res.status(400).json({ error: 'Current password is required to set a new password' });
+      }
+      const valid = await bcrypt.compare(currentPassword, admin.password_hash);
+      if (!valid) return res.status(401).json({ error: 'Current password is incorrect' });
+      if (newPassword.length < 8) {
+        return res.status(400).json({ error: 'New password must be at least 8 characters' });
+      }
+    }
+
+    if (email && email !== admin.email) {
+      const taken = await query('SELECT id FROM admin_users WHERE email = $1 AND id != $2', [email, admin.id]);
+      if (taken.rows.length) return res.status(400).json({ error: 'Email is already in use' });
+    }
+
+    const passwordHash = newPassword ? await bcrypt.hash(newPassword, 10) : null;
+    const updated = await query(
+      `UPDATE admin_users SET
+         full_name = COALESCE($2, full_name),
+         email = COALESCE($3, email),
+         password_hash = COALESCE($4, password_hash)
+       WHERE id = $1
+       RETURNING id, email, full_name, created_at`,
+      [admin.id, fullName ?? null, email ?? null, passwordHash]
+    );
+
+    await audit(req.admin.id, 'admin.profile_update', 'admin', admin.id, {
+      email: email || admin.email,
+      passwordChanged: Boolean(newPassword),
+    });
+
+    const row = updated.rows[0];
+    res.json({
+      id: row.id,
+      email: row.email,
+      fullName: row.full_name,
+      createdAt: row.created_at,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 router.get('/dashboard', async (req, res) => {
   try {
     const [accounts, devices, activeLicenses, expiringSoon] = await Promise.all([
@@ -204,6 +273,91 @@ router.post('/licenses/issue', async (req, res) => {
       expiresAt: expiresAt.toISOString(),
       graceDays: grace,
       planName: planName || 'monthly',
+    },
+    token,
+  });
+});
+
+router.post('/licenses/:id/renew', async (req, res) => {
+  const { id } = req.params;
+  const { days, planName, graceDays } = req.body;
+
+  const existing = await query('SELECT * FROM licenses WHERE id = $1', [id]);
+  if (!existing.rows.length) return res.status(404).json({ error: 'License not found' });
+
+  const old = existing.rows[0];
+  if (old.revoked_at) {
+    return res.status(400).json({ error: 'Cannot renew a revoked license. Issue a new license instead.' });
+  }
+
+  const account = await query('SELECT * FROM accounts WHERE id = $1', [old.account_id]);
+  if (!account.rows.length) return res.status(404).json({ error: 'Account not found' });
+  if (account.rows[0].status !== 'active') {
+    return res.status(400).json({ error: 'Account is suspended. Activate the account before renewing.' });
+  }
+
+  const device = await query('SELECT * FROM devices WHERE device_id = $1', [old.device_id]);
+  if (!device.rows.length) return res.status(404).json({ error: 'Device not found' });
+  if (device.rows[0].status === 'blocked') {
+    return res.status(400).json({ error: 'Device is blocked. Unblock it before renewing.' });
+  }
+
+  const licenseDays = days ?? parseInt(process.env.DEFAULT_LICENSE_DAYS || '30', 10);
+  const grace = graceDays ?? old.grace_days ?? parseInt(process.env.GRACE_PERIOD_DAYS || '7', 10);
+  const now = new Date();
+  const previousExpiry = new Date(old.expires_at);
+  const baseDate = previousExpiry > now ? previousExpiry : now;
+  const expiresAt = new Date(baseDate);
+  expiresAt.setDate(expiresAt.getDate() + licenseDays);
+
+  const licenseId = uuidv4();
+  const { token, jti } = await signLicenseToken({
+    licenseId,
+    accountId: old.account_id,
+    accountName: account.rows[0].name,
+    deviceId: old.device_id,
+    expiresAt,
+    graceDays: grace,
+    planName: planName || old.plan_name || 'monthly',
+  });
+
+  await query(
+    `INSERT INTO licenses (id, account_id, device_id, jti, plan_name, expires_at, grace_days, issued_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      licenseId,
+      old.account_id,
+      old.device_id,
+      jti,
+      planName || old.plan_name || 'monthly',
+      expiresAt.toISOString(),
+      grace,
+      req.admin.id,
+    ]
+  );
+
+  await query(
+    `UPDATE devices SET account_id = $2, status = 'active', last_seen_at = NOW() WHERE device_id = $1`,
+    [old.device_id, old.account_id]
+  );
+
+  await audit(req.admin.id, 'license.renew', 'license', licenseId, {
+    previousLicenseId: old.id,
+    deviceId: old.device_id,
+    accountId: old.account_id,
+    expiresAt: expiresAt.toISOString(),
+    wasExpired: previousExpiry <= now,
+  });
+
+  res.status(201).json({
+    license: {
+      id: licenseId,
+      deviceId: old.device_id,
+      accountId: old.account_id,
+      expiresAt: expiresAt.toISOString(),
+      graceDays: grace,
+      planName: planName || old.plan_name || 'monthly',
+      renewedFrom: old.id,
     },
     token,
   });
