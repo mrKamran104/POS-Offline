@@ -19,7 +19,7 @@ import { InvoiceItem, Invoice } from '@/types/pos';
 export default function POS() {
   const { products, customers, addInvoice } = usePOS();
   const { settings } = usePrintAssets();
-  const { formatMoney, currency } = useShopLocale();
+  const { formatMoney, currency, isLowStock } = useShopLocale();
   const { toast } = useToast();
   const { can, canViewProfit } = usePermissions();
   const canApplyDiscount = can('discount.apply');
@@ -219,7 +219,7 @@ export default function POS() {
                       <div className="flex items-end justify-between">
                         <span className="text-sm sm:text-lg font-bold text-primary">{formatMoney(product.sellingPrice)}</span>
                         <Badge 
-                          variant={product.stock < 10 ? 'destructive' : 'secondary'}
+                          variant={isLowStock(product.stock) ? 'destructive' : 'secondary'}
                           className="text-xs"
                         >
                           {product.stock}

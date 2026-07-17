@@ -167,7 +167,7 @@ export default function SettingsPage() {
                 <Package className="w-5 h-5 text-primary" />
                 Inventory alerts
               </CardTitle>
-              <CardDescription>Low-stock warnings on Products, Dashboard & Analytics</CardDescription>
+              <CardDescription>Low-stock warnings on POS, Products, Dashboard & Analytics</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
