@@ -73,8 +73,12 @@ VITE_API_URL=https://license-api.example.com/api/v1 npm run build
 | `POST /api/v1/devices/register` | `x-pos-api-key` | POS registers device |
 | `GET /api/v1/devices/:deviceId/status` | `x-pos-api-key` | License status |
 | `POST /api/v1/admin/login` | — | Admin login |
+| `GET /api/v1/admin/me` | Bearer | Admin profile |
+| `PATCH /api/v1/admin/me` | Bearer | Update admin profile |
 | `GET /api/v1/admin/dashboard` | Bearer | Stats |
 | `POST /api/v1/admin/licenses/issue` | Bearer | Issue license JWT |
+| `POST /api/v1/admin/licenses/:id/renew` | Bearer | Renew license JWT |
+| `POST /api/v1/admin/licenses/:id/revoke` | Bearer | Revoke license |
 
 ## Security
 

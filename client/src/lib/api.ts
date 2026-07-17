@@ -60,6 +60,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ reason }),
     }),
+  renewLicense: (id: string, body?: { days?: number; planName?: string; graceDays?: number }) =>
+    request<{ license: License & { renewedFrom?: string }; token: string }>(`/admin/licenses/${id}/renew`, {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+
+  getProfile: () =>
+    request<AdminProfile>('/admin/me'),
+  updateProfile: (body: {
+    fullName?: string;
+    email?: string;
+    currentPassword?: string;
+    newPassword?: string;
+  }) =>
+    request<AdminProfile>('/admin/me', { method: 'PATCH', body: JSON.stringify(body) }),
 
   auditLogs: () => request<AuditLog[]>('/admin/audit-logs'),
 };
@@ -100,6 +115,13 @@ export interface License {
   expiresAt: string;
   graceDays?: number;
   revokedAt?: string;
+}
+
+export interface AdminProfile {
+  id: string;
+  email: string;
+  fullName?: string;
+  createdAt?: string;
 }
 
 export interface AuditLog {

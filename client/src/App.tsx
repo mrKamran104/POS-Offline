@@ -7,6 +7,7 @@ import Accounts from '@/pages/Accounts';
 import Devices from '@/pages/Devices';
 import Licenses from '@/pages/Licenses';
 import Audit from '@/pages/Audit';
+import Profile from '@/pages/Profile';
 
 function PrivateRoute({ children }: { children: React.ReactNode }) {
   const { token, ready } = useAuth();
@@ -33,6 +34,7 @@ export default function App() {
             <Route path="devices" element={<Devices />} />
             <Route path="licenses" element={<Licenses />} />
             <Route path="audit" element={<Audit />} />
+            <Route path="profile" element={<Profile />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

@@ -8,6 +8,8 @@ export default function Licenses() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [issueForm, setIssueForm] = useState({ deviceId: '', accountId: '', days: 30 });
   const [issuedToken, setIssuedToken] = useState('');
+  const [renewingId, setRenewingId] = useState<string | null>(null);
+  const [renewDays, setRenewDays] = useState(30);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
 
@@ -29,6 +31,19 @@ export default function Licenses() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to issue license');
+    }
+  };
+
+  const handleRenew = async (id: string) => {
+    setError('');
+    setIssuedToken('');
+    try {
+      const res = await api.renewLicense(id, { days: renewDays });
+      setIssuedToken(res.token);
+      setRenewingId(null);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to renew license');
     }
   };
 
@@ -95,7 +110,7 @@ export default function Licenses() {
             />
           </div>
         </div>
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && !renewingId && <p className="text-sm text-red-600">{error}</p>}
         <button type="submit" className="btn-primary">Generate license token</button>
 
         {issuedToken && (
@@ -126,6 +141,8 @@ export default function Licenses() {
             {licenses.map((l) => {
               const expired = new Date(l.expiresAt) < new Date();
               const revoked = Boolean(l.revokedAt);
+              const isRenewing = renewingId === l.id;
+
               return (
                 <tr key={l.id} className="border-b border-slate-100">
                   <td className="py-3 pr-4">{l.accountName}</td>
@@ -141,11 +158,56 @@ export default function Licenses() {
                     )}
                   </td>
                   <td className="py-3">
-                    {!revoked && !expired && (
-                      <button type="button" className="text-sm text-red-600 hover:underline" onClick={() => revoke(l.id)}>
-                        Revoke
-                      </button>
+                    {isRenewing ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          className="input w-20 py-1 text-xs"
+                          value={renewDays}
+                          onChange={(e) => setRenewDays(+e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="text-sm text-brand-600 hover:underline"
+                          onClick={() => handleRenew(l.id)}
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          className="text-sm text-slate-500 hover:underline"
+                          onClick={() => {
+                            setRenewingId(null);
+                            setError('');
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-3">
+                        {!revoked && (
+                          <button
+                            type="button"
+                            className="text-sm text-brand-600 hover:underline"
+                            onClick={() => {
+                              setRenewingId(l.id);
+                              setRenewDays(30);
+                              setError('');
+                            }}
+                          >
+                            Renew
+                          </button>
+                        )}
+                        {!revoked && !expired && (
+                          <button type="button" className="text-sm text-red-600 hover:underline" onClick={() => revoke(l.id)}>
+                            Revoke
+                          </button>
+                        )}
+                      </div>
                     )}
+                    {isRenewing && error && <p className="mt-1 text-xs text-red-600">{error}</p>}
                   </td>
                 </tr>
               );

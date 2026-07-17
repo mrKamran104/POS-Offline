@@ -4,6 +4,7 @@ interface AuthState {
   token: string | null;
   email: string | null;
   login: (token: string, email: string) => void;
+  updateEmail: (email: string) => void;
   logout: () => void;
   ready: boolean;
 }
@@ -30,6 +31,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setEmail(em);
   };
 
+  const updateEmail = (em: string) => {
+    localStorage.setItem('license_admin_email', em);
+    setEmail(em);
+  };
+
   const logout = () => {
     localStorage.removeItem('license_admin_token');
     localStorage.removeItem('license_admin_email');
@@ -38,7 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ token, email, login, logout, ready }}>
+    <AuthContext.Provider value={{ token, email, login, updateEmail, logout, ready }}>
       {children}
     </AuthContext.Provider>
   );
