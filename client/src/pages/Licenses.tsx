@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Plus, Copy, Check, Eye } from 'lucide-react';
+import { Plus, Copy, Check, Eye, Key, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, License } from '@/lib/api';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { LicenseStatusBadge } from '@/components/ui/StatusBadge';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { Alert } from '@/components/ui/Alert';
 
 const PLANS = [
   { id: 'starter', label: 'Starter (1 device)', maxDevices: 1 },
@@ -15,6 +19,7 @@ export default function Licenses() {
   const [showForm, setShowForm] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   const [form, setForm] = useState({
     customerName: '',
     customerEmail: '',
@@ -25,7 +30,9 @@ export default function Licenses() {
     notes: '',
   });
 
-  const load = () => api.licenses().then(setLicenses);
+  const load = () =>
+    api.licenses().then(setLicenses).finally(() => setLoading(false));
+
   useEffect(() => { load(); }, []);
 
   const handlePlanChange = (planName: string) => {
@@ -64,44 +71,46 @@ export default function Licenses() {
     setTimeout(() => setCopiedKey(''), 2000);
   };
 
-  const statusBadge = (l: License) => {
-    if (l.status === 'blocked') return 'bg-red-100 text-red-700';
-    if (l.status === 'pending') return 'bg-slate-100 text-slate-700';
-    if (new Date(l.currentValidationUntil) < new Date()) return 'bg-amber-100 text-amber-700';
-    return 'bg-emerald-100 text-emerald-700';
-  };
-
-  const statusLabel = (l: License) => {
-    if (l.status === 'blocked') return 'Blocked';
-    if (l.status === 'pending') return 'Pending activation';
-    if (new Date(l.currentValidationUntil) < new Date()) return 'Validation expired';
-    return 'Active';
-  };
-
   return (
     <div>
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Licenses</h1>
-        <button type="button" className="btn-primary gap-2" onClick={() => setShowForm(!showForm)}>
-          <Plus className="h-4 w-4" />
-          Create license
-        </button>
-      </div>
+      <PageHeader
+        title="Licenses"
+        subtitle="Create and manage commercial license keys"
+        action={
+          <button
+            type="button"
+            className="btn-primary w-full sm:w-auto"
+            onClick={() => setShowForm(!showForm)}
+          >
+            {showForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+            {showForm ? 'Cancel' : 'Create license'}
+          </button>
+        }
+      />
 
       {showForm && (
-        <form onSubmit={handleCreate} className="card mb-8 space-y-4">
-          <h2 className="font-semibold">New commercial license</h2>
-          <p className="text-sm text-slate-500">
-            Creates a license key for the customer. They enter this key in Payilo POS on each device (up to the device limit).
-          </p>
+        <form onSubmit={handleCreate} className="card mb-8 animate-slide-up space-y-5 shadow-glow">
+          <div>
+            <h2 className="card-title">New commercial license</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Customer enters this key in Payilo POS on each device (up to the device limit).
+            </p>
+          </div>
+
           <div className="grid gap-4 sm:grid-cols-2">
-            <div>
+            <div className="sm:col-span-2">
               <label className="label">Customer name *</label>
-              <input className="input" value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} required />
+              <input
+                className="input"
+                placeholder="Shop name or business"
+                value={form.customerName}
+                onChange={(e) => setForm({ ...form, customerName: e.target.value })}
+                required
+              />
             </div>
             <div>
               <label className="label">Plan</label>
-              <select className="input" value={form.planName} onChange={(e) => handlePlanChange(e.target.value)}>
+              <select className="select" value={form.planName} onChange={(e) => handlePlanChange(e.target.value)}>
                 {PLANS.map((p) => (
                   <option key={p.id} value={p.id}>{p.label}</option>
                 ))}
@@ -109,74 +118,189 @@ export default function Licenses() {
             </div>
             <div>
               <label className="label">Max devices</label>
-              <input type="number" min={1} className="input" value={form.maxDevices} onChange={(e) => setForm({ ...form, maxDevices: +e.target.value })} />
+              <input
+                type="number"
+                min={1}
+                className="input"
+                value={form.maxDevices}
+                onChange={(e) => setForm({ ...form, maxDevices: +e.target.value })}
+              />
             </div>
             <div>
               <label className="label">Validation period (days)</label>
-              <input type="number" min={1} className="input" value={form.validationPeriodDays} onChange={(e) => setForm({ ...form, validationPeriodDays: +e.target.value })} />
+              <input
+                type="number"
+                min={1}
+                className="input"
+                value={form.validationPeriodDays}
+                onChange={(e) => setForm({ ...form, validationPeriodDays: +e.target.value })}
+              />
             </div>
             <div>
               <label className="label">Email</label>
-              <input type="email" className="input" value={form.customerEmail} onChange={(e) => setForm({ ...form, customerEmail: e.target.value })} />
+              <input
+                type="email"
+                className="input"
+                placeholder="customer@example.com"
+                value={form.customerEmail}
+                onChange={(e) => setForm({ ...form, customerEmail: e.target.value })}
+              />
             </div>
             <div>
               <label className="label">Phone</label>
-              <input className="input" value={form.customerPhone} onChange={(e) => setForm({ ...form, customerPhone: e.target.value })} />
+              <input
+                className="input"
+                placeholder="+92 300 0000000"
+                value={form.customerPhone}
+                onChange={(e) => setForm({ ...form, customerPhone: e.target.value })}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="label">Notes</label>
+              <textarea
+                className="input min-h-[80px] resize-y"
+                rows={2}
+                placeholder="Internal notes…"
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              />
             </div>
           </div>
-          <div>
-            <label className="label">Notes</label>
-            <textarea className="input" rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          </div>
-          {error && <p className="text-sm text-red-600">{error}</p>}
-          <button type="submit" className="btn-primary">Generate license key</button>
+
+          {error && <Alert type="error">{error}</Alert>}
+
+          <button type="submit" className="btn-primary">
+            <Key className="h-4 w-4" />
+            Generate license key
+          </button>
         </form>
       )}
 
-      <div className="card overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead>
-            <tr className="border-b text-slate-500">
-              <th className="pb-2 pr-4">License key</th>
-              <th className="pb-2 pr-4">Customer</th>
-              <th className="pb-2 pr-4">Plan</th>
-              <th className="pb-2 pr-4">Devices</th>
-              <th className="pb-2 pr-4">Valid until</th>
-              <th className="pb-2 pr-4">Status</th>
-              <th className="pb-2">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {licenses.map((l) => (
-              <tr key={l.id} className="border-b border-slate-100">
-                <td className="py-3 pr-4">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs">{l.licenseKey}</span>
-                    <button type="button" onClick={() => copyKey(l.licenseKey)} className="text-slate-400 hover:text-brand-600">
-                      {copiedKey === l.licenseKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                    </button>
-                  </div>
-                </td>
-                <td className="py-3 pr-4">{l.customerName}</td>
-                <td className="py-3 pr-4 capitalize">{l.planName}</td>
-                <td className="py-3 pr-4">{l.activeDeviceCount ?? 0} / {l.maxDevices}</td>
-                <td className="py-3 pr-4">{new Date(l.currentValidationUntil).toLocaleDateString()}</td>
-                <td className="py-3 pr-4">
-                  <span className={`rounded-full px-2 py-0.5 text-xs ${statusBadge(l)}`}>{statusLabel(l)}</span>
-                </td>
-                <td className="py-3">
-                  <Link to={`/licenses/${l.id}`} className="inline-flex items-center gap-1 text-sm text-brand-600 hover:underline">
-                    <Eye className="h-3.5 w-3.5" />
-                    Manage
-                  </Link>
-                </td>
-              </tr>
+      <div className="card">
+        {loading ? (
+          <div className="space-y-3 py-4">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="skeleton h-16 w-full rounded-xl" />
             ))}
-            {!licenses.length && (
-              <tr><td colSpan={7} className="py-8 text-center text-slate-500">No licenses yet</td></tr>
-            )}
-          </tbody>
-        </table>
+          </div>
+        ) : !licenses.length ? (
+          <EmptyState
+            icon={Key}
+            title="No licenses yet"
+            description="Create your first license key to get started."
+          />
+        ) : (
+          <>
+            {/* Desktop table */}
+            <div className="table-wrap hidden lg:block">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>License key</th>
+                    <th>Customer</th>
+                    <th>Plan</th>
+                    <th>Devices</th>
+                    <th>Valid until</th>
+                    <th>Status</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {licenses.map((l) => (
+                    <tr key={l.id}>
+                      <td>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs text-slate-800">{l.licenseKey}</span>
+                          <button
+                            type="button"
+                            onClick={() => copyKey(l.licenseKey)}
+                            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-brand-600"
+                            aria-label="Copy key"
+                          >
+                            {copiedKey === l.licenseKey ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                      <td className="font-medium text-slate-900">{l.customerName}</td>
+                      <td className="capitalize">{l.planName}</td>
+                      <td>
+                        <span className="font-medium">{l.activeDeviceCount ?? 0}</span>
+                        <span className="text-slate-400"> / {l.maxDevices}</span>
+                      </td>
+                      <td>{new Date(l.currentValidationUntil).toLocaleDateString()}</td>
+                      <td><LicenseStatusBadge license={l} /></td>
+                      <td>
+                        <Link to={`/licenses/${l.id}`} className="btn-ghost btn-sm">
+                          <Eye className="h-3.5 w-3.5" />
+                          Manage
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile / tablet cards */}
+            <div className="space-y-3 lg:hidden">
+              {licenses.map((l) => (
+                <div key={l.id} className="mobile-card">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-slate-900">{l.customerName}</p>
+                      <div className="mt-1 flex items-center gap-2">
+                        <span className="truncate font-mono text-xs text-brand-600">{l.licenseKey}</span>
+                        <button
+                          type="button"
+                          onClick={() => copyKey(l.licenseKey)}
+                          className="shrink-0 text-slate-400 hover:text-brand-600"
+                        >
+                          {copiedKey === l.licenseKey ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                    <LicenseStatusBadge license={l} />
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                    <div>
+                      <p className="text-xs text-slate-400">Plan</p>
+                      <p className="capitalize font-medium text-slate-700">{l.planName}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-slate-400">Devices</p>
+                      <p className="font-medium text-slate-700">
+                        {l.activeDeviceCount ?? 0} / {l.maxDevices}
+                      </p>
+                    </div>
+                    <div className="col-span-2">
+                      <p className="text-xs text-slate-400">Valid until</p>
+                      <p className="font-medium text-slate-700">
+                        {new Date(l.currentValidationUntil).toLocaleDateString()}
+                      </p>
+                    </div>
+                  </div>
+
+                  <Link
+                    to={`/licenses/${l.id}`}
+                    className="btn-secondary btn-sm mt-4 w-full"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Manage license
+                  </Link>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

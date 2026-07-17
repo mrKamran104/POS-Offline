@@ -1,64 +1,137 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Monitor } from 'lucide-react';
 import { api, LicenseDevice } from '@/lib/api';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { DeviceStatusBadge } from '@/components/ui/StatusBadge';
+import { EmptyState } from '@/components/ui/EmptyState';
 
 export default function Devices() {
   const [devices, setDevices] = useState<LicenseDevice[]>([]);
   const [filter, setFilter] = useState('active');
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    api.devices(filter ? { status: filter } : undefined).then(setDevices);
+    setLoading(true);
+    api.devices(filter ? { status: filter } : undefined)
+      .then(setDevices)
+      .finally(() => setLoading(false));
   }, [filter]);
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold">All devices</h1>
-        <select className="input w-auto" value={filter} onChange={(e) => setFilter(e.target.value)}>
-          <option value="active">Active</option>
-          <option value="deactivated">Deactivated</option>
-          <option value="">All</option>
-        </select>
-      </div>
+      <PageHeader
+        title="Devices"
+        subtitle="All devices registered across licenses"
+        action={
+          <select
+            className="select w-full sm:w-44"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="active">Active only</option>
+            <option value="deactivated">Deactivated</option>
+            <option value="">All devices</option>
+          </select>
+        }
+      />
 
-      <div className="card overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead>
-            <tr className="border-b text-slate-500">
-              <th className="pb-2 pr-4">Customer</th>
-              <th className="pb-2 pr-4">License</th>
-              <th className="pb-2 pr-4">Label</th>
-              <th className="pb-2 pr-4">Device ID</th>
-              <th className="pb-2 pr-4">Platform</th>
-              <th className="pb-2 pr-4">Status</th>
-              <th className="pb-2">Last seen</th>
-            </tr>
-          </thead>
-          <tbody>
-            {devices.map((d) => (
-              <tr key={d.id} className="border-b border-slate-100">
-                <td className="py-3 pr-4">{d.customerName || '—'}</td>
-                <td className="py-3 pr-4">
-                  <Link to={`/licenses/${d.licenseId}`} className="font-mono text-xs text-brand-600 hover:underline">
+      <div className="card">
+        {loading ? (
+          <div className="space-y-3 py-4">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="skeleton h-16 w-full rounded-xl" />
+            ))}
+          </div>
+        ) : !devices.length ? (
+          <EmptyState
+            icon={Monitor}
+            title="No devices found"
+            description="Devices appear here when customers activate Payilo POS."
+          />
+        ) : (
+          <>
+            <div className="table-wrap hidden md:block">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Customer</th>
+                    <th>License</th>
+                    <th>Label</th>
+                    <th>Device ID</th>
+                    <th>Platform</th>
+                    <th>Status</th>
+                    <th>Last seen</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {devices.map((d) => (
+                    <tr key={d.id}>
+                      <td className="font-medium text-slate-900">{d.customerName || '—'}</td>
+                      <td>
+                        <Link
+                          to={`/licenses/${d.licenseId}`}
+                          className="font-mono text-xs text-brand-600 hover:underline"
+                        >
+                          {d.licenseKey}
+                        </Link>
+                      </td>
+                      <td>{d.deviceLabel || '—'}</td>
+                      <td>
+                        <span className="font-mono text-xs text-slate-600" title={d.deviceId}>
+                          {d.deviceId.slice(0, 20)}…
+                        </span>
+                      </td>
+                      <td className="capitalize">{d.platform || '—'}</td>
+                      <td><DeviceStatusBadge status={d.status} /></td>
+                      <td className="text-slate-500">
+                        {d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleString() : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="space-y-3 md:hidden">
+              {devices.map((d) => (
+                <div key={d.id} className="mobile-card">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-slate-900">{d.customerName || '—'}</p>
+                      <p className="text-sm text-slate-500">{d.deviceLabel || 'Unlabeled device'}</p>
+                    </div>
+                    <DeviceStatusBadge status={d.status} />
+                  </div>
+
+                  <Link
+                    to={`/licenses/${d.licenseId}`}
+                    className="mt-2 inline-block font-mono text-xs text-brand-600"
+                  >
                     {d.licenseKey}
                   </Link>
-                </td>
-                <td className="py-3 pr-4">{d.deviceLabel || '—'}</td>
-                <td className="py-3 pr-4 font-mono text-xs">{d.deviceId.slice(0, 20)}…</td>
-                <td className="py-3 pr-4">{d.platform || '—'}</td>
-                <td className="py-3 pr-4">
-                  <span className={`rounded-full px-2 py-0.5 text-xs ${
-                    d.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'
-                  }`}>{d.status}</span>
-                </td>
-                <td className="py-3">{d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleString() : '—'}</td>
-              </tr>
-            ))}
-            {!devices.length && (
-              <tr><td colSpan={7} className="py-8 text-center text-slate-500">No devices found</td></tr>
-            )}
-          </tbody>
-        </table>
+
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                    <div>
+                      <p className="text-xs text-slate-400">Platform</p>
+                      <p className="capitalize font-medium">{d.platform || '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-slate-400">Last seen</p>
+                      <p className="font-medium">
+                        {d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleDateString() : '—'}
+                      </p>
+                    </div>
+                    <div className="col-span-2">
+                      <p className="text-xs text-slate-400">Device ID</p>
+                      <p className="truncate font-mono text-xs text-slate-600">{d.deviceId}</p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

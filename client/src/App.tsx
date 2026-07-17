@@ -11,7 +11,13 @@ import Profile from '@/pages/Profile';
 
 function PrivateRoute({ children }: { children: React.ReactNode }) {
   const { token, ready } = useAuth();
-  if (!ready) return <div className="flex min-h-screen items-center justify-center">Loading…</div>;
+  if (!ready) {
+    return (
+      <div className="flex min-h-screen min-h-[100dvh] items-center justify-center bg-surface-muted">
+        <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-brand-200 border-t-brand-600" />
+      </div>
+    );
+  }
   if (!token) return <Navigate to="/login" replace />;
   return <>{children}</>;
 }

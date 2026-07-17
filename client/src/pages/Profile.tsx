@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
+import { User, Lock, Mail } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { LoadingState } from '@/components/ui/LoadingState';
+import { Alert } from '@/components/ui/Alert';
 
 export default function Profile() {
   const { updateEmail } = useAuth();
@@ -77,49 +81,77 @@ export default function Profile() {
     }
   };
 
-  if (loading) {
-    return <p className="text-slate-500">Loading profile…</p>;
-  }
+  if (loading) return <LoadingState label="Loading profile…" />;
 
   return (
-    <div className="max-w-xl">
-      <h1 className="mb-6 text-2xl font-bold">Profile</h1>
+    <div className="max-w-2xl">
+      <PageHeader
+        title="Profile"
+        subtitle="Manage your admin account settings"
+      />
 
-      <form onSubmit={handleSubmit} className="card space-y-4">
-        <div>
-          <label className="label">Full name</label>
-          <input
-            className="input"
-            value={form.fullName}
-            onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-          />
-        </div>
-
-        <div>
-          <label className="label">Email</label>
-          <input
-            type="email"
-            className="input"
-            value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
-            required
-          />
-        </div>
-
-        <div className="border-t border-slate-100 pt-4">
-          <h2 className="mb-3 font-semibold">Change password</h2>
-          <p className="mb-4 text-sm text-slate-500">Leave blank to keep your current password.</p>
-          <div className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Account info */}
+        <div className="card space-y-4">
+          <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
+              <User className="h-5 w-5" />
+            </div>
             <div>
-              <label className="label">Current password</label>
+              <h2 className="font-semibold text-slate-900">Account information</h2>
+              <p className="text-sm text-slate-500">Update your name and email</p>
+            </div>
+          </div>
+
+          <div>
+            <label className="label">Full name</label>
+            <input
+              className="input"
+              placeholder="Your name"
+              value={form.fullName}
+              onChange={(e) => setForm({ ...form, fullName: e.target.value })}
+            />
+          </div>
+
+          <div>
+            <label className="label">Email address</label>
+            <div className="relative">
+              <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
-                type="password"
-                className="input"
-                value={form.currentPassword}
-                onChange={(e) => setForm({ ...form, currentPassword: e.target.value })}
-                autoComplete="current-password"
+                type="email"
+                className="input pl-10"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                required
               />
             </div>
+          </div>
+        </div>
+
+        {/* Password */}
+        <div className="card space-y-4">
+          <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
+              <Lock className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-semibold text-slate-900">Change password</h2>
+              <p className="text-sm text-slate-500">Leave blank to keep current password</p>
+            </div>
+          </div>
+
+          <div>
+            <label className="label">Current password</label>
+            <input
+              type="password"
+              className="input"
+              value={form.currentPassword}
+              onChange={(e) => setForm({ ...form, currentPassword: e.target.value })}
+              autoComplete="current-password"
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="label">New password</label>
               <input
@@ -145,10 +177,10 @@ export default function Profile() {
           </div>
         </div>
 
-        {error && <p className="text-sm text-red-600">{error}</p>}
-        {success && <p className="text-sm text-emerald-600">{success}</p>}
+        {error && <Alert type="error">{error}</Alert>}
+        {success && <Alert type="success">{success}</Alert>}
 
-        <button type="submit" className="btn-primary" disabled={saving}>
+        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
           {saving ? 'Saving…' : 'Save changes'}
         </button>
       </form>

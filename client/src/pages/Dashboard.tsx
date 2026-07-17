@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Key, Monitor, ShieldAlert, AlertTriangle, Activity } from 'lucide-react';
 import { api, LicenseEvent } from '@/lib/api';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { StatCard } from '@/components/ui/StatCard';
+import { LoadingState } from '@/components/ui/LoadingState';
+import { EmptyState } from '@/components/ui/EmptyState';
 
 export default function Dashboard() {
   const [stats, setStats] = useState({
@@ -23,69 +27,80 @@ export default function Dashboard() {
       .finally(() => setLoading(false));
   }, []);
 
-  const cards = [
-    { label: 'Total licenses', value: stats.totalLicenses, icon: Key, color: 'text-blue-600 bg-blue-50' },
-    { label: 'Active licenses', value: stats.activeLicenses, icon: Activity, color: 'text-emerald-600 bg-emerald-50' },
-    { label: 'Active devices', value: stats.activeDevices, icon: Monitor, color: 'text-violet-600 bg-violet-50' },
-    { label: 'Expiring in 7 days', value: stats.expiringSoon, icon: AlertTriangle, color: 'text-amber-600 bg-amber-50' },
-    { label: 'Blocked', value: stats.blockedLicenses, icon: ShieldAlert, color: 'text-red-600 bg-red-50' },
-  ];
+  if (loading) return <LoadingState label="Loading dashboard…" />;
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold">Dashboard</h1>
-      {loading ? (
-        <p className="text-slate-500">Loading…</p>
-      ) : (
-        <>
-          <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            {cards.map(({ label, value, icon: Icon, color }) => (
-              <div key={label} className="card flex items-center gap-4">
-                <div className={`rounded-lg p-3 ${color}`}>
-                  <Icon className="h-6 w-6" />
-                </div>
-                <div>
-                  <p className="text-2xl font-bold">{value}</p>
-                  <p className="text-sm text-slate-500">{label}</p>
-                </div>
-              </div>
-            ))}
-          </div>
+      <PageHeader
+        title="Dashboard"
+        subtitle="Overview of licenses, devices, and recent activity"
+      />
 
-          <div className="card">
-            <h2 className="mb-4 font-semibold">Recent license events</h2>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+      <div className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <StatCard label="Total licenses" value={stats.totalLicenses} icon={Key} tone="brand" />
+        <StatCard label="Active licenses" value={stats.activeLicenses} icon={Activity} tone="emerald" />
+        <StatCard label="Active devices" value={stats.activeDevices} icon={Monitor} tone="violet" />
+        <StatCard label="Expiring in 7 days" value={stats.expiringSoon} icon={AlertTriangle} tone="amber" />
+        <StatCard label="Blocked" value={stats.blockedLicenses} icon={ShieldAlert} tone="red" />
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h2 className="card-title">Recent license events</h2>
+        </div>
+
+        {!events.length ? (
+          <EmptyState icon={Activity} title="No events yet" description="License activations and renewals will appear here." />
+        ) : (
+          <>
+            {/* Desktop table */}
+            <div className="table-wrap hidden md:block">
+              <table className="data-table">
                 <thead>
-                  <tr className="border-b text-slate-500">
-                    <th className="pb-2 pr-4">Event</th>
-                    <th className="pb-2 pr-4">Customer</th>
-                    <th className="pb-2 pr-4">License</th>
-                    <th className="pb-2">Time</th>
+                  <tr>
+                    <th>Event</th>
+                    <th>Customer</th>
+                    <th>License</th>
+                    <th>Time</th>
                   </tr>
                 </thead>
                 <tbody>
                   {events.map((e) => (
-                    <tr key={e.id} className="border-b border-slate-100">
-                      <td className="py-3 pr-4 capitalize">{e.eventType.replace(/_/g, ' ')}</td>
-                      <td className="py-3 pr-4">{e.customerName || '—'}</td>
-                      <td className="py-3 pr-4 font-mono text-xs">{e.licenseKey}</td>
-                      <td className="py-3 text-slate-500">{new Date(e.createdAt).toLocaleString()}</td>
+                    <tr key={e.id}>
+                      <td className="capitalize font-medium text-slate-900">
+                        {e.eventType.replace(/_/g, ' ')}
+                      </td>
+                      <td>{e.customerName || '—'}</td>
+                      <td>
+                        <span className="font-mono text-xs text-brand-600">{e.licenseKey}</span>
+                      </td>
+                      <td className="text-slate-500">{new Date(e.createdAt).toLocaleString()}</td>
                     </tr>
                   ))}
-                  {!events.length && (
-                    <tr>
-                      <td colSpan={4} className="py-6 text-center text-slate-500">
-                        No events yet
-                      </td>
-                    </tr>
-                  )}
                 </tbody>
               </table>
             </div>
-          </div>
-        </>
-      )}
+
+            {/* Mobile cards */}
+            <div className="space-y-3 md:hidden">
+              {events.map((e) => (
+                <div key={e.id} className="mobile-card">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-medium capitalize text-slate-900">
+                      {e.eventType.replace(/_/g, ' ')}
+                    </p>
+                    <span className="shrink-0 text-xs text-slate-400">
+                      {new Date(e.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm text-slate-600">{e.customerName || '—'}</p>
+                  <p className="mt-1 font-mono text-xs text-brand-600">{e.licenseKey}</p>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
