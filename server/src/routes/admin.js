@@ -1,9 +1,15 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { v4 as uuidv4 } from 'uuid';
 import { query } from '../db/pool.js';
 import { requireAdmin, signAdminToken } from '../middleware/auth.js';
-import { signLicenseToken } from '../services/licenseToken.js';
+import { PLAN_PRESETS } from '../services/licenseKey.js';
+import {
+  createLicenseRecord,
+  formatLicense,
+  formatDevice,
+  logLicenseEvent,
+  countActiveDevices,
+} from '../services/licenseService.js';
 
 const router = Router();
 
@@ -98,288 +104,330 @@ router.patch('/me', async (req, res) => {
 
 router.get('/dashboard', async (req, res) => {
   try {
-    const [accounts, devices, activeLicenses, expiringSoon] = await Promise.all([
-      query("SELECT COUNT(*)::int AS c FROM accounts WHERE status = 'active'"),
-      query('SELECT COUNT(*)::int AS c FROM devices'),
-      query('SELECT COUNT(*)::int AS c FROM licenses WHERE revoked_at IS NULL AND expires_at > NOW()'),
+    const [total, active, blocked, expiringSoon, totalDevices] = await Promise.all([
+      query('SELECT COUNT(*)::int AS c FROM licenses'),
+      query("SELECT COUNT(*)::int AS c FROM licenses WHERE status = 'active'"),
+      query("SELECT COUNT(*)::int AS c FROM licenses WHERE status = 'blocked'"),
       query(
-        `SELECT COUNT(*)::int AS c FROM licenses WHERE revoked_at IS NULL
-         AND expires_at > NOW() AND expires_at < NOW() + INTERVAL '7 days'`
+        `SELECT COUNT(*)::int AS c FROM licenses WHERE status = 'active'
+         AND current_validation_until < NOW() + INTERVAL '7 days'`
       ),
+      query("SELECT COUNT(*)::int AS c FROM license_devices WHERE status = 'active'"),
     ]);
 
-    const recentDevices = await query(
-      'SELECT * FROM devices ORDER BY last_seen_at DESC LIMIT 10'
+    const recentEvents = await query(
+      `SELECT le.*, l.license_key, l.customer_name
+       FROM license_events le
+       JOIN licenses l ON l.id = le.license_id
+       ORDER BY le.created_at DESC LIMIT 15`
     );
 
     res.json({
       stats: {
-        accounts: accounts.rows[0].c,
-        devices: devices.rows[0].c,
-        activeLicenses: activeLicenses.rows[0].c,
+        totalLicenses: total.rows[0].c,
+        activeLicenses: active.rows[0].c,
+        blockedLicenses: blocked.rows[0].c,
         expiringSoon: expiringSoon.rows[0].c,
+        activeDevices: totalDevices.rows[0].c,
       },
-      recentDevices: recentDevices.rows.map(formatDevice),
+      recentEvents: recentEvents.rows.map((e) => ({
+        id: e.id,
+        eventType: e.event_type,
+        licenseKey: e.license_key,
+        customerName: e.customer_name,
+        deviceId: e.device_id,
+        createdAt: e.created_at,
+        details: e.details,
+      })),
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// Accounts
-router.get('/accounts', async (req, res) => {
-  const result = await query(
-    `SELECT a.*,
-      (SELECT COUNT(*)::int FROM devices d WHERE d.account_id = a.id) AS device_count,
-      (SELECT COUNT(*)::int FROM licenses l WHERE l.account_id = a.id AND l.revoked_at IS NULL AND l.expires_at > NOW()) AS active_licenses
-     FROM accounts a ORDER BY a.created_at DESC`
-  );
-  res.json(result.rows.map(formatAccount));
+router.get('/plans', (_req, res) => {
+  res.json(PLAN_PRESETS);
 });
 
-router.post('/accounts', async (req, res) => {
-  const { name, contactEmail, contactPhone, maxDevices, notes } = req.body;
+// --- Licenses CRUD ---
+
+router.get('/licenses', async (_req, res) => {
   const result = await query(
-    `INSERT INTO accounts (name, contact_email, contact_phone, max_devices, notes)
-     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-    [name, contactEmail || null, contactPhone || null, maxDevices ?? 1, notes || null]
+    `SELECT l.*,
+      (SELECT COUNT(*)::int FROM license_devices d WHERE d.license_id = l.id AND d.status = 'active') AS active_devices
+     FROM licenses l ORDER BY l.created_at DESC LIMIT 500`
   );
-  await audit(req.admin.id, 'account.create', 'account', result.rows[0].id, { name });
-  res.status(201).json(formatAccount(result.rows[0]));
+  res.json(result.rows.map((r) => formatLicense(r, r.active_devices)));
 });
 
-router.patch('/accounts/:id', async (req, res) => {
+router.post('/licenses', async (req, res) => {
+  try {
+    const { customerName, customerEmail, customerPhone, planName, maxDevices, validationPeriodDays, notes } =
+      req.body;
+
+    if (!customerName?.trim()) {
+      return res.status(400).json({ error: 'customerName is required' });
+    }
+
+    const preset = PLAN_PRESETS[planName];
+    const license = await createLicenseRecord({
+      customerName: customerName.trim(),
+      customerEmail,
+      customerPhone,
+      planName: planName || 'standard',
+      maxDevices: maxDevices ?? preset?.maxDevices ?? 1,
+      validationPeriodDays: validationPeriodDays ?? preset?.validationPeriodDays ?? 30,
+      notes,
+      adminId: req.admin.id,
+    });
+
+    await audit(req.admin.id, 'license.create', 'license', license.id, {
+      licenseKey: license.license_key,
+      planName: license.plan_name,
+      maxDevices: license.max_devices,
+    });
+
+    res.status(201).json(formatLicense(license, 0));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.get('/licenses/:id', async (req, res) => {
   const { id } = req.params;
-  const { name, contactEmail, contactPhone, maxDevices, status, notes } = req.body;
-  const result = await query(
-    `UPDATE accounts SET name = COALESCE($2, name), contact_email = COALESCE($3, contact_email),
-     contact_phone = COALESCE($4, contact_phone), max_devices = COALESCE($5, max_devices),
-     status = COALESCE($6, status), notes = COALESCE($7, notes), updated_at = NOW()
-     WHERE id = $1 RETURNING *`,
-    [id, name, contactEmail, contactPhone, maxDevices, status, notes]
-  );
-  if (!result.rows.length) return res.status(404).json({ error: 'Account not found' });
-  res.json(formatAccount(result.rows[0]));
+  const license = await query('SELECT * FROM licenses WHERE id = $1', [id]);
+  if (!license.rows.length) return res.status(404).json({ error: 'License not found' });
+
+  const [devices, events, validations, transfers] = await Promise.all([
+    query('SELECT * FROM license_devices WHERE license_id = $1 ORDER BY activated_at DESC', [id]),
+    query('SELECT * FROM license_events WHERE license_id = $1 ORDER BY created_at DESC LIMIT 50', [id]),
+    query('SELECT * FROM validation_history WHERE license_id = $1 ORDER BY validated_at DESC LIMIT 50', [id]),
+    query('SELECT * FROM device_transfers WHERE license_id = $1 ORDER BY created_at DESC LIMIT 20', [id]),
+  ]);
+
+  const row = license.rows[0];
+  res.json({
+    license: formatLicense(row, devices.rows.filter((d) => d.status === 'active').length),
+    devices: devices.rows.map(formatDevice),
+    events: events.rows,
+    validationHistory: validations.rows,
+    transfers: transfers.rows,
+  });
 });
 
-// Devices
+router.patch('/licenses/:id', async (req, res) => {
+  const { id } = req.params;
+  const { customerName, customerEmail, customerPhone, maxDevices, validationPeriodDays, notes, planName } =
+    req.body;
+
+  const result = await query(
+    `UPDATE licenses SET
+       customer_name = COALESCE($2, customer_name),
+       customer_email = COALESCE($3, customer_email),
+       customer_phone = COALESCE($4, customer_phone),
+       max_devices = COALESCE($5, max_devices),
+       validation_period_days = COALESCE($6, validation_period_days),
+       notes = COALESCE($7, notes),
+       plan_name = COALESCE($8, plan_name),
+       updated_at = NOW()
+     WHERE id = $1 RETURNING *`,
+    [id, customerName, customerEmail, customerPhone, maxDevices, validationPeriodDays, notes, planName]
+  );
+
+  if (!result.rows.length) return res.status(404).json({ error: 'License not found' });
+
+  await audit(req.admin.id, 'license.update', 'license', id, req.body);
+  const activeDevices = await countActiveDevices(id);
+  res.json(formatLicense(result.rows[0], activeDevices));
+});
+
+/**
+ * POST /renew — Manual renewal approval after payment verification
+ */
+router.post('/licenses/:id/renew', async (req, res) => {
+  const { id } = req.params;
+  const { days, notes } = req.body;
+
+  const license = await query('SELECT * FROM licenses WHERE id = $1', [id]);
+  if (!license.rows.length) return res.status(404).json({ error: 'License not found' });
+
+  const row = license.rows[0];
+  if (row.status === 'blocked') {
+    return res.status(400).json({ error: 'Unblock license before renewing' });
+  }
+
+  const periodDays = days ?? row.validation_period_days ?? 30;
+  const now = new Date();
+  const previousUntil = new Date(row.current_validation_until);
+  const baseDate = previousUntil > now ? previousUntil : now;
+  const newUntil = new Date(baseDate);
+  newUntil.setDate(newUntil.getDate() + periodDays);
+
+  const updated = await query(
+    `UPDATE licenses SET
+       current_validation_until = $2,
+       validation_period_days = $3,
+       status = 'active',
+       updated_at = NOW()
+     WHERE id = $1 RETURNING *`,
+    [id, newUntil.toISOString(), periodDays]
+  );
+
+  await logLicenseEvent(id, 'renewed', {
+    adminId: req.admin.id,
+    details: { previousUntil: row.current_validation_until, newUntil: newUntil.toISOString(), notes },
+  });
+
+  await audit(req.admin.id, 'license.renew', 'license', id, {
+    previousUntil: row.current_validation_until,
+    newUntil: newUntil.toISOString(),
+    days: periodDays,
+  });
+
+  const activeDevices = await countActiveDevices(id);
+  res.json({
+    license: formatLicense(updated.rows[0], activeDevices),
+    message: 'Renewal approved. Devices will receive updated token on next online validation.',
+  });
+});
+
+router.post('/licenses/:id/block', async (req, res) => {
+  const { id } = req.params;
+  const { reason } = req.body;
+
+  const result = await query(
+    `UPDATE licenses SET status = 'blocked', blocked_at = NOW(), blocked_reason = $2, updated_at = NOW()
+     WHERE id = $1 RETURNING *`,
+    [id, reason || 'Blocked by admin']
+  );
+  if (!result.rows.length) return res.status(404).json({ error: 'License not found' });
+
+  await logLicenseEvent(id, 'blocked', { adminId: req.admin.id, details: { reason } });
+  await audit(req.admin.id, 'license.block', 'license', id, { reason });
+
+  const activeDevices = await countActiveDevices(id);
+  res.json(formatLicense(result.rows[0], activeDevices));
+});
+
+router.post('/licenses/:id/unblock', async (req, res) => {
+  const { id } = req.params;
+
+  const result = await query(
+    `UPDATE licenses SET status = 'active', blocked_at = NULL, blocked_reason = NULL, updated_at = NOW()
+     WHERE id = $1 RETURNING *`,
+    [id]
+  );
+  if (!result.rows.length) return res.status(404).json({ error: 'License not found' });
+
+  await logLicenseEvent(id, 'unblocked', { adminId: req.admin.id });
+  await audit(req.admin.id, 'license.unblock', 'license', id, {});
+
+  const activeDevices = await countActiveDevices(id);
+  res.json(formatLicense(result.rows[0], activeDevices));
+});
+
+/**
+ * POST /transfer-device — Deactivate old device slot for new machine
+ */
+router.post('/licenses/:id/transfer-device', async (req, res) => {
+  const { id } = req.params;
+  const { oldDeviceId, reason } = req.body;
+
+  if (!oldDeviceId) return res.status(400).json({ error: 'oldDeviceId is required' });
+
+  const device = await query(
+    `SELECT * FROM license_devices WHERE license_id = $1 AND device_id = $2 AND status = 'active'`,
+    [id, oldDeviceId]
+  );
+  if (!device.rows.length) return res.status(404).json({ error: 'Active device not found' });
+
+  const old = device.rows[0];
+  await query(
+    `UPDATE license_devices SET status = 'deactivated', deactivated_at = NOW() WHERE id = $1`,
+    [old.id]
+  );
+
+  await query(
+    `INSERT INTO device_transfers (license_id, old_device_id, old_fingerprint_hash, transferred_by, reason)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [id, oldDeviceId, old.fingerprint_hash, req.admin.id, reason || 'Device transfer']
+  );
+
+  await logLicenseEvent(id, 'device_deactivated', {
+    adminId: req.admin.id,
+    deviceId: oldDeviceId,
+    details: { reason, transfer: true },
+  });
+
+  await audit(req.admin.id, 'license.transfer_device', 'license', id, { oldDeviceId, reason });
+
+  res.json({
+    success: true,
+    message: 'Device slot freed. Customer can activate on new computer with same license key.',
+    activeDevices: await countActiveDevices(id),
+  });
+});
+
+router.post('/licenses/:licenseId/devices/:deviceId/deactivate', async (req, res) => {
+  const { licenseId, deviceId } = req.params;
+  const { reason } = req.body;
+
+  const device = await query(
+    `SELECT * FROM license_devices WHERE license_id = $1 AND device_id = $2 AND status = 'active'`,
+    [licenseId, deviceId]
+  );
+  if (!device.rows.length) return res.status(404).json({ error: 'Active device not found' });
+
+  await query(
+    `UPDATE license_devices SET status = 'deactivated', deactivated_at = NOW() WHERE id = $1`,
+    [device.rows[0].id]
+  );
+
+  await logLicenseEvent(licenseId, 'device_deactivated', {
+    adminId: req.admin.id,
+    deviceId,
+    details: { reason },
+  });
+
+  await audit(req.admin.id, 'device.deactivate', 'license_device', device.rows[0].id, { deviceId, reason });
+
+  res.json({ success: true, activeDevices: await countActiveDevices(licenseId) });
+});
+
 router.get('/devices', async (req, res) => {
-  const { accountId, status } = req.query;
-  let sql = `SELECT d.*, a.name AS account_name FROM devices d
-             LEFT JOIN accounts a ON a.id = d.account_id WHERE 1=1`;
+  const { licenseId, status } = req.query;
+  let sql = `SELECT d.*, l.license_key, l.customer_name, l.plan_name, l.max_devices
+             FROM license_devices d
+             JOIN licenses l ON l.id = d.license_id WHERE 1=1`;
   const params = [];
-  if (accountId) {
-    params.push(accountId);
-    sql += ` AND d.account_id = $${params.length}`;
+
+  if (licenseId) {
+    params.push(licenseId);
+    sql += ` AND d.license_id = $${params.length}`;
   }
   if (status) {
     params.push(status);
     sql += ` AND d.status = $${params.length}`;
   }
-  sql += ' ORDER BY d.last_seen_at DESC';
+  sql += ' ORDER BY d.last_seen_at DESC LIMIT 500';
+
   const result = await query(sql, params);
-  res.json(result.rows.map((r) => ({ ...formatDevice(r), accountName: r.account_name })));
+  res.json(
+    result.rows.map((d) => ({
+      ...formatDevice(d),
+      licenseKey: d.license_key,
+      customerName: d.customer_name,
+      planName: d.plan_name,
+      maxDevices: d.max_devices,
+    }))
+  );
 });
 
-router.patch('/devices/:id', async (req, res) => {
-  const { id } = req.params;
-  const { accountId, status, shopName } = req.body;
-  const result = await query(
-    `UPDATE devices SET account_id = COALESCE($2, account_id), status = COALESCE($3, status),
-     shop_name = COALESCE($4, shop_name), last_seen_at = NOW() WHERE id = $1 RETURNING *`,
-    [id, accountId, status, shopName]
-  );
-  if (!result.rows.length) return res.status(404).json({ error: 'Device not found' });
-  res.json(formatDevice(result.rows[0]));
-});
-
-// Licenses
-router.get('/licenses', async (req, res) => {
-  const result = await query(
-    `SELECT l.*, a.name AS account_name, d.shop_name
-     FROM licenses l
-     JOIN accounts a ON a.id = l.account_id
-     LEFT JOIN devices d ON d.device_id = l.device_id
-     ORDER BY l.created_at DESC LIMIT 200`
-  );
-  res.json(result.rows.map(formatLicense));
-});
-
-router.post('/licenses/issue', async (req, res) => {
-  const { deviceId, accountId, days, planName, graceDays } = req.body;
-
-  if (!deviceId || !accountId) {
-    return res.status(400).json({ error: 'deviceId and accountId are required' });
-  }
-
-  const account = await query('SELECT * FROM accounts WHERE id = $1', [accountId]);
-  if (!account.rows.length) return res.status(404).json({ error: 'Account not found' });
-
-  const device = await query('SELECT * FROM devices WHERE device_id = $1', [deviceId]);
-  if (!device.rows.length) return res.status(404).json({ error: 'Device not registered' });
-
-  const maxDevices = account.rows[0].max_devices;
-  const activeCount = await query(
-    `SELECT COUNT(DISTINCT device_id)::int AS c FROM licenses
-     WHERE account_id = $1 AND revoked_at IS NULL AND expires_at > NOW()`,
-    [accountId]
-  );
-
-  const deviceAlreadyLicensed = await query(
-    `SELECT id FROM licenses WHERE device_id = $1 AND revoked_at IS NULL AND expires_at > NOW()`,
-    [deviceId]
-  );
-
-  if (!deviceAlreadyLicensed.rows.length && activeCount.rows[0].c >= maxDevices) {
-    return res.status(400).json({
-      error: `Account limit reached (${maxDevices} device(s)). Revoke old license or increase max_devices.`,
-    });
-  }
-
-  const licenseDays = days ?? parseInt(process.env.DEFAULT_LICENSE_DAYS || '30', 10);
-  const grace = graceDays ?? parseInt(process.env.GRACE_PERIOD_DAYS || '7', 10);
-  const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + licenseDays);
-
-  const licenseId = uuidv4();
-  const { token, jti } = await signLicenseToken({
-    licenseId,
-    accountId,
-    accountName: account.rows[0].name,
-    deviceId,
-    expiresAt,
-    graceDays: grace,
-    planName: planName || 'monthly',
-  });
-
-  await query(
-    `INSERT INTO licenses (id, account_id, device_id, jti, plan_name, expires_at, grace_days, issued_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [licenseId, accountId, deviceId, jti, planName || 'monthly', expiresAt.toISOString(), grace, req.admin.id]
-  );
-
-  await query(
-    `UPDATE devices SET account_id = $2, status = 'active', last_seen_at = NOW() WHERE device_id = $1`,
-    [deviceId, accountId]
-  );
-
-  await audit(req.admin.id, 'license.issue', 'license', licenseId, { deviceId, accountId, expiresAt });
-
-  res.status(201).json({
-    license: {
-      id: licenseId,
-      deviceId,
-      accountId,
-      expiresAt: expiresAt.toISOString(),
-      graceDays: grace,
-      planName: planName || 'monthly',
-    },
-    token,
-  });
-});
-
-router.post('/licenses/:id/renew', async (req, res) => {
-  const { id } = req.params;
-  const { days, planName, graceDays } = req.body;
-
-  const existing = await query('SELECT * FROM licenses WHERE id = $1', [id]);
-  if (!existing.rows.length) return res.status(404).json({ error: 'License not found' });
-
-  const old = existing.rows[0];
-  if (old.revoked_at) {
-    return res.status(400).json({ error: 'Cannot renew a revoked license. Issue a new license instead.' });
-  }
-
-  const account = await query('SELECT * FROM accounts WHERE id = $1', [old.account_id]);
-  if (!account.rows.length) return res.status(404).json({ error: 'Account not found' });
-  if (account.rows[0].status !== 'active') {
-    return res.status(400).json({ error: 'Account is suspended. Activate the account before renewing.' });
-  }
-
-  const device = await query('SELECT * FROM devices WHERE device_id = $1', [old.device_id]);
-  if (!device.rows.length) return res.status(404).json({ error: 'Device not found' });
-  if (device.rows[0].status === 'blocked') {
-    return res.status(400).json({ error: 'Device is blocked. Unblock it before renewing.' });
-  }
-
-  const licenseDays = days ?? parseInt(process.env.DEFAULT_LICENSE_DAYS || '30', 10);
-  const grace = graceDays ?? old.grace_days ?? parseInt(process.env.GRACE_PERIOD_DAYS || '7', 10);
-  const now = new Date();
-  const previousExpiry = new Date(old.expires_at);
-  const baseDate = previousExpiry > now ? previousExpiry : now;
-  const expiresAt = new Date(baseDate);
-  expiresAt.setDate(expiresAt.getDate() + licenseDays);
-
-  const licenseId = uuidv4();
-  const { token, jti } = await signLicenseToken({
-    licenseId,
-    accountId: old.account_id,
-    accountName: account.rows[0].name,
-    deviceId: old.device_id,
-    expiresAt,
-    graceDays: grace,
-    planName: planName || old.plan_name || 'monthly',
-  });
-
-  await query(
-    `INSERT INTO licenses (id, account_id, device_id, jti, plan_name, expires_at, grace_days, issued_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [
-      licenseId,
-      old.account_id,
-      old.device_id,
-      jti,
-      planName || old.plan_name || 'monthly',
-      expiresAt.toISOString(),
-      grace,
-      req.admin.id,
-    ]
-  );
-
-  await query(
-    `UPDATE devices SET account_id = $2, status = 'active', last_seen_at = NOW() WHERE device_id = $1`,
-    [old.device_id, old.account_id]
-  );
-
-  await audit(req.admin.id, 'license.renew', 'license', licenseId, {
-    previousLicenseId: old.id,
-    deviceId: old.device_id,
-    accountId: old.account_id,
-    expiresAt: expiresAt.toISOString(),
-    wasExpired: previousExpiry <= now,
-  });
-
-  res.status(201).json({
-    license: {
-      id: licenseId,
-      deviceId: old.device_id,
-      accountId: old.account_id,
-      expiresAt: expiresAt.toISOString(),
-      graceDays: grace,
-      planName: planName || old.plan_name || 'monthly',
-      renewedFrom: old.id,
-    },
-    token,
-  });
-});
-
-router.post('/licenses/:id/revoke', async (req, res) => {
-  const { id } = req.params;
-  const { reason } = req.body;
-  const result = await query(
-    `UPDATE licenses SET revoked_at = NOW(), revoked_reason = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING *`,
-    [id, reason || 'Revoked by admin']
-  );
-  if (!result.rows.length) return res.status(404).json({ error: 'License not found or already revoked' });
-  await audit(req.admin.id, 'license.revoke', 'license', id, { reason });
-  res.json(formatLicense(result.rows[0]));
-});
-
-router.get('/audit-logs', async (req, res) => {
+router.get('/audit-logs', async (_req, res) => {
   const result = await query(
     `SELECT al.*, au.email AS admin_email FROM audit_logs al
      LEFT JOIN admin_users au ON au.id = al.admin_id
-     ORDER BY al.created_at DESC LIMIT 100`
+     ORDER BY al.created_at DESC LIMIT 200`
   );
   res.json(result.rows);
 });
@@ -389,53 +437,6 @@ async function audit(adminId, action, entityType, entityId, details) {
     `INSERT INTO audit_logs (admin_id, action, entity_type, entity_id, details) VALUES ($1, $2, $3, $4, $5::jsonb)`,
     [adminId, action, entityType, entityId, JSON.stringify(details)]
   );
-}
-
-function formatAccount(a) {
-  return {
-    id: a.id,
-    name: a.name,
-    contactEmail: a.contact_email,
-    contactPhone: a.contact_phone,
-    maxDevices: a.max_devices,
-    status: a.status,
-    notes: a.notes,
-    deviceCount: a.device_count,
-    activeLicenses: a.active_licenses,
-    createdAt: a.created_at,
-  };
-}
-
-function formatDevice(d) {
-  return {
-    id: d.id,
-    deviceId: d.device_id,
-    accountId: d.account_id,
-    shopName: d.shop_name,
-    hostname: d.hostname,
-    platform: d.platform,
-    appVersion: d.app_version,
-    status: d.status,
-    firstSeenAt: d.first_seen_at,
-    lastSeenAt: d.last_seen_at,
-  };
-}
-
-function formatLicense(l) {
-  return {
-    id: l.id,
-    accountId: l.account_id,
-    accountName: l.account_name,
-    shopName: l.shop_name,
-    deviceId: l.device_id,
-    jti: l.jti,
-    planName: l.plan_name,
-    issuedAt: l.issued_at,
-    expiresAt: l.expires_at,
-    graceDays: l.grace_days,
-    revokedAt: l.revoked_at,
-    revokedReason: l.revoked_reason,
-  };
 }
 
 export default router;

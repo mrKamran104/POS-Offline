@@ -1,8 +1,17 @@
 node_modules/
 client/dist/
+dist/
+release/
+backend/
+electron/
+pos-integration/
+scripts/
 .env
 .env.local
+.env.license
+.env.exam
 server/keys/private.pem
 *.log
 .DS_Store
 *.tsbuildinfo
+.cursor/

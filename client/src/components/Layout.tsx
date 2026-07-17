@@ -1,12 +1,11 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Building2, Monitor, Key, ScrollText, LogOut, Shield, User } from 'lucide-react';
+import { LayoutDashboard, Monitor, Key, ScrollText, LogOut, Shield, User } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 
 const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/accounts', label: 'Accounts', icon: Building2 },
-  { to: '/devices', label: 'Devices', icon: Monitor },
   { to: '/licenses', label: 'Licenses', icon: Key },
+  { to: '/devices', label: 'Devices', icon: Monitor },
   { to: '/audit', label: 'Audit Log', icon: ScrollText },
   { to: '/profile', label: 'Profile', icon: User },
 ];
@@ -27,7 +26,7 @@ export function Layout() {
           <Shield className="h-8 w-8 text-brand-600" />
           <div>
             <p className="font-semibold text-slate-900">Payilo License</p>
-            <p className="text-xs text-slate-500">Admin Portal</p>
+            <p className="text-xs text-slate-500">Commercial Admin</p>
           </div>
         </div>
         <nav className="flex-1 space-y-1 p-3">

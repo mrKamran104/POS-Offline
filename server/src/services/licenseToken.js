@@ -16,7 +16,7 @@ function readPem(envName, fileName) {
   const filePath = path.join(KEYS_DIR, fileName);
   if (!fs.existsSync(filePath)) {
     throw new Error(
-      `Missing ${fileName}. Run npm run keys:generate locally, or set ${envName} in production (Render env).`
+      `Missing ${fileName}. Run npm run keys:generate locally, or set ${envName} in production.`
     );
   }
   return fs.readFileSync(filePath, 'utf8');
@@ -37,39 +37,42 @@ export function getPublicKeyPem() {
 }
 
 /**
- * Issue a signed license JWT for offline verification in Payilo POS.
+ * Issue a signed license JWT for offline POS operation until nextValidationAt.
  */
 export async function signLicenseToken({
   licenseId,
-  accountId,
-  accountName,
+  licenseKey,
   deviceId,
-  expiresAt,
-  graceDays = 7,
-  planName = 'monthly',
+  fingerprintHash,
+  maxDevices,
+  planName,
+  nextValidationAt,
+  issuedAtEpoch,
 }) {
   const key = await loadPrivateKey();
   const jti = uuidv4();
-  const exp = Math.floor(new Date(expiresAt).getTime() / 1000);
+  const exp = Math.floor(new Date(nextValidationAt).getTime() / 1000);
+  const iat = issuedAtEpoch ?? Math.floor(Date.now() / 1000);
 
   const token = await new SignJWT({
-    typ: 'payilo-license',
+    typ: 'payilo-license-v2',
     licenseId,
-    accountId,
-    accountName,
+    licenseKey,
     deviceId,
+    fingerprintHash,
+    maxDevices,
     planName,
-    graceDays,
+    nextValidationAt: new Date(nextValidationAt).toISOString(),
   })
     .setProtectedHeader({ alg: 'RS256' })
-    .setIssuedAt()
+    .setIssuedAt(iat)
     .setExpirationTime(exp)
     .setJti(jti)
     .setIssuer('payilo-license-platform')
     .setAudience('payilo-pos')
     .sign(key);
 
-  return { token, jti, exp };
+  return { token, jti, exp, iat };
 }
 
 export async function verifyLicenseToken(token) {

@@ -1,88 +1,72 @@
-# Payilo License Platform
+# Payilo License Platform v2
 
-Hosted service for **Payilo POS** licensing: device registration, license tokens (JWT), and admin portal.
+Hosted licensing service for **Payilo POS**: commercial license keys, multi-device limits, offline validation periods, and admin portal.
 
 | Part | Stack | Port (dev) |
 |------|--------|------------|
-| `server/` | Node + Express + Neon PostgreSQL | 4000 |
-| `client/` | React + Vite admin UI | 5174 |
+| `server/` | Node + Express + PostgreSQL | 4000 |
+| `client/` | React admin dashboard | 5174 |
 
-POS desktop app lives in the main **POS** monorepo (`electron/license/`).
+The **Payilo POS desktop app** (Electron) lives on the `main` branch — not in this repo.
 
-## Quick start (local)
+**API documentation:** [docs/LICENSING.md](docs/LICENSING.md)
+
+## Quick start
 
 ```bash
 cp .env.example .env
-# Edit .env — DATABASE_URL, secrets
 npm install
 npm run keys:generate
 npm run db:migrate
 ```
 
-**API:**
+**API:** `npm run dev:server`  
+**Admin UI:** `npm run dev:client` → http://localhost:5174
 
-```bash
-npm run dev:server
-```
+Default admin: `admin@payilo.com` / `changeme123`
 
-**Admin UI** (separate terminal):
+## Licensing model
 
-```bash
-npm run dev:client
-```
+- **1 license key = X devices** (Starter 1, Standard 2, Professional 5, Enterprise custom)
+- Customer enters the same key on each POS machine (up to device limit)
+- **Offline until validation date** — then POS calls `POST /validate` (internet required)
+- **Manual renewal** — admin approves in portal after payment; customer validates online
 
-Open http://localhost:5174 — default admin: `admin@payilo.com` / `changeme123`
+## POS API
 
-**Production smoke test (API + UI one process):**
+| Endpoint | Purpose |
+|----------|---------|
+| `POST /api/v1/activate` | First activation with license key |
+| `POST /api/v1/validate` | Online validation after period ends |
+| `GET /api/v1/public-key` | RSA public key for JWT verify |
+| `GET /api/v1/license/:key` | License status check |
 
-```bash
-npm run build
-NODE_ENV=production npm start
-```
+Header: `x-pos-api-key: YOUR_POS_REGISTRATION_KEY`
+
+## Admin API
+
+| Endpoint | Purpose |
+|----------|---------|
+| `POST /admin/licenses` | Create license |
+| `GET /admin/licenses/:id` | Detail + devices + history |
+| `POST /admin/licenses/:id/renew` | Approve renewal |
+| `POST /admin/licenses/:id/block` | Block license |
+| `POST /admin/licenses/:id/transfer-device` | Free device slot |
+| `PATCH /admin/licenses/:id` | Change device limit |
 
 ## Render deployment
 
-Use git branch **`license-platform`** (repo root = this app).
+Branch: `license-platform`  
+Build: `npm install && npm run build && npm run db:migrate`  
+Start: `npm start`  
+Health: `/api/health`
 
-| Setting | Value |
-|---------|--------|
-| **Build** | `npm install && npm run build && npm run db:migrate` |
-| **Start** | `npm start` |
-| **Health check** | `/api/health` |
+Set `RSA_PRIVATE_KEY`, `RSA_PUBLIC_KEY`, `DATABASE_URL`, `POS_REGISTRATION_KEY` in Render env.
 
-Or use `render.yaml` Blueprint.
-
-Set env vars in Render dashboard (see `.env.example`). Use `npm run keys:print-env` after `keys:generate` to copy RSA keys.
-
-POS builds: `LICENSE_SERVER_URL=https://your-service.onrender.com`
-
-## Split API + admin UI (optional)
-
-Set `SERVE_CLIENT=false` on the API host. Build client with:
-
-```bash
-VITE_API_URL=https://license-api.example.com/api/v1 npm run build
-```
-
-## API summary
-
-| Endpoint | Auth | Purpose |
-|----------|------|---------|
-| `GET /api/health` | — | Health check |
-| `GET /api/v1/public-key` | — | RSA public key |
-| `POST /api/v1/devices/register` | `x-pos-api-key` | POS registers device |
-| `GET /api/v1/devices/:deviceId/status` | `x-pos-api-key` | License status |
-| `POST /api/v1/admin/login` | — | Admin login |
-| `GET /api/v1/admin/me` | Bearer | Admin profile |
-| `PATCH /api/v1/admin/me` | Bearer | Update admin profile |
-| `GET /api/v1/admin/dashboard` | Bearer | Stats |
-| `POST /api/v1/admin/licenses/issue` | Bearer | Issue license JWT |
-| `POST /api/v1/admin/licenses/:id/renew` | Bearer | Renew license JWT |
-| `POST /api/v1/admin/licenses/:id/revoke` | Bearer | Revoke license |
+POS desktop (`main` branch): `LICENSE_SERVER_URL=https://your-service.onrender.com`
 
 ## Security
 
-- One `.env` at repo root (never commit it).
-- Never commit `server/keys/private.pem`.
-- Keep RSA keys stable across deploys or issued licenses break.
-- Change default admin password after first migrate.
+- RSA private key **only on server** (never commit `server/keys/private.pem`)
+- Public key via `GET /public-key` or `server/keys/public.pem` for POS embed
+- Keep RSA keys stable across deploys or issued tokens break

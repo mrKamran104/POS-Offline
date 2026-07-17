@@ -3,9 +3,9 @@ import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { Layout } from '@/components/Layout';
 import Login from '@/pages/Login';
 import Dashboard from '@/pages/Dashboard';
-import Accounts from '@/pages/Accounts';
 import Devices from '@/pages/Devices';
 import Licenses from '@/pages/Licenses';
+import LicenseDetail from '@/pages/LicenseDetail';
 import Audit from '@/pages/Audit';
 import Profile from '@/pages/Profile';
 
@@ -30,9 +30,9 @@ export default function App() {
             }
           >
             <Route index element={<Dashboard />} />
-            <Route path="accounts" element={<Accounts />} />
-            <Route path="devices" element={<Devices />} />
             <Route path="licenses" element={<Licenses />} />
+            <Route path="licenses/:id" element={<LicenseDetail />} />
+            <Route path="devices" element={<Devices />} />
             <Route path="audit" element={<Audit />} />
             <Route path="profile" element={<Profile />} />
           </Route>

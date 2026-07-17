@@ -27,94 +27,135 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ email, password }) }
     ),
 
-  dashboard: () =>
-    request<{
-      stats: { accounts: number; devices: number; activeLicenses: number; expiringSoon: number };
-      recentDevices: Device[];
-    }>('/admin/dashboard'),
-
-  accounts: () => request<Account[]>('/admin/accounts'),
-  createAccount: (body: Partial<Account>) =>
-    request<Account>('/admin/accounts', { method: 'POST', body: JSON.stringify(body) }),
-  updateAccount: (id: string, body: Partial<Account>) =>
-    request<Account>(`/admin/accounts/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-
-  devices: (params?: { accountId?: string; status?: string }) => {
-    const q = new URLSearchParams();
-    if (params?.accountId) q.set('accountId', params.accountId);
-    if (params?.status) q.set('status', params.status);
-    const qs = q.toString();
-    return request<Device[]>(`/admin/devices${qs ? `?${qs}` : ''}`);
-  },
-  updateDevice: (id: string, body: Partial<Device>) =>
-    request<Device>(`/admin/devices/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-
-  licenses: () => request<License[]>('/admin/licenses'),
-  issueLicense: (body: { deviceId: string; accountId: string; days?: number; planName?: string }) =>
-    request<{ license: License; token: string }>('/admin/licenses/issue', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  revokeLicense: (id: string, reason?: string) =>
-    request<License>(`/admin/licenses/${id}/revoke`, {
-      method: 'POST',
-      body: JSON.stringify({ reason }),
-    }),
-  renewLicense: (id: string, body?: { days?: number; planName?: string; graceDays?: number }) =>
-    request<{ license: License & { renewedFrom?: string }; token: string }>(`/admin/licenses/${id}/renew`, {
-      method: 'POST',
-      body: JSON.stringify(body ?? {}),
-    }),
-
-  getProfile: () =>
-    request<AdminProfile>('/admin/me'),
+  getProfile: () => request<AdminProfile>('/admin/me'),
   updateProfile: (body: {
     fullName?: string;
     email?: string;
     currentPassword?: string;
     newPassword?: string;
-  }) =>
-    request<AdminProfile>('/admin/me', { method: 'PATCH', body: JSON.stringify(body) }),
+  }) => request<AdminProfile>('/admin/me', { method: 'PATCH', body: JSON.stringify(body) }),
+
+  dashboard: () =>
+    request<{
+      stats: {
+        totalLicenses: number;
+        activeLicenses: number;
+        blockedLicenses: number;
+        expiringSoon: number;
+        activeDevices: number;
+      };
+      recentEvents: LicenseEvent[];
+    }>('/admin/dashboard'),
+
+  plans: () =>
+    request<Record<string, { planName: string; maxDevices: number; validationPeriodDays: number }>>(
+      '/admin/plans'
+    ),
+
+  licenses: () => request<License[]>('/admin/licenses'),
+  getLicense: (id: string) =>
+    request<{
+      license: License;
+      devices: LicenseDevice[];
+      events: Record<string, unknown>[];
+      validationHistory: Record<string, unknown>[];
+      transfers: Record<string, unknown>[];
+    }>(`/admin/licenses/${id}`),
+  createLicense: (body: CreateLicenseBody) =>
+    request<License>('/admin/licenses', { method: 'POST', body: JSON.stringify(body) }),
+  updateLicense: (id: string, body: Partial<CreateLicenseBody>) =>
+    request<License>(`/admin/licenses/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  renewLicense: (id: string, body?: { days?: number; notes?: string }) =>
+    request<{ license: License; message: string }>(`/admin/licenses/${id}/renew`, {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  blockLicense: (id: string, reason?: string) =>
+    request<License>(`/admin/licenses/${id}/block`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  unblockLicense: (id: string) =>
+    request<License>(`/admin/licenses/${id}/unblock`, { method: 'POST', body: JSON.stringify({}) }),
+  transferDevice: (licenseId: string, oldDeviceId: string, reason?: string) =>
+    request<{ success: boolean; message: string; activeDevices: number }>(
+      `/admin/licenses/${licenseId}/transfer-device`,
+      { method: 'POST', body: JSON.stringify({ oldDeviceId, reason }) }
+    ),
+  deactivateDevice: (licenseId: string, deviceId: string, reason?: string) =>
+    request<{ success: boolean; activeDevices: number }>(
+      `/admin/licenses/${licenseId}/devices/${deviceId}/deactivate`,
+      { method: 'POST', body: JSON.stringify({ reason }) }
+    ),
+
+  devices: (params?: { licenseId?: string; status?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.licenseId) q.set('licenseId', params.licenseId);
+    if (params?.status) q.set('status', params.status);
+    const qs = q.toString();
+    return request<LicenseDevice[]>(`/admin/devices${qs ? `?${qs}` : ''}`);
+  },
 
   auditLogs: () => request<AuditLog[]>('/admin/audit-logs'),
 };
 
-export interface Account {
-  id: string;
-  name: string;
-  contactEmail?: string;
-  contactPhone?: string;
-  maxDevices: number;
-  status: string;
+export interface CreateLicenseBody {
+  customerName: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  planName?: string;
+  maxDevices?: number;
+  validationPeriodDays?: number;
   notes?: string;
-  deviceCount?: number;
-  activeLicenses?: number;
-}
-
-export interface Device {
-  id: string;
-  deviceId: string;
-  accountId?: string;
-  accountName?: string;
-  shopName?: string;
-  hostname?: string;
-  platform?: string;
-  appVersion?: string;
-  status: string;
-  firstSeenAt?: string;
-  lastSeenAt?: string;
 }
 
 export interface License {
   id: string;
-  accountId: string;
-  accountName?: string;
-  shopName?: string;
+  licenseKey: string;
+  customerName: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  planName: string;
+  maxDevices: number;
+  validationPeriodDays: number;
+  currentValidationUntil: string;
+  status: string;
+  blockedAt?: string;
+  blockedReason?: string;
+  notes?: string;
+  firstActivatedAt?: string;
+  activeDeviceCount?: number;
+  createdAt?: string;
+}
+
+export interface LicenseDevice {
+  id: string;
+  licenseId: string;
   deviceId: string;
+  fingerprintHash?: string;
+  deviceLabel?: string;
+  hostname?: string;
+  platform?: string;
+  appVersion?: string;
+  status: string;
+  activatedAt?: string;
+  deactivatedAt?: string;
+  lastSeenAt?: string;
+  lastValidatedAt?: string;
+  licenseKey?: string;
+  customerName?: string;
   planName?: string;
-  expiresAt: string;
-  graceDays?: number;
-  revokedAt?: string;
+  maxDevices?: number;
+}
+
+export interface LicenseEvent {
+  id: string;
+  eventType: string;
+  licenseKey?: string;
+  customerName?: string;
+  deviceId?: string;
+  createdAt: string;
+  details?: Record<string, unknown>;
 }
 
 export interface AdminProfile {
