@@ -2,11 +2,15 @@ export interface Product {
   id: string;
   name: string;
   sku: string;
+  /** Trade / wholesale purchase price */
   costPrice: number;
+  /** Retail / MRP price */
   sellingPrice: number;
   stock: number;
   category: string;
   description?: string;
+  /** ISO date YYYY-MM-DD, optional */
+  expiryDate?: string | null;
   createdAt: string;
   updatedAt: string;
 }

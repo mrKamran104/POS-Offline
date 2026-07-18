@@ -85,20 +85,22 @@ export function POSProvider({ children }: { children: ReactNode }) {
       stock: product.stock,
       category: product.category,
       description: product.description,
+      expiryDate: product.expiryDate ?? null,
     });
     await fetchProducts();
   };
 
   const updateProduct = async (id: string, updates: Partial<Product>) => {
-    await api.updateProduct(id, {
-      name: updates.name,
-      sku: updates.sku,
-      costPrice: updates.costPrice,
-      sellingPrice: updates.sellingPrice,
-      stock: updates.stock,
-      category: updates.category,
-      description: updates.description,
-    });
+    const payload: Parameters<typeof api.updateProduct>[1] = {};
+    if (updates.name !== undefined) payload.name = updates.name;
+    if (updates.sku !== undefined) payload.sku = updates.sku;
+    if (updates.costPrice !== undefined) payload.costPrice = updates.costPrice;
+    if (updates.sellingPrice !== undefined) payload.sellingPrice = updates.sellingPrice;
+    if (updates.stock !== undefined) payload.stock = updates.stock;
+    if (updates.category !== undefined) payload.category = updates.category;
+    if (updates.description !== undefined) payload.description = updates.description;
+    if (updates.expiryDate !== undefined) payload.expiryDate = updates.expiryDate;
+    await api.updateProduct(id, payload);
     await fetchProducts();
   };
 

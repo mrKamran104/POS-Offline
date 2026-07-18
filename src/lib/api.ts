@@ -113,6 +113,7 @@ export const api = {
     stock: number;
     category?: string;
     description?: string;
+    expiryDate?: string | null;
   }) {
     return fetchAPI('/products', {
       method: 'POST',
@@ -128,6 +129,7 @@ export const api = {
     stock?: number;
     category?: string;
     description?: string;
+    expiryDate?: string | null;
   }) {
     return fetchAPI(`/products/${id}`, {
       method: 'PUT',
