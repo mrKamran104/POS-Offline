@@ -18,7 +18,7 @@ import { InvoiceItem, Invoice } from '@/types/pos';
 
 export default function POS() {
   const { products, customers, addInvoice } = usePOS();
-  const { settings } = usePrintAssets();
+  const { settings, logoUrl } = usePrintAssets();
   const { formatMoney, currency, isLowStock } = useShopLocale();
   const { toast } = useToast();
   const { can, canViewProfit } = usePermissions();
@@ -147,7 +147,7 @@ export default function POS() {
       setShowSuccessDialog(true);
       
       toast({ title: `Invoice ${invoiceNumber} created successfully` });
-      printThermalReceipt(invoiceForPrint, settings);
+      printThermalReceipt(invoiceForPrint, settings, logoUrl);
       clearCart();
     } catch (error) {
       toast({ title: 'Failed to create invoice', variant: 'destructive' });
@@ -156,7 +156,7 @@ export default function POS() {
 
   const handlePrintAgain = () => {
     if (lastInvoice) {
-      printThermalReceipt(lastInvoice, settings);
+      printThermalReceipt(lastInvoice, settings, logoUrl);
     }
   };
 

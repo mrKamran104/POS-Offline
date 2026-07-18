@@ -11,8 +11,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
-import { Save, Loader2, Receipt, FileText, BarChart3, Printer } from 'lucide-react';
+import { Save, Loader2, Receipt, FileText, BarChart3, Printer, ImageIcon, Store } from 'lucide-react';
 import { Invoice } from '@/types/pos';
 import {
   DEFAULT_PRINT_TEMPLATE,
@@ -23,6 +24,9 @@ import {
   renderThermalReceiptHtml,
   printThermalReceipt,
 } from '@/lib/print';
+import { PrintPreviewFrame } from '@/components/PrintPreviewFrame';
+
+type TemplateTab = 'thermal' | 'a4' | 'report';
 
 const SAMPLE_INVOICE: Invoice = {
   id: 'preview',
@@ -40,14 +44,25 @@ const SAMPLE_INVOICE: Invoice = {
   createdAt: new Date().toISOString(),
 };
 
-function PreviewFrame({ html, className }: { html: string; className?: string }) {
+function ToggleRow({
+  label,
+  hint,
+  checked,
+  onCheckedChange,
+}: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  onCheckedChange: (v: boolean) => void;
+}) {
   return (
-    <iframe
-      title="Print preview"
-      srcDoc={html}
-      className={className}
-      style={{ border: 'none', background: '#fff' }}
-    />
+    <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+      <div className="min-w-0">
+        <Label className="text-sm font-normal">{label}</Label>
+        {hint ? <p className="text-xs text-muted-foreground mt-0.5">{hint}</p> : null}
+      </div>
+      <Switch checked={checked} onCheckedChange={onCheckedChange} />
+    </div>
   );
 }
 
@@ -55,7 +70,7 @@ export default function Templates() {
   const { isAdmin, loading: authLoading } = useAuth();
   const { toast } = useToast();
   const { settings, loading, updateSettings } = useInvoiceSettings();
-  const { settings: aboutSettings } = useAboutSettings();
+  const { settings: aboutSettings, loading: aboutLoading, updateSettings: updateAbout } = useAboutSettings();
 
   const [companyForm, setCompanyForm] = useState({
     companyName: '',
@@ -64,9 +79,10 @@ export default function Templates() {
     email: '',
     footerText: '',
   });
+  const [logoUrl, setLogoUrl] = useState('');
   const [templateForm, setTemplateForm] = useState<PrintTemplateConfig>(DEFAULT_PRINT_TEMPLATE);
   const [saving, setSaving] = useState(false);
-  const [previewTab, setPreviewTab] = useState<'thermal' | 'a4' | 'report'>('thermal');
+  const [activeTab, setActiveTab] = useState<TemplateTab>('thermal');
 
   useEffect(() => {
     if (!loading) {
@@ -81,6 +97,12 @@ export default function Templates() {
     }
   }, [loading, settings]);
 
+  useEffect(() => {
+    if (!aboutLoading) {
+      setLogoUrl(aboutSettings.logoUrl || '');
+    }
+  }, [aboutLoading, aboutSettings.logoUrl]);
+
   const previewSettings = useMemo(
     () => ({
       ...settings,
@@ -90,15 +112,15 @@ export default function Templates() {
     [settings, companyForm, templateForm]
   );
 
-  const logoUrl = aboutSettings.logoUrl;
+  const previewLogo = logoUrl.trim() || null;
 
   const thermalHtml = useMemo(
-    () => renderThermalReceiptHtml(SAMPLE_INVOICE, previewSettings),
-    [previewSettings]
+    () => renderThermalReceiptHtml(SAMPLE_INVOICE, previewSettings, previewLogo),
+    [previewSettings, previewLogo]
   );
   const a4Html = useMemo(
-    () => renderA4InvoiceHtml(SAMPLE_INVOICE, previewSettings, logoUrl),
-    [previewSettings, logoUrl]
+    () => renderA4InvoiceHtml(SAMPLE_INVOICE, previewSettings, previewLogo),
+    [previewSettings, previewLogo]
   );
   const reportHtml = useMemo(
     () =>
@@ -123,16 +145,16 @@ export default function Templates() {
           ],
         },
         previewSettings,
-        logoUrl
+        previewLogo
       ),
-    [previewSettings, logoUrl]
+    [previewSettings, previewLogo]
   );
 
   if (!authLoading && !isAdmin) {
     return <Navigate to="/" replace />;
   }
 
-  if (authLoading || loading) {
+  if (authLoading || loading || aboutLoading) {
     return (
       <div className="p-8 flex justify-center min-h-[400px] items-center">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -151,6 +173,9 @@ export default function Templates() {
           timezone: mergePrintTemplate(settings.templateConfig).timezone,
         },
       });
+      if (aboutSettings.id) {
+        await updateAbout({ logoUrl: logoUrl.trim() || null });
+      }
       toast({ title: 'Templates saved' });
     } catch {
       toast({ title: 'Failed to save', variant: 'destructive' });
@@ -160,7 +185,7 @@ export default function Templates() {
   };
 
   const handleTestPrint = () => {
-    printThermalReceipt(SAMPLE_INVOICE, previewSettings);
+    printThermalReceipt(SAMPLE_INVOICE, previewSettings, previewLogo);
   };
 
   const updateThermal = (patch: Partial<PrintTemplateConfig['thermal']>) => {
@@ -172,12 +197,13 @@ export default function Templates() {
   };
 
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+    <div className="md:fixed md:inset-y-0 md:left-64 md:right-0 md:z-0 md:flex md:flex-col md:overflow-hidden md:bg-background">
+      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col min-h-0 p-4 md:h-full md:overflow-hidden md:p-6 lg:p-8">
+      <div className="mb-4 shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-4 md:mb-5">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold">Print Templates</h1>
           <p className="text-muted-foreground mt-1">
-            Thermal receipt for customers · A4 for invoices & multi-day reports
+            Shop details, logo, and receipt layout — all in one place
           </p>
         </div>
         <div className="flex gap-2">
@@ -187,63 +213,104 @@ export default function Templates() {
           </Button>
           <Button onClick={handleSave} disabled={saving}>
             {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-            Save templates
+            Save all
           </Button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        {/* Editor */}
-        <div className="space-y-6">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 md:grid-cols-2 md:overflow-hidden">
+        <div className="min-h-0 min-w-0 space-y-6 md:overflow-y-auto md:pr-3">
           <Card>
             <CardHeader>
-              <CardTitle>Shop details</CardTitle>
-              <CardDescription>Shown on all printed documents</CardDescription>
+              <CardTitle className="flex items-center gap-2">
+                <Store className="w-5 h-5" />
+                Shop identity
+              </CardTitle>
+              <CardDescription>Name and contact info shown on every print</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <Label>Shop name</Label>
+                <Input
+                  value={companyForm.companyName}
+                  onChange={(e) => setCompanyForm({ ...companyForm, companyName: e.target.value })}
+                  placeholder="Your shop name"
+                />
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2 sm:col-span-2">
-                  <Label>Shop name</Label>
-                  <Input
-                    value={companyForm.companyName}
-                    onChange={(e) => setCompanyForm({ ...companyForm, companyName: e.target.value })}
-                  />
-                </div>
                 <div className="space-y-2">
                   <Label>Phone</Label>
                   <Input
                     value={companyForm.phone}
                     onChange={(e) => setCompanyForm({ ...companyForm, phone: e.target.value })}
+                    placeholder="03xx-xxxxxxx"
                   />
                 </div>
-                <p className="text-xs text-muted-foreground sm:col-span-2">
-                  Currency symbol ({templateForm.currencySymbol}) — change in{' '}
-                  <Link to="/settings" className="text-primary underline">
-                    Settings
-                  </Link>
-                </p>
-                <div className="space-y-2 sm:col-span-2">
-                  <Label>Address</Label>
-                  <Textarea
-                    rows={2}
-                    value={companyForm.address}
-                    onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-2 sm:col-span-2">
-                  <Label>Default footer notes</Label>
-                  <Textarea
-                    rows={2}
-                    value={companyForm.footerText}
-                    onChange={(e) => setCompanyForm({ ...companyForm, footerText: e.target.value })}
-                    placeholder="Returns within 7 days with receipt..."
+                <div className="space-y-2">
+                  <Label>Email</Label>
+                  <Input
+                    type="email"
+                    value={companyForm.email}
+                    onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })}
+                    placeholder="shop@email.com"
                   />
                 </div>
               </div>
+              <div className="space-y-2">
+                <Label>Address</Label>
+                <Textarea
+                  rows={2}
+                  value={companyForm.address}
+                  onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })}
+                  placeholder="Shop address"
+                />
+              </div>
+              <Separator />
+              <div className="space-y-2">
+                <Label className="flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4" />
+                  Logo URL
+                </Label>
+                <Input
+                  value={logoUrl}
+                  onChange={(e) => setLogoUrl(e.target.value)}
+                  placeholder="https://yoursite.com/logo.png"
+                />
+                <p className="text-xs text-muted-foreground">
+                  PNG or JPG link. Used on A4 prints; optional on thermal if enabled below.
+                </p>
+                {previewLogo ? (
+                  <div className="rounded-lg border bg-muted/30 p-4 flex justify-center">
+                    <img
+                      src={previewLogo}
+                      alt="Logo preview"
+                      className="max-h-16 max-w-full object-contain"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).style.display = 'none';
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+              <div className="space-y-2">
+                <Label>Footer notes (returns policy, etc.)</Label>
+                <Textarea
+                  rows={2}
+                  value={companyForm.footerText}
+                  onChange={(e) => setCompanyForm({ ...companyForm, footerText: e.target.value })}
+                  placeholder="Returns within 7 days with receipt..."
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Currency ({templateForm.currencySymbol}) and timezone —{' '}
+                <Link to="/settings" className="text-primary underline">
+                  Settings
+                </Link>
+              </p>
             </CardContent>
           </Card>
 
-          <Tabs defaultValue="thermal">
+          <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as TemplateTab)}>
             <TabsList className="grid w-full grid-cols-3">
               <TabsTrigger value="thermal" className="gap-1.5">
                 <Receipt className="w-4 h-4" />
@@ -262,8 +329,8 @@ export default function Templates() {
             <TabsContent value="thermal" className="mt-4">
               <Card>
                 <CardHeader>
-                  <CardTitle>Thermal receipt (customer)</CardTitle>
-                  <CardDescription>58mm or 80mm — used at POS checkout & reprint</CardDescription>
+                  <CardTitle>Thermal receipt</CardTitle>
+                  <CardDescription>58mm / 80mm — POS checkout &amp; reprint. Black &amp; white only.</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="space-y-2">
@@ -274,7 +341,7 @@ export default function Templates() {
                     >
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="58mm">58mm (small)</SelectItem>
+                        <SelectItem value="58mm">58mm (small printer)</SelectItem>
                         <SelectItem value="80mm">80mm (standard)</SelectItem>
                       </SelectContent>
                     </Select>
@@ -307,23 +374,38 @@ export default function Templates() {
                     <Input
                       value={templateForm.thermal.footerLine}
                       onChange={(e) => updateThermal({ footerLine: e.target.value })}
-                      placeholder="Follow us on WhatsApp: 03xx..."
+                      placeholder="WhatsApp: 03xx..."
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-4 pt-2">
-                    {[
-                      ['showAddress', 'Show address'],
-                      ['showPhone', 'Show phone'],
-                      ['showCustomer', 'Show customer name'],
-                    ].map(([key, label]) => (
-                      <div key={key} className="flex items-center justify-between rounded-lg border p-3">
-                        <Label className="text-sm font-normal">{label}</Label>
-                        <Switch
-                          checked={templateForm.thermal[key as keyof typeof templateForm.thermal] as boolean}
-                          onCheckedChange={(c) => updateThermal({ [key]: c } as Partial<typeof templateForm.thermal>)}
-                        />
-                      </div>
-                    ))}
+                  <Separator />
+                  <p className="text-sm font-medium text-muted-foreground">Show on receipt</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <ToggleRow
+                      label="Logo"
+                      hint="Needs logo URL above"
+                      checked={templateForm.thermal.showLogo}
+                      onCheckedChange={(c) => updateThermal({ showLogo: c })}
+                    />
+                    <ToggleRow
+                      label="Address"
+                      checked={templateForm.thermal.showAddress}
+                      onCheckedChange={(c) => updateThermal({ showAddress: c })}
+                    />
+                    <ToggleRow
+                      label="Phone"
+                      checked={templateForm.thermal.showPhone}
+                      onCheckedChange={(c) => updateThermal({ showPhone: c })}
+                    />
+                    <ToggleRow
+                      label="Email"
+                      checked={templateForm.thermal.showEmail}
+                      onCheckedChange={(c) => updateThermal({ showEmail: c })}
+                    />
+                    <ToggleRow
+                      label="Customer name"
+                      checked={templateForm.thermal.showCustomer}
+                      onCheckedChange={(c) => updateThermal({ showCustomer: c })}
+                    />
                   </div>
                 </CardContent>
               </Card>
@@ -333,7 +415,7 @@ export default function Templates() {
               <Card>
                 <CardHeader>
                   <CardTitle>A4 invoice</CardTitle>
-                  <CardDescription>Full-page invoice when you need A4 copy</CardDescription>
+                  <CardDescription>Full-page copy from Invoices page</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="space-y-2">
@@ -341,15 +423,15 @@ export default function Templates() {
                     <Input
                       value={templateForm.a4.invoiceTitle}
                       onChange={(e) => updateA4({ invoiceTitle: e.target.value })}
+                      placeholder="TAX INVOICE"
                     />
                   </div>
-                  <div className="flex items-center justify-between rounded-lg border p-3">
-                    <Label className="font-normal">Show logo on A4 (from About settings)</Label>
-                    <Switch
-                      checked={templateForm.a4.showLogo}
-                      onCheckedChange={(c) => updateA4({ showLogo: c })}
-                    />
-                  </div>
+                  <ToggleRow
+                    label="Show logo"
+                    hint="Uses logo URL from Shop identity"
+                    checked={templateForm.a4.showLogo}
+                    onCheckedChange={(c) => updateA4({ showLogo: c })}
+                  />
                 </CardContent>
               </Card>
             </TabsContent>
@@ -358,7 +440,7 @@ export default function Templates() {
               <Card>
                 <CardHeader>
                   <CardTitle>A4 sales report</CardTitle>
-                  <CardDescription>Multi-day analytics — print from Analytics page</CardDescription>
+                  <CardDescription>Printed from Analytics page</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="space-y-2">
@@ -376,48 +458,42 @@ export default function Templates() {
                       onChange={(e) => updateA4({ reportFooter: e.target.value })}
                     />
                   </div>
+                  <ToggleRow
+                    label="Show logo on report"
+                    checked={templateForm.a4.showLogo}
+                    onCheckedChange={(c) => updateA4({ showLogo: c })}
+                  />
                 </CardContent>
               </Card>
             </TabsContent>
           </Tabs>
         </div>
 
-        {/* Preview */}
-        <div className="space-y-4">
-          <Card className="sticky top-4">
-            <CardHeader>
+        <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden md:border-l md:border-border md:pl-4 max-md:min-h-[360px]">
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden shadow-md">
+            <CardHeader className="shrink-0 pb-2">
               <CardTitle>Live preview</CardTitle>
-              <CardDescription>Sample data — updates as you edit</CardDescription>
+              <CardDescription>
+                {activeTab === 'thermal' && 'Thermal receipt — updates as you edit'}
+                {activeTab === 'a4' && 'A4 invoice — updates as you edit'}
+                {activeTab === 'report' && 'A4 report — updates as you edit'}
+              </CardDescription>
             </CardHeader>
-            <CardContent>
-              <Tabs value={previewTab} onValueChange={(v) => setPreviewTab(v as typeof previewTab)}>
-                <TabsList className="mb-4">
-                  <TabsTrigger value="thermal">Thermal</TabsTrigger>
-                  <TabsTrigger value="a4">A4 Invoice</TabsTrigger>
-                  <TabsTrigger value="report">A4 Report</TabsTrigger>
-                </TabsList>
-                <TabsContent value="thermal">
-                  <div className="flex justify-center bg-zinc-100 rounded-lg p-4 min-h-[520px]">
-                    <PreviewFrame
-                      html={thermalHtml}
-                      className={`${templateForm.thermal.paperWidth === '58mm' ? 'w-[58mm]' : 'w-[80mm]'} min-h-[480px] shadow-lg rounded-sm`}
-                    />
-                  </div>
-                </TabsContent>
-                <TabsContent value="a4">
-                  <div className="bg-zinc-100 rounded-lg p-2 overflow-auto max-h-[600px]">
-                    <PreviewFrame html={a4Html} className="w-full min-h-[560px] shadow-md" />
-                  </div>
-                </TabsContent>
-                <TabsContent value="report">
-                  <div className="bg-zinc-100 rounded-lg p-2 overflow-auto max-h-[600px]">
-                    <PreviewFrame html={reportHtml} className="w-full min-h-[560px] shadow-md" />
-                  </div>
-                </TabsContent>
-              </Tabs>
+            <CardContent className="min-h-0 flex-1 overflow-hidden p-3 pt-0">
+              {activeTab === 'thermal' && (
+                <PrintPreviewFrame
+                  html={thermalHtml}
+                  variant="thermal"
+                  paperWidth={templateForm.thermal.paperWidth}
+                  className="h-full"
+                />
+              )}
+              {activeTab === 'a4' && <PrintPreviewFrame html={a4Html} variant="a4" className="h-full" />}
+              {activeTab === 'report' && <PrintPreviewFrame html={reportHtml} variant="a4" className="h-full" />}
             </CardContent>
           </Card>
-        </div>
+        </aside>
+      </div>
       </div>
     </div>
   );

@@ -170,7 +170,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <NavContent />
       </aside>
 
-      <main className="flex-1 overflow-auto pt-[65px] md:pt-0 md:ml-64">
+      <main className="flex min-h-0 flex-1 flex-col overflow-auto pt-[65px] md:ml-64 md:pt-0">
         {children}
       </main>
     </div>

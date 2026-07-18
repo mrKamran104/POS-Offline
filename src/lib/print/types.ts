@@ -6,8 +6,10 @@ export interface ThermalTemplateConfig {
   headerLine: string;
   thankYouLine: string;
   footerLine: string;
+  showLogo: boolean;
   showAddress: boolean;
   showPhone: boolean;
+  showEmail: boolean;
   showCustomer: boolean;
   showCashierLine: boolean;
 }
@@ -39,8 +41,10 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
     headerLine: '',
     thankYouLine: 'Thank you for shopping with us!',
     footerLine: '',
+    showLogo: false,
     showAddress: true,
     showPhone: true,
+    showEmail: false,
     showCustomer: true,
     showCashierLine: false,
   },

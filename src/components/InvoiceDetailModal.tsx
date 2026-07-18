@@ -119,7 +119,7 @@ export function InvoiceDetailModal({
               <FileText className="w-4 h-4 mr-2" />
               Print A4
             </Button>
-            <Button onClick={() => printThermalReceipt(invoice, settings)}>
+            <Button onClick={() => printThermalReceipt(invoice, settings, logoUrl)}>
               <Printer className="w-4 h-4 mr-2" />
               Print receipt
             </Button>

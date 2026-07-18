@@ -1,27 +1,83 @@
 import { InvoiceSettings } from '@/types/pos';
 import { mergePrintTemplate, SalesReportData } from './types';
+import { A4_BASE_CSS } from './styles';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 
 const REPORT_CSS = `
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: 'Segoe UI', Arial, sans-serif; padding: 32px 40px; color: #111; max-width: 210mm; margin: 0 auto; }
-  .header { border-bottom: 2px solid #111; padding-bottom: 16px; margin-bottom: 20px; }
-  .header h1 { font-size: 24px; }
-  .header p { color: #555; font-size: 13px; margin-top: 4px; }
-  .period { background: #f0f4f8; border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; font-size: 14px; }
-  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 24px; }
-  .metric { border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
-  .metric label { font-size: 11px; text-transform: uppercase; color: #666; display: block; margin-bottom: 4px; }
-  .metric value { font-size: 18px; font-weight: 700; display: block; }
-  h2 { font-size: 16px; margin: 20px 0 10px; border-bottom: 1px solid #ccc; padding-bottom: 6px; }
-  table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 13px; }
-  th { text-align: left; padding: 8px 6px; background: #f5f5f5; border-bottom: 1px solid #ccc; font-size: 11px; text-transform: uppercase; }
+  ${A4_BASE_CSS}
+  .header {
+    padding-bottom: 14px;
+    border-bottom: 2px solid #111;
+    margin-bottom: 16px;
+  }
+  .header-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 20px;
+  }
+  .logo { max-height: 48px; max-width: 140px; object-fit: contain; margin-bottom: 8px; display: block; }
+  .header h1 { font-size: 20px; font-weight: bold; margin-bottom: 4px; }
+  .header p { font-size: 12px; color: #555; line-height: 1.45; }
+  .report-title { font-size: 18px; font-weight: bold; text-align: right; letter-spacing: 0.5px; }
+  .report-date { font-size: 12px; color: #555; text-align: right; margin-top: 4px; }
+  .period {
+    font-size: 13px;
+    margin-bottom: 20px;
+    padding: 10px 0;
+    border-bottom: 1px solid #ddd;
+  }
+  .summary {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 24px;
+    font-size: 13px;
+  }
+  .summary td {
+    padding: 8px 10px;
+    border: 1px solid #ddd;
+    width: 33.33%;
+  }
+  .summary .label { font-size: 11px; color: #666; text-transform: uppercase; display: block; margin-bottom: 2px; }
+  .summary .value { font-size: 15px; font-weight: bold; }
+  h2 {
+    font-size: 14px;
+    font-weight: bold;
+    margin: 20px 0 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid #ccc;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 16px;
+    font-size: 12px;
+  }
+  th {
+    text-align: left;
+    padding: 7px 6px;
+    font-size: 11px;
+    text-transform: uppercase;
+    color: #555;
+    border-bottom: 1px solid #999;
+    background: #f5f5f5;
+  }
   th.num, td.num { text-align: right; }
   td { padding: 7px 6px; border-bottom: 1px solid #eee; }
-  .footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid #ddd; font-size: 12px; color: #666; text-align: center; }
-  @media print {
-    body { padding: 16mm; }
-    @page { size: A4; margin: 12mm; }
+  tfoot td {
+    font-weight: bold;
+    border-top: 1px solid #999;
+    background: #f9f9f9;
+  }
+  .empty { text-align: center; color: #888; padding: 16px; }
+  .footer {
+    margin-top: 28px;
+    padding-top: 12px;
+    border-top: 1px solid #ddd;
+    text-align: center;
+    font-size: 11px;
+    color: #666;
+    line-height: 1.5;
   }
 `;
 
@@ -32,66 +88,80 @@ export function renderA4ReportHtml(
 ): string {
   const tpl = mergePrintTemplate(settings.templateConfig);
   const sym = tpl.currencySymbol;
+  const invoiceTotal = report.invoices.reduce((s, inv) => s + inv.total, 0);
+
+  const topProductsRows = report.topProducts.length
+    ? report.topProducts
+        .map(
+          (p, i) =>
+            `<tr><td>${i + 1}</td><td>${escapeHtml(p.name)}</td><td class="num">${p.quantity}</td><td class="num">${formatMoney(p.revenue, sym)}</td></tr>`
+        )
+        .join('')
+    : '<tr><td colspan="4" class="empty">No product data</td></tr>';
+
+  const invoiceRows = report.invoices.length
+    ? report.invoices
+        .map(
+          (inv) =>
+            `<tr><td>${escapeHtml(inv.invoiceNumber)}</td><td>${escapeHtml(inv.date)}</td><td>${escapeHtml(inv.customerName)}</td><td class="num">${inv.itemCount}</td><td class="num">${formatMoney(inv.total, sym)}</td></tr>`
+        )
+        .join('')
+    : '<tr><td colspan="5" class="empty">No invoices in this period</td></tr>';
 
   const body = `
-    <div class="header">
-      ${logoUrl && tpl.a4.showLogo ? `<img src="${escapeHtml(logoUrl)}" alt="" style="max-height:48px;margin-bottom:8px;" />` : ''}
-      <h1>${escapeHtml(settings.companyName)}</h1>
-      <p>${escapeHtml(tpl.a4.reportTitle)}</p>
-      ${settings.address ? `<p>${multilineHtml(settings.address)}</p>` : ''}
-    </div>
+    <div class="page">
+      <div class="header">
+        <div class="header-top">
+          <div>
+            ${logoUrl && tpl.a4.showLogo ? `<img class="logo" src="${escapeHtml(logoUrl)}" alt="" />` : ''}
+            <h1>${escapeHtml(settings.companyName)}</h1>
+            ${settings.address ? `<p>${multilineHtml(settings.address)}</p>` : ''}
+          </div>
+          <div>
+            <div class="report-title">${escapeHtml(tpl.a4.reportTitle)}</div>
+            <div class="report-date">${escapeHtml(report.generatedAt)}</div>
+          </div>
+        </div>
+      </div>
 
-    <div class="period">
-      <strong>Period:</strong> ${escapeHtml(report.periodLabel)} &nbsp;|&nbsp;
-      <strong>Generated:</strong> ${escapeHtml(report.generatedAt)}
-    </div>
+      <div class="period">
+        <strong>Period:</strong> ${escapeHtml(report.periodLabel)}
+      </div>
 
-    <div class="metrics">
-      <div class="metric"><label>Net Revenue</label><value>${formatMoney(report.totalRevenue, sym)}</value></div>
-      <div class="metric"><label>Net Profit</label><value>${formatMoney(report.totalProfit, sym)}</value></div>
-      <div class="metric"><label>Transactions</label><value>${report.totalTransactions}</value></div>
-      <div class="metric"><label>Gross Sales</label><value>${formatMoney(report.grossRevenue, sym)}</value></div>
-      <div class="metric"><label>Refunds</label><value>${formatMoney(report.totalRefunds, sym)} (${report.totalReturns})</value></div>
-      <div class="metric"><label>Items Sold</label><value>${report.itemsSold}</value></div>
-    </div>
+      <table class="summary">
+        <tr>
+          <td><span class="label">Net Revenue</span><span class="value">${formatMoney(report.totalRevenue, sym)}</span></td>
+          <td><span class="label">Net Profit</span><span class="value">${formatMoney(report.totalProfit, sym)}</span></td>
+          <td><span class="label">Transactions</span><span class="value">${report.totalTransactions}</span></td>
+        </tr>
+        <tr>
+          <td><span class="label">Gross Sales</span><span class="value">${formatMoney(report.grossRevenue, sym)}</span></td>
+          <td><span class="label">Refunds</span><span class="value">${formatMoney(report.totalRefunds, sym)} (${report.totalReturns})</span></td>
+          <td><span class="label">Items Sold</span><span class="value">${report.itemsSold}</span></td>
+        </tr>
+      </table>
 
-    <h2>Top Products</h2>
-    <table>
-      <thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Revenue</th></tr></thead>
-      <tbody>
-        ${
-          report.topProducts.length
-            ? report.topProducts
-                .map(
-                  (p) =>
-                    `<tr><td>${escapeHtml(p.name)}</td><td class="num">${p.quantity}</td><td class="num">${formatMoney(p.revenue, sym)}</td></tr>`
-                )
-                .join('')
-            : '<tr><td colspan="3">No product data</td></tr>'
-        }
-      </tbody>
-    </table>
+      <h2>Top Products</h2>
+      <table>
+        <thead><tr><th>#</th><th>Product</th><th class="num">Qty</th><th class="num">Revenue</th></tr></thead>
+        <tbody>${topProductsRows}</tbody>
+      </table>
 
-    <h2>Invoices (${report.invoices.length})</h2>
-    <table>
-      <thead>
-        <tr><th>Invoice #</th><th>Date</th><th>Customer</th><th class="num">Items</th><th class="num">Total</th></tr>
-      </thead>
-      <tbody>
+      <h2>Invoices (${report.invoices.length})</h2>
+      <table>
+        <thead>
+          <tr><th>Invoice #</th><th>Date</th><th>Customer</th><th class="num">Items</th><th class="num">Total</th></tr>
+        </thead>
+        <tbody>${invoiceRows}</tbody>
         ${
           report.invoices.length
-            ? report.invoices
-                .map(
-                  (inv) =>
-                    `<tr><td>${escapeHtml(inv.invoiceNumber)}</td><td>${escapeHtml(inv.date)}</td><td>${escapeHtml(inv.customerName)}</td><td class="num">${inv.itemCount}</td><td class="num">${formatMoney(inv.total, sym)}</td></tr>`
-                )
-                .join('')
-            : '<tr><td colspan="5">No invoices in this period</td></tr>'
+            ? `<tfoot><tr><td colspan="4" class="num">Total</td><td class="num">${formatMoney(invoiceTotal, sym)}</td></tr></tfoot>`
+            : ''
         }
-      </tbody>
-    </table>
+      </table>
 
-    <div class="footer">${escapeHtml(tpl.a4.reportFooter)}</div>
+      <div class="footer">${escapeHtml(tpl.a4.reportFooter)}</div>
+    </div>
   `;
 
   return wrapPrintDocument(tpl.a4.reportTitle, body, REPORT_CSS);

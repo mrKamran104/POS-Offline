@@ -34,7 +34,7 @@ export default function Invoices() {
   }, [invoices, searchTerm]);
 
   const handlePrintReceipt = (invoice: Invoice) => {
-    printThermalReceipt(invoice, settings);
+    printThermalReceipt(invoice, settings, logoUrl);
   };
 
   const handlePrintA4 = (invoice: Invoice) => {

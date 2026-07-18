@@ -12,7 +12,16 @@ export function multilineHtml(text: string | null | undefined): string {
 }
 
 export function formatMoney(amount: number, symbol: string): string {
-  return `${symbol} ${amount.toFixed(2)}`;
+  const formatted = Math.abs(amount).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const prefix = amount < 0 ? '-' : '';
+  return `${prefix}${symbol} ${formatted}`;
+}
+
+export function sumItemsQty(items: { quantity: number }[]): number {
+  return items.reduce((sum, item) => sum + item.quantity, 0);
 }
 
 export function padLine(left: string, right: string, width = 32): string {
@@ -34,6 +43,7 @@ export function wrapPrintDocument(title: string, body: string, css: string): str
 <html>
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(title)}</title>
   <style>${css}</style>
 </head>
