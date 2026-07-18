@@ -39,6 +39,11 @@ function computeFingerprintHash(material) {
   return crypto.createHash('sha256').update(material).digest('hex');
 }
 
+/** Must match server licenseKey.js — JWT carries this form, not the raw client hash. */
+function hashFingerprint(fingerprintHash) {
+  return crypto.createHash('sha256').update(String(fingerprintHash)).digest('hex');
+}
+
 function getOrCreateDeviceId(userDataDir) {
   const file = deviceIdPath(userDataDir);
   let stableSalt = crypto.randomBytes(16).toString('hex');
@@ -88,4 +93,9 @@ function getOrCreateDeviceId(userDataDir) {
   return payload;
 }
 
-module.exports = { getOrCreateDeviceId, computeFingerprintHash, buildFingerprintMaterial };
+module.exports = {
+  getOrCreateDeviceId,
+  computeFingerprintHash,
+  buildFingerprintMaterial,
+  hashFingerprint,
+};

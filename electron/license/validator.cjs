@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { hashFingerprint } = require('./fingerprint.cjs');
 
 const PUBLIC_KEY_PATH = path.join(__dirname, 'public.pem');
 const CLOCK_TOLERANCE_MS = 5 * 60 * 1000;
@@ -60,7 +61,9 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
       };
     }
 
-    if (payload.fingerprintHash && payload.fingerprintHash !== deviceInfo.fingerprintHash) {
+    const tokenFingerprint = payload.fingerprintHash;
+    const localFingerprint = hashFingerprint(deviceInfo.fingerprintHash);
+    if (tokenFingerprint && tokenFingerprint !== localFingerprint && tokenFingerprint !== deviceInfo.fingerprintHash) {
       return {
         status: 'invalid',
         valid: false,
