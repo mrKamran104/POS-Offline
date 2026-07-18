@@ -5,14 +5,14 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2, Shield } from 'lucide-react';
-import { BrandHeader } from '@/components/BrandLogo';
+import { Loader2, Shield, Lock } from 'lucide-react';
+import { BrandLogo } from '@/components/BrandLogo';
 import { DeveloperFooter } from '@/components/DeveloperFooter';
 import { BRAND } from '@/lib/branding';
 import { getDefaultRoute } from '@/lib/permissions';
 import { z } from 'zod';
+import { cn } from '@/lib/utils';
 
 const loginSchema = z.object({
   email: z.string().email('Please enter a valid email'),
@@ -25,12 +25,84 @@ const setupSchema = z.object({
   fullName: z.string().min(1, 'Name is required').max(100),
 });
 
+function FormRow({
+  label,
+  htmlFor,
+  children,
+}: {
+  label: string;
+  htmlFor: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="grid grid-cols-[110px_1fr] items-center gap-2 sm:grid-cols-[120px_1fr]">
+      <Label htmlFor={htmlFor} className="text-xs font-semibold text-foreground/85 text-right">
+        {label}
+      </Label>
+      {children}
+    </div>
+  );
+}
+
+function LoginWindow({
+  title,
+  children,
+  footer,
+  statusLeft = 'Ready',
+}: {
+  title: string;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+  statusLeft?: string;
+}) {
+  return (
+    <div className="w-full max-w-[440px] overflow-hidden rounded-md border border-primary/30 bg-card shadow-2xl shadow-primary/10">
+      {/* Classic teal title bar */}
+      <div className="flex items-center gap-2 bg-gradient-to-r from-primary via-primary to-primary/90 px-2.5 py-1.5 text-primary-foreground select-none">
+        <Lock className="h-3.5 w-3.5 shrink-0 opacity-90" />
+        <span className="flex-1 text-sm font-bold truncate">{title}</span>
+        <span className="hidden sm:inline text-[10px] font-semibold uppercase tracking-wider opacity-75">
+          {BRAND.name}
+        </span>
+        <div className="flex items-center gap-0.5 ml-1" aria-hidden>
+          <span className="h-3.5 w-3.5 rounded-[2px] border border-white/35 bg-white/10" />
+          <span className="h-3.5 w-3.5 rounded-[2px] border border-white/35 bg-white/10" />
+          <span className="h-3.5 w-3.5 rounded-[2px] border border-white/50 bg-white/20" />
+        </div>
+      </div>
+
+      {/* Brand strip */}
+      <div className="flex items-center gap-3 border-b border-primary/10 bg-primary/[0.05] px-4 py-3">
+        <BrandLogo variant="mark" className="h-10 w-10 shrink-0" />
+        <div className="min-w-0">
+          <p className="text-sm font-bold text-foreground leading-tight">{BRAND.name}</p>
+          <p className="text-[11px] text-muted-foreground">Shop billing & sales management</p>
+        </div>
+      </div>
+
+      <div className="px-4 py-4">{children}</div>
+
+      {footer && (
+        <div className="border-t border-border bg-muted/35 px-4 py-2.5">{footer}</div>
+      )}
+
+      <div className="flex items-center justify-between border-t border-primary/15 bg-primary/[0.06] px-3 py-1 text-[10px] text-muted-foreground">
+        <span className="font-semibold text-primary">{statusLeft}</span>
+        <span>Enter = Continue</span>
+      </div>
+    </div>
+  );
+}
+
 function AuthShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen flex flex-col bg-gradient-to-br from-primary/10 via-background to-accent/10">
-      <div className="flex-1 flex items-center justify-center p-4">
-        {children}
-      </div>
+    <div
+      className={cn(
+        'min-h-screen flex flex-col',
+        'bg-[radial-gradient(ellipse_at_top,_hsl(var(--primary)/0.14),_transparent_55%),linear-gradient(180deg,hsl(var(--background)),hsl(210_40%_96%))]'
+      )}
+    >
+      <div className="flex-1 flex items-center justify-center p-4">{children}</div>
       <DeveloperFooter fixed={false} />
     </div>
   );
@@ -147,81 +219,20 @@ export default function Auth() {
   if (showSetup) {
     return (
       <AuthShell>
-        <Card className="w-full max-w-md shadow-xl animate-fade-in">
-          <CardHeader className="text-center space-y-4">
-            <BrandHeader layout="wordmark" />
-            <CardTitle className="text-2xl font-bold">Initial Setup</CardTitle>
-            <CardDescription>Create the first admin account to get started.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSetup} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="fullName">Full Name</Label>
-                <Input
-                  id="fullName"
-                  type="text"
-                  placeholder="Admin User"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="admin@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  autoComplete="email"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="password">Password</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  autoComplete="new-password"
-                />
-              </div>
-              <Button type="submit" className="w-full" disabled={isSubmitting}>
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Creating Admin...
-                  </>
-                ) : (
-                  'Create Admin Account'
-                )}
-              </Button>
-              <Button type="button" variant="ghost" className="w-full" onClick={() => setShowSetup(false)}>
-                Back to Login
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      </AuthShell>
-    );
-  }
-
-  return (
-    <AuthShell>
-      <Card className="w-full max-w-md shadow-xl animate-fade-in">
-        <CardHeader className="text-center space-y-4">
-          <BrandHeader layout="wordmark" />
-          <CardTitle className="text-2xl font-bold">{BRAND.name}</CardTitle>
-          <CardDescription>Sign in to access your account</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
+        <LoginWindow title="Initial Setup — Create Admin" statusLeft="First-time setup">
+          <form onSubmit={handleSetup} className="space-y-3">
+            <FormRow label="Full Name" htmlFor="fullName">
+              <Input
+                id="fullName"
+                type="text"
+                placeholder="Admin User"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+                className="h-8 text-sm"
+              />
+            </FormRow>
+            <FormRow label="Email" htmlFor="email">
               <Input
                 id="email"
                 type="email"
@@ -230,10 +241,10 @@ export default function Auth() {
                 onChange={(e) => setEmail(e.target.value)}
                 required
                 autoComplete="email"
+                className="h-8 text-sm"
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
+            </FormRow>
+            <FormRow label="Password" htmlFor="password">
               <Input
                 id="password"
                 type="password"
@@ -241,32 +252,96 @@ export default function Auth() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
-                autoComplete="current-password"
+                autoComplete="new-password"
+                className="h-8 text-sm"
               />
+            </FormRow>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-border/70 mt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 min-w-[88px]"
+                onClick={() => setShowSetup(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" className="h-8 min-w-[120px] font-bold" disabled={isSubmitting}>
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                    Creating…
+                  </>
+                ) : (
+                  'Create Admin'
+                )}
+              </Button>
             </div>
-            <Button type="submit" className="w-full" disabled={isSubmitting}>
+          </form>
+        </LoginWindow>
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AuthShell>
+      <LoginWindow
+        title="User Login"
+        statusLeft="Secure login"
+        footer={
+          adminExists === false ? (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <p className="text-[11px] text-muted-foreground">No admin account found on this shop PC.</p>
+              <Button variant="outline" size="sm" className="h-8 shrink-0" onClick={() => setShowSetup(true)}>
+                <Shield className="w-3.5 h-3.5 mr-1.5" />
+                Setup Admin
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
+        <form onSubmit={handleLogin} className="space-y-3">
+          <FormRow label="Email / User" htmlFor="email">
+            <Input
+              id="email"
+              type="email"
+              placeholder="admin@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+              autoComplete="email"
+              autoFocus
+              className="h-8 text-sm"
+            />
+          </FormRow>
+          <FormRow label="Password" htmlFor="password">
+            <Input
+              id="password"
+              type="password"
+              placeholder="••••••••"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              autoComplete="current-password"
+              className="h-8 text-sm"
+            />
+          </FormRow>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-border/70 mt-1">
+            <Button type="submit" size="sm" className="h-8 min-w-[100px] font-bold" disabled={isSubmitting}>
               {isSubmitting ? (
                 <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Signing in...
+                  <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                  Signing in…
                 </>
               ) : (
                 'Sign In'
               )}
             </Button>
-          </form>
-
-          {adminExists === false && (
-            <div className="mt-6 pt-4 border-t border-border text-center">
-              <p className="text-sm text-muted-foreground mb-3">No admin account found</p>
-              <Button variant="outline" className="w-full" onClick={() => setShowSetup(true)}>
-                <Shield className="w-4 h-4 mr-2" />
-                Setup Admin Account
-              </Button>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        </form>
+      </LoginWindow>
     </AuthShell>
   );
 }

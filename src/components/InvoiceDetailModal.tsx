@@ -30,58 +30,68 @@ export function InvoiceDetailModal({
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Receipt className="w-5 h-5" />
+            <Receipt className="w-4 h-4" />
             Invoice Details
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-accent/30 rounded-lg">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Receipt className="w-4 h-4" />
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-2.5">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <Receipt className="w-3.5 h-3.5" />
                 Invoice Number
               </div>
-              <p className="font-semibold text-lg">{invoice.invoiceNumber}</p>
+              <p className="font-semibold text-sm">{invoice.invoiceNumber}</p>
             </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <User className="w-4 h-4" />
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <User className="w-3.5 h-3.5" />
                 Customer
               </div>
-              <p className="font-semibold">{invoice.customerName}</p>
+              <p className="font-semibold text-sm">{invoice.customerName}</p>
             </div>
-            <div className="space-y-1 sm:col-span-2">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Calendar className="w-4 h-4" />
+            <div className="space-y-0.5 sm:col-span-2">
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <Calendar className="w-3.5 h-3.5" />
                 Date & Time
               </div>
-              <p className="font-medium">{formatDate(invoice.createdAt, 'long')}</p>
+              <p className="text-sm font-medium">{formatDate(invoice.createdAt, 'long')}</p>
             </div>
           </div>
 
           <div>
-            <h3 className="font-semibold mb-3 flex items-center gap-2">
-              <Package className="w-4 h-4" />
+            <h3 className="text-xs font-bold uppercase tracking-wide text-muted-foreground mb-1.5 flex items-center gap-1.5">
+              <Package className="w-3.5 h-3.5" />
               Items ({invoice.items.length})
             </h3>
-            <div className="border rounded-lg overflow-hidden">
-              <table className="w-full">
+            <div className="rounded-md border overflow-hidden">
+              <table className="w-full text-sm">
                 <thead className="bg-muted/50">
                   <tr>
-                    <th className="text-left p-3 text-sm font-medium">Item</th>
-                    <th className="text-center p-3 text-sm font-medium">Qty</th>
-                    <th className="text-right p-3 text-sm font-medium">Price</th>
-                    <th className="text-right p-3 text-sm font-medium">Total</th>
+                    <th className="text-left px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Item
+                    </th>
+                    <th className="text-center px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Qty
+                    </th>
+                    <th className="text-right px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Price
+                    </th>
+                    <th className="text-right px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Total
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {invoice.items.map((item, index) => (
-                    <tr key={index} className="border-t">
-                      <td className="p-3">{item.productName}</td>
-                      <td className="p-3 text-center">{item.quantity}</td>
-                      <td className="p-3 text-right">{formatMoney(item.sellingPrice)}</td>
-                      <td className="p-3 text-right font-medium">{formatMoney(item.total)}</td>
+                    <tr key={index} className="border-t border-border/80">
+                      <td className="px-3 py-1.5">{item.productName}</td>
+                      <td className="px-3 py-1.5 text-center tabular-nums">{item.quantity}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{formatMoney(item.sellingPrice)}</td>
+                      <td className="px-3 py-1.5 text-right font-medium tabular-nums">
+                        {formatMoney(item.total)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -90,37 +100,37 @@ export function InvoiceDetailModal({
           </div>
 
           <div className="flex justify-end">
-            <div className="w-64 space-y-2">
-              <div className="flex justify-between py-2 border-b">
-                <span className="text-muted-foreground">Subtotal</span>
-                <span className="font-medium">{formatMoney(invoice.subtotal)}</span>
+            <div className="w-56 space-y-1 text-sm">
+              <div className="flex justify-between py-1 border-b border-border/70">
+                <span className="text-muted-foreground text-xs">Subtotal</span>
+                <span className="font-medium tabular-nums">{formatMoney(invoice.subtotal)}</span>
               </div>
               {invoice.discount > 0 && (
-                <div className="flex justify-between py-2 border-b">
-                  <span className="text-muted-foreground">Discount</span>
+                <div className="flex justify-between py-1 border-b border-border/70">
+                  <span className="text-muted-foreground text-xs">Discount</span>
                   <Badge variant="destructive" className="font-medium">
                     -{formatMoney(invoice.discount)}
                   </Badge>
                 </div>
               )}
-              <div className="flex justify-between py-3 text-lg font-bold border-t-2">
+              <div className="flex justify-between py-2 text-base font-bold border-t">
                 <span>Total</span>
-                <span className="text-primary">{formatMoney(invoice.total)}</span>
+                <span className="text-primary tabular-nums">{formatMoney(invoice.total)}</span>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap justify-end gap-3 pt-4 border-t">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              <X className="w-4 h-4 mr-2" />
+          <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-border/70">
+            <Button size="sm" variant="outline" onClick={() => onOpenChange(false)}>
+              <X className="w-3.5 h-3.5" />
               Close
             </Button>
-            <Button variant="secondary" onClick={() => printA4Invoice(invoice, settings, logoUrl)}>
-              <FileText className="w-4 h-4 mr-2" />
+            <Button size="sm" variant="secondary" onClick={() => printA4Invoice(invoice, settings, logoUrl)}>
+              <FileText className="w-3.5 h-3.5" />
               Print A4
             </Button>
-            <Button onClick={() => printThermalReceipt(invoice, settings, logoUrl)}>
-              <Printer className="w-4 h-4 mr-2" />
+            <Button size="sm" onClick={() => printThermalReceipt(invoice, settings, logoUrl)}>
+              <Printer className="w-3.5 h-3.5" />
               Print receipt
             </Button>
           </div>

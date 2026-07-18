@@ -5,6 +5,21 @@ export type PageId =
   | 'pos'
   | 'products'
   | 'customers'
+  | 'suppliers'
+  | 'purchases'
+  | 'purchaseReturns'
+  | 'payables'
+  | 'stockAdjust'
+  | 'stockReport'
+  | 'purchaseReport'
+  | 'itemProfit'
+  | 'agingReport'
+  | 'expenses'
+  | 'labels'
+  | 'quotations'
+  | 'priceList'
+  | 'credit'
+  | 'dayClose'
   | 'invoices'
   | 'returns'
   | 'analytics'
@@ -21,6 +36,28 @@ export type ActionId =
   | 'customers.create'
   | 'customers.edit'
   | 'customers.delete'
+  | 'suppliers.create'
+  | 'suppliers.edit'
+  | 'suppliers.delete'
+  | 'purchases.create'
+  | 'purchases.delete'
+  | 'purchaseReturns.create'
+  | 'purchaseReturns.delete'
+  | 'payables.pay'
+  | 'payables.deletePayment'
+  | 'stockAdjust.create'
+  | 'stockAdjust.delete'
+  | 'expenses.create'
+  | 'expenses.delete'
+  | 'quotations.create'
+  | 'quotations.edit'
+  | 'quotations.delete'
+  | 'quotations.convert'
+  | 'priceList.update'
+  | 'credit.pay'
+  | 'credit.deletePayment'
+  | 'dayClose.close'
+  | 'dayClose.reopen'
   | 'invoices.delete'
   | 'returns.create'
   | 'returns.delete'
@@ -38,6 +75,21 @@ export const ALL_PAGES: PageId[] = [
   'pos',
   'products',
   'customers',
+  'suppliers',
+  'purchases',
+  'purchaseReturns',
+  'payables',
+  'stockAdjust',
+  'stockReport',
+  'purchaseReport',
+  'itemProfit',
+  'agingReport',
+  'expenses',
+  'labels',
+  'quotations',
+  'priceList',
+  'credit',
+  'dayClose',
   'invoices',
   'returns',
   'analytics',
@@ -55,6 +107,28 @@ export const ALL_ACTIONS: ActionId[] = [
   'customers.create',
   'customers.edit',
   'customers.delete',
+  'suppliers.create',
+  'suppliers.edit',
+  'suppliers.delete',
+  'purchases.create',
+  'purchases.delete',
+  'purchaseReturns.create',
+  'purchaseReturns.delete',
+  'payables.pay',
+  'payables.deletePayment',
+  'stockAdjust.create',
+  'stockAdjust.delete',
+  'expenses.create',
+  'expenses.delete',
+  'quotations.create',
+  'quotations.edit',
+  'quotations.delete',
+  'quotations.convert',
+  'priceList.update',
+  'credit.pay',
+  'credit.deletePayment',
+  'dayClose.close',
+  'dayClose.reopen',
   'invoices.delete',
   'returns.create',
   'returns.delete',
@@ -86,11 +160,26 @@ export const PERMISSION_SECTIONS: {
     items: [
       { id: 'dashboard', label: 'Dashboard', hint: 'Sales overview & stats' },
       { id: 'pos', label: 'POS', hint: 'Point of sale checkout' },
-      { id: 'products', label: 'Products', hint: 'Inventory management' },
-      { id: 'customers', label: 'Customers', hint: 'Customer database' },
-      { id: 'invoices', label: 'Invoices', hint: 'Sales history' },
-      { id: 'returns', label: 'Returns', hint: 'Process & view returns' },
-      { id: 'analytics', label: 'Analytics', hint: 'Reports & charts' },
+      { id: 'products', label: 'Item Master', hint: 'Inventory management' },
+      { id: 'customers', label: 'Customer Master', hint: 'Customer database' },
+      { id: 'suppliers', label: 'Supplier Master', hint: 'Supplier database' },
+      { id: 'purchases', label: 'Purchase / Stock In', hint: 'Buy stock from suppliers' },
+      { id: 'purchaseReturns', label: 'Purchase Return', hint: 'Return stock to supplier' },
+      { id: 'payables', label: 'Supplier Payments', hint: 'Pay supplier balances' },
+      { id: 'stockAdjust', label: 'Stock Adjustment', hint: 'Damage / opening / manual stock' },
+      { id: 'stockReport', label: 'Stock Report', hint: 'Qty & valuation' },
+      { id: 'purchaseReport', label: 'Purchase Report', hint: 'Purchases by date/supplier' },
+      { id: 'itemProfit', label: 'Item Profit Report', hint: 'Profit by item / category' },
+      { id: 'agingReport', label: 'Customer Aging', hint: 'Credit due aging' },
+      { id: 'expenses', label: 'Cash Book / Expense', hint: 'Shop expenses' },
+      { id: 'labels', label: 'Barcode Labels', hint: 'Print item labels' },
+      { id: 'quotations', label: 'Quotation', hint: 'Estimate → convert to sale' },
+      { id: 'priceList', label: 'Price List', hint: 'Bulk rate change' },
+      { id: 'credit', label: 'Credit Ledger', hint: 'Customer credit & collections' },
+      { id: 'dayClose', label: 'Day Close', hint: 'End-of-day cash summary' },
+      { id: 'invoices', label: 'Sale Register', hint: 'Sales history' },
+      { id: 'returns', label: 'Sale Return', hint: 'Process & view returns' },
+      { id: 'analytics', label: 'Sales Report', hint: 'Reports & charts' },
       { id: 'about', label: 'About', hint: 'Software information' },
       { id: 'profile', label: 'Profile', hint: 'Own account settings' },
       { id: 'users', label: 'Users', hint: 'Shop accounts (admin only)' },
@@ -109,11 +198,33 @@ export const PERMISSION_SECTIONS: {
       { id: 'customers.create', label: 'Create customers' },
       { id: 'customers.edit', label: 'Edit customers' },
       { id: 'customers.delete', label: 'Delete customers' },
+      { id: 'suppliers.create', label: 'Create suppliers' },
+      { id: 'suppliers.edit', label: 'Edit suppliers' },
+      { id: 'suppliers.delete', label: 'Delete suppliers' },
+      { id: 'purchases.create', label: 'Create purchases' },
+      { id: 'purchases.delete', label: 'Delete purchases' },
+      { id: 'purchaseReturns.create', label: 'Create purchase returns' },
+      { id: 'purchaseReturns.delete', label: 'Delete purchase returns' },
+      { id: 'payables.pay', label: 'Pay suppliers' },
+      { id: 'payables.deletePayment', label: 'Delete supplier payments' },
+      { id: 'stockAdjust.create', label: 'Create stock adjustments' },
+      { id: 'stockAdjust.delete', label: 'Delete stock adjustments' },
+      { id: 'expenses.create', label: 'Create expenses' },
+      { id: 'expenses.delete', label: 'Delete expenses' },
+      { id: 'quotations.create', label: 'Create quotations' },
+      { id: 'quotations.edit', label: 'Edit quotations' },
+      { id: 'quotations.delete', label: 'Delete quotations' },
+      { id: 'quotations.convert', label: 'Convert quotation to sale' },
+      { id: 'priceList.update', label: 'Bulk update prices' },
+      { id: 'credit.pay', label: 'Collect credit payments' },
+      { id: 'credit.deletePayment', label: 'Delete credit payments' },
+      { id: 'dayClose.close', label: 'Close business day' },
+      { id: 'dayClose.reopen', label: 'Reopen closed day' },
       { id: 'invoices.delete', label: 'Delete invoices' },
       { id: 'returns.create', label: 'Create returns' },
       { id: 'returns.delete', label: 'Delete returns' },
       { id: 'view.profit', label: 'View profit', hint: 'POS cart, invoices, margins' },
-      { id: 'view.costPrice', label: 'View cost price', hint: 'Product cost & margins' },
+      { id: 'view.costPrice', label: 'View cost / trade price', hint: 'Trade price & margins' },
       { id: 'discount.apply', label: 'Apply discounts', hint: 'Discount field on POS' },
     ],
   },
@@ -124,6 +235,21 @@ export const ROUTE_PAGES: Record<string, PageId> = {
   '/pos': 'pos',
   '/products': 'products',
   '/customers': 'customers',
+  '/suppliers': 'suppliers',
+  '/purchases': 'purchases',
+  '/purchase-returns': 'purchaseReturns',
+  '/payables': 'payables',
+  '/stock-adjust': 'stockAdjust',
+  '/stock-report': 'stockReport',
+  '/purchase-report': 'purchaseReport',
+  '/item-profit': 'itemProfit',
+  '/aging': 'agingReport',
+  '/expenses': 'expenses',
+  '/labels': 'labels',
+  '/quotations': 'quotations',
+  '/price-list': 'priceList',
+  '/credit': 'credit',
+  '/day-close': 'dayClose',
   '/invoices': 'invoices',
   '/returns': 'returns',
   '/analytics': 'analytics',
@@ -175,6 +301,10 @@ const DEFAULT_ROUTE_PRIORITY: PageId[] = [
   'invoices',
   'returns',
   'products',
+  'purchases',
+  'suppliers',
+  'credit',
+  'dayClose',
   'analytics',
   'profile',
   'about',

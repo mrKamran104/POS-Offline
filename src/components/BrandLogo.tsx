@@ -48,7 +48,7 @@ export function BrandHeader({
     <div className={cn('flex items-center gap-2 min-w-0', className)}>
       <BrandLogo variant="mark" className="h-8 w-8 shrink-0" />
       {showTitle && (
-        <span className={cn('font-bold text-primary truncate', titleClassName)}>
+        <span className={cn('font-bold tracking-tight truncate text-primary', titleClassName)}>
           {BRAND.name}
         </span>
       )}

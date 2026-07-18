@@ -1,20 +1,32 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
-import { Invoice, InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
+import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import {
   RotateCcw,
@@ -22,10 +34,11 @@ import {
   Plus,
   Minus,
   Trash2,
-  CheckCircle,
-  FileText,
-  Package,
+  Eraser,
+  Loader2,
+  AlertTriangle,
 } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 interface ReturnCartItem extends ReturnItem {
   maxQuantity: number;
@@ -34,6 +47,7 @@ interface ReturnCartItem extends ReturnItem {
 export default function Returns() {
   const { invoices, returns, addReturn, deleteReturn } = usePOS();
   const { can } = usePermissions();
+  const canCreate = can('returns.create');
   const canDeleteReturns = can('returns.delete');
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
@@ -44,10 +58,10 @@ export default function Returns() {
   const [returnCart, setReturnCart] = useState<ReturnCartItem[]>([]);
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [showSuccess, setShowSuccess] = useState(false);
-  const [lastReturnNumber, setLastReturnNumber] = useState('');
   const [historySearch, setHistorySearch] = useState('');
+  const [selectedReturnId, setSelectedReturnId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProductReturn | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const selectedInvoice = useMemo(
     () => invoices.find((i) => i.id === selectedInvoiceId),
@@ -55,12 +69,16 @@ export default function Returns() {
   );
 
   const filteredInvoices = useMemo(() => {
-    const term = searchInvoice.toLowerCase();
-    return invoices.filter(
-      (inv) =>
-        inv.invoiceNumber.toLowerCase().includes(term) ||
-        inv.customerName.toLowerCase().includes(term)
-    );
+    const term = searchInvoice.trim().toLowerCase();
+    return invoices
+      .filter(
+        (inv) =>
+          !term ||
+          inv.invoiceNumber.toLowerCase().includes(term) ||
+          inv.customerName.toLowerCase().includes(term)
+      )
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 40);
   }, [invoices, searchInvoice]);
 
   useEffect(() => {
@@ -69,7 +87,6 @@ export default function Returns() {
       setReturnCart([]);
       return;
     }
-
     api
       .getReturnedQuantities(selectedInvoiceId)
       .then((data) => setReturnedQty(data.returned || {}))
@@ -81,75 +98,86 @@ export default function Returns() {
     return Math.max(0, item.quantity - already);
   };
 
-  const addToReturnCart = (item: InvoiceItem) => {
+  const addToReturnCart = (item: InvoiceItem, qty = 1) => {
     const maxQty = getMaxReturnable(item);
     if (maxQty < 1) {
-      toast({ title: 'No quantity left to return for this item', variant: 'destructive' });
+      toast({ title: 'Nothing left to return', variant: 'destructive' });
       return;
     }
+    const addQty = Math.max(1, Math.min(qty, maxQty));
 
-    const existing = returnCart.find((c) => c.productId === item.productId);
-    if (existing) {
-      if (existing.quantity >= maxQty) {
-        toast({ title: `Max returnable: ${maxQty}`, variant: 'destructive' });
-        return;
-      }
-      setReturnCart(
-        returnCart.map((c) =>
+    setReturnCart((prev) => {
+      const existing = prev.find((c) => c.productId === item.productId);
+      if (existing) {
+        const next = Math.min(maxQty, existing.quantity + addQty);
+        if (next === existing.quantity) {
+          toast({ title: `Max returnable: ${maxQty}`, variant: 'destructive' });
+          return prev;
+        }
+        return prev.map((c) =>
           c.productId === item.productId
-            ? {
-                ...c,
-                quantity: c.quantity + 1,
-                total: (c.quantity + 1) * c.sellingPrice,
-              }
+            ? { ...c, quantity: next, total: next * c.sellingPrice, maxQuantity: maxQty }
             : c
-        )
-      );
-    } else {
-      setReturnCart([
-        ...returnCart,
+        );
+      }
+      return [
+        ...prev,
         {
           productId: item.productId,
           productName: item.productName,
-          quantity: 1,
+          quantity: addQty,
           costPrice: item.costPrice,
           sellingPrice: item.sellingPrice,
-          total: item.sellingPrice,
+          total: addQty * item.sellingPrice,
           maxQuantity: maxQty,
         },
-      ]);
-    }
+      ];
+    });
   };
 
-  const updateCartQty = (productId: string, delta: number) => {
-    setReturnCart(
-      returnCart
+  const setCartQty = (productId: string, qty: number) => {
+    setReturnCart((prev) =>
+      prev
         .map((c) => {
           if (c.productId !== productId) return c;
-          const newQty = Math.max(1, Math.min(c.maxQuantity, c.quantity + delta));
-          return { ...c, quantity: newQty, total: newQty * c.sellingPrice };
+          const next = Math.max(0, Math.min(c.maxQuantity, Math.floor(qty)));
+          return { ...c, quantity: next, total: next * c.sellingPrice };
         })
         .filter((c) => c.quantity > 0)
     );
   };
 
   const removeFromCart = (productId: string) => {
-    setReturnCart(returnCart.filter((c) => c.productId !== productId));
+    setReturnCart((prev) => prev.filter((c) => c.productId !== productId));
   };
 
   const refundTotal = returnCart.reduce((sum, c) => sum + c.total, 0);
   const itemsCount = returnCart.reduce((sum, c) => sum + c.quantity, 0);
 
+  const resetForm = () => {
+    setSelectedInvoiceId('');
+    setSearchInvoice('');
+    setReturnCart([]);
+    setNotes('');
+    searchRef.current?.focus();
+  };
+
   const handleSubmitReturn = async () => {
+    if (isSubmitting) return;
+    if (!canCreate) {
+      toast({ title: 'Permission denied', variant: 'destructive' });
+      return;
+    }
     if (!selectedInvoice) {
-      toast({ title: 'Select an invoice first', variant: 'destructive' });
+      toast({ title: 'Select invoice first', variant: 'destructive' });
       return;
     }
     if (returnCart.length === 0) {
-      toast({ title: 'Add items to return', variant: 'destructive' });
+      toast({ title: 'Add items to return bill', variant: 'destructive' });
       return;
     }
 
+    const refund = refundTotal;
     setIsSubmitting(true);
     try {
       const { returnNumber } = await addReturn({
@@ -162,14 +190,12 @@ export default function Returns() {
         notes: notes || undefined,
       });
 
-      setLastReturnNumber(returnNumber);
-      setShowSuccess(true);
-      setReturnCart([]);
-      setNotes('');
+      resetForm();
       toast({
-        title: 'Return processed',
-        description: `${returnNumber} — stock restored, sales updated`,
+        title: `Saved ${returnNumber}`,
+        description: `Refund ${formatMoney(refund)} · Stock restored`,
       });
+      searchRef.current?.focus();
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Failed to process return';
       toast({ title: message, variant: 'destructive' });
@@ -182,7 +208,8 @@ export default function Returns() {
     if (!deleteTarget) return;
     try {
       await deleteReturn(deleteTarget.id);
-      toast({ title: 'Return removed', description: 'Stock adjusted and metrics updated' });
+      toast({ title: 'Return deleted', description: 'Stock & sales adjusted' });
+      if (selectedReturnId === deleteTarget.id) setSelectedReturnId(null);
       setDeleteTarget(null);
     } catch {
       toast({ title: 'Failed to delete return', variant: 'destructive' });
@@ -190,331 +217,565 @@ export default function Returns() {
   };
 
   const filteredReturns = useMemo(() => {
-    const term = historySearch.toLowerCase();
-    return returns.filter(
-      (r) =>
-        r.returnNumber.toLowerCase().includes(term) ||
-        r.invoiceNumber.toLowerCase().includes(term) ||
-        r.customerName.toLowerCase().includes(term)
-    );
+    const term = historySearch.trim().toLowerCase();
+    return returns
+      .filter(
+        (r) =>
+          !term ||
+          r.returnNumber.toLowerCase().includes(term) ||
+          r.invoiceNumber.toLowerCase().includes(term) ||
+          r.customerName.toLowerCase().includes(term)
+      )
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }, [returns, historySearch]);
 
-  const resetForm = () => {
-    setSelectedInvoiceId('');
-    setSearchInvoice('');
+  const selectedReturn = useMemo(
+    () => filteredReturns.find((r) => r.id === selectedReturnId) || null,
+    [filteredReturns, selectedReturnId]
+  );
+
+  const historySummary = useMemo(() => {
+    const count = filteredReturns.length;
+    const refund = filteredReturns.reduce((s, r) => s + r.total, 0);
+    const qty = filteredReturns.reduce(
+      (s, r) => s + r.items.reduce((q, i) => q + i.quantity, 0),
+      0
+    );
+    return { count, refund, qty };
+  }, [filteredReturns]);
+
+  const pickInvoiceBySearch = () => {
+    const term = searchInvoice.trim().toLowerCase();
+    if (!term) {
+      searchRef.current?.focus();
+      return;
+    }
+    const exact =
+      invoices.find((i) => i.invoiceNumber.toLowerCase() === term) ||
+      invoices.find((i) => i.invoiceNumber.toLowerCase().includes(term));
+    if (!exact) {
+      toast({ title: 'Invoice not found', variant: 'destructive' });
+      return;
+    }
+    setSelectedInvoiceId(exact.id);
+    setSearchInvoice(exact.invoiceNumber);
     setReturnCart([]);
-    setNotes('');
   };
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (deleteTarget) return;
+      if (e.key === 'F2') {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+      if (e.key === 'F8') {
+        e.preventDefault();
+        resetForm();
+      }
+      if (e.key === 'F9') {
+        e.preventDefault();
+        void handleSubmitReturn();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deleteTarget, selectedInvoiceId, returnCart, isSubmitting, canCreate]);
+
   return (
-    <PageShell className="space-y-6">
-      <div>
-        <h1 className="text-2xl md:text-3xl font-bold text-foreground flex items-center gap-2">
-          <RotateCcw className="w-8 h-8 text-orange-600" />
-          Product Returns
-        </h1>
-        <p className="text-muted-foreground mt-1">
-          Return items against an invoice — stock, sales & profit update automatically
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        {/* New Return */}
-        <div className="xl:col-span-2 space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">1. Select Invoice</CardTitle>
-              <CardDescription>Choose the original sale to return products from</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input
-                  placeholder="Search invoice # or customer..."
-                  value={searchInvoice}
-                  onChange={(e) => setSearchInvoice(e.target.value)}
-                  className="pl-10"
-                />
-              </div>
-              <Select value={selectedInvoiceId} onValueChange={setSelectedInvoiceId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select invoice" />
-                </SelectTrigger>
-                <SelectContent>
-                  {filteredInvoices.slice(0, 50).map((inv) => (
-                    <SelectItem key={inv.id} value={inv.id}>
-                      {inv.invoiceNumber} — {inv.customerName} ({formatMoney(inv.total)})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </CardContent>
-          </Card>
-
-          {selectedInvoice && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-lg">2. Items to Return</CardTitle>
-                <CardDescription>
-                  {selectedInvoice.invoiceNumber} • {selectedInvoice.customerName} •{' '}
-                  {formatDate(selectedInvoice.createdAt, 'medium')}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-2">
-                  {selectedInvoice.items.map((item) => {
-                    const max = getMaxReturnable(item);
-                    const inCart = returnCart.find((c) => c.productId === item.productId);
-                    return (
-                      <div
-                        key={item.productId}
-                        className="flex items-center justify-between p-3 rounded-lg border bg-card"
-                      >
-                        <div>
-                          <p className="font-medium">{item.productName}</p>
-                          <p className="text-sm text-muted-foreground">
-                            Sold: {item.quantity} • Returned: {returnedQty[item.productId] || 0} •
-                            Max return: {max}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {inCart && (
-                            <Badge variant="secondary">{inCart.quantity} in cart</Badge>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={max < 1}
-                            onClick={() => addToReturnCart(item)}
-                          >
-                            <Plus className="w-4 h-4" />
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {returnCart.length > 0 && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-lg">3. Return Cart</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {returnCart.map((item) => (
-                  <div
-                    key={item.productId}
-                    className="flex items-center justify-between p-3 rounded-lg border"
-                  >
-                    <div>
-                      <p className="font-medium">{item.productName}</p>
-                      <p className="text-sm text-muted-foreground">
-                        {formatMoney(item.sellingPrice)} each
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="icon"
-                        variant="outline"
-                        onClick={() => updateCartQty(item.productId, -1)}
-                      >
-                        <Minus className="w-4 h-4" />
-                      </Button>
-                      <span className="w-8 text-center font-medium">{item.quantity}</span>
-                      <Button
-                        size="icon"
-                        variant="outline"
-                        onClick={() => updateCartQty(item.productId, 1)}
-                        disabled={item.quantity >= item.maxQuantity}
-                      >
-                        <Plus className="w-4 h-4" />
-                      </Button>
-                      <span className="font-semibold w-20 text-right">
-                        {formatMoney(item.total)}
-                      </span>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => removeFromCart(item.productId)}
-                      >
-                        <Trash2 className="w-4 h-4 text-destructive" />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-
-                <div className="space-y-2">
-                  <Label>Notes (optional)</Label>
-                  <Textarea
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Reason for return..."
-                    rows={2}
-                  />
-                </div>
-
-                <div className="flex justify-between items-center pt-2 border-t">
-                  <div>
-                    <p className="text-sm text-muted-foreground">
-                      {itemsCount} item{itemsCount !== 1 ? 's' : ''}
-                    </p>
-                    <p className="text-2xl font-bold text-orange-600">
-                      Refund: {formatMoney(refundTotal)}
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button variant="outline" onClick={resetForm}>
-                      Clear
-                    </Button>
-                    <Button
-                      onClick={handleSubmitReturn}
-                      disabled={isSubmitting}
-                      className="bg-orange-600 hover:bg-orange-700"
-                    >
-                      <RotateCcw className="w-4 h-4 mr-2" />
-                      {isSubmitting ? 'Processing...' : 'Process Return'}
-                    </Button>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          )}
+    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
+      {/* Header */}
+      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-lg md:text-xl font-bold leading-tight flex items-center gap-2">
+            <RotateCcw className="h-5 w-5 text-orange-600" />
+            Sale Return
+          </h1>
+          <p className="text-[11px] text-muted-foreground">
+            Return against invoice · Stock restore · F9 to process
+          </p>
         </div>
-
-        {/* Summary sidebar */}
-        <Card className="h-fit">
-          <CardHeader>
-            <CardTitle className="text-base">Return Summary</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Items in cart</span>
-              <span className="font-medium">{itemsCount}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Refund amount</span>
-              <span className="font-bold text-orange-600">{formatMoney(refundTotal)}</span>
-            </div>
-            <p className="text-xs text-muted-foreground pt-2 border-t">
-              On submit: product stock increases, dashboard sales & profit decrease automatically.
-            </p>
-          </CardContent>
-        </Card>
+        <div className="flex flex-wrap gap-1.5">
+          <Button type="button" size="sm" variant="outline" className="h-8" onClick={resetForm}>
+            <Eraser className="h-3.5 w-3.5 mr-1" />
+            Clear
+          </Button>
+        </div>
       </div>
 
-      {/* Return History */}
-      <Card>
-        <CardHeader>
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-              <CardTitle>Return History</CardTitle>
-              <CardDescription>{returns.length} total return(s)</CardDescription>
-            </div>
-            <div className="relative w-full sm:w-64">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+      {/* Invoice lookup */}
+      <div className="rounded-md border bg-card p-2.5">
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_160px_1fr]">
+          <div className="space-y-1">
+            <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+              Invoice No. (F2)
+            </Label>
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
-                placeholder="Search returns..."
-                value={historySearch}
-                onChange={(e) => setHistorySearch(e.target.value)}
-                className="pl-10"
+                ref={searchRef}
+                value={searchInvoice}
+                onChange={(e) => setSearchInvoice(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    pickInvoiceBySearch();
+                  }
+                }}
+                placeholder="Type invoice # then Enter"
+                className="h-9 pl-8 font-mono"
               />
             </div>
           </div>
-        </CardHeader>
-        <CardContent>
-          <ScrollArea className="w-full">
+          <div className="flex items-end">
+            <Button type="button" className="h-9 w-full" onClick={pickInvoiceBySearch}>
+              Load Invoice
+            </Button>
+          </div>
+          <div className="rounded border bg-muted/30 px-3 py-1.5 text-sm min-h-[52px] flex flex-col justify-center">
+            {selectedInvoice ? (
+              <>
+                <p className="font-semibold truncate">
+                  {selectedInvoice.invoiceNumber} · {selectedInvoice.customerName}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {formatDate(selectedInvoice.createdAt, 'datetime')} · Bill{' '}
+                  {formatMoney(selectedInvoice.total)}
+                </p>
+              </>
+            ) : (
+              <p className="text-xs text-muted-foreground">No invoice loaded</p>
+            )}
+          </div>
+        </div>
+
+        {/* Quick invoice pick list when searching */}
+        {!selectedInvoiceId && searchInvoice.trim() && filteredInvoices.length > 0 && (
+          <div className="mt-2 max-h-36 overflow-auto rounded border">
+            <Table>
+              <TableBody>
+                {filteredInvoices.map((inv) => (
+                  <TableRow
+                    key={inv.id}
+                    className="cursor-pointer text-sm"
+                    onClick={() => {
+                      setSelectedInvoiceId(inv.id);
+                      setSearchInvoice(inv.invoiceNumber);
+                      setReturnCart([]);
+                    }}
+                  >
+                    <TableCell className="py-1.5 font-mono text-xs font-semibold">
+                      {inv.invoiceNumber}
+                    </TableCell>
+                    <TableCell className="py-1.5">{inv.customerName}</TableCell>
+                    <TableCell className="py-1.5 text-right tabular-nums">
+                      {formatMoney(inv.total)}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-xs text-muted-foreground whitespace-nowrap">
+                      {formatDate(inv.createdAt, 'short')}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </div>
+
+      {/* Return entry workspace */}
+      <div className="grid min-h-[280px] flex-1 gap-2 lg:grid-cols-2">
+        {/* Original invoice items */}
+        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
+          <div className="border-b bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Invoice Items
+            </span>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
+            {!selectedInvoice ? (
+              <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
+                Load an invoice to start return
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableHead className="h-8 text-xs">Item</TableHead>
+                    <TableHead className="h-8 text-center text-xs">Sold</TableHead>
+                    <TableHead className="h-8 text-center text-xs">Returned</TableHead>
+                    <TableHead className="h-8 text-center text-xs">Max</TableHead>
+                    <TableHead className="h-8 text-right text-xs">Rate</TableHead>
+                    <TableHead className="h-8 w-12" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {selectedInvoice.items.map((item) => {
+                    const max = getMaxReturnable(item);
+                    const already = returnedQty[item.productId] || 0;
+                    const inCart = returnCart.find((c) => c.productId === item.productId);
+                    return (
+                      <TableRow
+                        key={item.productId}
+                        className={cn(
+                          'text-sm',
+                          max < 1 ? 'opacity-50' : 'cursor-pointer hover:bg-accent/60'
+                        )}
+                        onClick={() => max >= 1 && addToReturnCart(item, 1)}
+                      >
+                        <TableCell className="py-1.5">
+                          <p className="font-medium leading-tight">{item.productName}</p>
+                          {inCart && (
+                            <Badge variant="secondary" className="text-[10px] mt-0.5">
+                              {inCart.quantity} in return
+                            </Badge>
+                          )}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-center tabular-nums">{item.quantity}</TableCell>
+                        <TableCell className="py-1.5 text-center tabular-nums">{already}</TableCell>
+                        <TableCell
+                          className={cn(
+                            'py-1.5 text-center tabular-nums font-semibold',
+                            max < 1 && 'text-destructive'
+                          )}
+                        >
+                          {max}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right tabular-nums">
+                          {formatMoney(item.sellingPrice)}
+                        </TableCell>
+                        <TableCell className="py-1.5">
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="outline"
+                            className="h-7 w-7"
+                            disabled={max < 1}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              addToReturnCart(item, 1);
+                            }}
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            )}
+          </div>
+        </div>
+
+        {/* Return bill */}
+        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
+          <div className="flex items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Return Bill
+            </span>
+            <span className="text-xs text-muted-foreground">
+              Lines <b className="text-foreground">{returnCart.length}</b> · Qty{' '}
+              <b className="text-foreground">{itemsCount}</b>
+            </span>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead>Return #</TableHead>
-                  <TableHead>Invoice</TableHead>
-                  <TableHead>Customer</TableHead>
-                  <TableHead>Items</TableHead>
-                  <TableHead>Refund</TableHead>
-                  <TableHead>Date</TableHead>
-                  {canDeleteReturns && <TableHead className="text-right">Actions</TableHead>}
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="h-8 w-8 text-xs">#</TableHead>
+                  <TableHead className="h-8 text-xs">Item</TableHead>
+                  <TableHead className="h-8 w-[90px] text-center text-xs">Qty</TableHead>
+                  <TableHead className="h-8 text-right text-xs">Amount</TableHead>
+                  <TableHead className="h-8 w-10" />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredReturns.map((ret) => (
-                  <TableRow key={ret.id}>
-                    <TableCell className="font-medium text-orange-600">
-                      {ret.returnNumber}
+                {returnCart.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="h-24 text-center text-sm text-muted-foreground">
+                      Click invoice items to add to return
                     </TableCell>
-                    <TableCell>
-                      <span className="flex items-center gap-1">
-                        <FileText className="w-3 h-3" />
-                        {ret.invoiceNumber}
-                      </span>
-                    </TableCell>
-                    <TableCell>{ret.customerName}</TableCell>
-                    <TableCell>
-                      <span className="flex items-center gap-1">
-                        <Package className="w-3 h-3" />
-                        {ret.items.reduce((s, i) => s + i.quantity, 0)}
-                      </span>
-                    </TableCell>
-                    <TableCell className="font-semibold text-orange-600">
-                      -{formatMoney(ret.total)}
-                    </TableCell>
-                    <TableCell>{formatDate(ret.createdAt, 'short')}</TableCell>
-                    {canDeleteReturns && (
-                      <TableCell className="text-right">
+                  </TableRow>
+                ) : (
+                  returnCart.map((item, idx) => (
+                    <TableRow key={item.productId} className="text-sm">
+                      <TableCell className="py-1 text-xs text-muted-foreground">{idx + 1}</TableCell>
+                      <TableCell className="py-1">
+                        <p className="font-medium leading-tight">{item.productName}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {formatMoney(item.sellingPrice)} × max {item.maxQuantity}
+                        </p>
+                      </TableCell>
+                      <TableCell className="py-1">
+                        <div className="inline-flex w-full items-center justify-center gap-0.5 rounded border p-0.5">
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6"
+                            onClick={() => setCartQty(item.productId, item.quantity - 1)}
+                          >
+                            <Minus className="h-3 w-3" />
+                          </Button>
+                          <Input
+                            type="number"
+                            min="1"
+                            max={item.maxQuantity}
+                            value={item.quantity}
+                            onChange={(e) =>
+                              setCartQty(item.productId, parseInt(e.target.value, 10) || 0)
+                            }
+                            className="h-6 w-10 border-0 p-0 text-center text-sm font-semibold shadow-none focus-visible:ring-0"
+                          />
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6"
+                            disabled={item.quantity >= item.maxQuantity}
+                            onClick={() => setCartQty(item.productId, item.quantity + 1)}
+                          >
+                            <Plus className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                      <TableCell className="py-1 text-right font-semibold tabular-nums text-orange-600">
+                        {formatMoney(item.total)}
+                      </TableCell>
+                      <TableCell className="py-1">
                         <Button
-                          variant="ghost"
+                          type="button"
                           size="icon"
-                          onClick={() => setDeleteTarget(ret)}
+                          variant="ghost"
+                          className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                          onClick={() => removeFromCart(item.productId)}
                         >
-                          <Trash2 className="w-4 h-4 text-destructive" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </TableCell>
-                    )}
-                  </TableRow>
-                ))}
-                {filteredReturns.length === 0 && (
-                  <TableRow>
-                    <TableCell
-                      colSpan={canDeleteReturns ? 7 : 6}
-                      className="text-center text-muted-foreground py-8"
-                    >
-                      No returns yet
-                    </TableCell>
-                  </TableRow>
+                    </TableRow>
+                  ))
                 )}
               </TableBody>
             </Table>
-          </ScrollArea>
-        </CardContent>
-      </Card>
+          </div>
 
-      <Dialog open={showSuccess} onOpenChange={setShowSuccess}>
+          <div className="border-t bg-muted/30 p-3 space-y-2">
+            <div className="space-y-1">
+              <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+                Remarks
+              </Label>
+              <Textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Return reason (optional)"
+                rows={2}
+                className="min-h-[56px] resize-none text-sm"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[10px] uppercase text-muted-foreground">Refund Amount</p>
+                <p className="text-2xl font-black tabular-nums text-orange-600 leading-none">
+                  {formatMoney(refundTotal)}
+                </p>
+              </div>
+              {canCreate && (
+                <Button
+                  type="button"
+                  size="lg"
+                  className="h-11 min-w-[160px] font-bold bg-orange-600 hover:bg-orange-700"
+                  disabled={!selectedInvoice || returnCart.length === 0 || isSubmitting}
+                  onClick={() => void handleSubmitReturn()}
+                >
+                  {isSubmitting ? (
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  ) : (
+                    <RotateCcw className="h-4 w-4 mr-2" />
+                  )}
+                  {isSubmitting ? 'Saving…' : 'Process (F9)'}
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Return register */}
+      <div className="grid gap-2 sm:grid-cols-3">
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Returns</p>
+          <p className="text-lg font-bold tabular-nums">{historySummary.count}</p>
+        </div>
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Qty Returned</p>
+          <p className="text-lg font-bold tabular-nums">{historySummary.qty}</p>
+        </div>
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Total Refund</p>
+          <p className="text-lg font-bold tabular-nums text-orange-600">
+            {formatMoney(historySummary.refund)}
+          </p>
+        </div>
+      </div>
+
+      <div className="grid min-h-[220px] gap-2 lg:grid-cols-[1.2fr_1fr]">
+        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
+          <div className="flex flex-col gap-2 border-b bg-muted/50 px-3 py-1.5 sm:flex-row sm:items-center sm:justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Return Register
+            </span>
+            <div className="relative w-full sm:w-56">
+              <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Search return / invoice..."
+                className="h-7 pl-7 text-xs"
+              />
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="h-8 text-xs">Return #</TableHead>
+                  <TableHead className="h-8 text-xs">Invoice</TableHead>
+                  <TableHead className="h-8 text-xs">Customer</TableHead>
+                  <TableHead className="h-8 text-right text-xs">Refund</TableHead>
+                  <TableHead className="h-8 text-xs hidden sm:table-cell">Date</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredReturns.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
+                      No returns yet
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  filteredReturns.map((ret) => (
+                    <TableRow
+                      key={ret.id}
+                      onClick={() => setSelectedReturnId(ret.id)}
+                      className={cn(
+                        'cursor-pointer text-sm',
+                        selectedReturnId === ret.id && 'bg-orange-500/10 hover:bg-orange-500/15'
+                      )}
+                    >
+                      <TableCell className="py-1.5 font-mono text-xs font-semibold text-orange-600">
+                        {ret.returnNumber}
+                      </TableCell>
+                      <TableCell className="py-1.5 font-mono text-xs">{ret.invoiceNumber}</TableCell>
+                      <TableCell className="py-1.5 truncate max-w-[120px]">{ret.customerName}</TableCell>
+                      <TableCell className="py-1.5 text-right font-semibold tabular-nums text-orange-600">
+                        -{formatMoney(ret.total)}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell whitespace-nowrap">
+                        {formatDate(ret.createdAt, 'short')}
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+
+        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
+          <div className="border-b bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Return Detail
+            </span>
+          </div>
+          {!selectedReturn ? (
+            <div className="flex flex-1 items-center justify-center p-4 text-sm text-muted-foreground">
+              Select a return from register
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2 border-b p-3 text-sm">
+                <div>
+                  <p className="text-[10px] uppercase text-muted-foreground">Return #</p>
+                  <p className="font-mono font-semibold text-orange-600">{selectedReturn.returnNumber}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] uppercase text-muted-foreground">Against Invoice</p>
+                  <p className="font-mono font-semibold">{selectedReturn.invoiceNumber}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase text-muted-foreground">Customer</p>
+                  <p className="font-semibold truncate">{selectedReturn.customerName}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] uppercase text-muted-foreground">Refund</p>
+                  <p className="text-lg font-black text-orange-600 tabular-nums">
+                    {formatMoney(selectedReturn.total)}
+                  </p>
+                </div>
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                      <TableHead className="h-8 text-xs">Item</TableHead>
+                      <TableHead className="h-8 text-center text-xs">Qty</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Amount</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {selectedReturn.items.map((item, idx) => (
+                      <TableRow key={`${item.productId}-${idx}`} className="text-sm">
+                        <TableCell className="py-1 font-medium">{item.productName}</TableCell>
+                        <TableCell className="py-1 text-center tabular-nums">{item.quantity}</TableCell>
+                        <TableCell className="py-1 text-right tabular-nums">
+                          {formatMoney(item.total)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              <div className="border-t p-2 flex justify-between items-center gap-2">
+                <p className="text-[11px] text-muted-foreground truncate">
+                  {selectedReturn.notes || formatDate(selectedReturn.createdAt, 'long')}
+                </p>
+                {canDeleteReturns && (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    className="h-8 shrink-0"
+                    onClick={() => setDeleteTarget(selectedReturn)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 mr-1" />
+                    Delete
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      <HotkeyBar hint="Sale Return Mode">
+        <Hotkey keys="F2" label="Invoice Search" />
+        <Hotkey keys="F8" label="Clear" />
+        <Hotkey keys="F9" label="Process Return" />
+        <Hotkey keys="Enter" label="Load Invoice" />
+      </HotkeyBar>
+
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-green-600">
-              <CheckCircle className="w-6 h-6" />
-              Return Successful
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <AlertTriangle className="w-5 h-5" />
+              Delete Return?
             </DialogTitle>
             <DialogDescription>
-              {lastReturnNumber} processed. Stock restored and sales metrics updated.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button onClick={() => { setShowSuccess(false); resetForm(); }}>
-              Process Another
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={!!deleteTarget} onOpenChange={() => setDeleteTarget(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete Return?</DialogTitle>
-            <DialogDescription>
-              This will reverse stock changes and add the refund back to sales totals.
+              Delete <strong>{deleteTarget?.returnNumber}</strong>? Stock will reverse and sales
+              totals will update.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

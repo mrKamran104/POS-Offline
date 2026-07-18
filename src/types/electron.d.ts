@@ -69,6 +69,19 @@ export interface ElectronAPI {
   downloadUpdate: () => Promise<{ status: string }>;
   installUpdate: () => Promise<{ status: string }>;
   openDataFolder: () => Promise<void>;
+  backupDatabase: (userId: string) => Promise<{
+    ok?: boolean;
+    canceled?: boolean;
+    path?: string;
+    filename?: string;
+    size?: number;
+    error?: string;
+  }>;
+  restoreDatabase: () => Promise<{
+    ok?: boolean;
+    canceled?: boolean;
+    error?: string;
+  }>;
   onUpdateStatus: (callback: (data: UpdateStatusPayload) => void) => () => void;
 }
 

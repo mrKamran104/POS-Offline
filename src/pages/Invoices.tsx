@@ -1,59 +1,202 @@
-import { useState, useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { printThermalReceipt, printA4Invoice } from '@/lib/print';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Search, Eye, Printer, Trash2, FileText, TriangleAlert as AlertTriangle } from 'lucide-react';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import {
+  Search,
+  Printer,
+  Trash2,
+  FileText,
+  AlertTriangle,
+  RefreshCw,
+  ShoppingCart,
+  Eye,
+  Download,
+} from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { Invoice } from '@/types/pos';
+import { cn } from '@/lib/utils';
+
+type DatePreset = 'today' | 'week' | 'month' | 'all' | 'custom';
+
+function escapeCsvCell(value: string | number | undefined | null): string {
+  const s = value == null ? '' : String(value);
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
 export default function Invoices() {
-  const { invoices, products, deleteInvoice, refreshData } = usePOS();
+  const navigate = useNavigate();
+  const { invoices, deleteInvoice, refreshData } = usePOS();
   const { can, canViewProfit } = usePermissions();
   const { settings, logoUrl } = usePrintAssets();
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatMoney, formatDate, isToday, isThisWeek, dateKey, todayKey, isInRange, isInMonth, nowParts } =
+    useShopLocale();
   const { toast } = useToast();
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [viewingInvoice, setViewingInvoice] = useState<Invoice | null>(null);
+  const [datePreset, setDatePreset] = useState<DatePreset>('all');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [deleteDialog, setDeleteDialog] = useState<Invoice | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const filteredInvoices = useMemo(() => {
-    return invoices.filter(invoice =>
-      invoice.invoiceNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      invoice.customerName.toLowerCase().includes(searchTerm.toLowerCase())
+    const term = searchTerm.trim().toLowerCase();
+    const parts = nowParts();
+
+    return invoices
+      .filter((invoice) => {
+        const matchSearch =
+          !term ||
+          invoice.invoiceNumber.toLowerCase().includes(term) ||
+          invoice.customerName.toLowerCase().includes(term) ||
+          (invoice.notes || '').toLowerCase().includes(term);
+
+        let matchDate = true;
+        if (datePreset === 'today') matchDate = isToday(invoice.createdAt);
+        else if (datePreset === 'week') matchDate = isThisWeek(invoice.createdAt);
+        else if (datePreset === 'month') {
+          matchDate = isInMonth(invoice.createdAt, parts.year, parts.month);
+        } else if (datePreset === 'custom' && fromDate && toDate) {
+          matchDate = isInRange(invoice.createdAt, fromDate, toDate);
+        }
+
+        return matchSearch && matchDate;
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [
+    invoices,
+    searchTerm,
+    datePreset,
+    fromDate,
+    toDate,
+    isToday,
+    isThisWeek,
+    isInMonth,
+    isInRange,
+    nowParts,
+  ]);
+
+  const selected = useMemo(
+    () => filteredInvoices.find((i) => i.id === selectedId) || null,
+    [filteredInvoices, selectedId]
+  );
+
+  const summary = useMemo(() => {
+    const count = filteredInvoices.length;
+    const sales = filteredInvoices.reduce((s, i) => s + i.total, 0);
+    const discount = filteredInvoices.reduce((s, i) => s + i.discount, 0);
+    const profit = filteredInvoices.reduce((s, i) => s + i.profit, 0);
+    const items = filteredInvoices.reduce(
+      (s, i) => s + i.items.reduce((q, line) => q + line.quantity, 0),
+      0
     );
-  }, [invoices, searchTerm]);
+    return { count, sales, discount, profit, items };
+  }, [filteredInvoices]);
+
+  const handleExportCsv = () => {
+    const headers = [
+      'invoiceNumber',
+      'date',
+      'customer',
+      'subtotal',
+      'discount',
+      'total',
+      'profit',
+      'salesman',
+      'remarks',
+    ];
+    const lines = [
+      headers.join(','),
+      ...filteredInvoices.map((inv) =>
+        [
+          escapeCsvCell(inv.invoiceNumber),
+          escapeCsvCell(inv.createdAt),
+          escapeCsvCell(inv.customerName),
+          escapeCsvCell(inv.subtotal),
+          escapeCsvCell(inv.discount),
+          escapeCsvCell(inv.total),
+          escapeCsvCell(inv.profit),
+          escapeCsvCell(inv.salesman || ''),
+          escapeCsvCell(inv.notes || ''),
+        ].join(',')
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sale-register-${todayKey()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast({ title: 'CSV exported', description: `${filteredInvoices.length} invoices` });
+  };
 
   const handlePrintReceipt = (invoice: Invoice) => {
     printThermalReceipt(invoice, settings, logoUrl);
+    toast({ title: 'Thermal receipt sent to print' });
   };
 
   const handlePrintA4 = (invoice: Invoice) => {
     printA4Invoice(invoice, settings, logoUrl);
+    toast({ title: 'A4 invoice opened for print' });
+  };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await refreshData();
+      toast({ title: 'Sale register refreshed' });
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const handleDelete = async () => {
     if (!deleteDialog) return;
-
     setDeleting(true);
-
     try {
       await deleteInvoice(deleteDialog.id);
       await refreshData();
-      toast({ title: 'Invoice deleted and stock restored' });
+      toast({ title: 'Invoice deleted', description: 'Stock restored to item master.' });
+      if (selectedId === deleteDialog.id) setSelectedId(null);
       setDeleteDialog(null);
-      setViewingInvoice(null);
-    } catch (error) {
+    } catch {
       toast({ title: 'Failed to delete invoice', variant: 'destructive' });
     } finally {
       setDeleting(false);
@@ -61,191 +204,341 @@ export default function Invoices() {
   };
 
   return (
-    <PageShell>
-      <div className="mb-6">
-        <h1 className="text-2xl md:text-3xl font-bold text-foreground">Invoices</h1>
-        <p className="text-muted-foreground mt-1">View and manage all invoices</p>
+    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
+      {/* Header */}
+      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-lg md:text-xl font-bold leading-tight">Sale Register</h1>
+          <p className="text-[11px] text-muted-foreground">
+            Select a bill for print / delete · Double-click for receipt
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/pos')}>
+            <ShoppingCart className="h-3.5 w-3.5 mr-1" />
+            New Sale
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8"
+            onClick={handleRefresh}
+            disabled={refreshing}
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5 mr-1', refreshing && 'animate-spin')} />
+            Refresh
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8"
+            onClick={handleExportCsv}
+            disabled={filteredInvoices.length === 0}
+          >
+            <Download className="h-3.5 w-3.5 mr-1" />
+            Export CSV
+          </Button>
+        </div>
       </div>
 
-      {/* Search */}
-      <Card className="mb-6">
-        <CardContent className="pt-6">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground w-4 h-4" />
-            <Input
-              placeholder="Search by invoice number or customer..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-10"
-            />
+      {/* Filters */}
+      <div className="rounded-md border bg-card p-2.5">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
+          <div className="col-span-2 space-y-1">
+            <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+              Search
+            </Label>
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Invoice no. / customer / remarks..."
+                className="h-9 pl-8"
+              />
+            </div>
           </div>
-        </CardContent>
-      </Card>
+          <div className="space-y-1">
+            <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Period</Label>
+            <Select
+              value={datePreset}
+              onValueChange={(v) => {
+                const preset = v as DatePreset;
+                setDatePreset(preset);
+                if (preset === 'custom' && !fromDate) {
+                  setFromDate(todayKey());
+                  setToDate(todayKey());
+                }
+              }}
+            >
+              <SelectTrigger className="h-9">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Dates</SelectItem>
+                <SelectItem value="today">Today</SelectItem>
+                <SelectItem value="week">This Week</SelectItem>
+                <SelectItem value="month">This Month</SelectItem>
+                <SelectItem value="custom">Custom Range</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {datePreset === 'custom' && (
+            <>
+              <div className="space-y-1">
+                <Label className="text-[11px] font-semibold uppercase text-muted-foreground">From</Label>
+                <Input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="h-9"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[11px] font-semibold uppercase text-muted-foreground">To</Label>
+                <Input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="h-9"
+                />
+              </div>
+            </>
+          )}
+        </div>
+      </div>
 
-      {/* Invoice List */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <FileText className="w-5 h-5" />
-            Invoice List
-            <Badge variant="secondary" className="ml-2">{filteredInvoices.length}</Badge>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {filteredInvoices.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-              <FileText className="w-12 h-12 mb-2 opacity-50" />
-              <p>No invoices found</p>
-              <p className="text-sm">Create invoices from the POS page</p>
+      {/* Summary strip */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Bills</p>
+          <p className="text-lg font-bold tabular-nums">{summary.count}</p>
+        </div>
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Net Sales</p>
+          <p className="text-lg font-bold tabular-nums text-primary">{formatMoney(summary.sales)}</p>
+        </div>
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Discount</p>
+          <p className="text-lg font-bold tabular-nums">{formatMoney(summary.discount)}</p>
+        </div>
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">
+            {canViewProfit ? 'Gross Profit' : 'Items Sold'}
+          </p>
+          <p className="text-lg font-bold tabular-nums text-emerald-600">
+            {canViewProfit ? formatMoney(summary.profit) : summary.items}
+          </p>
+        </div>
+      </div>
+
+      {/* Master-detail */}
+      <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[1.2fr_1fr]">
+        {/* Invoice list */}
+        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
+          <div className="flex items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Invoice List
+            </span>
+            <span className="text-xs text-muted-foreground">
+              Showing <b className="text-foreground">{filteredInvoices.length}</b>
+            </span>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="h-8 text-xs">Invoice #</TableHead>
+                  <TableHead className="h-8 text-xs">Date / Time</TableHead>
+                  <TableHead className="h-8 text-xs">Customer</TableHead>
+                  <TableHead className="h-8 text-center text-xs">Items</TableHead>
+                  <TableHead className="h-8 text-right text-xs">Net Total</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredInvoices.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="h-28 text-center text-sm text-muted-foreground">
+                      No invoices found. Create sales from POS.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  filteredInvoices.map((invoice) => (
+                    <TableRow
+                      key={invoice.id}
+                      onClick={() => setSelectedId(invoice.id)}
+                      onDoubleClick={() => handlePrintReceipt(invoice)}
+                      className={cn(
+                        'cursor-pointer text-sm',
+                        selectedId === invoice.id && 'bg-primary/10 hover:bg-primary/15'
+                      )}
+                    >
+                      <TableCell className="py-1.5 font-mono text-xs font-semibold">
+                        {invoice.invoiceNumber}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-xs text-muted-foreground whitespace-nowrap">
+                        {formatDate(invoice.createdAt, 'datetime')}
+                      </TableCell>
+                      <TableCell className="py-1.5 font-medium truncate max-w-[140px]">
+                        {invoice.customerName}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-center tabular-nums">
+                        {invoice.items.length}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                        {formatMoney(invoice.total)}
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+
+        {/* Bill detail */}
+        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
+          <div className="border-b bg-muted/50 px-3 py-1.5 flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Bill Detail
+            </span>
+            {selected && (
+              <Badge variant="outline" className="font-mono text-[10px]">
+                {selected.invoiceNumber}
+              </Badge>
+            )}
+          </div>
+
+          {!selected ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-muted-foreground">
+              <Eye className="h-8 w-8 opacity-40" />
+              <p className="text-sm font-medium">Select an invoice</p>
+              <p className="text-xs text-center">Click a row to view bill detail. Double-click to print receipt.</p>
             </div>
           ) : (
-            <ScrollArea className="h-[calc(100vh-380px)]">
-              <div className="space-y-2">
-                {filteredInvoices.map((invoice) => (
-                  <div
-                    key={invoice.id}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between p-4 border rounded-lg hover:bg-accent/50 transition-colors gap-4"
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="font-semibold">{invoice.invoiceNumber}</span>
-                        <span className="text-muted-foreground">•</span>
-                        <span className="text-muted-foreground truncate">{invoice.customerName}</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <span>{formatDate(invoice.createdAt, 'datetime')}</span>
-                        <span>•</span>
-                        <span>{invoice.items.length} item(s)</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-4">
-                      <div className="text-right">
-                        <p className="font-bold text-lg">{formatMoney(invoice.total)}</p>
-                        {invoice.discount > 0 && (
-                          <p className="text-xs text-muted-foreground">
-                            Discount: {formatMoney(invoice.discount)}
-                          </p>
-                        )}
-                      </div>
-                      <div className="flex gap-1">
-                        <Button size="sm" variant="ghost" onClick={() => setViewingInvoice(invoice)}>
-                          <Eye className="w-4 h-4" />
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => handlePrintReceipt(invoice)} title="Thermal receipt">
-                          <Printer className="w-4 h-4" />
-                        </Button>
-                        {can('invoices.delete') && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-destructive hover:text-destructive"
-                            onClick={() => setDeleteDialog(invoice)}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </ScrollArea>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* View Invoice Dialog */}
-      <Dialog open={!!viewingInvoice} onOpenChange={() => setViewingInvoice(null)}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
-          <DialogHeader>
-            <DialogTitle>Invoice {viewingInvoice?.invoiceNumber}</DialogTitle>
-          </DialogHeader>
-          {viewingInvoice && (
-            <ScrollArea className="flex-1 pr-4">
-              <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <p className="text-muted-foreground">Customer</p>
-                    <p className="font-medium">{viewingInvoice.customerName}</p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground">Date</p>
-                    <p className="font-medium">{formatDate(viewingInvoice.createdAt, 'long')}</p>
-                  </div>
+            <>
+              <div className="grid grid-cols-2 gap-2 border-b p-3 text-sm">
+                <div>
+                  <p className="text-[10px] uppercase text-muted-foreground">Customer</p>
+                  <p className="font-semibold truncate">{selected.customerName}</p>
                 </div>
+                <div className="text-right">
+                  <p className="text-[10px] uppercase text-muted-foreground">Date</p>
+                  <p className="font-medium text-xs">{formatDate(selected.createdAt, 'long')}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase text-muted-foreground">Net Total</p>
+                  <p className="text-lg font-black text-primary tabular-nums">
+                    {formatMoney(selected.total)}
+                  </p>
+                </div>
+                {selected.notes && (
+                  <div className="text-right">
+                    <p className="text-[10px] uppercase text-muted-foreground">Remarks</p>
+                    <p className="font-medium text-xs line-clamp-2">{selected.notes}</p>
+                  </div>
+                )}
+              </div>
 
+              <div className="min-h-0 flex-1 overflow-auto">
                 <Table>
                   <TableHeader>
-                    <TableRow>
-                      <TableHead>Item</TableHead>
-                      <TableHead className="text-right">Qty</TableHead>
-                      <TableHead className="text-right">Price</TableHead>
-                      <TableHead className="text-right">Total</TableHead>
+                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                      <TableHead className="h-8 w-8 text-xs">#</TableHead>
+                      <TableHead className="h-8 text-xs">Item</TableHead>
+                      <TableHead className="h-8 text-center text-xs">Qty</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Rate</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Amount</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {viewingInvoice.items.map((item) => (
-                      <TableRow key={item.productId}>
-                        <TableCell>{item.productName}</TableCell>
-                        <TableCell className="text-right">{item.quantity}</TableCell>
-                        <TableCell className="text-right">{formatMoney(item.sellingPrice)}</TableCell>
-                        <TableCell className="text-right">{formatMoney(item.total)}</TableCell>
+                    {selected.items.map((item, idx) => (
+                      <TableRow key={`${item.productId}-${idx}`} className="text-sm">
+                        <TableCell className="py-1 text-xs text-muted-foreground">{idx + 1}</TableCell>
+                        <TableCell className="py-1 font-medium">{item.productName}</TableCell>
+                        <TableCell className="py-1 text-center tabular-nums">{item.quantity}</TableCell>
+                        <TableCell className="py-1 text-right tabular-nums">
+                          {formatMoney(item.sellingPrice)}
+                        </TableCell>
+                        <TableCell className="py-1 text-right font-semibold tabular-nums">
+                          {formatMoney(item.total)}
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
+              </div>
 
-                <div className="border-t pt-4 space-y-2 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Subtotal</span>
-                    <span>{formatMoney(viewingInvoice.subtotal)}</span>
-                  </div>
-                  {viewingInvoice.discount > 0 && (
-                    <div className="flex justify-between text-destructive">
-                      <span>Discount</span>
-                      <span>-{formatMoney(viewingInvoice.discount)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between font-bold text-lg pt-2 border-t">
-                    <span>Total</span>
-                    <span>{formatMoney(viewingInvoice.total)}</span>
-                  </div>
-                  {canViewProfit && (
-                    <div className="flex justify-between text-muted-foreground">
-                      <span>Profit</span>
-                      <span className="text-green-600">{formatMoney(viewingInvoice.profit)}</span>
-                    </div>
-                  )}
+              <div className="border-t bg-muted/30 p-3 space-y-1.5 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Subtotal</span>
+                  <span className="tabular-nums font-medium">{formatMoney(selected.subtotal)}</span>
                 </div>
-
-                <div className="flex justify-end gap-2 pt-4">
-                  <Button variant="outline" onClick={() => handlePrintReceipt(viewingInvoice)}>
-                    <Printer className="w-4 h-4 mr-2" />
+                {selected.discount > 0 && (
+                  <div className="flex justify-between text-destructive">
+                    <span>Discount</span>
+                    <span className="tabular-nums">-{formatMoney(selected.discount)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between border-t pt-1.5 font-bold">
+                  <span>Net Total</span>
+                  <span className="text-primary tabular-nums">{formatMoney(selected.total)}</span>
+                </div>
+                {canViewProfit && (
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>Gross Profit</span>
+                    <span className="text-emerald-600 font-semibold tabular-nums">
+                      {formatMoney(selected.profit)}
+                    </span>
+                  </div>
+                )}
+                {selected.notes && (
+                  <p className="text-[11px] text-muted-foreground pt-1 border-t">{selected.notes}</p>
+                )}
+                <div className="flex flex-wrap gap-1.5 pt-2">
+                  <Button
+                    size="sm"
+                    className="h-8"
+                    onClick={() => handlePrintReceipt(selected)}
+                  >
+                    <Printer className="h-3.5 w-3.5 mr-1" />
                     Receipt
                   </Button>
-                  <Button variant="secondary" onClick={() => handlePrintA4(viewingInvoice)}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-8"
+                    onClick={() => handlePrintA4(selected)}
+                  >
+                    <FileText className="h-3.5 w-3.5 mr-1" />
                     A4
                   </Button>
                   {can('invoices.delete') && (
                     <Button
+                      size="sm"
                       variant="destructive"
-                      onClick={() => {
-                        setDeleteDialog(viewingInvoice);
-                      }}
+                      className="h-8"
+                      onClick={() => setDeleteDialog(selected)}
                     >
-                      <Trash2 className="w-4 h-4 mr-2" />
-                      Delete Invoice
+                      <Trash2 className="h-3.5 w-3.5 mr-1" />
+                      Delete
                     </Button>
                   )}
                 </div>
               </div>
-            </ScrollArea>
+            </>
           )}
-        </DialogContent>
-      </Dialog>
+        </div>
+      </div>
 
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={!!deleteDialog} onOpenChange={() => setDeleteDialog(null)}>
+      <HotkeyBar hint={`Sale Register · ${dateKey(new Date())}`}>
+        <Hotkey keys="Click" label="Select bill" />
+        <Hotkey keys="Dbl-Click" label="Print receipt" />
+      </HotkeyBar>
+
+      <Dialog open={!!deleteDialog} onOpenChange={(open) => !open && setDeleteDialog(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
@@ -253,8 +546,8 @@ export default function Invoices() {
               Delete Invoice
             </DialogTitle>
             <DialogDescription>
-              Are you sure you want to delete invoice <strong>{deleteDialog?.invoiceNumber}</strong>?
-              This action cannot be undone. Stock will be restored for all items in this invoice.
+              Delete invoice <strong>{deleteDialog?.invoiceNumber}</strong>? Stock will be restored
+              to item master. This cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

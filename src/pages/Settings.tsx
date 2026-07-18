@@ -5,7 +5,6 @@ import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
 import { mergePrintTemplate, DEFAULT_LOW_STOCK_THRESHOLD } from '@/lib/print/types';
 import { getShopNowPreview, TIMEZONE_OPTIONS } from '@/lib/shopLocale';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -16,11 +15,53 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { Save, Loader2, Coins, Clock, LayoutTemplate, Package } from 'lucide-react';
+import { Save, Loader2 } from 'lucide-react';
 import { LicenseInfoCard } from '@/components/LicenseInfoCard';
 import { SoftwareInfoCard } from '@/components/SoftwareInfoCard';
+import { DatabaseBackupCard } from '@/components/DatabaseBackupCard';
 import { isDesktopApp } from '@/lib/isDesktop';
 import { PageShell, PageScroll } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
+import { cn } from '@/lib/utils';
+
+function Panel({
+  title,
+  children,
+  className,
+}: {
+  title: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn('rounded-md border border-border bg-card overflow-hidden', className)}>
+      <div className="border-b border-primary/15 bg-primary/[0.06] px-3 py-1.5">
+        <h2 className="text-xs font-bold uppercase tracking-wide text-primary">{title}</h2>
+      </div>
+      <div className="p-3">{children}</div>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  children,
+  hint,
+  className,
+}: {
+  label: string;
+  children: React.ReactNode;
+  hint?: string;
+  className?: string;
+}) {
+  return (
+    <div className={cn('flex flex-col gap-1 min-w-0', className)}>
+      <Label className="text-xs font-semibold text-foreground/80">{label}</Label>
+      {children}
+      {hint ? <p className="text-[10px] text-muted-foreground">{hint}</p> : null}
+    </div>
+  );
+}
 
 export default function SettingsPage() {
   const { isAdmin, loading: authLoading } = useAuth();
@@ -82,72 +123,56 @@ export default function SettingsPage() {
     );
   }
 
+  const thresholdNum = Number(lowStockThreshold) || DEFAULT_LOW_STOCK_THRESHOLD;
+
   return (
     <PageShell fillViewport>
-      <div className="mb-4 shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-4 md:mb-5">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">Settings</h1>
-          <p className="text-muted-foreground mt-1">
-            Currency, inventory alerts, software info & license
-          </p>
-        </div>
-        <Button type="submit" form="shop-settings-form" disabled={saving}>
-          {saving ? (
-            <>
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              Saving...
-            </>
-          ) : (
-            <>
-              <Save className="w-4 h-4 mr-2" />
-              Save settings
-            </>
-          )}
-        </Button>
-      </div>
+      <PageTitleBar
+        title="Shop Settings"
+        subtitle="Currency, timezone, inventory, backup, software & license"
+        actions={
+          <Button type="submit" form="shop-settings-form" size="sm" disabled={saving} className="h-8">
+            {saving ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                Saving…
+              </>
+            ) : (
+              <>
+                <Save className="w-3.5 h-3.5 mr-1.5" />
+                Save
+              </>
+            )}
+          </Button>
+        }
+      />
 
       <PageScroll>
-      <form id="shop-settings-form" onSubmit={handleSubmit} className="space-y-6 pb-4">
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          <Card className="h-full shadow-sm">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Coins className="w-5 h-5 text-primary" />
-                Currency
-              </CardTitle>
-              <CardDescription>Shown on POS, products, invoices, and all prints</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="currencySymbol">Currency symbol</Label>
+        <form id="shop-settings-form" onSubmit={handleSubmit} className="space-y-3 pb-4 pt-1">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+            <Panel title="Currency">
+              <Field
+                label="Currency symbol"
+                hint={`e.g. Rs, PKR, ₨ — preview: ${currencySymbol.trim() || 'Rs'} 1,250.00`}
+              >
                 <Input
                   id="currencySymbol"
                   value={currencySymbol}
                   onChange={(e) => setCurrencySymbol(e.target.value)}
                   placeholder="Rs"
                   maxLength={8}
-                  className="max-w-[140px]"
+                  className="h-8 max-w-[140px] text-sm"
                 />
-                <p className="text-xs text-muted-foreground">
-                  e.g. Rs, PKR, ₨ — preview: {currencySymbol.trim() || 'Rs'} 1,250.00
-                </p>
-              </div>
-            </CardContent>
-          </Card>
+              </Field>
+            </Panel>
 
-          <Card className="h-full shadow-sm">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Clock className="w-5 h-5 text-primary" />
-                Timezone
-              </CardTitle>
-              <CardDescription>Invoice dates, dashboard &quot;today&quot;, analytics</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="timezone">Shop timezone</Label>
+            <Panel title="Timezone">
+              <Field
+                label="Shop timezone"
+                hint={`Current shop time: ${getShopNowPreview(timezone)}`}
+              >
                 <Select value={timezone} onValueChange={setTimezone}>
-                  <SelectTrigger id="timezone">
+                  <SelectTrigger id="timezone" className="h-8 text-sm">
                     <SelectValue placeholder="Select timezone" />
                   </SelectTrigger>
                   <SelectContent>
@@ -158,24 +183,14 @@ export default function SettingsPage() {
                     ))}
                   </SelectContent>
                 </Select>
-                <p className="text-xs text-muted-foreground rounded-lg bg-muted/50 p-3">
-                  Current shop time: <strong>{getShopNowPreview(timezone)}</strong>
-                </p>
-              </div>
-            </CardContent>
-          </Card>
+              </Field>
+            </Panel>
 
-          <Card className="h-full shadow-sm">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Package className="w-5 h-5 text-primary" />
-                Inventory alerts
-              </CardTitle>
-              <CardDescription>Low-stock warnings on POS, Products, Dashboard & Analytics</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="lowStockThreshold">Alert when stock is below (units)</Label>
+            <Panel title="Inventory alerts">
+              <Field
+                label="Alert when stock is below (units)"
+                hint={`Stock from 1 to ${Math.max(0, thresholdNum - 1)} shows as low stock.`}
+              >
                 <Input
                   id="lowStockThreshold"
                   type="number"
@@ -183,37 +198,30 @@ export default function SettingsPage() {
                   max={9999}
                   value={lowStockThreshold}
                   onChange={(e) => setLowStockThreshold(e.target.value)}
-                  className="max-w-[140px]"
+                  className="h-8 max-w-[140px] text-sm"
                 />
-                <p className="text-xs text-muted-foreground">
-                  Products with stock from 1 to {Math.max(0, (Number(lowStockThreshold) || DEFAULT_LOW_STOCK_THRESHOLD) - 1)} show as low stock.
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
+              </Field>
+            </Panel>
+          </div>
 
-        <SoftwareInfoCard />
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+            <SoftwareInfoCard />
+            {isDesktop && <LicenseInfoCard />}
+          </div>
 
-        {isDesktop && (
-          <LicenseInfoCard />
-        )}
+          <DatabaseBackupCard />
 
-        <Card className="border-dashed shadow-sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <LayoutTemplate className="w-4 h-4" />
-              Print templates
-            </CardTitle>
-            <CardDescription>Receipt layout, shop name on prints, thermal / A4 design</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button type="button" variant="outline" asChild>
-              <Link to="/templates">Open Templates</Link>
-            </Button>
-          </CardContent>
-        </Card>
-      </form>
+          <Panel title="Print templates">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-muted-foreground">
+                Receipt layout, shop name on prints, thermal / A4 design
+              </p>
+              <Button type="button" variant="outline" size="sm" className="h-8" asChild>
+                <Link to="/templates">Open Templates</Link>
+              </Button>
+            </div>
+          </Panel>
+        </form>
       </PageScroll>
     </PageShell>
   );

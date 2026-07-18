@@ -3,18 +3,19 @@ import { cn } from '@/lib/utils';
 interface PageShellProps {
   children: React.ReactNode;
   className?: string;
-  /** Full viewport height with internal scroll — same as POS page */
+  /** Fill main column with internal scroll — POS / dense masters */
   fillViewport?: boolean;
 }
 
-/** App page wrapper — full main width, p-4 padding (matches POS). */
+/** App page wrapper inside Layout main column. */
 export function PageShell({ children, className, fillViewport }: PageShellProps) {
   return (
     <div
       className={cn(
         'p-4',
-        fillViewport &&
-          'flex h-[calc(100vh-4rem)] min-h-0 flex-col overflow-hidden md:h-[calc(100vh)]',
+        fillViewport
+          ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
+          : 'min-h-0 flex-1 overflow-y-auto',
         className
       )}
     >

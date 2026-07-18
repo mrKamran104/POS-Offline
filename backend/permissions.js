@@ -1,14 +1,29 @@
 /** @typedef {'admin' | 'cashier'} AppRole */
 
-/** @typedef {'dashboard'|'pos'|'products'|'customers'|'invoices'|'returns'|'analytics'|'about'|'profile'|'users'|'templates'|'settings'} PageId */
+/** @typedef {'dashboard'|'pos'|'products'|'customers'|'suppliers'|'purchases'|'purchaseReturns'|'payables'|'stockAdjust'|'stockReport'|'purchaseReport'|'itemProfit'|'agingReport'|'expenses'|'labels'|'quotations'|'priceList'|'credit'|'dayClose'|'invoices'|'returns'|'analytics'|'about'|'profile'|'users'|'templates'|'settings'} PageId */
 
-/** @typedef {'products.create'|'products.edit'|'products.delete'|'customers.create'|'customers.edit'|'customers.delete'|'invoices.delete'|'returns.create'|'returns.delete'|'view.profit'|'view.costPrice'|'discount.apply'} ActionId */
+/** @typedef {'products.create'|'products.edit'|'products.delete'|'customers.create'|'customers.edit'|'customers.delete'|'suppliers.create'|'suppliers.edit'|'suppliers.delete'|'purchases.create'|'purchases.delete'|'purchaseReturns.create'|'purchaseReturns.delete'|'payables.pay'|'payables.deletePayment'|'stockAdjust.create'|'stockAdjust.delete'|'expenses.create'|'expenses.delete'|'quotations.create'|'quotations.edit'|'quotations.delete'|'quotations.convert'|'priceList.update'|'credit.pay'|'credit.deletePayment'|'dayClose.close'|'dayClose.reopen'|'invoices.delete'|'returns.create'|'returns.delete'|'view.profit'|'view.costPrice'|'discount.apply'} ActionId */
 
 export const ALL_PAGES = [
   'dashboard',
   'pos',
   'products',
   'customers',
+  'suppliers',
+  'purchases',
+  'purchaseReturns',
+  'payables',
+  'stockAdjust',
+  'stockReport',
+  'purchaseReport',
+  'itemProfit',
+  'agingReport',
+  'expenses',
+  'labels',
+  'quotations',
+  'priceList',
+  'credit',
+  'dayClose',
   'invoices',
   'returns',
   'analytics',
@@ -26,6 +41,28 @@ export const ALL_ACTIONS = [
   'customers.create',
   'customers.edit',
   'customers.delete',
+  'suppliers.create',
+  'suppliers.edit',
+  'suppliers.delete',
+  'purchases.create',
+  'purchases.delete',
+  'purchaseReturns.create',
+  'purchaseReturns.delete',
+  'payables.pay',
+  'payables.deletePayment',
+  'stockAdjust.create',
+  'stockAdjust.delete',
+  'expenses.create',
+  'expenses.delete',
+  'quotations.create',
+  'quotations.edit',
+  'quotations.delete',
+  'quotations.convert',
+  'priceList.update',
+  'credit.pay',
+  'credit.deletePayment',
+  'dayClose.close',
+  'dayClose.reopen',
   'invoices.delete',
   'returns.create',
   'returns.delete',
@@ -99,14 +136,45 @@ export function canPerformAction(perms, action) {
  * @param {{ pages: PageId[], actions: ActionId[] }} perms
  */
 export function canReadProducts(perms) {
-  return canAccessPage(perms, 'pos') || canAccessPage(perms, 'products');
+  return (
+    canAccessPage(perms, 'pos') ||
+    canAccessPage(perms, 'products') ||
+    canAccessPage(perms, 'purchases') ||
+    canAccessPage(perms, 'purchaseReturns') ||
+    canAccessPage(perms, 'stockAdjust') ||
+    canAccessPage(perms, 'stockReport') ||
+    canAccessPage(perms, 'itemProfit') ||
+    canAccessPage(perms, 'labels') ||
+    canAccessPage(perms, 'quotations') ||
+    canAccessPage(perms, 'priceList') ||
+    canAccessPage(perms, 'dayClose')
+  );
 }
 
 /**
  * @param {{ pages: PageId[], actions: ActionId[] }} perms
  */
 export function canReadCustomers(perms) {
-  return canAccessPage(perms, 'pos') || canAccessPage(perms, 'customers');
+  return (
+    canAccessPage(perms, 'pos') ||
+    canAccessPage(perms, 'customers') ||
+    canAccessPage(perms, 'credit') ||
+    canAccessPage(perms, 'agingReport') ||
+    canAccessPage(perms, 'quotations')
+  );
+}
+
+/**
+ * @param {{ pages: PageId[], actions: ActionId[] }} perms
+ */
+export function canReadSuppliers(perms) {
+  return (
+    canAccessPage(perms, 'suppliers') ||
+    canAccessPage(perms, 'purchases') ||
+    canAccessPage(perms, 'purchaseReturns') ||
+    canAccessPage(perms, 'payables') ||
+    canAccessPage(perms, 'purchaseReport')
+  );
 }
 
 /**
@@ -117,32 +185,31 @@ export function canReadInvoices(perms) {
     canAccessPage(perms, 'invoices') ||
     canAccessPage(perms, 'dashboard') ||
     canAccessPage(perms, 'analytics') ||
-    canAccessPage(perms, 'returns')
+    canAccessPage(perms, 'returns') ||
+    canAccessPage(perms, 'credit') ||
+    canAccessPage(perms, 'dayClose') ||
+    canAccessPage(perms, 'itemProfit') ||
+    canAccessPage(perms, 'agingReport')
   );
 }
 
 /**
- * @param {object} product
- * @param {{ pages: PageId[], actions: ActionId[] }} perms
- */
-export function stripProduct(product, perms) {
-  if (canPerformAction(perms, 'view.costPrice')) {
-    return product;
-  }
-  const { costPrice, ...rest } = product;
-  return rest;
-}
-
-/**
- * @param {object} invoice
- * @param {{ pages: PageId[], actions: ActionId[] }} perms
+ * Strip invoice fields the user cannot see.
  */
 export function stripInvoice(invoice, perms) {
-  if (canPerformAction(perms, 'view.profit')) {
-    return invoice;
+  if (!invoice) return invoice;
+  const out = { ...invoice };
+  if (!canPerformAction(perms, 'view.profit')) {
+    delete out.profit;
   }
-  const { profit, ...rest } = invoice;
-  return rest;
+  if (!canPerformAction(perms, 'view.costPrice') && Array.isArray(out.items)) {
+    out.items = out.items.map((item) => {
+      const copy = { ...item };
+      delete copy.costPrice;
+      return copy;
+    });
+  }
+  return out;
 }
 
 /**
@@ -150,8 +217,11 @@ export function stripInvoice(invoice, perms) {
  * @param {unknown} actions
  */
 export function sanitizePermissionsPayload(pages, actions) {
-  return {
-    pages: Array.isArray(pages) ? pages.filter((p) => ALL_PAGES.includes(p)) : [],
-    actions: Array.isArray(actions) ? actions.filter((a) => ALL_ACTIONS.includes(a)) : [],
-  };
+  const safePages = Array.isArray(pages)
+    ? pages.filter((p) => ALL_PAGES.includes(p))
+    : [];
+  const safeActions = Array.isArray(actions)
+    ? actions.filter((a) => ALL_ACTIONS.includes(a))
+    : [];
+  return { pages: safePages, actions: safeActions };
 }

@@ -14,6 +14,21 @@ import { isDesktopApp } from "./lib/isDesktop";
 import Dashboard from "./pages/Dashboard";
 import Products from "./pages/Products";
 import Customers from "./pages/Customers";
+import Suppliers from "./pages/Suppliers";
+import Purchases from "./pages/Purchases";
+import PurchaseReturns from "./pages/PurchaseReturns";
+import Payables from "./pages/Payables";
+import StockAdjust from "./pages/StockAdjust";
+import StockReport from "./pages/StockReport";
+import PurchaseReport from "./pages/PurchaseReport";
+import ItemProfit from "./pages/ItemProfit";
+import AgingReport from "./pages/AgingReport";
+import Expenses from "./pages/Expenses";
+import Labels from "./pages/Labels";
+import Quotations from "./pages/Quotations";
+import PriceList from "./pages/PriceList";
+import Credit from "./pages/Credit";
+import DayClosePage from "./pages/DayClose";
 import POS from "./pages/POS";
 import Invoices from "./pages/Invoices";
 import Returns from "./pages/Returns";
@@ -48,6 +63,81 @@ function AppRoutes() {
       <Route path="/customers" element={
         <ProtectedRoute page="customers">
           <Layout><Customers /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/suppliers" element={
+        <ProtectedRoute page="suppliers">
+          <Layout><Suppliers /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/purchases" element={
+        <ProtectedRoute page="purchases">
+          <Layout><Purchases /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/purchase-returns" element={
+        <ProtectedRoute page="purchaseReturns">
+          <Layout><PurchaseReturns /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/payables" element={
+        <ProtectedRoute page="payables">
+          <Layout><Payables /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/stock-adjust" element={
+        <ProtectedRoute page="stockAdjust">
+          <Layout><StockAdjust /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/stock-report" element={
+        <ProtectedRoute page="stockReport">
+          <Layout><StockReport /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/purchase-report" element={
+        <ProtectedRoute page="purchaseReport">
+          <Layout><PurchaseReport /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/item-profit" element={
+        <ProtectedRoute page="itemProfit">
+          <Layout><ItemProfit /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/aging" element={
+        <ProtectedRoute page="agingReport">
+          <Layout><AgingReport /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/expenses" element={
+        <ProtectedRoute page="expenses">
+          <Layout><Expenses /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/labels" element={
+        <ProtectedRoute page="labels">
+          <Layout><Labels /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/quotations" element={
+        <ProtectedRoute page="quotations">
+          <Layout><Quotations /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/price-list" element={
+        <ProtectedRoute page="priceList">
+          <Layout><PriceList /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/credit" element={
+        <ProtectedRoute page="credit">
+          <Layout><Credit /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/day-close" element={
+        <ProtectedRoute page="dayClose">
+          <Layout><DayClosePage /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/pos" element={

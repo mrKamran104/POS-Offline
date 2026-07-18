@@ -12,7 +12,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 via-background to-accent/10">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
       </div>
     );

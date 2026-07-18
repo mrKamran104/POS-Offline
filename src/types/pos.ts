@@ -2,13 +2,24 @@ export interface Product {
   id: string;
   name: string;
   sku: string;
-  /** Trade / wholesale purchase price */
+  barcode?: string;
+  /** Alternate barcode / second scan code */
+  barcodeAlt?: string;
+  unit?: string;
+  company?: string;
+  /** Trade / purchase price */
   costPrice: number;
-  /** Retail / MRP price */
+  /** Retail / MRP */
   sellingPrice: number;
+  /** Wholesale / dealer price */
+  wholesalePrice?: number;
   stock: number;
+  reorderLevel?: number;
+  /** Optional max stock ceiling (0 = unused) */
+  maxStock?: number;
   category: string;
   description?: string;
+  batchNo?: string;
   /** ISO date YYYY-MM-DD, optional */
   expiryDate?: string | null;
   createdAt: string;
@@ -25,6 +36,50 @@ export interface Customer {
   updatedAt: string;
 }
 
+export interface Supplier {
+  id: string;
+  name: string;
+  phone: string;
+  email?: string;
+  address?: string;
+  company?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PurchaseItem {
+  productId: string;
+  productName: string;
+  sku?: string;
+  /** Ordered quantity */
+  quantity: number;
+  /** Qty received into stock (partial receive). Defaults to quantity. */
+  receivedQty?: number;
+  tradePrice: number;
+  total: number;
+  batchNo?: string;
+  expiryDate?: string | null;
+  updateTradePrice?: boolean;
+}
+
+export interface Purchase {
+  id: string;
+  purchaseNumber: string;
+  supplierId?: string;
+  supplierName: string;
+  items: PurchaseItem[];
+  subtotal: number;
+  discount: number;
+  total: number;
+  paidAmount?: number;
+  balanceDue?: number;
+  dueDate?: string;
+  status?: 'unpaid' | 'partial' | 'paid' | string;
+  notes?: string;
+  createdAt: string;
+}
+
 export interface InvoiceItem {
   productId: string;
   productName: string;
@@ -33,6 +88,8 @@ export interface InvoiceItem {
   sellingPrice: number;
   total: number;
 }
+
+export type PaymentMethod = 'cash' | 'card' | 'credit' | 'mixed';
 
 export interface Invoice {
   id: string;
@@ -44,6 +101,14 @@ export interface Invoice {
   discount: number;
   total: number;
   profit: number;
+  paymentMethod?: PaymentMethod;
+  /** Portion settled in cash (also used inside mixed) */
+  cashAmount?: number;
+  /** Portion settled by card */
+  cardAmount?: number;
+  /** Portion put on customer credit */
+  creditAmount?: number;
+  salesman?: string;
   createdAt: string;
   notes?: string;
 }
@@ -80,4 +145,165 @@ export interface InvoiceSettings {
   email: string;
   footerText: string;
   templateConfig?: import('@/lib/print/types').PrintTemplateConfig;
+}
+
+export type CreditPaymentMethod = 'cash' | 'card' | 'bank';
+
+export interface CreditPayment {
+  id: string;
+  paymentNumber: string;
+  customerId: string;
+  customerName: string;
+  amount: number;
+  method: CreditPaymentMethod;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface CreditBalanceRow {
+  customerId: string;
+  customerName: string;
+  phone: string;
+  creditSales: number;
+  creditReturns: number;
+  payments: number;
+  balance: number;
+}
+
+export interface CreditLedgerEntry {
+  id: string;
+  type: 'sale' | 'return' | 'payment';
+  ref: string;
+  description: string;
+  debit: number;
+  credit: number;
+  balance: number;
+  createdAt: string;
+  paymentId?: string;
+}
+
+export interface CreditLedger {
+  customerId: string;
+  customerName: string;
+  phone: string;
+  balance: number;
+  entries: CreditLedgerEntry[];
+}
+
+export interface DayCloseSummary {
+  businessDate: string;
+  timeZone: string;
+  invoiceCount: number;
+  salesTotal: number;
+  profitTotal: number;
+  /** Allocated cash/card/credit (mixed bills split into these). `mixed` = gross of mixed bills (info). */
+  byPayment: { cash: number; card: number; credit: number; mixed: number };
+  mixedCount?: number;
+  returnsCount: number;
+  returnsTotal: number;
+  purchasesCount: number;
+  purchasesTotal: number;
+  creditPaymentsCount: number;
+  creditCollected: number;
+  expensesCount?: number;
+  expensesTotal?: number;
+  estimatedCash: number;
+  closed?: DayClose | null;
+}
+
+export interface DayClose {
+  id: string;
+  businessDate: string;
+  summary: DayCloseSummary | Record<string, unknown>;
+  openingCash: number;
+  closingCash: number;
+  notes?: string;
+  closedBy?: string;
+  closedAt: string;
+}
+
+export interface PurchaseReturn {
+  id: string;
+  returnNumber: string;
+  purchaseId?: string;
+  purchaseNumber?: string;
+  supplierId?: string;
+  supplierName: string;
+  items: PurchaseItem[];
+  subtotal: number;
+  discount: number;
+  total: number;
+  notes?: string;
+  createdAt: string;
+}
+
+export type SupplierPaymentMethod = 'cash' | 'card' | 'bank';
+
+export interface SupplierPayment {
+  id: string;
+  paymentNumber: string;
+  supplierId: string;
+  supplierName: string;
+  amount: number;
+  method: SupplierPaymentMethod;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface PayableBalanceRow {
+  supplierId: string;
+  supplierName: string;
+  phone: string;
+  purchases: number;
+  returns: number;
+  payments: number;
+  balance: number;
+}
+
+export interface StockAdjustment {
+  id: string;
+  adjustmentNumber: string;
+  productId: string;
+  productName: string;
+  quantityDelta: number;
+  reason: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface Expense {
+  id: string;
+  expenseNumber: string;
+  category: string;
+  description: string;
+  amount: number;
+  method: string;
+  expenseDate: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface QuotationItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  sellingPrice: number;
+  costPrice?: number;
+  total: number;
+}
+
+export interface Quotation {
+  id: string;
+  quotationNumber: string;
+  customerId?: string;
+  customerName: string;
+  items: QuotationItem[];
+  subtotal: number;
+  discount: number;
+  total: number;
+  notes?: string;
+  status: 'open' | 'converted' | string;
+  convertedInvoiceId?: string;
+  createdAt: string;
+  updatedAt?: string;
 }

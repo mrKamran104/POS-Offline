@@ -1,0 +1,445 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { api } from '@/lib/api';
+import { usePermissions } from '@/hooks/usePermissions';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Search, Loader2, Wallet, Truck, RefreshCw, Trash2, Banknote } from 'lucide-react';
+import { useToast } from '@/hooks/use-toast';
+import { PageShell } from '@/components/PageShell';
+import { useShopLocale } from '@/hooks/useShopLocale';
+import type { PayableBalanceRow, SupplierPaymentMethod } from '@/types/pos';
+import { cn } from '@/lib/utils';
+
+type LedgerEntry = {
+  id: string;
+  type: string;
+  ref: string;
+  description: string;
+  debit: number;
+  credit: number;
+  balance: number;
+  createdAt: string;
+  paymentId?: string;
+};
+
+type PayableLedger = {
+  supplierId: string;
+  supplierName: string;
+  phone: string;
+  balance: number;
+  entries: LedgerEntry[];
+};
+
+export default function Payables() {
+  const navigate = useNavigate();
+  const { can } = usePermissions();
+  const { formatMoney, formatDate } = useShopLocale();
+  const { toast } = useToast();
+
+  const [balances, setBalances] = useState<PayableBalanceRow[]>([]);
+  const [ledger, setLedger] = useState<PayableLedger | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [payAmount, setPayAmount] = useState('');
+  const [payMethod, setPayMethod] = useState<SupplierPaymentMethod>('cash');
+  const [payNotes, setPayNotes] = useState('');
+  const [paying, setPaying] = useState(false);
+  const [deletePaymentId, setDeletePaymentId] = useState<string | null>(null);
+
+  const loadBalances = useCallback(async () => {
+    setLoading(true);
+    try {
+      setBalances(await api.getPayableBalances());
+    } catch (error: unknown) {
+      toast({
+        title: 'Failed to load payables',
+        description: error instanceof Error ? error.message : 'Unknown error',
+        variant: 'destructive',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  const loadLedger = useCallback(
+    async (supplierId: string) => {
+      setLedgerLoading(true);
+      try {
+        setLedger(await api.getPayableLedger(supplierId));
+      } catch (error: unknown) {
+        toast({
+          title: 'Failed to load ledger',
+          description: error instanceof Error ? error.message : 'Unknown error',
+          variant: 'destructive',
+        });
+      } finally {
+        setLedgerLoading(false);
+      }
+    },
+    [toast]
+  );
+
+  useEffect(() => {
+    void loadBalances();
+  }, [loadBalances]);
+
+  useEffect(() => {
+    if (selectedId) void loadLedger(selectedId);
+    else setLedger(null);
+  }, [selectedId, loadLedger]);
+
+  const filtered = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return balances.filter(
+      (b) =>
+        !term ||
+        b.supplierName.toLowerCase().includes(term) ||
+        (b.phone || '').includes(term)
+    );
+  }, [balances, searchTerm]);
+
+  const totalOutstanding = useMemo(() => balances.reduce((s, b) => s + b.balance, 0), [balances]);
+
+  const selectSupplier = (id: string) => {
+    setSelectedId(id);
+    setPayAmount('');
+    setPayNotes('');
+    setPayMethod('cash');
+  };
+
+  const handlePay = async () => {
+    if (!selectedId || !can('payables.pay')) return;
+    const amount = parseFloat(payAmount);
+    if (!amount || amount <= 0) {
+      toast({ title: 'Enter a valid amount', variant: 'destructive' });
+      return;
+    }
+    setPaying(true);
+    try {
+      await api.createSupplierPayment({
+        supplierId: selectedId,
+        amount,
+        method: payMethod,
+        notes: payNotes.trim() || undefined,
+      });
+      toast({ title: 'Supplier payment recorded' });
+      setPayAmount('');
+      setPayNotes('');
+      await Promise.all([loadBalances(), loadLedger(selectedId)]);
+    } catch (error: unknown) {
+      toast({
+        title: 'Payment failed',
+        description: error instanceof Error ? error.message : 'Unknown error',
+        variant: 'destructive',
+      });
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  const handleDeletePayment = async () => {
+    if (!deletePaymentId || !can('payables.deletePayment')) return;
+    try {
+      await api.deleteSupplierPayment(deletePaymentId);
+      toast({ title: 'Payment deleted' });
+      await Promise.all([loadBalances(), selectedId ? loadLedger(selectedId) : Promise.resolve()]);
+    } catch (error: unknown) {
+      toast({
+        title: 'Delete failed',
+        description: error instanceof Error ? error.message : 'Unknown error',
+        variant: 'destructive',
+      });
+    } finally {
+      setDeletePaymentId(null);
+    }
+  };
+
+  return (
+    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
+      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-lg md:text-xl font-bold leading-tight">Supplier Payables</h1>
+          <p className="text-[11px] text-muted-foreground">Purchases · Returns · Payments</p>
+        </div>
+        <div className="flex flex-wrap gap-1.5 items-center">
+          <Badge variant="secondary" className="h-8 px-3 font-semibold tabular-nums">
+            Payable {formatMoney(totalOutstanding)}
+          </Badge>
+          <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void loadBalances()}>
+            <RefreshCw className="h-3.5 w-3.5 mr-1" />
+            Refresh
+          </Button>
+          <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/suppliers')}>
+            <Truck className="h-3.5 w-3.5 mr-1" />
+            Suppliers
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[minmax(280px,1fr)_minmax(0,1.4fr)]">
+        <div className="flex min-h-[220px] flex-col rounded-md border overflow-hidden bg-card">
+          <div className="border-b bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-bold uppercase text-muted-foreground flex items-center gap-1">
+              <Wallet className="h-3.5 w-3.5" />
+              Creditors · {filtered.length}
+            </span>
+          </div>
+          <div className="p-2 border-b">
+            <div className="relative">
+              <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search supplier / phone…"
+                className="h-8 pl-7 text-sm"
+              />
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
+            {loading ? (
+              <div className="flex h-24 items-center justify-center text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin" />
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableHead className="h-8 text-xs">Supplier</TableHead>
+                    <TableHead className="h-8 text-right text-xs">Balance</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={2} className="h-20 text-center text-sm text-muted-foreground">
+                        No supplier activity yet.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filtered.map((row) => (
+                      <TableRow
+                        key={row.supplierId}
+                        onClick={() => selectSupplier(row.supplierId)}
+                        className={cn(
+                          'cursor-pointer text-sm',
+                          selectedId === row.supplierId && 'bg-primary/10 hover:bg-primary/15'
+                        )}
+                      >
+                        <TableCell className="py-1.5">
+                          <div className="font-medium">{row.supplierName}</div>
+                          <div className="text-[10px] text-muted-foreground font-mono">{row.phone}</div>
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right font-bold tabular-nums">
+                          {formatMoney(row.balance)}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            )}
+          </div>
+        </div>
+
+        <div className="flex min-h-[220px] flex-col gap-2 min-w-0">
+          <div className="rounded-md border bg-card">
+            <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
+              {ledger ? (
+                <>
+                  Ledger · {ledger.supplierName}
+                  <Badge variant="outline" className="ml-2 normal-case font-semibold tabular-nums">
+                    Due {formatMoney(ledger.balance)}
+                  </Badge>
+                </>
+              ) : (
+                'Select a supplier'
+              )}
+            </div>
+            {ledger && can('payables.pay') && ledger.balance > 0 && (
+              <div className="p-3 grid grid-cols-2 md:grid-cols-4 gap-2 border-b">
+                <div className="flex flex-col gap-1">
+                  <Label className="text-xs font-semibold">Pay amount</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    placeholder={String(ledger.balance)}
+                    className="h-9"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <Label className="text-xs font-semibold">Method</Label>
+                  <Select value={payMethod} onValueChange={(v) => setPayMethod(v as SupplierPaymentMethod)}>
+                    <SelectTrigger className="h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="cash">Cash</SelectItem>
+                      <SelectItem value="card">Card</SelectItem>
+                      <SelectItem value="bank">Bank</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
+                  <Label className="text-xs font-semibold">Notes</Label>
+                  <Input
+                    value={payNotes}
+                    onChange={(e) => setPayNotes(e.target.value)}
+                    className="h-9"
+                    placeholder="Optional"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <Button
+                    type="button"
+                    className="h-9 w-full font-bold"
+                    disabled={paying}
+                    onClick={() => void handlePay()}
+                  >
+                    {paying ? (
+                      <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                    ) : (
+                      <Banknote className="h-3.5 w-3.5 mr-1" />
+                    )}
+                    Pay
+                  </Button>
+                </div>
+                <div className="col-span-2 md:col-span-4">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-xs"
+                    onClick={() => setPayAmount(String(ledger.balance))}
+                  >
+                    Fill full balance ({formatMoney(ledger.balance)})
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex min-h-0 flex-1 flex-col rounded-md border overflow-hidden bg-card">
+            <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
+              Account statement
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto">
+              {ledgerLoading ? (
+                <div className="flex h-24 items-center justify-center">
+                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                </div>
+              ) : !ledger ? (
+                <p className="text-center text-sm text-muted-foreground py-12">
+                  Choose a supplier to view purchases, returns, and payments.
+                </p>
+              ) : ledger.entries.length === 0 ? (
+                <p className="text-center text-sm text-muted-foreground py-12">No ledger entries.</p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                      <TableHead className="h-8 text-xs">Date</TableHead>
+                      <TableHead className="h-8 text-xs">Ref</TableHead>
+                      <TableHead className="h-8 text-xs hidden sm:table-cell">Particulars</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Debit</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Credit</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Balance</TableHead>
+                      <TableHead className="h-8 w-10" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {ledger.entries.map((e) => (
+                      <TableRow key={e.id} className="text-sm">
+                        <TableCell className="py-1.5 text-xs text-muted-foreground whitespace-nowrap">
+                          {formatDate(e.createdAt, 'short')}
+                        </TableCell>
+                        <TableCell className="py-1.5 font-mono text-xs">{e.ref}</TableCell>
+                        <TableCell className="py-1.5 hidden sm:table-cell text-muted-foreground text-xs">
+                          {e.description}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right tabular-nums">
+                          {e.debit > 0 ? formatMoney(e.debit) : '—'}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right tabular-nums text-emerald-700 dark:text-emerald-400">
+                          {e.credit > 0 ? formatMoney(e.credit) : '—'}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                          {formatMoney(e.balance)}
+                        </TableCell>
+                        <TableCell className="py-1.5">
+                          {e.type === 'payment' && e.paymentId && can('payables.deletePayment') && (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-destructive"
+                              onClick={() => setDeletePaymentId(e.paymentId!)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <AlertDialog open={!!deletePaymentId} onOpenChange={(o) => !o && setDeletePaymentId(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete supplier payment?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will increase the supplier&apos;s payable balance again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => void handleDeletePayment()}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </PageShell>
+  );
+}

@@ -12,11 +12,13 @@ import {
   stripInvoice,
   canReadProducts,
   canReadCustomers,
+  canReadSuppliers,
   canReadInvoices,
   canPerformAction,
   canAccessPage,
 } from './permissions.js';
 import { createAuthMiddleware } from './middleware/auth.js';
+import { registerAbuzarRoutes } from './abuzarRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -280,6 +282,30 @@ app.delete('/api/users/:id', attachUser, requireAdmin, (req, res) => {
 
 // ===================== PRODUCT ROUTES =====================
 
+function mapProduct(p) {
+  return {
+    id: p.id,
+    name: p.name,
+    sku: p.sku,
+    barcode: p.barcode || '',
+    barcodeAlt: p.barcode_alt || '',
+    unit: p.unit || 'Pcs',
+    company: p.company || '',
+    costPrice: p.cost_price,
+    sellingPrice: p.selling_price,
+    wholesalePrice: p.wholesale_price ?? 0,
+    stock: p.stock,
+    reorderLevel: p.reorder_level ?? 5,
+    maxStock: p.max_stock ?? 0,
+    category: p.category,
+    description: p.description,
+    batchNo: p.batch_no || '',
+    expiryDate: p.expiry_date || null,
+    createdAt: p.created_at,
+    updatedAt: p.updated_at,
+  };
+}
+
 // Get all products
 app.get('/api/products', attachUser, (req, res) => {
   try {
@@ -287,18 +313,7 @@ app.get('/api/products', attachUser, (req, res) => {
       return res.status(403).json({ error: 'Access denied' });
     }
     const products = db.prepare('SELECT * FROM products ORDER BY created_at DESC').all();
-    res.json(products.map((p) => ({
-      id: p.id,
-      name: p.name,
-      sku: p.sku,
-      costPrice: p.cost_price,
-      sellingPrice: p.selling_price,
-      stock: p.stock,
-      category: p.category,
-      description: p.description,
-      createdAt: p.created_at,
-      updatedAt: p.updated_at
-    })));
+    res.json(products.map(mapProduct));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -314,18 +329,7 @@ app.get('/api/products/:id', attachUser, (req, res) => {
     if (!product) {
       return res.status(404).json({ error: 'Product not found' });
     }
-    res.json({
-      id: product.id,
-      name: product.name,
-      sku: product.sku,
-      costPrice: product.cost_price,
-      sellingPrice: product.selling_price,
-      stock: product.stock,
-      category: product.category,
-      description: product.description,
-      createdAt: product.created_at,
-      updatedAt: product.updated_at
-    });
+    res.json(mapProduct(product));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -334,62 +338,130 @@ app.get('/api/products/:id', attachUser, (req, res) => {
 // Create product
 app.post('/api/products', attachUser, requireAction('products.create'), (req, res) => {
   try {
-    const { name, sku, costPrice, sellingPrice, stock, category, description } = req.body;
+    const {
+      name,
+      sku,
+      barcode,
+      barcodeAlt,
+      unit,
+      company,
+      costPrice,
+      sellingPrice,
+      wholesalePrice,
+      stock,
+      reorderLevel,
+      maxStock,
+      category,
+      description,
+      batchNo,
+      expiryDate,
+    } = req.body;
 
     const existingSku = db.prepare('SELECT id FROM products WHERE sku = ?').get(sku);
     if (existingSku) {
-      return res.status(400).json({ error: 'A product with this SKU already exists' });
+      return res.status(400).json({ error: 'Item code already exists' });
     }
 
     const id = uuidv4();
-    db.prepare('INSERT INTO products (id, name, sku, cost_price, selling_price, stock, category, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, name, sku, costPrice, sellingPrice, stock, category || '', description);
+    db.prepare(
+      `INSERT INTO products (
+        id, name, sku, barcode, barcode_alt, unit, company,
+        cost_price, selling_price, wholesale_price, stock, reorder_level, max_stock,
+        category, description, batch_no, expiry_date
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      name,
+      sku,
+      barcode || '',
+      barcodeAlt || '',
+      unit || 'Pcs',
+      company || '',
+      costPrice ?? 0,
+      sellingPrice ?? 0,
+      wholesalePrice ?? 0,
+      stock ?? 0,
+      reorderLevel ?? 5,
+      maxStock ?? 0,
+      category || '',
+      description || null,
+      batchNo || '',
+      expiryDate || null
+    );
 
     const product = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
-    res.status(201).json({
-      id: product.id,
-      name: product.name,
-      sku: product.sku,
-      costPrice: product.cost_price,
-      sellingPrice: product.selling_price,
-      stock: product.stock,
-      category: product.category,
-      description: product.description,
-      createdAt: product.created_at,
-      updatedAt: product.updated_at
-    });
+    res.status(201).json(mapProduct(product));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// Update product
+// Update product (partial-safe: missing fields keep existing values)
 app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, res) => {
   try {
     const { id } = req.params;
-    const { name, sku, costPrice, sellingPrice, stock, category, description } = req.body;
+    const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Item not found' });
+    }
+
+    const pick = (key, column = key) =>
+      req.body[key] !== undefined ? req.body[key] : existing[column];
+
+    const name = pick('name');
+    const sku = pick('sku');
+    const barcode = pick('barcode');
+    const barcodeAlt = pick('barcodeAlt', 'barcode_alt');
+    const unit = pick('unit');
+    const company = pick('company');
+    const costPrice = pick('costPrice', 'cost_price');
+    const sellingPrice = pick('sellingPrice', 'selling_price');
+    const wholesalePrice = pick('wholesalePrice', 'wholesale_price');
+    const stock = pick('stock');
+    const reorderLevel = pick('reorderLevel', 'reorder_level');
+    const maxStock = pick('maxStock', 'max_stock');
+    const category = pick('category');
+    const description = pick('description');
+    const batchNo = pick('batchNo', 'batch_no');
+    const expiryDate =
+      req.body.expiryDate !== undefined ? req.body.expiryDate || null : existing.expiry_date;
 
     if (sku) {
       const existingSku = db.prepare('SELECT id FROM products WHERE sku = ? AND id != ?').get(sku, id);
       if (existingSku) {
-        return res.status(400).json({ error: 'A product with this SKU already exists' });
+        return res.status(400).json({ error: 'Item code already exists' });
       }
     }
 
-    db.prepare("UPDATE products SET name = ?, sku = ?, cost_price = ?, selling_price = ?, stock = ?, category = ?, description = ?, updated_at = datetime('now') WHERE id = ?").run(name, sku, costPrice, sellingPrice, stock, category, description, id);
+    db.prepare(
+      `UPDATE products SET
+        name = ?, sku = ?, barcode = ?, barcode_alt = ?, unit = ?, company = ?,
+        cost_price = ?, selling_price = ?, wholesale_price = ?, stock = ?, reorder_level = ?, max_stock = ?,
+        category = ?, description = ?, batch_no = ?, expiry_date = ?,
+        updated_at = datetime('now')
+      WHERE id = ?`
+    ).run(
+      name,
+      sku,
+      barcode || '',
+      barcodeAlt || '',
+      unit || 'Pcs',
+      company || '',
+      costPrice,
+      sellingPrice,
+      wholesalePrice ?? 0,
+      stock,
+      reorderLevel ?? 5,
+      maxStock ?? 0,
+      category,
+      description,
+      batchNo || '',
+      expiryDate,
+      id
+    );
 
     const product = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
-    res.json({
-      id: product.id,
-      name: product.name,
-      sku: product.sku,
-      costPrice: product.cost_price,
-      sellingPrice: product.selling_price,
-      stock: product.stock,
-      category: product.category,
-      description: product.description,
-      createdAt: product.created_at,
-      updatedAt: product.updated_at
-    });
+    res.json(mapProduct(product));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -400,6 +472,253 @@ app.delete('/api/products/:id', attachUser, requireAction('products.delete'), (r
   try {
     db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
     res.json({ message: 'Product deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ===================== SUPPLIER ROUTES =====================
+
+function mapSupplier(s) {
+  return {
+    id: s.id,
+    name: s.name,
+    phone: s.phone || '',
+    email: s.email || undefined,
+    address: s.address || undefined,
+    company: s.company || '',
+    notes: s.notes || undefined,
+    createdAt: s.created_at,
+    updatedAt: s.updated_at,
+  };
+}
+
+app.get('/api/suppliers', attachUser, (req, res) => {
+  try {
+    if (!canReadSuppliers(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    const rows = db.prepare('SELECT * FROM suppliers ORDER BY name ASC').all();
+    res.json(rows.map(mapSupplier));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/suppliers', attachUser, requireAction('suppliers.create'), (req, res) => {
+  try {
+    const { name, phone, email, address, company, notes } = req.body;
+    if (!name?.trim() || !phone?.trim()) {
+      return res.status(400).json({ error: 'Supplier name and phone are required' });
+    }
+    const id = uuidv4();
+    db.prepare(
+      `INSERT INTO suppliers (id, name, phone, email, address, company, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      name.trim(),
+      phone.trim(),
+      email?.trim() || null,
+      address?.trim() || null,
+      company?.trim() || '',
+      notes?.trim() || null
+    );
+    res.status(201).json(mapSupplier(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id)));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.put('/api/suppliers/:id', attachUser, requireAction('suppliers.edit'), (req, res) => {
+  try {
+    const { id } = req.params;
+    const existing = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Supplier not found' });
+
+    const name = req.body.name !== undefined ? req.body.name : existing.name;
+    const phone = req.body.phone !== undefined ? req.body.phone : existing.phone;
+    const email = req.body.email !== undefined ? req.body.email : existing.email;
+    const address = req.body.address !== undefined ? req.body.address : existing.address;
+    const company = req.body.company !== undefined ? req.body.company : existing.company;
+    const notes = req.body.notes !== undefined ? req.body.notes : existing.notes;
+
+    db.prepare(
+      `UPDATE suppliers SET name = ?, phone = ?, email = ?, address = ?, company = ?, notes = ?,
+       updated_at = datetime('now') WHERE id = ?`
+    ).run(name, phone, email, address, company || '', notes, id);
+
+    res.json(mapSupplier(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id)));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.delete('/api/suppliers/:id', attachUser, requireAction('suppliers.delete'), (req, res) => {
+  try {
+    db.prepare('DELETE FROM suppliers WHERE id = ?').run(req.params.id);
+    res.json({ message: 'Supplier deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ===================== PURCHASE ROUTES =====================
+
+function purchasePayStatus(paid, total) {
+  const p = Number(paid) || 0;
+  const t = Number(total) || 0;
+  if (p <= 0) return 'unpaid';
+  if (p + 0.001 >= t) return 'paid';
+  return 'partial';
+}
+
+function mapPurchase(row) {
+  const paidAmount = row.paid_amount ?? 0;
+  const total = row.total || 0;
+  const status = row.status || purchasePayStatus(paidAmount, total);
+  return {
+    id: row.id,
+    purchaseNumber: row.purchase_number,
+    supplierId: row.supplier_id || undefined,
+    supplierName: row.supplier_name,
+    items: JSON.parse(row.items || '[]'),
+    subtotal: row.subtotal,
+    discount: row.discount,
+    total,
+    paidAmount,
+    balanceDue: Math.max(0, total - paidAmount),
+    dueDate: row.due_date || undefined,
+    status,
+    notes: row.notes || undefined,
+    createdAt: row.created_at,
+  };
+}
+
+app.get('/api/purchases', attachUser, requirePage('purchases'), (req, res) => {
+  try {
+    const rows = db.prepare('SELECT * FROM purchases ORDER BY created_at DESC').all();
+    res.json(rows.map(mapPurchase));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/purchases', attachUser, requireAction('purchases.create'), (req, res) => {
+  try {
+    const {
+      supplierId,
+      supplierName,
+      items,
+      subtotal,
+      discount,
+      total,
+      notes,
+      paidAmount,
+      dueDate,
+    } = req.body;
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'Add at least one item' });
+    }
+
+    const billTotal = Number(total) || 0;
+    const paid = Math.min(Math.max(0, Number(paidAmount) || 0), billTotal);
+    const status = purchasePayStatus(paid, billTotal);
+    const due =
+      typeof dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dueDate) ? dueDate : null;
+
+    const normalizedItems = items.map((item) => {
+      const ordered = Number(item.quantity) || 0;
+      let received =
+        item.receivedQty != null && item.receivedQty !== ''
+          ? Number(item.receivedQty)
+          : ordered;
+      if (Number.isNaN(received)) received = ordered;
+      received = Math.max(0, Math.min(received, ordered || received));
+      return { ...item, quantity: ordered, receivedQty: received };
+    });
+
+    const countResult = db.prepare('SELECT COUNT(*) as count FROM purchases').get();
+    const purchaseNumber = `PUR-${String(countResult.count + 1).padStart(6, '0')}`;
+    const id = uuidv4();
+
+    const tx = db.transaction(() => {
+      db.prepare(
+        `INSERT INTO purchases (
+          id, purchase_number, supplier_id, supplier_name, items, subtotal, discount, total, notes,
+          paid_amount, due_date, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        id,
+        purchaseNumber,
+        supplierId || null,
+        supplierName || 'Walk-in Supplier',
+        JSON.stringify(normalizedItems),
+        subtotal || 0,
+        discount || 0,
+        billTotal,
+        notes || null,
+        paid,
+        due,
+        status
+      );
+
+      for (const item of normalizedItems) {
+        const qty = Number(item.receivedQty) || 0;
+        if (qty <= 0 || !item.productId) continue;
+
+        const product = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
+        if (!product) {
+          throw new Error(`Item not found: ${item.productName || item.productId}`);
+        }
+
+        const tradePrice = Number(item.tradePrice);
+        const nextCost =
+          item.updateTradePrice && !Number.isNaN(tradePrice) ? tradePrice : product.cost_price;
+        const batchNo = item.batchNo != null && item.batchNo !== '' ? item.batchNo : product.batch_no;
+        const expiryDate =
+          item.expiryDate != null && item.expiryDate !== '' ? item.expiryDate : product.expiry_date;
+
+        db.prepare(
+          `UPDATE products SET
+            stock = stock + ?,
+            cost_price = ?,
+            batch_no = ?,
+            expiry_date = ?,
+            updated_at = datetime('now')
+          WHERE id = ?`
+        ).run(qty, nextCost, batchNo || '', expiryDate || null, item.productId);
+      }
+    });
+
+    tx();
+    const purchase = db.prepare('SELECT * FROM purchases WHERE id = ?').get(id);
+    res.status(201).json(mapPurchase(purchase));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.delete('/api/purchases/:id', attachUser, requireAction('purchases.delete'), (req, res) => {
+  try {
+    const { id } = req.params;
+    const purchase = db.prepare('SELECT * FROM purchases WHERE id = ?').get(id);
+    if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
+
+    const items = JSON.parse(purchase.items || '[]');
+    const tx = db.transaction(() => {
+      for (const item of items) {
+        const qty =
+          item.receivedQty != null ? Number(item.receivedQty) || 0 : Number(item.quantity) || 0;
+        if (qty <= 0 || !item.productId) continue;
+        db.prepare(
+          `UPDATE products SET stock = MAX(0, stock - ?), updated_at = datetime('now') WHERE id = ?`
+        ).run(qty, item.productId);
+      }
+      db.prepare('DELETE FROM purchases WHERE id = ?').run(id);
+    });
+    tx();
+    res.json({ message: 'Purchase deleted and stock reversed' });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -497,9 +816,29 @@ function mapInvoice(row, perms) {
     discount: row.discount,
     total: row.total,
     profit: row.profit,
+    paymentMethod: row.payment_method || 'cash',
+    cashAmount: row.cash_amount ?? 0,
+    cardAmount: row.card_amount ?? 0,
+    creditAmount: row.credit_amount ?? 0,
+    salesman: row.salesman || undefined,
     createdAt: row.created_at,
     notes: row.notes
   }, perms);
+}
+
+/** Resolve cash/card/credit portions for an invoice row (legacy-safe). */
+function invoicePaymentSplit(row) {
+  const total = Number(row.total) || 0;
+  let cash = Number(row.cash_amount) || 0;
+  let card = Number(row.card_amount) || 0;
+  let credit = Number(row.credit_amount) || 0;
+  if (cash + card + credit <= 0 && total > 0) {
+    const method = row.payment_method || 'cash';
+    if (method === 'card') card = total;
+    else if (method === 'credit') credit = total;
+    else cash = total;
+  }
+  return { cash, card, credit, total };
 }
 
 // Get all invoices
@@ -531,7 +870,21 @@ app.get('/api/invoices/count', attachUser, (req, res) => {
 // Create invoice
 app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
   try {
-    const { customerId, customerName, items, subtotal, discount, total, profit, notes } = req.body;
+    const {
+      customerId,
+      customerName,
+      items,
+      subtotal,
+      discount,
+      total,
+      profit,
+      notes,
+      paymentMethod,
+      cashAmount,
+      cardAmount,
+      creditAmount,
+      salesman,
+    } = req.body;
 
     if (discount > 0 && !req.perms.actions.includes('discount.apply') && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Discount not allowed for this account' });
@@ -539,9 +892,57 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
 
     const countResult = db.prepare('SELECT COUNT(*) as count FROM invoices').get();
     const invoiceNumber = `INV-${String(countResult.count + 1).padStart(6, '0')}`;
+    const method = ['cash', 'card', 'credit', 'mixed'].includes(paymentMethod)
+      ? paymentMethod
+      : 'cash';
+
+    const billTotal = Number(total) || 0;
+    let cash = Math.max(0, Number(cashAmount) || 0);
+    let card = Math.max(0, Number(cardAmount) || 0);
+    let credit = Math.max(0, Number(creditAmount) || 0);
+
+    if (cash + card + credit <= 0) {
+      if (method === 'card') card = billTotal;
+      else if (method === 'credit') credit = billTotal;
+      else if (method === 'mixed') cash = billTotal;
+      else cash = billTotal;
+    }
+
+    const splitSum = cash + card + credit;
+    if (Math.abs(splitSum - billTotal) > 0.02) {
+      return res.status(400).json({
+        error: `Payment split (${splitSum.toFixed(2)}) must equal bill total (${billTotal.toFixed(2)})`,
+      });
+    }
+
+    if ((method === 'credit' || credit > 0) && !customerId) {
+      return res.status(400).json({ error: 'Select a customer for credit sales' });
+    }
 
     const id = uuidv4();
-    db.prepare(`INSERT INTO invoices (id, invoice_number, customer_id, customer_name, items, subtotal, discount, total, profit, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, invoiceNumber, customerId || null, customerName, JSON.stringify(items), subtotal, discount, total, profit, notes);
+    db.prepare(
+      `INSERT INTO invoices (
+        id, invoice_number, customer_id, customer_name, items,
+        subtotal, discount, total, profit, payment_method,
+        cash_amount, card_amount, credit_amount, notes, salesman
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      invoiceNumber,
+      customerId || null,
+      customerName,
+      JSON.stringify(items),
+      subtotal,
+      discount,
+      total,
+      profit,
+      method,
+      cash,
+      card,
+      credit,
+      notes || null,
+      typeof salesman === 'string' ? salesman.trim() : ''
+    );
 
     // Update product stock
     for (const item of items) {
@@ -854,6 +1255,558 @@ app.put('/api/settings/about/:id', attachUser, requirePage('settings'), (req, re
   }
 });
 
+// ===================== CREDIT LEDGER =====================
+
+function mapCreditPayment(row) {
+  return {
+    id: row.id,
+    paymentNumber: row.payment_number,
+    customerId: row.customer_id,
+    customerName: row.customer_name,
+    amount: row.amount,
+    method: row.method || 'cash',
+    notes: row.notes || undefined,
+    createdAt: row.created_at,
+  };
+}
+
+/** YYYY-MM-DD in a given IANA timezone */
+function toDateKeyInTz(dateInput, timeZone = 'Asia/Karachi') {
+  const d =
+    dateInput instanceof Date
+      ? dateInput
+      : (() => {
+          const s = String(dateInput || '').trim();
+          if (!s) return new Date(NaN);
+          if (/[zZ]$/.test(s) || /[+-]\d{2}:\d{2}$/.test(s)) return new Date(s);
+          if (s.includes('T')) return new Date(`${s}Z`);
+          return new Date(`${s.replace(' ', 'T')}Z`);
+        })();
+  return d.toLocaleDateString('en-CA', { timeZone });
+}
+
+function invoiceCreditPortion(row) {
+  const split = invoicePaymentSplit(row);
+  return split.credit;
+}
+
+function customerCreditBalance(customerId) {
+  const invoices = db
+    .prepare(`SELECT * FROM invoices WHERE customer_id = ?`)
+    .all(customerId);
+  const creditSales = invoices.reduce((s, inv) => s + invoiceCreditPortion(inv), 0);
+
+  // Returns against invoices that had credit: reduce receivable proportionally by credit share
+  const creditReturnRows = db
+    .prepare(
+      `SELECT r.total as return_total, i.total as invoice_total, i.credit_amount, i.payment_method,
+              i.cash_amount, i.card_amount
+       FROM returns r
+       INNER JOIN invoices i ON i.id = r.invoice_id
+       WHERE i.customer_id = ?`
+    )
+    .all(customerId);
+  const creditReturns = creditReturnRows.reduce((s, r) => {
+    const credit = invoiceCreditPortion(r);
+    const invTotal = Number(r.invoice_total) || 0;
+    if (credit <= 0 || invTotal <= 0) return s;
+    const share = Math.min(1, credit / invTotal);
+    return s + (Number(r.return_total) || 0) * share;
+  }, 0);
+
+  const payments =
+    db
+      .prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM credit_payments WHERE customer_id = ?`)
+      .get(customerId)?.total || 0;
+
+  return Math.max(0, creditSales - creditReturns - payments);
+}
+
+app.get('/api/credit/balances', attachUser, requirePage('credit'), (req, res) => {
+  try {
+    const customers = db.prepare('SELECT * FROM customers ORDER BY name ASC').all();
+    const rows = customers
+      .map((c) => {
+        const invoices = db.prepare(`SELECT * FROM invoices WHERE customer_id = ?`).all(c.id);
+        const creditSales = invoices.reduce((s, inv) => s + invoiceCreditPortion(inv), 0);
+        const creditReturnRows = db
+          .prepare(
+            `SELECT r.total as return_total, i.total as invoice_total, i.credit_amount, i.payment_method,
+                    i.cash_amount, i.card_amount
+             FROM returns r
+             INNER JOIN invoices i ON i.id = r.invoice_id
+             WHERE i.customer_id = ?`
+          )
+          .all(c.id);
+        const creditReturns = creditReturnRows.reduce((s, r) => {
+          const credit = invoiceCreditPortion(r);
+          const invTotal = Number(r.invoice_total) || 0;
+          if (credit <= 0 || invTotal <= 0) return s;
+          return s + (Number(r.return_total) || 0) * Math.min(1, credit / invTotal);
+        }, 0);
+        const payments =
+          db
+            .prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM credit_payments WHERE customer_id = ?`)
+            .get(c.id)?.total || 0;
+        const balance = Math.max(0, creditSales - creditReturns - payments);
+        return {
+          customerId: c.id,
+          customerName: c.name,
+          phone: c.phone,
+          creditSales,
+          creditReturns,
+          payments,
+          balance,
+        };
+      })
+      .filter((r) => r.creditSales > 0 || r.payments > 0 || r.balance > 0)
+      .sort((a, b) => b.balance - a.balance || a.customerName.localeCompare(b.customerName));
+
+    res.json(rows);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/credit/ledger/:customerId', attachUser, requirePage('credit'), (req, res) => {
+  try {
+    const { customerId } = req.params;
+    const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+
+    const invoices = db
+      .prepare(`SELECT * FROM invoices WHERE customer_id = ? ORDER BY created_at ASC`)
+      .all(customerId)
+      .filter((inv) => invoiceCreditPortion(inv) > 0);
+
+    const returns = db
+      .prepare(
+        `SELECT r.*, i.total as invoice_total, i.credit_amount, i.payment_method,
+                i.cash_amount, i.card_amount
+         FROM returns r
+         INNER JOIN invoices i ON i.id = r.invoice_id
+         WHERE i.customer_id = ?
+         ORDER BY r.created_at ASC`
+      )
+      .all(customerId);
+
+    const payments = db
+      .prepare(`SELECT * FROM credit_payments WHERE customer_id = ? ORDER BY created_at ASC`)
+      .all(customerId);
+
+    /** @type {{ id: string, type: string, ref: string, description: string, debit: number, credit: number, createdAt: string, paymentId?: string }[]} */
+    const entries = [];
+
+    for (const inv of invoices) {
+      const credit = invoiceCreditPortion(inv);
+      const isMixed = (inv.payment_method || '') === 'mixed';
+      entries.push({
+        id: `inv-${inv.id}`,
+        type: 'sale',
+        ref: inv.invoice_number,
+        description: isMixed ? 'Mixed sale (credit portion)' : 'Credit sale',
+        debit: credit,
+        credit: 0,
+        createdAt: inv.created_at,
+      });
+    }
+    for (const ret of returns) {
+      const credit = invoiceCreditPortion(ret);
+      const invTotal = Number(ret.invoice_total) || 0;
+      if (credit <= 0 || invTotal <= 0) continue;
+      const creditRefund = (Number(ret.total) || 0) * Math.min(1, credit / invTotal);
+      if (creditRefund <= 0) continue;
+      entries.push({
+        id: `ret-${ret.id}`,
+        type: 'return',
+        ref: ret.return_number,
+        description: 'Sale return (credit)',
+        debit: 0,
+        credit: creditRefund,
+        createdAt: ret.created_at,
+      });
+    }
+    for (const pay of payments) {
+      entries.push({
+        id: `pay-${pay.id}`,
+        type: 'payment',
+        ref: pay.payment_number,
+        description: `Payment (${pay.method || 'cash'})`,
+        debit: 0,
+        credit: pay.amount,
+        createdAt: pay.created_at,
+        paymentId: pay.id,
+      });
+    }
+
+    entries.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+
+    let running = 0;
+    const withBalance = entries.map((e) => {
+      running += e.debit - e.credit;
+      return { ...e, balance: Math.max(0, running) };
+    });
+
+    res.json({
+      customerId: customer.id,
+      customerName: customer.name,
+      phone: customer.phone,
+      balance: customerCreditBalance(customerId),
+      entries: withBalance,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/credit/payments', attachUser, requireAction('credit.pay'), (req, res) => {
+  try {
+    const { customerId, amount, method, notes } = req.body;
+    if (!customerId) return res.status(400).json({ error: 'Customer required' });
+
+    const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+
+    const payAmount = Number(amount);
+    if (!payAmount || payAmount <= 0) {
+      return res.status(400).json({ error: 'Amount must be greater than zero' });
+    }
+
+    const balance = customerCreditBalance(customerId);
+    if (payAmount > balance + 0.001) {
+      return res.status(400).json({
+        error: `Payment exceeds balance (${balance.toFixed(2)})`,
+      });
+    }
+
+    const countResult = db.prepare('SELECT COUNT(*) as count FROM credit_payments').get();
+    const paymentNumber = `CRP-${String(countResult.count + 1).padStart(6, '0')}`;
+    const id = uuidv4();
+    const payMethod = ['cash', 'card', 'bank'].includes(method) ? method : 'cash';
+
+    db.prepare(
+      `INSERT INTO credit_payments (id, payment_number, customer_id, customer_name, amount, method, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, paymentNumber, customerId, customer.name, payAmount, payMethod, notes?.trim() || null);
+
+    res.status(201).json(mapCreditPayment(db.prepare('SELECT * FROM credit_payments WHERE id = ?').get(id)));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.delete('/api/credit/payments/:id', attachUser, requireAction('credit.deletePayment'), (req, res) => {
+  try {
+    const existing = db.prepare('SELECT * FROM credit_payments WHERE id = ?').get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Payment not found' });
+    db.prepare('DELETE FROM credit_payments WHERE id = ?').run(req.params.id);
+    res.json({ message: 'Credit payment deleted' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ===================== DAY CLOSE =====================
+
+function mapDayClose(row) {
+  let summary = {};
+  try {
+    summary = JSON.parse(row.summary || '{}');
+  } catch {
+    summary = {};
+  }
+  return {
+    id: row.id,
+    businessDate: row.business_date,
+    summary,
+    openingCash: row.opening_cash || 0,
+    closingCash: row.closing_cash || 0,
+    notes: row.notes || undefined,
+    closedBy: row.closed_by || undefined,
+    closedAt: row.closed_at,
+  };
+}
+
+function buildDaySummary(businessDate, timeZone = 'Asia/Karachi') {
+  const invoices = db.prepare('SELECT * FROM invoices').all();
+  const returns = db.prepare('SELECT * FROM returns').all();
+  const purchases = db.prepare('SELECT * FROM purchases').all();
+  const creditPayments = db.prepare('SELECT * FROM credit_payments').all();
+  let expenses = [];
+  try {
+    expenses = db.prepare('SELECT * FROM expenses').all();
+  } catch {
+    expenses = [];
+  }
+
+  const dayInvoices = invoices.filter((i) => toDateKeyInTz(i.created_at, timeZone) === businessDate);
+  const dayReturns = returns.filter((r) => toDateKeyInTz(r.created_at, timeZone) === businessDate);
+  const dayPurchases = purchases.filter((p) => toDateKeyInTz(p.created_at, timeZone) === businessDate);
+  const dayCreditPay = creditPayments.filter(
+    (p) => toDateKeyInTz(p.created_at, timeZone) === businessDate
+  );
+  const dayExpenses = expenses.filter(
+    (e) => (e.expense_date || toDateKeyInTz(e.created_at, timeZone)) === businessDate
+  );
+
+  const byPayment = { cash: 0, card: 0, credit: 0, mixed: 0 };
+  let salesTotal = 0;
+  let profitTotal = 0;
+  let mixedCount = 0;
+  for (const inv of dayInvoices) {
+    const split = invoicePaymentSplit(inv);
+    byPayment.cash += split.cash;
+    byPayment.card += split.card;
+    byPayment.credit += split.credit;
+    if ((inv.payment_method || '') === 'mixed') {
+      byPayment.mixed += inv.total || 0;
+      mixedCount += 1;
+    }
+    salesTotal += inv.total || 0;
+    profitTotal += inv.profit || 0;
+  }
+
+  const returnsTotal = dayReturns.reduce((s, r) => s + (r.total || 0), 0);
+  const purchasesTotal = dayPurchases.reduce((s, p) => s + (p.total || 0), 0);
+  const creditCollected = dayCreditPay.reduce((s, p) => s + (p.amount || 0), 0);
+  const expensesTotal = dayExpenses.reduce((s, e) => s + (e.amount || 0), 0);
+  const cashExpenses = dayExpenses
+    .filter((e) => (e.method || 'cash') === 'cash')
+    .reduce((s, e) => s + (e.amount || 0), 0);
+  const cashInDrawer = (byPayment.cash || 0) + creditCollected - returnsTotal - cashExpenses;
+
+  return {
+    businessDate,
+    timeZone,
+    invoiceCount: dayInvoices.length,
+    salesTotal,
+    profitTotal,
+    byPayment,
+    mixedCount,
+    returnsCount: dayReturns.length,
+    returnsTotal,
+    purchasesCount: dayPurchases.length,
+    purchasesTotal,
+    creditPaymentsCount: dayCreditPay.length,
+    creditCollected,
+    expensesCount: dayExpenses.length,
+    expensesTotal,
+    /** Allocated cash sales + credit collections − returns − cash expenses */
+    estimatedCash: cashInDrawer,
+  };
+}
+
+app.get('/api/day-close/summary', attachUser, requirePage('dayClose'), (req, res) => {
+  try {
+    const timeZone = typeof req.query.tz === 'string' && req.query.tz ? req.query.tz : 'Asia/Karachi';
+    const businessDate =
+      typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+        ? req.query.date
+        : toDateKeyInTz(new Date(), timeZone);
+
+    const summary = buildDaySummary(businessDate, timeZone);
+    const closed = db.prepare('SELECT * FROM day_closes WHERE business_date = ?').get(businessDate);
+    res.json({
+      ...summary,
+      closed: closed ? mapDayClose(closed) : null,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/day-closes', attachUser, requirePage('dayClose'), (req, res) => {
+  try {
+    const rows = db.prepare('SELECT * FROM day_closes ORDER BY business_date DESC').all();
+    res.json(rows.map(mapDayClose));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/day-closes/:date', attachUser, (req, res) => {
+  try {
+    // POS soft-check: any authenticated user with POS/dayClose can see if day is closed
+    if (!canAccessPage(req.perms, 'dayClose') && !canAccessPage(req.perms, 'pos')) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    const row = db.prepare('SELECT * FROM day_closes WHERE business_date = ?').get(req.params.date);
+    if (!row) return res.json({ closed: false });
+    res.json({ closed: true, ...mapDayClose(row) });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/day-closes', attachUser, requireAction('dayClose.close'), (req, res) => {
+  try {
+    const timeZone = typeof req.body.timeZone === 'string' ? req.body.timeZone : 'Asia/Karachi';
+    const businessDate =
+      typeof req.body.businessDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.businessDate)
+        ? req.body.businessDate
+        : toDateKeyInTz(new Date(), timeZone);
+
+    const existing = db.prepare('SELECT * FROM day_closes WHERE business_date = ?').get(businessDate);
+    if (existing) {
+      return res.status(400).json({ error: `Day ${businessDate} is already closed` });
+    }
+
+    const summary = buildDaySummary(businessDate, timeZone);
+    const openingCash = Number(req.body.openingCash) || 0;
+    const closingCash =
+      req.body.closingCash !== undefined && req.body.closingCash !== null && req.body.closingCash !== ''
+        ? Number(req.body.closingCash)
+        : openingCash + (summary.estimatedCash || 0);
+    const notes = req.body.notes?.trim() || null;
+    const closedBy = req.user?.full_name || req.user?.email || req.user?.id || 'user';
+
+    const id = uuidv4();
+    db.prepare(
+      `INSERT INTO day_closes (id, business_date, summary, opening_cash, closing_cash, notes, closed_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, businessDate, JSON.stringify(summary), openingCash, closingCash, notes, closedBy);
+
+    res.status(201).json(mapDayClose(db.prepare('SELECT * FROM day_closes WHERE id = ?').get(id)));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.delete('/api/day-closes/:id', attachUser, requireAction('dayClose.reopen'), (req, res) => {
+  try {
+    const existing = db.prepare('SELECT * FROM day_closes WHERE id = ?').get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Day close not found' });
+    db.prepare('DELETE FROM day_closes WHERE id = ?').run(req.params.id);
+    res.json({ message: 'Day reopened' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+function mapHeldBill(row) {
+  let items = [];
+  try {
+    items = JSON.parse(row.items || '[]');
+  } catch {
+    items = [];
+  }
+  return {
+    id: row.id,
+    label: row.label || undefined,
+    customerId: row.customer_id || 'walk-in',
+    customerName: row.customer_name || 'Walk-in Customer',
+    items,
+    discount: Number(row.discount) || 0,
+    priceMode: row.price_mode === 'wholesale' ? 'wholesale' : 'retail',
+    subtotal: Number(row.subtotal) || 0,
+    salesman: row.salesman || undefined,
+    heldAt: row.held_at,
+  };
+}
+
+// Held / parked POS bills (SQLite — survives restart)
+app.get('/api/held-bills', attachUser, requirePage('pos'), (req, res) => {
+  try {
+    const rows = db
+      .prepare('SELECT * FROM held_bills ORDER BY held_at DESC LIMIT 50')
+      .all();
+    res.json(rows.map(mapHeldBill));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/held-bills', attachUser, requirePage('pos'), (req, res) => {
+  try {
+    const {
+      customerId,
+      customerName,
+      items,
+      discount,
+      priceMode,
+      subtotal,
+      label,
+      salesman,
+    } = req.body;
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'Held bill requires at least one item' });
+    }
+
+    const id = uuidv4();
+    const heldAt = new Date().toISOString();
+    const mode = priceMode === 'wholesale' ? 'wholesale' : 'retail';
+
+    db.prepare(
+      `INSERT INTO held_bills (
+        id, label, customer_id, customer_name, items, discount,
+        price_mode, subtotal, salesman, held_at, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      typeof label === 'string' && label.trim() ? label.trim() : null,
+      customerId && customerId !== 'walk-in' ? customerId : null,
+      customerName || 'Walk-in Customer',
+      JSON.stringify(items),
+      Math.max(0, Number(discount) || 0),
+      mode,
+      Math.max(0, Number(subtotal) || 0),
+      typeof salesman === 'string' ? salesman.trim() : '',
+      heldAt,
+      req.user?.id || null
+    );
+
+    const row = db.prepare('SELECT * FROM held_bills WHERE id = ?').get(id);
+    res.status(201).json(mapHeldBill(row));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.patch('/api/held-bills/:id', attachUser, requirePage('pos'), (req, res) => {
+  try {
+    const { id } = req.params;
+    const existing = db.prepare('SELECT * FROM held_bills WHERE id = ?').get(id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Held bill not found' });
+    }
+
+    const label =
+      typeof req.body.label === 'string'
+        ? req.body.label.trim() || null
+        : existing.label;
+
+    db.prepare('UPDATE held_bills SET label = ? WHERE id = ?').run(label, id);
+    const row = db.prepare('SELECT * FROM held_bills WHERE id = ?').get(id);
+    res.json(mapHeldBill(row));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.delete('/api/held-bills/:id', attachUser, requirePage('pos'), (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = db.prepare('DELETE FROM held_bills WHERE id = ?').run(id);
+    if (result.changes === 0) {
+      return res.status(404).json({ error: 'Held bill not found' });
+    }
+    res.json({ message: 'Held bill deleted' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+registerAbuzarRoutes(app, db, {
+  attachUser,
+  requireAdmin,
+  requirePage,
+  requireAction,
+  canPerformAction,
+  uuidv4,
+  toDateKeyInTz,
+});
+
 // Health check
 app.get('/api/health', (req, res) => {
   res.json({ ok: true });
@@ -870,6 +1823,78 @@ app.get('/api/app/info', (req, res) => {
       isDesktop: process.env.IS_DESKTOP === '1',
       dataDir,
     });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/** Create a consistent SQLite backup (admin). Streams .db file for download. */
+app.get('/api/backup', attachUser, requireAdmin, async (req, res) => {
+  const backupsDir = path.join(dataDir, 'backups');
+  let backupPath = null;
+  try {
+    fs.mkdirSync(backupsDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `payilo-pos-backup-${stamp}.db`;
+    backupPath = path.join(backupsDir, filename);
+
+    try {
+      db.pragma('wal_checkpoint(TRUNCATE)');
+    } catch {
+      // non-fatal — backup API still works with WAL
+    }
+
+    await db.backup(backupPath);
+
+    const stat = fs.statSync(backupPath);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader('X-Backup-Filename', filename);
+    res.setHeader('X-Backup-Size', String(stat.size));
+
+    const stream = fs.createReadStream(backupPath);
+    stream.pipe(res);
+    stream.on('error', (err) => {
+      if (!res.headersSent) res.status(500).json({ error: err.message });
+      else res.destroy(err);
+    });
+  } catch (error) {
+    if (backupPath) {
+      try {
+        fs.unlinkSync(backupPath);
+      } catch {
+        // ignore
+      }
+    }
+    if (!res.headersSent) {
+      res.status(500).json({ error: error.message || 'Backup failed' });
+    }
+  }
+});
+
+/** List recent local backups stored under dataDir/backups (admin). */
+app.get('/api/backup/list', attachUser, requireAdmin, (req, res) => {
+  try {
+    const backupsDir = path.join(dataDir, 'backups');
+    if (!fs.existsSync(backupsDir)) {
+      return res.json([]);
+    }
+    const files = fs
+      .readdirSync(backupsDir)
+      .filter((name) => name.endsWith('.db'))
+      .map((name) => {
+        const full = path.join(backupsDir, name);
+        const stat = fs.statSync(full);
+        return {
+          filename: name,
+          size: stat.size,
+          createdAt: stat.mtime.toISOString(),
+        };
+      })
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+      .slice(0, 20);
+    res.json(files);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

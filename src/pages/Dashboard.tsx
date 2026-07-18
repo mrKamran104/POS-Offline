@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import {
@@ -7,60 +7,176 @@ import {
   getItemsSoldCount,
   getItemsReturnedCount,
   getReturnAmount,
+  getGrossSales,
 } from '@/lib/metrics';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { InvoiceDetailModal } from '@/components/InvoiceDetailModal';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { Invoice } from '@/types/pos';
-import { 
-  DollarSign, 
-  TrendingUp, 
-  Package, 
-  Users, 
-  ShoppingCart, 
+import {
+  Package,
+  Users,
+  ShoppingCart,
   AlertTriangle,
   Plus,
   BarChart3,
-  ArrowRight,
-  Clock,
   Receipt,
   AlertCircle,
-  RotateCcw
+  RotateCcw,
+  Truck,
+  PackagePlus,
+  Wallet,
+  CalendarCheck,
+  FileText,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
+function Kpi({
+  label,
+  value,
+  hint,
+  tone = 'default',
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  tone?: 'default' | 'good' | 'warn' | 'danger' | 'primary';
+}) {
+  const toneClass =
+    tone === 'good'
+      ? 'text-emerald-600'
+      : tone === 'warn'
+        ? 'text-amber-600'
+        : tone === 'danger'
+          ? 'text-destructive'
+          : tone === 'primary'
+            ? 'text-primary'
+            : 'text-foreground';
+
+  return (
+    <div className="rounded-md border border-border bg-card px-3 py-2.5 min-w-0">
+      <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground truncate">
+        {label}
+      </p>
+      <p className={cn('text-lg md:text-xl font-black tabular-nums leading-tight mt-0.5 truncate', toneClass)}>
+        {value}
+      </p>
+      {hint && <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{hint}</p>}
+    </div>
+  );
+}
+
+function Panel({
+  title,
+  action,
+  children,
+  className,
+}: {
+  title: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn('rounded-md border border-border bg-card overflow-hidden flex flex-col min-h-0', className)}>
+      <div className="flex items-center justify-between gap-2 border-b border-primary/15 bg-primary/[0.06] px-3 py-1.5">
+        <h2 className="text-xs font-bold uppercase tracking-wide text-primary">{title}</h2>
+        {action}
+      </div>
+      <div className="min-h-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+function QuickBtn({
+  label,
+  icon: Icon,
+  onClick,
+}: {
+  label: string;
+  icon: typeof ShoppingCart;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="h-9 justify-start gap-2 border-primary/20 hover:bg-primary/10 hover:text-primary font-semibold"
+      onClick={onClick}
+    >
+      <Icon className="h-4 w-4 text-primary shrink-0" />
+      <span className="truncate">{label}</span>
+    </Button>
+  );
+}
+
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { invoices, returns, products, customers } = usePOS();
+  const { invoices, returns, products, customers, purchases, suppliers } = usePOS();
   const { settings: invoiceSettings, logoUrl } = usePrintAssets();
-  const { formatMoney, formatDate, isToday, isThisWeek, isLowStock, isHealthyStock } = useShopLocale();
-  
+  const { formatMoney, formatDate, isToday, isThisWeek, isLowStock, isHealthyStock, todayKey } =
+    useShopLocale();
+  const { canViewProfit, canAccessPage } = usePermissions();
+
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
-  // Today's metrics (net of returns)
-  const todayInvoices = invoices.filter(i => isToday(i.createdAt));
-  const todayReturns = returns.filter(r => isToday(r.createdAt));
+  const todayInvoices = useMemo(
+    () => invoices.filter((i) => isToday(i.createdAt)),
+    [invoices, isToday]
+  );
+  const todayReturns = useMemo(
+    () => returns.filter((r) => isToday(r.createdAt)),
+    [returns, isToday]
+  );
+  const weekInvoices = useMemo(
+    () => invoices.filter((i) => isThisWeek(i.createdAt)),
+    [invoices, isThisWeek]
+  );
+  const weekReturns = useMemo(
+    () => returns.filter((r) => isThisWeek(r.createdAt)),
+    [returns, isThisWeek]
+  );
+  const todayPurchases = useMemo(
+    () => purchases.filter((p) => isToday(p.createdAt)),
+    [purchases, isToday]
+  );
+
+  const todayGross = getGrossSales(todayInvoices);
   const todayRevenue = getNetSales(todayInvoices, todayReturns);
   const todayProfit = getNetProfit(todayInvoices, todayReturns);
   const todayItemsSold = getItemsSoldCount(todayInvoices);
   const todayItemsReturned = getItemsReturnedCount(todayReturns);
   const todayRefundAmount = getReturnAmount(todayReturns);
-
-  // This week's metrics
-  const weekInvoices = invoices.filter(i => isThisWeek(i.createdAt));
-  const weekReturns = returns.filter(r => isThisWeek(r.createdAt));
   const weekRevenue = getNetSales(weekInvoices, weekReturns);
+  const todayPurchaseTotal = todayPurchases.reduce((s, p) => s + p.total, 0);
 
-  // Stock alerts
   const lowStockProducts = products.filter((p) => isLowStock(p.stock));
-  const outOfStockProducts = products.filter(p => p.stock === 0);
+  const outOfStockProducts = products.filter((p) => p.stock === 0);
+  const inventoryValue = products.reduce((sum, p) => sum + p.costPrice * p.stock, 0);
 
-  // Recent activity (sales + returns)
+  const todayBills = useMemo(
+    () =>
+      [...todayInvoices].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      ),
+    [todayInvoices]
+  );
+
   const recentActivity = useMemo(() => {
     const sales = invoices.map((inv) => ({
       type: 'sale' as const,
@@ -84,297 +200,332 @@ export default function Dashboard() {
     }));
     return [...sales, ...refunds]
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .slice(0, 8);
+      .slice(0, 12);
   }, [invoices, returns]);
 
-  const handleTransactionClick = (invoice: Invoice) => {
-    setSelectedInvoice(invoice);
-    setModalOpen(true);
-  };
-
   return (
-    <PageShell className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold text-foreground">Dashboard</h1>
-          <p className="text-muted-foreground mt-1">
-            Welcome back! Here's your daily overview.
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button onClick={() => navigate('/pos')} className="flex-1 sm:flex-none">
-            <Plus className="w-4 h-4 mr-2" />
-            New Invoice
-          </Button>
-          <Button variant="outline" onClick={() => navigate('/analytics')} className="flex-1 sm:flex-none">
-            <BarChart3 className="w-4 h-4 mr-2" />
-            Analytics
-          </Button>
-        </div>
-      </div>
-
-      {/* Stock Alerts */}
-      {(outOfStockProducts.length > 0 || lowStockProducts.length > 0) && (
-        <div className="space-y-3">
-          {outOfStockProducts.length > 0 && (
-            <div className="p-4 bg-destructive/10 border border-destructive/20 rounded-xl flex items-start gap-3 animate-fade-in">
-              <div className="w-10 h-10 rounded-full bg-destructive/20 flex items-center justify-center flex-shrink-0">
-                <AlertCircle className="w-5 h-5 text-destructive" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="font-semibold text-destructive">Out of Stock</p>
-                <p className="text-sm text-muted-foreground truncate">
-                  {outOfStockProducts.slice(0, 3).map(p => p.name).join(', ')}
-                  {outOfStockProducts.length > 3 && ` +${outOfStockProducts.length - 3} more`}
-                </p>
-              </div>
-              <Button variant="ghost" size="sm" onClick={() => navigate('/products')}>
-                View <ArrowRight className="w-4 h-4 ml-1" />
+    <PageShell className="space-y-3 !p-3">
+      <PageTitleBar
+        title="Dashboard"
+        subtitle={`Summary · ${todayKey()} · Shop overview`}
+        actions={
+          <>
+            {canAccessPage('pos') && (
+              <Button size="sm" onClick={() => navigate('/pos')}>
+                <Plus className="w-4 h-4 mr-1" />
+                New Sale
               </Button>
-            </div>
+            )}
+            {canAccessPage('analytics') && (
+              <Button size="sm" variant="outline" onClick={() => navigate('/analytics')}>
+                <BarChart3 className="w-4 h-4 mr-1" />
+                Report
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      {/* Compact alerts */}
+      {(outOfStockProducts.length > 0 || lowStockProducts.length > 0) && (
+        <div className="flex flex-col sm:flex-row gap-2">
+          {outOfStockProducts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => navigate('/products')}
+              className="flex-1 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-left text-sm hover:bg-destructive/15"
+            >
+              <AlertCircle className="h-4 w-4 text-destructive shrink-0" />
+              <span className="min-w-0">
+                <span className="font-bold text-destructive">Out of stock: </span>
+                <span className="text-muted-foreground">
+                  {outOfStockProducts
+                    .slice(0, 3)
+                    .map((p) => p.name)
+                    .join(', ')}
+                  {outOfStockProducts.length > 3 ? ` +${outOfStockProducts.length - 3}` : ''}
+                </span>
+              </span>
+            </button>
           )}
           {lowStockProducts.length > 0 && (
-            <div className="p-4 bg-yellow-500/10 border border-yellow-500/20 rounded-xl flex items-start gap-3 animate-fade-in">
-              <div className="w-10 h-10 rounded-full bg-yellow-500/20 flex items-center justify-center flex-shrink-0">
-                <AlertTriangle className="w-5 h-5 text-yellow-600" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="font-semibold text-yellow-600">Low Stock Warning</p>
-                <p className="text-sm text-muted-foreground">
-                  {lowStockProducts.length} product(s) running low
-                </p>
-              </div>
-              <Button variant="ghost" size="sm" onClick={() => navigate('/products')}>
-                View <ArrowRight className="w-4 h-4 ml-1" />
-              </Button>
-            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/products')}
+              className="flex-1 flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-left text-sm hover:bg-amber-500/15"
+            >
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+              <span>
+                <span className="font-bold text-amber-700 dark:text-amber-500">Low stock: </span>
+                <span className="text-muted-foreground">{lowStockProducts.length} item(s)</span>
+              </span>
+            </button>
           )}
         </div>
       )}
 
-      {/* Quick Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="hover:shadow-md transition-shadow">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">Today's Net Sales</p>
-                <p className="text-2xl lg:text-3xl font-bold text-foreground mt-1">
-                  {formatMoney(todayRevenue)}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  {todayInvoices.length} sale{todayInvoices.length !== 1 ? 's' : ''}
-                  {todayReturns.length > 0 && ` • ${todayReturns.length} return${todayReturns.length !== 1 ? 's' : ''}`}
-                </p>
-                {todayRefundAmount > 0 && (
-                  <p className="text-xs text-orange-600">-{formatMoney(todayRefundAmount)} refunded</p>
-                )}
-              </div>
-              <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
-                <DollarSign className="w-6 h-6 text-primary" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="hover:shadow-md transition-shadow">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">Today's Net Profit</p>
-                <p className="text-2xl lg:text-3xl font-bold text-green-600 mt-1">
-                  {formatMoney(todayProfit)}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  {todayItemsSold - todayItemsReturned} net items sold
-                </p>
-              </div>
-              <div className="w-12 h-12 rounded-xl bg-green-500/10 flex items-center justify-center">
-                <TrendingUp className="w-6 h-6 text-green-600" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="hover:shadow-md transition-shadow">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">This Week</p>
-                <p className="text-2xl lg:text-3xl font-bold text-foreground mt-1">
-                  {formatMoney(weekRevenue)}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  {weekInvoices.length} invoice{weekInvoices.length !== 1 ? 's' : ''}
-                </p>
-              </div>
-              <div className="w-12 h-12 rounded-xl bg-blue-500/10 flex items-center justify-center">
-                <Receipt className="w-6 h-6 text-blue-600" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="hover:shadow-md transition-shadow">
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">Products</p>
-                <p className="text-2xl lg:text-3xl font-bold text-foreground mt-1">
-                  {products.length}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  {customers.length} customer{customers.length !== 1 ? 's' : ''}
-                </p>
-              </div>
-              <div className="w-12 h-12 rounded-xl bg-purple-500/10 flex items-center justify-center">
-                <Package className="w-6 h-6 text-purple-600" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      {/* KPI strip */}
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
+        <Kpi
+          label="Today Net Sales"
+          value={formatMoney(todayRevenue)}
+          hint={`${todayInvoices.length} bills · Gross ${formatMoney(todayGross)}`}
+          tone="primary"
+        />
+        {canViewProfit && (
+          <Kpi
+            label="Today Net Profit"
+            value={formatMoney(todayProfit)}
+            hint={`${Math.max(0, todayItemsSold - todayItemsReturned)} net items`}
+            tone="good"
+          />
+        )}
+        <Kpi
+          label="Today Returns"
+          value={formatMoney(todayRefundAmount)}
+          hint={`${todayReturns.length} return(s)`}
+          tone={todayRefundAmount > 0 ? 'warn' : 'default'}
+        />
+        <Kpi
+          label="This Week"
+          value={formatMoney(weekRevenue)}
+          hint={`${weekInvoices.length} invoices`}
+        />
+        <Kpi
+          label="Stock In Today"
+          value={formatMoney(todayPurchaseTotal)}
+          hint={`${todayPurchases.length} purchase(s)`}
+        />
+        <Kpi
+          label="Masters"
+          value={String(products.length)}
+          hint={`${customers.length} cust · ${suppliers.length} supp`}
+        />
       </div>
 
-      {/* Main Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Recent Transactions */}
-        <Card className="lg:col-span-2">
-          <CardHeader className="flex flex-row items-center justify-between pb-4">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <Clock className="w-5 h-5" />
-                Recent Transactions
-              </CardTitle>
-              <CardDescription>Click to view details and print</CardDescription>
-            </div>
-            <Button variant="ghost" size="sm" onClick={() => navigate('/invoices')}>
-              View All <ArrowRight className="w-4 h-4 ml-1" />
-            </Button>
-          </CardHeader>
-          <CardContent>
-            {recentActivity.length === 0 ? (
-              <div className="text-center py-12">
-                <ShoppingCart className="w-12 h-12 mx-auto text-muted-foreground mb-3" />
-                <p className="text-muted-foreground">No transactions yet</p>
-                <Button className="mt-4" onClick={() => navigate('/pos')}>
-                  Create First Invoice
-                </Button>
+      {/* Quick launch */}
+      <Panel title="Quick launch">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-1.5 p-2">
+          {canAccessPage('pos') && (
+            <QuickBtn label="POS Sale" icon={ShoppingCart} onClick={() => navigate('/pos')} />
+          )}
+          {canAccessPage('invoices') && (
+            <QuickBtn label="Sale Register" icon={FileText} onClick={() => navigate('/invoices')} />
+          )}
+          {canAccessPage('returns') && (
+            <QuickBtn label="Sale Return" icon={RotateCcw} onClick={() => navigate('/returns')} />
+          )}
+          {canAccessPage('customers') && (
+            <QuickBtn label="Customers" icon={Users} onClick={() => navigate('/customers')} />
+          )}
+          {canAccessPage('products') && (
+            <QuickBtn label="Items" icon={Package} onClick={() => navigate('/products')} />
+          )}
+          {canAccessPage('purchases') && (
+            <QuickBtn label="Stock In" icon={PackagePlus} onClick={() => navigate('/purchases')} />
+          )}
+          {canAccessPage('suppliers') && (
+            <QuickBtn label="Suppliers" icon={Truck} onClick={() => navigate('/suppliers')} />
+          )}
+          {canAccessPage('credit') && (
+            <QuickBtn label="Credit" icon={Wallet} onClick={() => navigate('/credit')} />
+          )}
+          {canAccessPage('dayClose') && (
+            <QuickBtn label="Day Close" icon={CalendarCheck} onClick={() => navigate('/day-close')} />
+          )}
+          {canAccessPage('analytics') && (
+            <QuickBtn label="Sales Report" icon={BarChart3} onClick={() => navigate('/analytics')} />
+          )}
+        </div>
+      </Panel>
+
+      {/* Bills + stock */}
+      <div className="grid grid-cols-1 xl:grid-cols-[1.4fr_1fr] gap-2 min-h-[280px]">
+        <Panel
+          title="Today's sale bills"
+          action={
+            canAccessPage('invoices') ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 text-xs text-primary"
+                onClick={() => navigate('/invoices')}
+              >
+                Register
+              </Button>
+            ) : undefined
+          }
+          className="min-h-[280px]"
+        >
+          <div className="max-h-[360px] overflow-auto">
+            {todayBills.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 text-muted-foreground gap-2">
+                <Receipt className="h-8 w-8 opacity-40" />
+                <p className="text-sm">No sales today</p>
+                {canAccessPage('pos') && (
+                  <Button size="sm" onClick={() => navigate('/pos')}>
+                    Open POS
+                  </Button>
+                )}
               </div>
             ) : (
-              <div className="space-y-2">
-                {recentActivity.map((activity) => (
-                  <div
-                    key={`${activity.type}-${activity.id}`}
-                    onClick={() => activity.type === 'sale' && handleTransactionClick(activity.data as Invoice)}
-                    className={cn(
-                      "flex items-center justify-between p-4 rounded-xl border transition-all duration-200",
-                      activity.type === 'sale' && "cursor-pointer hover:bg-accent/50 hover:border-primary/30 group"
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="h-8 text-xs">Bill #</TableHead>
+                    <TableHead className="h-8 text-xs">Customer</TableHead>
+                    <TableHead className="h-8 text-xs text-right">Amount</TableHead>
+                    {canViewProfit && (
+                      <TableHead className="h-8 text-xs text-right hidden sm:table-cell">Profit</TableHead>
                     )}
-                  >
-                    <div className="flex items-center gap-4">
-                      <div className={cn(
-                        "w-10 h-10 rounded-full flex items-center justify-center",
-                        activity.type === 'sale' ? "bg-primary/10 group-hover:bg-primary/20" : "bg-orange-500/10"
-                      )}>
-                        {activity.type === 'sale' ? (
-                          <ShoppingCart className="w-5 h-5 text-primary" />
-                        ) : (
-                          <RotateCcw className="w-5 h-5 text-orange-600" />
-                        )}
-                      </div>
-                      <div>
-                        <p className="font-medium text-foreground">{activity.number}</p>
-                        <p className="text-sm text-muted-foreground">
-                          {activity.customerName} • {formatDate(activity.createdAt, 'short')}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <p className={cn(
-                        "font-semibold",
-                        activity.type === 'return' && "text-orange-600"
-                      )}>
-                        {activity.type === 'return' ? '-' : ''}{formatMoney(activity.amount)}
-                      </p>
-                      <p className={cn(
-                        "text-xs",
-                        activity.type === 'sale' ? "text-green-600" : "text-orange-600"
-                      )}>
-                        {activity.type === 'sale' ? '+' : '-'}{formatMoney(activity.profit)} profit
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                    <TableHead className="h-8 text-xs hidden md:table-cell">Time</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {todayBills.map((inv) => (
+                    <TableRow
+                      key={inv.id}
+                      className="cursor-pointer text-sm"
+                      onClick={() => {
+                        setSelectedInvoice(inv);
+                        setModalOpen(true);
+                      }}
+                    >
+                      <TableCell className="py-1.5 font-mono text-xs font-semibold">
+                        {inv.invoiceNumber}
+                      </TableCell>
+                      <TableCell className="py-1.5 truncate max-w-[120px]">{inv.customerName}</TableCell>
+                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                        {formatMoney(inv.total)}
+                      </TableCell>
+                      {canViewProfit && (
+                        <TableCell className="py-1.5 text-right tabular-nums text-emerald-600 hidden sm:table-cell">
+                          {formatMoney(inv.profit)}
+                        </TableCell>
+                      )}
+                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden md:table-cell">
+                        {formatDate(inv.createdAt, 'time')}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </Panel>
 
-        {/* Quick Stats Sidebar */}
-        <div className="space-y-6">
-          {/* Inventory Overview */}
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <Package className="w-4 h-4" />
-                Inventory Overview
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Total Products</span>
-                <Badge variant="secondary">{products.length}</Badge>
+        <div className="flex flex-col gap-2 min-h-0">
+          <Panel title="Inventory snapshot">
+            <div className="p-3 space-y-2 text-sm">
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">Total items</span>
+                <span className="font-bold tabular-nums">{products.length}</span>
               </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">In Stock</span>
-                <Badge variant="default" className="bg-green-500">
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">Healthy stock</span>
+                <Badge className="bg-emerald-600 hover:bg-emerald-600">
                   {products.filter((p) => isHealthyStock(p.stock)).length}
                 </Badge>
               </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Low Stock</span>
-                <Badge variant="outline" className="border-yellow-500 text-yellow-600">
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">Low stock</span>
+                <Badge variant="outline" className="border-amber-500 text-amber-700">
                   {lowStockProducts.length}
                 </Badge>
               </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Out of Stock</span>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">Out of stock</span>
                 <Badge variant="destructive">{outOfStockProducts.length}</Badge>
               </div>
-              <div className="pt-2 border-t">
-                <div className="flex justify-between items-center">
-                  <span className="text-sm font-medium">Inventory Value</span>
-                  <span className="font-semibold">
-                    {formatMoney(products.reduce((sum, p) => sum + (p.costPrice * p.stock), 0))}
-                  </span>
-                </div>
+              <div className="flex justify-between gap-2 border-t pt-2">
+                <span className="font-semibold">Stock value (trade)</span>
+                <span className="font-bold tabular-nums">{formatMoney(inventoryValue)}</span>
               </div>
-            </CardContent>
-          </Card>
+              {canAccessPage('products') && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="w-full mt-1"
+                  onClick={() => navigate('/products')}
+                >
+                  Open Item Master
+                </Button>
+              )}
+            </div>
+          </Panel>
 
-          {/* Customers */}
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <Users className="w-4 h-4" />
-                Customers
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-center py-4">
-                <p className="text-3xl font-bold">{customers.length}</p>
-                <p className="text-sm text-muted-foreground mt-1">Registered customers</p>
-              </div>
-              <Button variant="outline" className="w-full" onClick={() => navigate('/customers')}>
-                Manage Customers
-              </Button>
-            </CardContent>
-          </Card>
+          <Panel
+            title="Recent activity"
+            action={
+              canAccessPage('invoices') ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 text-xs text-primary"
+                  onClick={() => navigate('/invoices')}
+                >
+                  All
+                </Button>
+              ) : undefined
+            }
+            className="flex-1 min-h-[140px]"
+          >
+            <div className="max-h-[200px] overflow-auto">
+              {recentActivity.length === 0 ? (
+                <p className="text-center text-sm text-muted-foreground py-8">No activity yet</p>
+              ) : (
+                <Table>
+                  <TableBody>
+                    {recentActivity.map((a) => (
+                      <TableRow
+                        key={`${a.type}-${a.id}`}
+                        className={cn('text-sm', a.type === 'sale' && 'cursor-pointer')}
+                        onClick={() => {
+                          if (a.type === 'sale') {
+                            setSelectedInvoice(a.data as Invoice);
+                            setModalOpen(true);
+                          }
+                        }}
+                      >
+                        <TableCell className="py-1.5 w-8">
+                          {a.type === 'sale' ? (
+                            <ShoppingCart className="h-3.5 w-3.5 text-primary" />
+                          ) : (
+                            <RotateCcw className="h-3.5 w-3.5 text-amber-600" />
+                          )}
+                        </TableCell>
+                        <TableCell className="py-1.5">
+                          <div className="font-mono text-xs font-semibold">{a.number}</div>
+                          <div className="text-[10px] text-muted-foreground truncate max-w-[140px]">
+                            {a.customerName}
+                          </div>
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right">
+                          <div
+                            className={cn(
+                              'font-semibold tabular-nums text-xs',
+                              a.type === 'return' && 'text-amber-600'
+                            )}
+                          >
+                            {a.type === 'return' ? '-' : ''}
+                            {formatMoney(a.amount)}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground">
+                            {formatDate(a.createdAt, 'short')}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+          </Panel>
         </div>
       </div>
 
-      {/* Invoice Detail Modal */}
       <InvoiceDetailModal
         invoice={selectedInvoice}
         settings={invoiceSettings}

@@ -57,6 +57,12 @@ export default {
           border: "hsl(var(--sidebar-border))",
           ring: "hsl(var(--sidebar-ring))",
         },
+        shop: {
+          header: "hsl(var(--shop-header))",
+          "header-foreground": "hsl(var(--shop-header-foreground))",
+          grid: "hsl(var(--shop-grid))",
+          "row-alt": "hsl(var(--shop-row-alt))",
+        },
       },
       borderRadius: {
         lg: "var(--radius)",

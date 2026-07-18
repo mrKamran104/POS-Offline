@@ -11,7 +11,7 @@ export function DeveloperFooter({ withSidebar = false, fixed = true }: Developer
   const year = new Date().getFullYear();
 
   const positionClass = fixed
-    ? `fixed bottom-0 left-0 right-0 z-30${withSidebar ? ' md:left-64' : ''}`
+    ? `fixed bottom-0 left-0 right-0 z-30${withSidebar ? ' md:left-[220px]' : ''}`
     : 'shrink-0';
 
   return (

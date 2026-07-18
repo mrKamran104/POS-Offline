@@ -1,9 +1,8 @@
 import { useAppInfo } from '@/hooks/useAppInfo';
 import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Download, FolderOpen, RefreshCw, HardDrive, Loader2 } from 'lucide-react';
+import { Download, FolderOpen, RefreshCw, Loader2 } from 'lucide-react';
 
 export function SoftwareInfoCard() {
   const {
@@ -31,49 +30,54 @@ export function SoftwareInfoCard() {
 
   if (loading) {
     return (
-      <Card className="shadow-sm">
-        <CardContent className="py-10 flex justify-center">
-          <Loader2 className="w-6 h-6 animate-spin text-primary" />
-        </CardContent>
-      </Card>
+      <div className="rounded-md border border-border bg-card overflow-hidden">
+        <div className="border-b border-primary/15 bg-primary/[0.06] px-3 py-1.5">
+          <h2 className="text-xs font-bold uppercase tracking-wide text-primary">Software info</h2>
+        </div>
+        <div className="py-8 flex justify-center">
+          <Loader2 className="w-5 h-5 animate-spin text-primary" />
+        </div>
+      </div>
     );
   }
 
   return (
-    <Card className="shadow-sm h-full">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <HardDrive className="w-5 h-5 text-primary" />
-          Software info
-        </CardTitle>
-        <CardDescription>
+    <div className="rounded-md border border-border bg-card overflow-hidden h-full">
+      <div className="border-b border-primary/15 bg-primary/[0.06] px-3 py-1.5">
+        <h2 className="text-xs font-bold uppercase tracking-wide text-primary">Software info</h2>
+      </div>
+      <div className="p-3 space-y-3">
+        <p className="text-[10px] text-muted-foreground -mt-0.5">
           {isDesktop ? 'Installed desktop application' : 'Web application'} — version, updates & data
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <div className="flex flex-wrap gap-2">
-          <Badge className="text-sm px-3 py-1">v{info?.appVersion || '1.0.0'}</Badge>
+        </p>
+
+        <div className="flex flex-wrap gap-1.5">
+          <Badge className="text-xs px-2 py-0.5">v{info?.appVersion || '1.0.0'}</Badge>
           {info?.schemaVersion != null && (
-            <Badge variant="secondary">DB v{info.schemaVersion}</Badge>
+            <Badge variant="secondary" className="text-xs">
+              DB v{info.schemaVersion}
+            </Badge>
           )}
-          <Badge variant="outline">{isDesktop ? 'Desktop' : 'Web'}</Badge>
+          <Badge variant="outline" className="text-xs">
+            {isDesktop ? 'Desktop' : 'Web'}
+          </Badge>
         </div>
 
         {isDesktop && (
-          <div className="flex flex-col sm:flex-row gap-2">
-            <Button variant="outline" size="sm" className="justify-start" onClick={handleCheckUpdates}>
-              <RefreshCw className="w-4 h-4 mr-2" />
-              Check for updates
+          <div className="flex flex-wrap gap-1.5">
+            <Button variant="outline" size="sm" className="h-8" onClick={handleCheckUpdates}>
+              <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+              Check updates
             </Button>
-            <Button variant="outline" size="sm" className="justify-start" onClick={openDataFolder}>
-              <FolderOpen className="w-4 h-4 mr-2" />
-              Open data folder
+            <Button variant="outline" size="sm" className="h-8" onClick={openDataFolder}>
+              <FolderOpen className="w-3.5 h-3.5 mr-1.5" />
+              Data folder
             </Button>
           </div>
         )}
 
         {updateStatus && (
-          <p className="text-xs text-muted-foreground rounded-lg bg-muted/50 p-3">
+          <p className="text-[10px] text-muted-foreground rounded border border-border/70 bg-muted/40 px-2 py-1.5">
             Update: {updateStatus.status}
             {updateStatus.version && ` → v${updateStatus.version}`}
             {updateStatus.percent != null && ` (${Math.round(updateStatus.percent)}%)`}
@@ -81,24 +85,24 @@ export function SoftwareInfoCard() {
         )}
 
         {updateStatus?.status === 'available' && (
-          <Button size="sm" className="w-full sm:w-auto" onClick={() => downloadUpdate()}>
-            <Download className="w-4 h-4 mr-2" />
+          <Button size="sm" className="h-8" onClick={() => downloadUpdate()}>
+            <Download className="w-3.5 h-3.5 mr-1.5" />
             Download update
           </Button>
         )}
 
         {updateStatus?.status === 'downloaded' && (
-          <Button size="sm" className="w-full sm:w-auto" onClick={() => installUpdate()}>
+          <Button size="sm" className="h-8" onClick={() => installUpdate()}>
             Restart & install
           </Button>
         )}
 
         {isDesktop && info?.userDataDir && (
-          <p className="text-[11px] text-muted-foreground break-all leading-relaxed border-t pt-3">
+          <p className="text-[10px] text-muted-foreground break-all leading-relaxed border-t border-border/70 pt-2">
             Local database: {info.userDataDir}/pos.db
           </p>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

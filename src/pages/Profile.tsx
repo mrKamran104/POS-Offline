@@ -1,14 +1,52 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { Save, Key, User } from 'lucide-react';
-import { PageShell } from '@/components/PageShell';
+import { Save, Key, Loader2 } from 'lucide-react';
+import { PageShell, PageScroll } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
+import { cn } from '@/lib/utils';
+
+function Panel({
+  title,
+  children,
+  className,
+}: {
+  title: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn('rounded-md border border-border bg-card overflow-hidden', className)}>
+      <div className="border-b border-primary/15 bg-primary/[0.06] px-3 py-1.5">
+        <h2 className="text-xs font-bold uppercase tracking-wide text-primary">{title}</h2>
+      </div>
+      <div className="p-3">{children}</div>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  children,
+  hint,
+}: {
+  label: string;
+  children: React.ReactNode;
+  hint?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1 min-w-0">
+      <Label className="text-xs font-semibold text-foreground/80">{label}</Label>
+      {children}
+      {hint ? <p className="text-[10px] text-muted-foreground">{hint}</p> : null}
+    </div>
+  );
+}
 
 export default function Profile() {
   const { user, role, updateProfile, changePassword } = useAuth();
@@ -84,140 +122,127 @@ export default function Profile() {
     : profile.email?.[0]?.toUpperCase() || 'U';
 
   return (
-    <PageShell className="min-h-[calc(100vh-5rem)]">
-      <div className="mb-6 md:mb-8">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">
-            <User className="w-5 h-5 text-primary" />
-          </div>
-          <div>
-            <h1 className="text-2xl md:text-3xl font-bold text-foreground">Profile</h1>
-            <p className="text-muted-foreground mt-0.5">Manage your account and security</p>
-          </div>
-        </div>
-      </div>
+    <PageShell fillViewport>
+      <PageTitleBar
+        title="My Profile"
+        subtitle="Account details & password — Payilo POS"
+      />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-        <Card className="flex flex-col h-full shadow-sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <User className="w-5 h-5 text-primary" />
-              Profile information
-            </CardTitle>
-            <CardDescription>Update your personal details</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col flex-1">
-            <form onSubmit={handleProfileUpdate} className="flex flex-col flex-1 gap-6">
-              <div className="flex items-center gap-5 p-4 rounded-xl bg-muted/40 border">
-                <Avatar className="w-16 h-16 md:w-20 md:h-20 shrink-0">
-                  <AvatarFallback className="text-xl md:text-2xl bg-primary text-primary-foreground">
+      <PageScroll>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pb-4 pt-1">
+          <Panel title="Profile information">
+            <form onSubmit={handleProfileUpdate} className="space-y-3">
+              <div className="flex items-center gap-3 rounded border border-border/70 bg-muted/30 px-3 py-2.5">
+                <Avatar className="h-12 w-12 shrink-0">
+                  <AvatarFallback className="text-sm bg-primary text-primary-foreground">
                     {initials}
                   </AvatarFallback>
                 </Avatar>
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold truncate">{profile.fullName || 'No name set'}</p>
-                  <p className="text-sm text-muted-foreground truncate">{profile.email}</p>
+                  <p className="text-sm font-semibold truncate">{profile.fullName || 'No name set'}</p>
+                  <p className="text-xs text-muted-foreground truncate">{profile.email}</p>
                   {role && (
-                    <Badge variant={role === 'admin' ? 'default' : 'secondary'} className="mt-2 capitalize">
+                    <Badge
+                      variant={role === 'admin' ? 'default' : 'secondary'}
+                      className="mt-1 capitalize text-[11px]"
+                    >
                       {role}
                     </Badge>
                   )}
                 </div>
               </div>
 
-              <div className="space-y-4 flex-1">
-                <div className="space-y-2">
-                  <Label htmlFor="fullName">Full name</Label>
-                  <Input
-                    id="fullName"
-                    value={profile.fullName}
-                    onChange={(e) => setProfile((prev) => ({ ...prev, fullName: e.target.value }))}
-                    placeholder="Enter your full name"
-                  />
-                </div>
+              <Field label="Full name">
+                <Input
+                  id="fullName"
+                  value={profile.fullName}
+                  onChange={(e) => setProfile((prev) => ({ ...prev, fullName: e.target.value }))}
+                  placeholder="Enter your full name"
+                  className="h-8 text-sm"
+                />
+              </Field>
 
-                <div className="space-y-2">
-                  <Label htmlFor="email">Email</Label>
-                  <Input id="email" value={profile.email} disabled className="bg-muted" />
-                  <p className="text-xs text-muted-foreground">Email cannot be changed</p>
-                </div>
+              <Field label="Email" hint="Email cannot be changed">
+                <Input id="email" value={profile.email} disabled className="h-8 text-sm bg-muted" />
+              </Field>
+
+              <div className="flex justify-end pt-1">
+                <Button type="submit" size="sm" className="h-8" disabled={profileLoading}>
+                  {profileLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5 mr-1.5" />
+                  )}
+                  Save changes
+                </Button>
               </div>
-
-              <Button type="submit" disabled={profileLoading} className="w-full sm:w-auto self-end">
-                <Save className="w-4 h-4 mr-2" />
-                Save changes
-              </Button>
             </form>
-          </CardContent>
-        </Card>
+          </Panel>
 
-        <Card className="flex flex-col h-full shadow-sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Key className="w-5 h-5 text-primary" />
-              Change password
-            </CardTitle>
-            <CardDescription>Keep your account secure with a strong password</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col flex-1">
-            <form onSubmit={handlePasswordChange} className="flex flex-col flex-1 gap-4">
-              <div className="space-y-4 flex-1">
-                <div className="space-y-2">
-                  <Label htmlFor="currentPassword">Current password</Label>
-                  <Input
-                    id="currentPassword"
-                    type="password"
-                    value={passwords.currentPassword}
-                    onChange={(e) =>
-                      setPasswords((prev) => ({ ...prev, currentPassword: e.target.value }))
-                    }
-                    placeholder="Enter current password"
-                    required
-                  />
-                </div>
+          <Panel title="Change password">
+            <form onSubmit={handlePasswordChange} className="space-y-3">
+              <Field label="Current password">
+                <Input
+                  id="currentPassword"
+                  type="password"
+                  value={passwords.currentPassword}
+                  onChange={(e) =>
+                    setPasswords((prev) => ({ ...prev, currentPassword: e.target.value }))
+                  }
+                  placeholder="Enter current password"
+                  className="h-8 text-sm"
+                  required
+                />
+              </Field>
 
-                <div className="space-y-2">
-                  <Label htmlFor="newPassword">New password</Label>
-                  <Input
-                    id="newPassword"
-                    type="password"
-                    value={passwords.newPassword}
-                    onChange={(e) =>
-                      setPasswords((prev) => ({ ...prev, newPassword: e.target.value }))
-                    }
-                    placeholder="At least 6 characters"
-                    minLength={6}
-                  />
-                </div>
+              <Field label="New password" hint="At least 6 characters">
+                <Input
+                  id="newPassword"
+                  type="password"
+                  value={passwords.newPassword}
+                  onChange={(e) =>
+                    setPasswords((prev) => ({ ...prev, newPassword: e.target.value }))
+                  }
+                  placeholder="New password"
+                  className="h-8 text-sm"
+                  minLength={6}
+                />
+              </Field>
 
-                <div className="space-y-2">
-                  <Label htmlFor="confirmPassword">Confirm password</Label>
-                  <Input
-                    id="confirmPassword"
-                    type="password"
-                    value={passwords.confirmPassword}
-                    onChange={(e) =>
-                      setPasswords((prev) => ({ ...prev, confirmPassword: e.target.value }))
-                    }
-                    placeholder="Confirm new password"
-                    minLength={6}
-                  />
-                </div>
+              <Field label="Confirm password">
+                <Input
+                  id="confirmPassword"
+                  type="password"
+                  value={passwords.confirmPassword}
+                  onChange={(e) =>
+                    setPasswords((prev) => ({ ...prev, confirmPassword: e.target.value }))
+                  }
+                  placeholder="Confirm new password"
+                  className="h-8 text-sm"
+                  minLength={6}
+                />
+              </Field>
+
+              <div className="flex justify-end pt-1">
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="sm"
+                  className="h-8"
+                  disabled={passwordLoading || !passwords.newPassword}
+                >
+                  {passwordLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                  ) : (
+                    <Key className="w-3.5 h-3.5 mr-1.5" />
+                  )}
+                  Change password
+                </Button>
               </div>
-
-              <Button
-                type="submit"
-                variant="outline"
-                disabled={passwordLoading || !passwords.newPassword}
-                className="w-full sm:w-auto self-end"
-              >
-                <Key className="w-4 h-4 mr-2" />
-                Change password
-              </Button>
             </form>
-          </CardContent>
-        </Card>
-      </div>
+          </Panel>
+        </div>
+      </PageScroll>
     </PageShell>
   );
 }

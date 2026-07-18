@@ -1,6 +1,7 @@
 export { printThermalReceipt, renderThermalReceiptHtml } from './thermalReceipt';
 export { printA4Invoice, renderA4InvoiceHtml } from './a4Invoice';
 export { printA4Report, renderA4ReportHtml } from './a4Report';
+export { printSimpleA4Table, printThermalLabels } from './tableReport';
 export {
   DEFAULT_PRINT_TEMPLATE,
   mergePrintTemplate,

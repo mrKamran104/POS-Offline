@@ -43,6 +43,37 @@ export const api = {
     return fetchAPI('/app/info');
   },
 
+  /** Download a consistent SQLite backup (admin). Returns blob + suggested filename. */
+  async downloadBackup(): Promise<{ blob: Blob; filename: string }> {
+    const response = await fetch(`${API_BASE_URL}/backup`, {
+      headers: {
+        ...getAuthHeaders(),
+      },
+    });
+
+    if (!response.ok) {
+      let message = 'Backup failed';
+      try {
+        const data = await response.json();
+        message = data.error || message;
+      } catch {
+        // ignore
+      }
+      throw new Error(message);
+    }
+
+    const headerName = response.headers.get('X-Backup-Filename');
+    const filename =
+      headerName ||
+      `payilo-pos-backup-${new Date().toISOString().slice(0, 10)}.db`;
+    const blob = await response.blob();
+    return { blob, filename };
+  },
+
+  async listBackups(): Promise<{ filename: string; size: number; createdAt: string }[]> {
+    return fetchAPI('/backup/list');
+  },
+
   // Auth
   async adminExists() {
     return fetchAPI('/auth/admin-exists');
@@ -108,11 +139,19 @@ export const api = {
   async createProduct(product: {
     name: string;
     sku: string;
+    barcode?: string;
+    barcodeAlt?: string;
+    unit?: string;
+    company?: string;
     costPrice: number;
     sellingPrice: number;
+    wholesalePrice?: number;
     stock: number;
+    reorderLevel?: number;
+    maxStock?: number;
     category?: string;
     description?: string;
+    batchNo?: string;
     expiryDate?: string | null;
   }) {
     return fetchAPI('/products', {
@@ -124,11 +163,19 @@ export const api = {
   async updateProduct(id: string, updates: {
     name?: string;
     sku?: string;
+    barcode?: string;
+    barcodeAlt?: string;
+    unit?: string;
+    company?: string;
     costPrice?: number;
     sellingPrice?: number;
+    wholesalePrice?: number;
     stock?: number;
+    reorderLevel?: number;
+    maxStock?: number;
     category?: string;
     description?: string;
+    batchNo?: string;
     expiryDate?: string | null;
   }) {
     return fetchAPI(`/products/${id}`, {
@@ -191,6 +238,11 @@ export const api = {
     discount: number;
     total: number;
     profit: number;
+    paymentMethod?: string;
+    cashAmount?: number;
+    cardAmount?: number;
+    creditAmount?: number;
+    salesman?: string;
     notes?: string;
   }) {
     return fetchAPI('/invoices', {
@@ -225,6 +277,267 @@ export const api = {
 
   async deleteReturn(id: string) {
     return fetchAPI(`/returns/${id}`, { method: 'DELETE' });
+  },
+
+  // Suppliers
+  async getSuppliers() {
+    return fetchAPI('/suppliers');
+  },
+
+  async createSupplier(supplier: {
+    name: string;
+    phone: string;
+    email?: string;
+    address?: string;
+    company?: string;
+    notes?: string;
+  }) {
+    return fetchAPI('/suppliers', {
+      method: 'POST',
+      body: JSON.stringify(supplier),
+    });
+  },
+
+  async updateSupplier(id: string, updates: {
+    name?: string;
+    phone?: string;
+    email?: string;
+    address?: string;
+    company?: string;
+    notes?: string;
+  }) {
+    return fetchAPI(`/suppliers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  async deleteSupplier(id: string) {
+    return fetchAPI(`/suppliers/${id}`, { method: 'DELETE' });
+  },
+
+  // Purchases
+  async getPurchases() {
+    return fetchAPI('/purchases');
+  },
+
+  async createPurchase(purchase: {
+    supplierId?: string;
+    supplierName: string;
+    items: any[];
+    subtotal: number;
+    discount: number;
+    total: number;
+    notes?: string;
+    paidAmount?: number;
+    dueDate?: string;
+  }) {
+    return fetchAPI('/purchases', {
+      method: 'POST',
+      body: JSON.stringify(purchase),
+    });
+  },
+
+  async deletePurchase(id: string) {
+    return fetchAPI(`/purchases/${id}`, { method: 'DELETE' });
+  },
+
+  // Purchase returns
+  async getPurchaseReturns() {
+    return fetchAPI('/purchase-returns');
+  },
+  async createPurchaseReturn(data: Record<string, unknown>) {
+    return fetchAPI('/purchase-returns', { method: 'POST', body: JSON.stringify(data) });
+  },
+  async deletePurchaseReturn(id: string) {
+    return fetchAPI(`/purchase-returns/${id}`, { method: 'DELETE' });
+  },
+
+  // Supplier payables
+  async getPayableBalances() {
+    return fetchAPI('/payables/balances');
+  },
+  async getPayableLedger(supplierId: string) {
+    return fetchAPI(`/payables/ledger/${supplierId}`);
+  },
+  async createSupplierPayment(data: {
+    supplierId: string;
+    amount: number;
+    method?: string;
+    notes?: string;
+  }) {
+    return fetchAPI('/payables/payments', { method: 'POST', body: JSON.stringify(data) });
+  },
+  async deleteSupplierPayment(id: string) {
+    return fetchAPI(`/payables/payments/${id}`, { method: 'DELETE' });
+  },
+
+  // Stock adjustments
+  async getStockAdjustments() {
+    return fetchAPI('/stock-adjustments');
+  },
+  async createStockAdjustment(data: {
+    productId: string;
+    quantityDelta: number;
+    reason?: string;
+    notes?: string;
+  }) {
+    return fetchAPI('/stock-adjustments', { method: 'POST', body: JSON.stringify(data) });
+  },
+  async deleteStockAdjustment(id: string) {
+    return fetchAPI(`/stock-adjustments/${id}`, { method: 'DELETE' });
+  },
+
+  // Expenses
+  async getExpenses() {
+    return fetchAPI('/expenses');
+  },
+  async createExpense(data: Record<string, unknown>) {
+    return fetchAPI('/expenses', { method: 'POST', body: JSON.stringify(data) });
+  },
+  async deleteExpense(id: string) {
+    return fetchAPI(`/expenses/${id}`, { method: 'DELETE' });
+  },
+
+  // Quotations
+  async getQuotations() {
+    return fetchAPI('/quotations');
+  },
+  async createQuotation(data: Record<string, unknown>) {
+    return fetchAPI('/quotations', { method: 'POST', body: JSON.stringify(data) });
+  },
+  async updateQuotation(id: string, data: Record<string, unknown>) {
+    return fetchAPI(`/quotations/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+  },
+  async deleteQuotation(id: string) {
+    return fetchAPI(`/quotations/${id}`, { method: 'DELETE' });
+  },
+  async convertQuotation(id: string) {
+    return fetchAPI(`/quotations/${id}/convert`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  // Price list
+  async updatePriceList(updates: {
+    productId: string;
+    costPrice?: number;
+    sellingPrice?: number;
+    wholesalePrice?: number;
+  }[]) {
+    return fetchAPI('/price-list', { method: 'PUT', body: JSON.stringify({ updates }) });
+  },
+
+  // Reports
+  async getStockReport(filter: string = 'all') {
+    return fetchAPI(`/reports/stock?filter=${encodeURIComponent(filter)}`);
+  },
+  async getPurchaseReport(params?: { from?: string; to?: string; supplierId?: string }) {
+    const q = new URLSearchParams();
+    if (params?.from) q.set('from', params.from);
+    if (params?.to) q.set('to', params.to);
+    if (params?.supplierId) q.set('supplierId', params.supplierId);
+    const s = q.toString();
+    return fetchAPI(`/reports/purchases${s ? `?${s}` : ''}`);
+  },
+  async getItemProfitReport(params?: { from?: string; to?: string }) {
+    const q = new URLSearchParams();
+    if (params?.from) q.set('from', params.from);
+    if (params?.to) q.set('to', params.to);
+    const s = q.toString();
+    return fetchAPI(`/reports/item-profit${s ? `?${s}` : ''}`);
+  },
+  async getAgingReport() {
+    return fetchAPI('/reports/aging');
+  },
+
+  // Credit ledger
+  async getCreditBalances() {
+    return fetchAPI('/credit/balances');
+  },
+
+  async getCreditLedger(customerId: string) {
+    return fetchAPI(`/credit/ledger/${customerId}`);
+  },
+
+  async createCreditPayment(payment: {
+    customerId: string;
+    amount: number;
+    method?: string;
+    notes?: string;
+  }) {
+    return fetchAPI('/credit/payments', {
+      method: 'POST',
+      body: JSON.stringify(payment),
+    });
+  },
+
+  async deleteCreditPayment(id: string) {
+    return fetchAPI(`/credit/payments/${id}`, { method: 'DELETE' });
+  },
+
+  // Day close
+  async getDayCloseSummary(date?: string, tz?: string) {
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (tz) params.set('tz', tz);
+    const q = params.toString();
+    return fetchAPI(`/day-close/summary${q ? `?${q}` : ''}`);
+  },
+
+  async getDayCloses() {
+    return fetchAPI('/day-closes');
+  },
+
+  async getDayCloseStatus(date: string) {
+    return fetchAPI(`/day-closes/${date}`);
+  },
+
+  // Held / parked POS bills
+  async getHeldBills() {
+    return fetchAPI('/held-bills');
+  },
+
+  async createHeldBill(bill: {
+    customerId?: string;
+    customerName: string;
+    items: unknown[];
+    discount: number;
+    priceMode: 'retail' | 'wholesale';
+    subtotal: number;
+    label?: string;
+    salesman?: string;
+  }) {
+    return fetchAPI('/held-bills', {
+      method: 'POST',
+      body: JSON.stringify(bill),
+    });
+  },
+
+  async renameHeldBill(id: string, label: string) {
+    return fetchAPI(`/held-bills/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ label }),
+    });
+  },
+
+  async deleteHeldBill(id: string) {
+    return fetchAPI(`/held-bills/${id}`, { method: 'DELETE' });
+  },
+
+  async createDayClose(data: {
+    businessDate?: string;
+    timeZone?: string;
+    openingCash?: number;
+    closingCash?: number;
+    notes?: string;
+  }) {
+    return fetchAPI('/day-closes', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async reopenDayClose(id: string) {
+    return fetchAPI(`/day-closes/${id}`, { method: 'DELETE' });
   },
 
   // Settings

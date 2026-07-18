@@ -5,13 +5,11 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
-import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
 import {
   CASHIER_DEFAULT_PERMISSIONS,
@@ -23,7 +21,9 @@ import {
 } from '@/lib/permissions';
 import { Plus, Trash2, Loader2, Shield, User, KeyRound, RotateCcw } from 'lucide-react';
 import { z } from 'zod';
-import { PageShell, PageScroll } from '@/components/PageShell';
+import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
+import { cn } from '@/lib/utils';
 
 const cashierSchema = z.object({
   email: z.string().email('Please enter a valid email'),
@@ -51,6 +51,23 @@ const EDITABLE_SECTIONS = PERMISSION_SECTIONS.map((section) => ({
     return true;
   }),
 }));
+
+function Field({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn('flex flex-col gap-1 min-w-0', className)}>
+      <Label className="text-xs font-semibold text-foreground/80">{label}</Label>
+      {children}
+    </div>
+  );
+}
 
 export default function Users() {
   const { isAdmin, user: currentUser } = useAuth();
@@ -103,6 +120,12 @@ export default function Users() {
         count: `${resolved.pages.length} pages · ${resolved.actions.length} actions`,
       };
     });
+  }, [users]);
+
+  const summary = useMemo(() => {
+    const admins = users.filter((u) => u.role === 'admin').length;
+    const cashiers = users.filter((u) => u.role === 'cashier').length;
+    return { total: users.length, admins, cashiers, slots: 2 - users.length };
   }, [users]);
 
   if (!isAdmin) {
@@ -241,117 +264,176 @@ export default function Users() {
   };
 
   return (
-    <PageShell fillViewport>
-      <div className="mb-4 shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 md:mb-5">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold text-foreground">Shop Accounts</h1>
-          <p className="text-muted-foreground mt-1">
-            Manage admin & cashier accounts · configure page & action access ({users.length}/2)
+    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
+      <PageTitleBar
+        title="Shop Accounts"
+        subtitle="Admin & cashier · page / action access"
+        actions={
+          canAddCashier ? (
+            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+              <DialogTrigger asChild>
+                <Button size="sm" className="h-8">
+                  <Plus className="h-3.5 w-3.5 mr-1" />
+                  Add Cashier
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle className="text-base">Add Cashier Account</DialogTitle>
+                </DialogHeader>
+                <form onSubmit={handleAddCashier} className="space-y-3">
+                  <Field label="Full Name">
+                    <Input
+                      id="fullName"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      className="h-9"
+                      required
+                    />
+                  </Field>
+                  <Field label="Email">
+                    <Input
+                      id="newEmail"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="h-9"
+                      required
+                    />
+                  </Field>
+                  <Field label="Password">
+                    <Input
+                      id="newPassword"
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="h-9"
+                      required
+                    />
+                  </Field>
+                  <Button type="submit" className="w-full h-9" disabled={isSubmitting}>
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        Creating…
+                      </>
+                    ) : (
+                      'Create Cashier'
+                    )}
+                  </Button>
+                </form>
+              </DialogContent>
+            </Dialog>
+          ) : (
+            <Badge variant="secondary" className="font-normal">
+              {hasCashier ? 'Cashier slot filled' : 'Account limit (2)'}
+            </Badge>
+          )
+        }
+      />
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 shrink-0">
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Accounts</p>
+          <p className="text-lg font-bold tabular-nums">
+            {summary.total}
+            <span className="text-xs font-normal text-muted-foreground"> / 2</span>
           </p>
         </div>
-        {canAddCashier && (
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-            <DialogTrigger asChild>
-              <Button className="w-full sm:w-auto">
-                <Plus className="w-4 h-4 mr-2" />
-                Add Cashier
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Add Cashier Account</DialogTitle>
-              </DialogHeader>
-              <form onSubmit={handleAddCashier} className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="fullName">Full Name</Label>
-                  <Input id="fullName" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="newEmail">Email</Label>
-                  <Input id="newEmail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="newPassword">Password</Label>
-                  <Input id="newPassword" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-                </div>
-                <Button type="submit" className="w-full" disabled={isSubmitting}>
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Creating...
-                    </>
-                  ) : (
-                    'Create Cashier'
-                  )}
-                </Button>
-              </form>
-            </DialogContent>
-          </Dialog>
-        )}
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Admin</p>
+          <p className="text-lg font-bold tabular-nums">{summary.admins}</p>
+        </div>
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Cashier</p>
+          <p className="text-lg font-bold tabular-nums">{summary.cashiers}</p>
+        </div>
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Open slots</p>
+          <p className="text-lg font-bold tabular-nums text-primary">{Math.max(0, summary.slots)}</p>
+        </div>
       </div>
 
-      <PageScroll className="space-y-6 pb-4">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Shield className="w-5 h-5" />
+      <div className="flex min-h-0 flex-1 flex-col rounded-md border bg-card overflow-hidden">
+        <div className="flex items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+          <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
             User accounts
-          </CardTitle>
-          <CardDescription>
-            Admin has full access. Open <strong>Manage access</strong> on a cashier to control pages, create/delete actions, and profit visibility.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {loading ? (
-            <div className="flex justify-center py-8">
-              <Loader2 className="w-6 h-6 animate-spin text-primary" />
-            </div>
-          ) : (
+          </span>
+          <span className="text-[11px] text-muted-foreground">
+            Admin = full access · Manage access on cashier
+          </span>
+        </div>
+
+        {loading ? (
+          <div className="flex flex-1 items-center justify-center py-12">
+            <Loader2 className="w-6 h-6 animate-spin text-primary" />
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-auto">
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Access</TableHead>
-                  <TableHead>Joined</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="h-8 text-xs">Name</TableHead>
+                  <TableHead className="h-8 text-xs">Email</TableHead>
+                  <TableHead className="h-8 text-xs">Role</TableHead>
+                  <TableHead className="h-8 text-xs">Access</TableHead>
+                  <TableHead className="h-8 text-xs">Joined</TableHead>
+                  <TableHead className="h-8 text-xs text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {users.map((user) => {
-                  const summary = accessSummary.find((s) => s.id === user.id);
+                  const summaryRow = accessSummary.find((s) => s.id === user.id);
                   return (
-                    <TableRow key={user.id}>
-                      <TableCell className="font-medium">{user.fullName || '—'}</TableCell>
-                      <TableCell>{user.email}</TableCell>
-                      <TableCell>
-                        <Badge variant={user.role === 'admin' ? 'default' : 'secondary'} className="gap-1 capitalize">
-                          {user.role === 'admin' ? <Shield className="w-3 h-3" /> : <User className="w-3 h-3" />}
+                    <TableRow key={user.id} className="text-sm">
+                      <TableCell className="py-2 font-medium">{user.fullName || '—'}</TableCell>
+                      <TableCell className="py-2">{user.email}</TableCell>
+                      <TableCell className="py-2">
+                        <Badge
+                          variant={user.role === 'admin' ? 'default' : 'secondary'}
+                          className="gap-1 capitalize text-[11px]"
+                        >
+                          {user.role === 'admin' ? (
+                            <Shield className="w-3 h-3" />
+                          ) : (
+                            <User className="w-3 h-3" />
+                          )}
                           {user.role}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">{summary?.count}</TableCell>
-                      <TableCell>{new Date(user.createdAt).toLocaleDateString()}</TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="py-2 text-xs text-muted-foreground">
+                        {summaryRow?.count}
+                      </TableCell>
+                      <TableCell className="py-2 text-xs tabular-nums">
+                        {new Date(user.createdAt).toLocaleDateString()}
+                      </TableCell>
+                      <TableCell className="py-2 text-right">
                         <div className="flex justify-end gap-1">
                           {user.role === 'cashier' && (
                             <>
-                              <Button size="sm" variant="outline" onClick={() => openAccessEditor(user)}>
-                                <KeyRound className="w-4 h-4 mr-1.5" />
-                                Manage access
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-xs"
+                                onClick={() => openAccessEditor(user)}
+                              >
+                                <KeyRound className="w-3.5 h-3.5 mr-1" />
+                                Access
                               </Button>
                               <Button
                                 variant="ghost"
                                 size="icon"
+                                className="h-7 w-7"
                                 onClick={() => handleDeleteUser(user.id, user.fullName || user.email)}
                               >
-                                <Trash2 className="w-4 h-4 text-destructive" />
+                                <Trash2 className="w-3.5 h-3.5 text-destructive" />
                               </Button>
                             </>
                           )}
                           {user.role === 'admin' && (
-                            <Badge variant="outline" className="font-normal">All permissions</Badge>
+                            <Badge variant="outline" className="font-normal text-[11px]">
+                              All permissions
+                            </Badge>
                           )}
                         </div>
                       </TableCell>
@@ -360,72 +442,80 @@ export default function Users() {
                 })}
                 {users.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                    <TableCell colSpan={6} className="text-center text-muted-foreground py-10 text-sm">
                       No users found. Complete admin setup on the login page.
                     </TableCell>
                   </TableRow>
                 )}
               </TableBody>
             </Table>
-          )}
-        </CardContent>
-      </Card>
-      </PageScroll>
+          </div>
+        )}
+      </div>
 
       <Sheet open={!!accessUser} onOpenChange={(open) => !open && closeAccessEditor()}>
-        <SheetContent className="w-full sm:max-w-lg overflow-y-auto">
-          <SheetHeader className="text-left pb-4">
-            <SheetTitle>Manage access</SheetTitle>
-            <SheetDescription>
-              {accessUser?.fullName || accessUser?.email} — toggle pages and permissions. Changes apply on next sign-in for that user.
-            </SheetDescription>
-          </SheetHeader>
+        <SheetContent className="w-full sm:max-w-lg overflow-y-auto p-0">
+          <div className="border-b border-primary/15 bg-primary/[0.06] px-4 py-3">
+            <SheetHeader className="text-left space-y-1">
+              <SheetTitle className="text-base">Manage access</SheetTitle>
+              <SheetDescription className="text-xs">
+                {accessUser?.fullName || accessUser?.email} — toggles apply on next sign-in
+              </SheetDescription>
+            </SheetHeader>
+          </div>
 
-          <div className="space-y-6 pb-8">
+          <div className="space-y-4 p-4 pb-8">
             {EDITABLE_SECTIONS.map((section) => (
-              <div key={section.id}>
-                <div className="mb-3">
-                  <h3 className="font-semibold text-sm">{section.title}</h3>
-                  <p className="text-xs text-muted-foreground mt-0.5">{section.description}</p>
+              <div key={section.id} className="rounded-md border border-border overflow-hidden">
+                <div className="border-b bg-muted/50 px-3 py-1.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                    {section.title}
+                  </h3>
+                  <p className="text-[10px] text-muted-foreground mt-0.5">{section.description}</p>
                 </div>
-                <div className="space-y-2">
+                <div className="divide-y divide-border/70">
                   {section.items.map((item) => {
                     const isPage = section.id === 'pages';
                     const id = item.id as PageId & ActionId;
-                    const enabled = isPage ? draftPages.includes(id as PageId) : draftActions.includes(id as ActionId);
+                    const enabled = isPage
+                      ? draftPages.includes(id as PageId)
+                      : draftActions.includes(id as ActionId);
                     return (
-                      <div
+                      <label
                         key={item.id}
-                        className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 bg-card"
+                        className="flex items-center justify-between gap-3 px-3 py-2 cursor-pointer hover:bg-primary/[0.04]"
                       >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium">{item.label}</p>
-                          {item.hint && <p className="text-xs text-muted-foreground">{item.hint}</p>}
-                        </div>
+                        <span className="min-w-0">
+                          <span className="text-xs font-medium block">{item.label}</span>
+                          {item.hint ? (
+                            <span className="text-[10px] text-muted-foreground">{item.hint}</span>
+                          ) : null}
+                        </span>
                         <Switch
                           checked={enabled}
                           onCheckedChange={(checked) =>
-                            isPage ? togglePage(id as PageId, checked) : toggleAction(id as ActionId, checked)
+                            isPage
+                              ? togglePage(id as PageId, checked)
+                              : toggleAction(id as ActionId, checked)
                           }
                         />
-                      </div>
+                      </label>
                     );
                   })}
                 </div>
-                <Separator className="mt-6" />
               </div>
             ))}
 
-            <div className="flex flex-col sm:flex-row gap-2 pt-2">
-              <Button variant="outline" className="flex-1" onClick={resetAccessDefaults}>
-                <RotateCcw className="w-4 h-4 mr-2" />
+            <div className="flex flex-col sm:flex-row gap-2 pt-1">
+              <Button variant="outline" size="sm" className="flex-1 h-9" onClick={resetAccessDefaults}>
+                <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
                 Reset defaults
               </Button>
-              <Button className="flex-1" onClick={handleSaveAccess} disabled={savingAccess}>
+              <Button size="sm" className="flex-1 h-9" onClick={handleSaveAccess} disabled={savingAccess}>
                 {savingAccess ? (
                   <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Saving...
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                    Saving…
                   </>
                 ) : (
                   'Save access'

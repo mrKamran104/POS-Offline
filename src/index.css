@@ -39,64 +39,69 @@ All colors MUST be HSL.
     --success: 142 76% 36%;
     --success-foreground: 0 0% 100%;
 
-    --radius: 0.5rem;
+    --radius: 0.375rem;
 
-    --sidebar-background: 0 0% 98%;
+    /* Sidebar matches Payilo teal primary (same brand everywhere) */
+    --sidebar-background: 195 35% 97%;
+    --sidebar-foreground: 200 25% 22%;
+    --sidebar-primary: 195 85% 41%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 195 55% 92%;
+    --sidebar-accent-foreground: 195 85% 28%;
+    --sidebar-border: 195 30% 88%;
+    --sidebar-ring: 195 85% 41%;
 
-    --sidebar-foreground: 240 5.3% 26.1%;
-
-    --sidebar-primary: 240 5.9% 10%;
-
-    --sidebar-primary-foreground: 0 0% 98%;
-
-    --sidebar-accent: 240 4.8% 95.9%;
-
-    --sidebar-accent-foreground: 240 5.9% 10%;
-
-    --sidebar-border: 220 13% 91%;
-
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --shop-header: 195 85% 41%;
+    --shop-header-foreground: 0 0% 100%;
+    --shop-grid: 214 32% 91%;
+    --shop-row-alt: 210 40% 99%;
   }
 
   .dark {
-    --background: 222 47% 7%;
-    --foreground: 210 40% 98%;
+    --background: 200 25% 8%;
+    --foreground: 195 20% 96%;
 
-    --card: 222 47% 11%;
-    --card-foreground: 210 40% 98%;
+    --card: 200 22% 11%;
+    --card-foreground: 195 20% 96%;
 
-    --popover: 222 47% 11%;
-    --popover-foreground: 210 40% 98%;
+    --popover: 200 22% 11%;
+    --popover-foreground: 195 20% 96%;
 
-    --primary: 195 85% 41%;
+    --primary: 195 85% 45%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 217 33% 18%;
-    --secondary-foreground: 210 40% 98%;
+    --secondary: 200 18% 18%;
+    --secondary-foreground: 195 20% 96%;
 
-    --muted: 217 33% 18%;
-    --muted-foreground: 215 20% 65%;
+    --muted: 200 18% 16%;
+    --muted-foreground: 195 12% 65%;
 
-    --accent: 174 72% 56%;
+    --accent: 174 55% 35%;
     --accent-foreground: 0 0% 100%;
 
-    --destructive: 0 63% 31%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 63% 42%;
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 217 33% 18%;
-    --input: 217 33% 18%;
-    --ring: 195 85% 41%;
+    --border: 200 16% 20%;
+    --input: 200 16% 20%;
+    --ring: 195 85% 45%;
 
-    --success: 142 76% 36%;
+    --success: 142 60% 40%;
     --success-foreground: 0 0% 100%;
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
+
+    --sidebar-background: 200 28% 10%;
+    --sidebar-foreground: 195 20% 92%;
+    --sidebar-primary: 195 85% 45%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --sidebar-accent: 195 40% 16%;
+    --sidebar-accent-foreground: 195 70% 80%;
+    --sidebar-border: 200 18% 18%;
+    --sidebar-ring: 195 85% 45%;
+
+    --shop-header: 195 85% 38%;
+    --shop-header-foreground: 0 0% 100%;
+    --shop-grid: 200 16% 20%;
+    --shop-row-alt: 200 22% 9%;
   }
 }
 

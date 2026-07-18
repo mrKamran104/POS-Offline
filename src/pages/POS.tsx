@@ -1,448 +1,1440 @@
-import { useState, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { printThermalReceipt } from '@/lib/print';
+import { HeldBillsDialog } from '@/components/pos/HeldBillsDialog';
+import { PosCustomerDialog } from '@/components/pos/PosCustomerDialog';
+import {
+  drainLegacyLocalHeldBills,
+  toInvoiceItems,
+  type CartLine,
+  type HeldBill,
+} from '@/lib/posHeldBills';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { usePermissions } from '@/hooks/usePermissions';
-import { Minus, Plus, Trash2, ShoppingCart, Search, Package, Printer, X, CheckCircle, Receipt, Tag } from 'lucide-react';
+import {
+  Minus,
+  Plus,
+  Trash2,
+  Search,
+  Printer,
+  Eraser,
+  PauseCircle,
+  ListOrdered,
+  AlertTriangle,
+  UserPlus,
+  UserPen,
+  ChevronDown,
+  Phone,
+} from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
-import { InvoiceItem, Invoice } from '@/types/pos';
+import { PageTitleBar } from '@/components/PageTitleBar';
+import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { api } from '@/lib/api';
+import { Invoice, Product } from '@/types/pos';
+import { cn } from '@/lib/utils';
+
+type PriceMode = 'retail' | 'wholesale';
+
+function getUnitPrice(product: Product, mode: PriceMode) {
+  if (mode === 'wholesale') {
+    const w = product.wholesalePrice ?? 0;
+    return w > 0 ? w : product.sellingPrice;
+  }
+  return product.sellingPrice;
+}
 
 export default function POS() {
-  const { products, customers, addInvoice } = usePOS();
+  const { products, customers, addInvoice, addCustomer, updateCustomer } = usePOS();
   const { settings, logoUrl } = usePrintAssets();
-  const { formatMoney, currency, isLowStock } = useShopLocale();
+  const { formatMoney, currency, timezone, todayKey } = useShopLocale();
   const { toast } = useToast();
   const { can, canViewProfit } = usePermissions();
   const canApplyDiscount = can('discount.apply');
-  
-  const [cart, setCart] = useState<InvoiceItem[]>([]);
-  const [selectedCustomer, setSelectedCustomer] = useState<string>('');
-  const [discount, setDiscount] = useState(0);
+  const canCreateCustomer = can('customers.create');
+  const canEditCustomer = can('customers.edit');
+
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [selectedCustomer, setSelectedCustomer] = useState('walk-in');
+  const [customerQuery, setCustomerQuery] = useState('');
+  const [customerOpen, setCustomerOpen] = useState(false);
+  const [customerDialog, setCustomerDialog] = useState<'create' | 'edit' | null>(null);
+  const [customerSaving, setCustomerSaving] = useState(false);
+  const [discount, setDiscount] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [showSuccessDialog, setShowSuccessDialog] = useState(false);
-  const [lastInvoiceNumber, setLastInvoiceNumber] = useState('');
-  const [lastInvoice, setLastInvoice] = useState<Invoice | null>(null);
+  const [qtyToAdd, setQtyToAdd] = useState('1');
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  const [priceMode, setPriceMode] = useState<PriceMode>('retail');
+  const [salesman, setSalesman] = useState('');
+  const [holdLabel, setHoldLabel] = useState('');
+  const [activeLineId, setActiveLineId] = useState<string | null>(null);
+  const [highlightProductId, setHighlightProductId] = useState<string | null>(null);
+  const [remarks, setRemarks] = useState('');
+  const [amountReceived, setAmountReceived] = useState('');
+  const [printReceipt, setPrintReceipt] = useState(true);
+  const [checkingOut, setCheckingOut] = useState(false);
+  const [heldOpen, setHeldOpen] = useState(false);
+  const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
+  const [dayClosed, setDayClosed] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  /** Abuzar-style: Shift+V temporary invoice margin (not always on screen) */
+  const [marginOpen, setMarginOpen] = useState(false);
+  /** Skip first priceMode effect so cart is not rewritten on mount */
+  const priceModeReady = useRef(false);
+
+  const searchRef = useRef<HTMLInputElement>(null);
+  const qtyRef = useRef<HTMLInputElement>(null);
+
+  const refreshHeldBills = useCallback(async () => {
+    try {
+      const rows = (await api.getHeldBills()) as HeldBill[];
+      setHeldBills(Array.isArray(rows) ? rows : []);
+    } catch {
+      setHeldBills([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    const key = todayKey();
+    api
+      .getDayCloseStatus(key)
+      .then((res) => setDayClosed(!!res?.closed))
+      .catch(() => setDayClosed(false));
+  }, [todayKey, timezone]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  /** Load held bills from DB; migrate legacy localStorage once */
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        let rows = (await api.getHeldBills()) as HeldBill[];
+        if (!cancelled) setHeldBills(Array.isArray(rows) ? rows : []);
+
+        const legacy = drainLegacyLocalHeldBills();
+        if (legacy.length === 0) return;
+
+        for (const bill of legacy) {
+          try {
+            await api.createHeldBill({
+              customerId: bill.customerId,
+              customerName: bill.customerName,
+              items: bill.items,
+              discount: bill.discount,
+              priceMode: bill.priceMode,
+              subtotal: bill.subtotal,
+              label: bill.label,
+              salesman: bill.salesman,
+            });
+          } catch {
+            // keep going — best-effort migrate
+          }
+        }
+        rows = (await api.getHeldBills()) as HeldBill[];
+        if (!cancelled) setHeldBills(Array.isArray(rows) ? rows : []);
+      } catch {
+        if (!cancelled) setHeldBills([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** Retail/wholesale: update catalog rates only; keep manually edited (locked) rates */
+  useEffect(() => {
+    if (!priceModeReady.current) {
+      priceModeReady.current = true;
+      return;
+    }
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.rateLocked) return item;
+        const product = products.find((p) => p.id === item.productId);
+        if (!product) return item;
+        const unitPrice = getUnitPrice(product, priceMode);
+        if (Math.abs(item.sellingPrice - unitPrice) < 0.001) return item;
+        return {
+          ...item,
+          sellingPrice: unitPrice,
+          total: item.quantity * unitPrice,
+        };
+      })
+    );
+    // only when priceMode changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [priceMode]);
 
   const categories = useMemo(() => {
-    const cats = new Set(products.map(p => p.category).filter(Boolean));
-    return ['all', ...Array.from(cats)];
+    const cats = new Set(products.map((p) => p.category).filter(Boolean));
+    return ['all', ...Array.from(cats).sort()];
   }, [products]);
 
   const filteredProducts = useMemo(() => {
-    return products.filter(product => {
-      const matchesSearch = product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                           product.sku.toLowerCase().includes(searchTerm.toLowerCase());
+    const term = searchTerm.trim().toLowerCase();
+    return products.filter((product) => {
+      const matchesSearch =
+        !term ||
+        product.name.toLowerCase().includes(term) ||
+        product.sku.toLowerCase().includes(term) ||
+        (product.barcode || '').toLowerCase().includes(term) ||
+        (product.barcodeAlt || '').toLowerCase().includes(term) ||
+        (product.company || '').toLowerCase().includes(term);
       const matchesCategory = selectedCategory === 'all' || product.category === selectedCategory;
       return matchesSearch && matchesCategory;
     });
   }, [products, searchTerm, selectedCategory]);
 
-  const addToCart = (productId: string) => {
-    const product = products.find(p => p.id === productId);
-    if (!product) return;
+  const selectedCustomerObj = useMemo(
+    () =>
+      selectedCustomer === 'walk-in'
+        ? null
+        : customers.find((c) => c.id === selectedCustomer) || null,
+    [customers, selectedCustomer]
+  );
 
-    if (product.stock < 1) {
-      toast({ title: 'Out of stock', variant: 'destructive' });
-      return;
-    }
+  const customerName = selectedCustomerObj?.name || 'Walk-in Customer';
 
-    const existingItem = cart.find(item => item.productId === productId);
-    if (existingItem) {
-      if (existingItem.quantity >= product.stock) {
-        toast({ title: 'Insufficient stock', variant: 'destructive' });
+  const filteredCustomers = useMemo(() => {
+    const q = customerQuery.trim().toLowerCase();
+    const list = !q
+      ? customers
+      : customers.filter(
+          (c) =>
+            c.name.toLowerCase().includes(q) ||
+            c.phone.includes(q) ||
+            (c.email || '').toLowerCase().includes(q)
+        );
+    return list.slice(0, 40);
+  }, [customers, customerQuery]);
+
+  const findProduct = useCallback(
+    (term: string): Product | undefined => {
+      const q = term.trim().toLowerCase();
+      if (!q) return undefined;
+      return (
+        products.find((p) => (p.barcode || '').toLowerCase() === q) ||
+        products.find((p) => (p.barcodeAlt || '').toLowerCase() === q) ||
+        products.find((p) => p.sku.toLowerCase() === q) ||
+        products.find((p) => p.name.toLowerCase() === q) ||
+        products.find(
+          (p) =>
+            p.name.toLowerCase().includes(q) ||
+            p.sku.toLowerCase().includes(q) ||
+            (p.barcode || '').toLowerCase().includes(q) ||
+            (p.barcodeAlt || '').toLowerCase().includes(q)
+        )
+      );
+    },
+    [products]
+  );
+
+  const addToCart = useCallback(
+    (productId: string, qty = 1) => {
+      const product = products.find((p) => p.id === productId);
+      if (!product) return;
+
+      if (product.stock < 1) {
+        toast({ title: 'Out of stock', variant: 'destructive' });
         return;
       }
-      setCart(cart.map(item =>
-        item.productId === productId
-          ? { ...item, quantity: item.quantity + 1, total: (item.quantity + 1) * item.sellingPrice }
-          : item
-      ));
-    } else {
-      setCart([...cart, {
-        productId: product.id,
-        productName: product.name,
-        quantity: 1,
-        costPrice: product.costPrice,
-        sellingPrice: product.sellingPrice,
-        total: product.sellingPrice,
-      }]);
+
+      const addQty = Math.max(1, Math.floor(qty));
+      const unitPrice = getUnitPrice(product, priceMode);
+
+      setCart((prev) => {
+        const existing = prev.find((item) => item.productId === productId);
+        if (existing) {
+          const nextQty = existing.quantity + addQty;
+          if (nextQty > product.stock) {
+            toast({
+              title: 'Insufficient stock',
+              description: `Available: ${product.stock}`,
+              variant: 'destructive',
+            });
+            return prev;
+          }
+          // Keep custom rate if cashier locked the line
+          const price = existing.rateLocked ? existing.sellingPrice : unitPrice;
+          return prev.map((item) =>
+            item.productId === productId
+              ? { ...item, quantity: nextQty, sellingPrice: price, total: nextQty * price }
+              : item
+          );
+        }
+        if (addQty > product.stock) {
+          toast({
+            title: 'Insufficient stock',
+            description: `Available: ${product.stock}`,
+            variant: 'destructive',
+          });
+          return prev;
+        }
+        return [
+          ...prev,
+          {
+            productId: product.id,
+            productName: product.name,
+            quantity: addQty,
+            costPrice: product.costPrice,
+            sellingPrice: unitPrice,
+            total: addQty * unitPrice,
+            rateLocked: false,
+          },
+        ];
+      });
+      setActiveLineId(productId);
+      setHighlightProductId(productId);
+      window.setTimeout(() => setHighlightProductId(null), 600);
+    },
+    [products, priceMode, toast]
+  );
+
+  const handleScanAdd = () => {
+    const term = searchTerm.trim();
+    if (!term) {
+      searchRef.current?.focus();
+      return;
     }
+    const product = findProduct(term);
+    if (!product) {
+      toast({ title: 'Item not found', description: term, variant: 'destructive' });
+      return;
+    }
+    const qty = parseInt(qtyToAdd, 10) || 1;
+    addToCart(product.id, qty);
+    setSearchTerm('');
+    setQtyToAdd('1');
+    searchRef.current?.focus();
   };
 
-  const updateQuantity = (productId: string, delta: number) => {
-    const product = products.find(p => p.id === productId);
+  const updateQuantity = (productId: string, nextQty: number) => {
+    const product = products.find((p) => p.id === productId);
     if (!product) return;
+    const qty = Math.max(0, Math.min(product.stock, Math.floor(nextQty)));
+    if (qty <= 0) {
+      setCart((prev) => prev.filter((item) => item.productId !== productId));
+      return;
+    }
+    setCart((prev) =>
+      prev.map((item) =>
+        item.productId === productId
+          ? { ...item, quantity: qty, total: qty * item.sellingPrice }
+          : item
+      )
+    );
+  };
 
-    setCart(cart.map(item => {
-      if (item.productId === productId) {
-        const newQuantity = Math.max(1, Math.min(product.stock, item.quantity + delta));
-        return { ...item, quantity: newQuantity, total: newQuantity * item.sellingPrice };
-      }
-      return item;
-    }).filter(item => item.quantity > 0));
+  const updateLineRate = (productId: string, rate: number) => {
+    if (rate < 0 || Number.isNaN(rate)) return;
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.productId !== productId) return item;
+        const product = products.find((p) => p.id === productId);
+        const catalog = product ? getUnitPrice(product, priceMode) : rate;
+        // Manual edit locks the rate so retail/wholesale toggle won't overwrite it
+        const locked = Math.abs(rate - catalog) > 0.001;
+        return {
+          ...item,
+          sellingPrice: rate,
+          total: item.quantity * rate,
+          rateLocked: locked,
+        };
+      })
+    );
   };
 
   const removeFromCart = (productId: string) => {
-    setCart(cart.filter(item => item.productId !== productId));
+    setCart((prev) => prev.filter((item) => item.productId !== productId));
+    if (activeLineId === productId) setActiveLineId(null);
   };
 
-  const clearCart = () => {
+  const clearBill = () => {
     setCart([]);
-    setSelectedCustomer('');
-    setDiscount(0);
+    setSelectedCustomer('walk-in');
+    setCustomerQuery('');
+    setDiscount('');
+    setSearchTerm('');
+    setQtyToAdd('1');
+    setActiveLineId(null);
+    setPriceMode('retail');
+    setSalesman('');
+    setHoldLabel('');
+    setRemarks('');
+    setAmountReceived('');
+    searchRef.current?.focus();
   };
 
-  const subtotal = cart.reduce((sum, item) => sum + item.total, 0);
-  const total = subtotal - discount;
-  const totalCost = cart.reduce((sum, item) => sum + (item.costPrice * item.quantity), 0);
-  const profit = total - totalCost;
-
-  const handleCheckout = async () => {
-    if (cart.length === 0) {
-      toast({ title: 'Cart is empty', variant: 'destructive' });
+  const openNewCustomer = () => {
+    if (!canCreateCustomer) {
+      toast({ title: 'Permission denied', variant: 'destructive' });
       return;
     }
+    setCustomerDialog('create');
+  };
 
-    const customer = customers.find(c => c.id === selectedCustomer);
-    
+  const openEditCustomer = () => {
+    if (!selectedCustomerObj) {
+      toast({ title: 'Select a customer to edit', variant: 'destructive' });
+      return;
+    }
+    if (!canEditCustomer) {
+      toast({ title: 'Permission denied', variant: 'destructive' });
+      return;
+    }
+    setCustomerDialog('edit');
+  };
+
+  const handleCustomerSave = async (data: {
+    name: string;
+    phone: string;
+    email?: string;
+    address?: string;
+  }) => {
+    setCustomerSaving(true);
     try {
+      if (customerDialog === 'edit' && selectedCustomerObj) {
+        await updateCustomer(selectedCustomerObj.id, data);
+        toast({ title: 'Customer updated', description: data.name });
+      } else {
+        const created = await addCustomer(data);
+        setSelectedCustomer(created.id);
+        toast({ title: 'Customer saved', description: data.name });
+      }
+      setCustomerDialog(null);
+      setCustomerOpen(false);
+      setCustomerQuery('');
+      searchRef.current?.focus();
+    } catch (error) {
+      toast({
+        title: 'Customer save failed',
+        description: error instanceof Error ? error.message : 'Unknown error',
+        variant: 'destructive',
+      });
+    } finally {
+      setCustomerSaving(false);
+    }
+  };
+
+  const discountValue = Math.max(0, parseFloat(discount) || 0);
+  const subtotal = cart.reduce((sum, item) => sum + item.total, 0);
+  const total = Math.max(0, subtotal - discountValue);
+  const totalCost = cart.reduce((sum, item) => sum + item.costPrice * item.quantity, 0);
+  const profit = total - totalCost;
+  const profitPct = total > 0 ? (profit / total) * 100 : 0;
+  const totalQty = cart.reduce((sum, item) => sum + item.quantity, 0);
+
+  const openMarginPeek = () => {
+    if (!canViewProfit) {
+      toast({
+        title: 'Permission denied',
+        description: 'Profit view is not allowed for this account.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (cart.length === 0) {
+      toast({ title: 'Bill is empty', variant: 'destructive' });
+      return;
+    }
+    setMarginOpen(true);
+  };
+
+  const receivedValue = Math.max(0, parseFloat(amountReceived) || 0);
+  const changeDue = Math.round((receivedValue - total) * 100) / 100;
+
+  // Keep tendered amount in sync with net total (Abuzar-style exact by default)
+  useEffect(() => {
+    setAmountReceived(total > 0 ? String(total) : '');
+  }, [total]);
+
+  const saveBill = async () => {
+    if (checkingOut) return;
+    if (cart.length === 0) {
+      toast({ title: 'Bill is empty', variant: 'destructive' });
+      return;
+    }
+    if (discountValue > subtotal) {
+      toast({ title: 'Discount cannot exceed subtotal', variant: 'destructive' });
+      return;
+    }
+    if (receivedValue + 0.001 < total) {
+      toast({
+        title: 'Amount received is short',
+        description: `Need at least ${formatMoney(total)}`,
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (dayClosed) {
+      toast({
+        title: 'Day already closed',
+        description: 'Sale will still save — reopen the day from Day Close if needed.',
+      });
+    }
+
+    setCheckingOut(true);
+    try {
+      const netTotal = total;
+      const netProfit = netTotal - totalCost;
+      const change = Math.max(0, changeDue);
+      const noteParts = [
+        priceMode === 'wholesale' ? 'Wholesale' : 'Retail',
+        `Paid: ${receivedValue}`,
+        change > 0 ? `Change: ${change}` : null,
+        remarks.trim() || null,
+      ].filter(Boolean);
+
+      const salesmanName = salesman.trim() || undefined;
+      const invoiceItems = toInvoiceItems(cart);
+      const notes = noteParts.join(' · ');
+
       const { invoiceNumber, id } = await addInvoice({
-        customerId: selectedCustomer || undefined,
-        customerName: customer?.name || 'Walk-in Customer',
-        items: cart,
+        customerId: selectedCustomer !== 'walk-in' ? selectedCustomer : undefined,
+        customerName,
+        items: invoiceItems,
         subtotal,
-        discount,
-        total,
-        profit,
-        notes: '',
+        discount: discountValue,
+        total: netTotal,
+        profit: netProfit,
+        paymentMethod: 'cash',
+        cashAmount: netTotal,
+        cardAmount: 0,
+        creditAmount: 0,
+        salesman: salesmanName,
+        notes,
       });
 
-      // Create invoice object for printing with real invoice number
       const invoiceForPrint: Invoice = {
         id,
         invoiceNumber,
-        customerId: selectedCustomer || undefined,
-        customerName: customer?.name || 'Walk-in Customer',
-        items: cart,
+        customerId: selectedCustomer !== 'walk-in' ? selectedCustomer : undefined,
+        customerName,
+        items: invoiceItems,
         subtotal,
-        discount,
-        total,
-        profit,
+        discount: discountValue,
+        total: netTotal,
+        profit: netProfit,
+        paymentMethod: 'cash',
+        cashAmount: netTotal,
+        cardAmount: 0,
+        creditAmount: 0,
+        salesman: salesmanName,
         createdAt: new Date().toISOString(),
-        notes: '',
+        notes,
       };
 
-      setLastInvoiceNumber(invoiceNumber);
-      setLastInvoice(invoiceForPrint);
-      setShowSuccessDialog(true);
-      
-      toast({ title: `Invoice ${invoiceNumber} created successfully` });
-      printThermalReceipt(invoiceForPrint, settings, logoUrl);
-      clearCart();
-    } catch (error) {
-      toast({ title: 'Failed to create invoice', variant: 'destructive' });
+      clearBill();
+
+      if (printReceipt) {
+        printThermalReceipt(invoiceForPrint, settings, logoUrl);
+      }
+
+      toast({
+        title: `Saved ${invoiceNumber}`,
+        description:
+          change > 0
+            ? `Change: ${formatMoney(change)} · Ready for next bill`
+            : 'Ready for next bill',
+      });
+      searchRef.current?.focus();
+    } catch {
+      toast({ title: 'Failed to save bill', variant: 'destructive' });
+    } finally {
+      setCheckingOut(false);
     }
   };
 
-  const handlePrintAgain = () => {
-    if (lastInvoice) {
-      printThermalReceipt(lastInvoice, settings, logoUrl);
+  const handleHoldBill = async () => {
+    if (cart.length === 0) {
+      toast({ title: 'Nothing to hold', variant: 'destructive' });
+      return;
+    }
+    let label = holdLabel.trim();
+    if (!label) {
+      const prompted = window.prompt('Hold label (optional)', customerName);
+      if (prompted === null) return;
+      label = prompted.trim();
+    }
+    try {
+      await api.createHeldBill({
+        customerId: selectedCustomer,
+        customerName,
+        items: cart,
+        discount: discountValue,
+        priceMode,
+        subtotal,
+        label: label || undefined,
+        salesman: salesman.trim() || undefined,
+      });
+      await refreshHeldBills();
+      toast({ title: 'Bill held', description: `${cart.length} items parked. Use F6 to recall.` });
+      clearBill();
+    } catch (err) {
+      toast({
+        title: 'Failed to hold bill',
+        description: err instanceof Error ? err.message : 'Try again',
+        variant: 'destructive',
+      });
     }
   };
+
+  const handleRecall = async (bill: HeldBill) => {
+    if (cart.length > 0) {
+      toast({
+        title: 'Clear or save current bill first',
+        variant: 'destructive',
+      });
+      return;
+    }
+    try {
+      await api.deleteHeldBill(bill.id);
+      // Infer rateLocked for older held bills that predate the flag
+      setCart(
+        (bill.items || []).map((item) => {
+          if (item.rateLocked) return { ...item, rateLocked: true };
+          const product = products.find((p) => p.id === item.productId);
+          if (!product) return { ...item, rateLocked: false };
+          const retail = product.sellingPrice;
+          const wholesale = getUnitPrice(product, 'wholesale');
+          const matchesCatalog =
+            Math.abs(item.sellingPrice - retail) < 0.001 ||
+            Math.abs(item.sellingPrice - wholesale) < 0.001;
+          return { ...item, rateLocked: !matchesCatalog };
+        })
+      );
+      setSelectedCustomer(bill.customerId || 'walk-in');
+      setDiscount(bill.discount > 0 ? String(bill.discount) : '');
+      setPriceMode(bill.priceMode);
+      setSalesman(bill.salesman || '');
+      setHoldLabel(bill.label || '');
+      await refreshHeldBills();
+      setHeldOpen(false);
+      toast({ title: 'Bill recalled' });
+      searchRef.current?.focus();
+    } catch (err) {
+      toast({
+        title: 'Failed to recall bill',
+        description: err instanceof Error ? err.message : 'Try again',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  const handleDeleteHeld = async (id: string) => {
+    try {
+      await api.deleteHeldBill(id);
+      await refreshHeldBills();
+    } catch (err) {
+      toast({
+        title: 'Failed to delete held bill',
+        description: err instanceof Error ? err.message : 'Try again',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  const handleRenameHeld = async (id: string, label: string) => {
+    try {
+      await api.renameHeldBill(id, label);
+      await refreshHeldBills();
+    } catch (err) {
+      toast({
+        title: 'Failed to rename',
+        description: err instanceof Error ? err.message : 'Try again',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  useEffect(() => {
+    searchRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Abuzar: Shift+V = invoice margin / P&L peek (works even while typing)
+      if (e.shiftKey && (e.key === 'V' || e.key === 'v')) {
+        e.preventDefault();
+        openMarginPeek();
+        return;
+      }
+
+      if (heldOpen || customerDialog || marginOpen) {
+        return;
+      }
+
+      const tag = (e.target as HTMLElement)?.tagName;
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+      if (e.key === 'F2') {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+      if (e.key === 'F3') {
+        e.preventDefault();
+        openNewCustomer();
+      }
+      if (e.key === 'F4') {
+        e.preventDefault();
+        qtyRef.current?.focus();
+        qtyRef.current?.select();
+      }
+      if (e.key === 'F5') {
+        e.preventDefault();
+        handleHoldBill();
+      }
+      if (e.key === 'F6') {
+        e.preventDefault();
+        void refreshHeldBills();
+        setHeldOpen(true);
+      }
+      if (e.key === 'F7') {
+        e.preventDefault();
+        setCustomerOpen(true);
+      }
+      if (e.key === 'F8') {
+        e.preventDefault();
+        clearBill();
+      }
+      if (e.key === 'F9') {
+        e.preventDefault();
+        void saveBill();
+      }
+      if (e.key === 'Delete' && !inInput && activeLineId) {
+        e.preventDefault();
+        removeFromCart(activeLineId);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    heldOpen,
+    customerDialog,
+    marginOpen,
+    activeLineId,
+    cart,
+    discountValue,
+    subtotal,
+    selectedCustomer,
+    priceMode,
+    canViewProfit,
+    amountReceived,
+    remarks,
+    checkingOut,
+  ]);
+
+  const shopTime = new Date(nowTick).toLocaleString(undefined, {
+    timeZone: timezone,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
   return (
-    <PageShell fillViewport className="flex flex-col lg:flex-row gap-4">
-      {/* Products Section */}
-      <div className="flex-1 flex flex-col min-h-0 order-2 lg:order-1">
-        <Card className="flex-1 flex flex-col">
-          <CardHeader className="pb-4 px-3 sm:px-6">
-            <div className="flex flex-col gap-3">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground w-4 h-4" />
+    <PageShell fillViewport className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0">
+      <PageTitleBar
+        title="Sale Invoice"
+        subtitle={shopTime}
+        notice={
+          dayClosed ? (
+            <p className="text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
+              <AlertTriangle className="h-3 w-3" />
+              Today is closed — sales still allowed; reopen from Day Close if correcting.
+            </p>
+          ) : undefined
+        }
+        actions={
+          <>
+          <div className="flex items-center gap-0.5 rounded border p-0.5 mr-1">
+            <Button
+              type="button"
+              size="sm"
+              variant={priceMode === 'retail' ? 'default' : 'ghost'}
+              className="h-7 px-2.5 text-xs"
+              onClick={() => setPriceMode('retail')}
+            >
+              Retail
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={priceMode === 'wholesale' ? 'default' : 'ghost'}
+              className="h-7 px-2.5 text-xs"
+              onClick={() => setPriceMode('wholesale')}
+            >
+              Wholesale
+            </Button>
+          </div>
+          <Button type="button" size="sm" variant="outline" className="h-8" onClick={clearBill}>
+            <Eraser className="h-3.5 w-3.5 mr-1" />
+            Clear Bill
+          </Button>
+          <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleHoldBill}>
+            <PauseCircle className="h-3.5 w-3.5 mr-1" />
+            Hold
+            {heldBills.length > 0 && (
+              <Badge className="ml-1 h-4 px-1 text-[10px]">{heldBills.length}</Badge>
+            )}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8"
+            onClick={() => {
+              void refreshHeldBills();
+              setHeldOpen(true);
+            }}
+          >
+            <ListOrdered className="h-3.5 w-3.5 mr-1" />
+            Recall
+          </Button>
+          </>
+        }
+      />
+
+      {/* Scan + customer row */}
+      <div className="grid grid-cols-1 gap-2 lg:grid-cols-[1.2fr_90px_minmax(220px,1.1fr)_110px_110px_100px]">
+        <div className="space-y-1">
+          <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+            Item Code / Barcode / Name
+          </Label>
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              ref={searchRef}
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleScanAdd();
+                }
+              }}
+              placeholder="Scan barcode or type code / name, then Enter"
+              className="h-10 pl-9 font-medium"
+              autoComplete="off"
+            />
+          </div>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Qty</Label>
+          <Input
+            ref={qtyRef}
+            type="number"
+            min="1"
+            value={qtyToAdd}
+            onChange={(e) => setQtyToAdd(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleScanAdd();
+              }
+            }}
+            className="h-10"
+          />
+        </div>
+        <div className="space-y-1 min-w-0">
+          <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+            Customer (F7)
+          </Label>
+          <div className="flex gap-1">
+            <Popover open={customerOpen} onOpenChange={setCustomerOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 flex-1 justify-between px-2.5 font-normal"
+                >
+                  <span className="truncate text-left">
+                    {selectedCustomerObj ? (
+                      <>
+                        <span className="font-medium">{selectedCustomerObj.name}</span>
+                        {selectedCustomerObj.phone && (
+                          <span className="text-muted-foreground text-xs ml-1">
+                            · {selectedCustomerObj.phone}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      'Walk-in Customer'
+                    )}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-[320px] p-2" align="start">
                 <Input
-                  placeholder="Search products..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="pl-10"
+                  value={customerQuery}
+                  onChange={(e) => setCustomerQuery(e.target.value)}
+                  placeholder="Search name / phone..."
+                  className="h-8 mb-2"
+                  autoFocus
                 />
-              </div>
-              <Select value={selectedCategory} onValueChange={setSelectedCategory}>
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Category" />
-                </SelectTrigger>
-                <SelectContent>
-                  {categories.map(cat => (
-                    <SelectItem key={cat} value={cat}>
-                      {cat === 'all' ? 'All Categories' : cat}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </CardHeader>
-          <CardContent className="flex-1 p-3 sm:p-4 pt-0 overflow-hidden">
-            {filteredProducts.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
-                <Package className="w-12 h-12 mb-2 opacity-50" />
-                <p>No products found</p>
-              </div>
-            ) : (
-              <ScrollArea className="h-full pr-2 sm:pr-4">
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2 sm:gap-3">
-                  {filteredProducts.map((product) => (
+                <div className="max-h-56 overflow-auto rounded border">
+                  <button
+                    type="button"
+                    className={cn(
+                      'w-full px-2.5 py-1.5 text-left text-sm hover:bg-primary/10',
+                      selectedCustomer === 'walk-in' && 'bg-primary/10 font-medium'
+                    )}
+                    onClick={() => {
+                      setSelectedCustomer('walk-in');
+                      setCustomerOpen(false);
+                      setCustomerQuery('');
+                    }}
+                  >
+                    Walk-in Customer
+                  </button>
+                  {filteredCustomers.map((c) => (
                     <button
-                      key={product.id}
-                      onClick={() => addToCart(product.id)}
-                      disabled={product.stock < 1}
-                      className={`
-                        relative p-3 sm:p-4 rounded-xl border-2 text-left transition-all duration-200 touch-manipulation
-                        ${product.stock < 1 
-                          ? 'border-border bg-muted/50 opacity-60 cursor-not-allowed' 
-                          : 'border-border hover:border-primary hover:shadow-lg active:scale-[0.98] bg-card cursor-pointer'
-                        }
-                      `}
-                    >
-                      <div className="mb-2">
-                        <h3 className="font-semibold text-xs sm:text-sm line-clamp-2">{product.name}</h3>
-                        <p className="text-xs text-muted-foreground hidden sm:block">{product.sku}</p>
-                      </div>
-                      <div className="flex items-end justify-between">
-                        <span className="text-sm sm:text-lg font-bold text-primary">{formatMoney(product.sellingPrice)}</span>
-                        <Badge 
-                          variant={isLowStock(product.stock) ? 'destructive' : 'secondary'}
-                          className="text-xs"
-                        >
-                          {product.stock}
-                        </Badge>
-                      </div>
-                      {product.stock < 1 && (
-                        <div className="absolute inset-0 flex items-center justify-center bg-background/80 rounded-xl">
-                          <Badge variant="destructive" className="text-xs">Out of Stock</Badge>
-                        </div>
+                      key={c.id}
+                      type="button"
+                      className={cn(
+                        'w-full px-2.5 py-1.5 text-left text-sm hover:bg-primary/10 border-t border-border/60',
+                        selectedCustomer === c.id && 'bg-primary/10 font-medium'
                       )}
+                      onClick={() => {
+                        setSelectedCustomer(c.id);
+                        setCustomerOpen(false);
+                        setCustomerQuery('');
+                      }}
+                    >
+                      <span className="block truncate">{c.name}</span>
+                      <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                        <Phone className="h-2.5 w-2.5" />
+                        {c.phone || '—'}
+                      </span>
                     </button>
                   ))}
+                  {filteredCustomers.length === 0 && (
+                    <p className="px-2.5 py-3 text-xs text-muted-foreground text-center">
+                      No match — use New Customer
+                    </p>
+                  )}
                 </div>
-              </ScrollArea>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Cart Section */}
-      <Card className="w-full lg:w-[400px] xl:w-[440px] flex flex-col order-1 lg:order-2 max-h-[50vh] lg:max-h-none border-0 shadow-xl overflow-hidden">
-        <div className="bg-gradient-to-br from-primary to-primary/80 px-4 py-4 text-primary-foreground">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-white/15 backdrop-blur-sm">
-                <ShoppingCart className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="font-semibold text-base leading-tight">Current Sale</h2>
-                <p className="text-xs text-primary-foreground/80">
-                  {cart.length === 0 ? 'No items yet' : `${cart.length} item${cart.length !== 1 ? 's' : ''} in cart`}
-                </p>
-              </div>
-            </div>
-            {cart.length > 0 && (
+              </PopoverContent>
+            </Popover>
+            {canCreateCustomer && (
               <Button
-                variant="secondary"
-                size="sm"
-                className="h-8 bg-white/15 text-primary-foreground border-0 hover:bg-white/25"
-                onClick={clearCart}
+                type="button"
+                size="icon"
+                variant="outline"
+                className="h-10 w-10 shrink-0"
+                title="New customer (F3)"
+                onClick={openNewCustomer}
               >
-                <X className="w-3.5 h-3.5 mr-1" />
-                Clear
+                <UserPlus className="h-4 w-4" />
+              </Button>
+            )}
+            {canEditCustomer && (
+              <Button
+                type="button"
+                size="icon"
+                variant="outline"
+                className="h-10 w-10 shrink-0"
+                title="Edit selected customer"
+                disabled={!selectedCustomerObj}
+                onClick={openEditCustomer}
+              >
+                <UserPen className="h-4 w-4" />
               </Button>
             )}
           </div>
         </div>
+        <div className="space-y-1">
+          <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Salesman</Label>
+          <Input
+            value={salesman}
+            onChange={(e) => setSalesman(e.target.value)}
+            placeholder="Name"
+            className="h-10"
+          />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Hold label</Label>
+          <Input
+            value={holdLabel}
+            onChange={(e) => setHoldLabel(e.target.value)}
+            placeholder="Optional"
+            className="h-10"
+          />
+        </div>
+        <div className="flex items-end">
+          <Button type="button" className="h-10 w-full" onClick={handleScanAdd}>
+            Add Item
+          </Button>
+        </div>
+      </div>
 
-        <CardContent className="flex-1 flex flex-col p-4 pt-4 overflow-hidden bg-card">
-          <div className="mb-4 rounded-xl border bg-muted/30 p-3">
-            <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Customer</Label>
-            <Select value={selectedCustomer} onValueChange={setSelectedCustomer}>
-              <SelectTrigger className="mt-2 border-0 bg-background shadow-sm">
-                <SelectValue placeholder="Walk-in Customer" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="walk-in">Walk-in Customer</SelectItem>
-                {customers.map((customer) => (
-                  <SelectItem key={customer.id} value={customer.id}>
-                    {customer.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+      {selectedCustomerObj && (
+        <div className="flex flex-wrap items-center gap-2 rounded border border-primary/20 bg-primary/[0.04] px-2.5 py-1.5 text-[11px]">
+          <Badge variant="secondary" className="font-normal">
+            {selectedCustomerObj.name}
+          </Badge>
+          {selectedCustomerObj.phone && (
+            <span className="text-muted-foreground flex items-center gap-1">
+              <Phone className="h-3 w-3" />
+              {selectedCustomerObj.phone}
+            </span>
+          )}
+          {selectedCustomerObj.address && (
+            <span className="text-muted-foreground truncate max-w-[280px]">
+              {selectedCustomerObj.address}
+            </span>
+          )}
+          {canEditCustomer && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-xs ml-auto"
+              onClick={openEditCustomer}
+            >
+              <UserPen className="h-3 w-3 mr-1" />
+              Edit
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* Bill + items */}
+      <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[1.35fr_1fr]">
+        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
+          <div className="flex items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Bill Detail
+            </span>
+            <span className="text-xs text-muted-foreground">
+              Lines <b className="text-foreground">{cart.length}</b> · Qty{' '}
+              <b className="text-foreground">{totalQty}</b>
+            </span>
           </div>
 
-          <ScrollArea className="flex-1 -mx-1 px-1">
-            {cart.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-10 text-muted-foreground rounded-xl border border-dashed bg-muted/20">
-                <div className="p-4 rounded-full bg-muted/50 mb-3">
-                  <Receipt className="w-8 h-8 opacity-40" />
-                </div>
-                <p className="text-sm font-medium">Cart is empty</p>
-                <p className="text-xs mt-1">Select products to start a sale</p>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {cart.map((item) => (
-                  <div
-                    key={item.productId}
-                    className="group rounded-xl border bg-background p-3 shadow-sm hover:shadow-md transition-shadow"
-                  >
-                    <div className="flex items-start justify-between gap-2 mb-2.5">
-                      <div className="min-w-0 flex-1">
-                        <p className="font-medium text-sm leading-snug truncate">{item.productName}</p>
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                          {formatMoney(item.sellingPrice)} × {item.quantity}
+          <div className="min-h-0 flex-1 overflow-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="h-8 w-10 text-xs">#</TableHead>
+                  <TableHead className="h-8 text-xs">Item Name</TableHead>
+                  <TableHead className="h-8 w-[88px] text-center text-xs">Qty</TableHead>
+                  <TableHead className="h-8 w-[100px] text-right text-xs">Rate</TableHead>
+                  <TableHead className="h-8 w-[100px] text-right text-xs">Amount</TableHead>
+                  <TableHead className="h-8 w-10" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {cart.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="h-28 text-center text-sm text-muted-foreground">
+                      Scan item to start sale
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  cart.map((item, index) => (
+                    <TableRow
+                      key={item.productId}
+                      onClick={() => setActiveLineId(item.productId)}
+                      className={cn(
+                        'cursor-pointer text-sm',
+                        activeLineId === item.productId && 'bg-primary/10'
+                      )}
+                    >
+                      <TableCell className="py-1 text-xs text-muted-foreground">{index + 1}</TableCell>
+                      <TableCell className="py-1">
+                        <p className="font-medium leading-tight">{item.productName}</p>
+                        <p className="text-[11px] text-muted-foreground font-mono">
+                          {products.find((p) => p.id === item.productId)?.sku}
                         </p>
-                      </div>
-                      <p className="font-semibold text-sm shrink-0">{formatMoney(item.total)}</p>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <div className="inline-flex items-center rounded-lg border bg-muted/40 p-0.5">
+                      </TableCell>
+                      <TableCell className="py-1">
+                        <div className="inline-flex w-full items-center justify-center gap-0.5 rounded border p-0.5">
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              updateQuantity(item.productId, item.quantity - 1);
+                            }}
+                          >
+                            <Minus className="h-3 w-3" />
+                          </Button>
+                          <Input
+                            type="number"
+                            min="1"
+                            value={item.quantity}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              updateQuantity(item.productId, parseInt(e.target.value, 10) || 0)
+                            }
+                            className="h-6 w-12 border-0 p-0 text-center text-sm font-semibold shadow-none focus-visible:ring-0"
+                          />
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              updateQuantity(item.productId, item.quantity + 1);
+                            }}
+                          >
+                            <Plus className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                      <TableCell className="py-1 text-right">
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={item.sellingPrice}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) =>
+                            updateLineRate(item.productId, parseFloat(e.target.value) || 0)
+                          }
+                          title={
+                            item.rateLocked
+                              ? 'Custom rate (locked) — retail/wholesale toggle will not change this'
+                              : 'Edit rate to lock a custom price'
+                          }
+                          className={cn(
+                            'ml-auto h-7 w-[88px] text-right text-sm tabular-nums',
+                            item.rateLocked && 'border-amber-500/60 bg-amber-50 dark:bg-amber-950/30'
+                          )}
+                        />
+                      </TableCell>
+                      <TableCell className="py-1 text-right font-semibold tabular-nums">
+                        {formatMoney(item.total)}
+                      </TableCell>
+                      <TableCell className="py-1">
                         <Button
+                          type="button"
                           size="icon"
                           variant="ghost"
-                          className="h-7 w-7 rounded-md"
-                          onClick={() => updateQuantity(item.productId, -1)}
+                          className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeFromCart(item.productId);
+                          }}
                         >
-                          <Minus className="w-3 h-3" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </Button>
-                        <span className="w-8 text-center text-sm font-semibold tabular-nums">{item.quantity}</span>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-7 w-7 rounded-md"
-                          onClick={() => updateQuantity(item.productId, 1)}
-                        >
-                          <Plus className="w-3 h-3" />
-                        </Button>
-                      </div>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                        onClick={() => removeFromCart(item.productId)}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </ScrollArea>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
 
-          {cart.length > 0 && (
-            <div className="mt-4 pt-4 border-t space-y-4">
-              {canApplyDiscount && (
-                <div className="rounded-xl border bg-muted/20 p-3">
-                  <Label className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-                    <Tag className="w-3.5 h-3.5" />
-                    Discount ({currency})
-                  </Label>
+          <div className="border-t bg-muted/30 p-3 space-y-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="rounded border bg-background px-2 py-1.5">
+                <p className="text-[10px] uppercase text-muted-foreground">Subtotal</p>
+                <p className="text-sm font-semibold tabular-nums">{formatMoney(subtotal)}</p>
+              </div>
+              <div className="rounded border bg-background px-2 py-1.5">
+                <p className="text-[10px] uppercase text-muted-foreground">Discount ({currency})</p>
+                {canApplyDiscount ? (
                   <Input
                     type="number"
                     min="0"
                     step="0.01"
-                    value={discount || ''}
-                    onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)}
-                    className="mt-2 bg-background"
-                    placeholder="0.00"
+                    value={discount}
+                    onChange={(e) => setDiscount(e.target.value)}
+                    className="h-7 border-0 p-0 text-sm font-semibold shadow-none focus-visible:ring-0"
+                    placeholder="0"
                   />
-                </div>
-              )}
-
-              <div className="rounded-xl bg-muted/40 p-4 space-y-2.5">
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">Subtotal</span>
-                  <span className="font-medium tabular-nums">{formatMoney(subtotal)}</span>
-                </div>
-                {discount > 0 && (
-                  <div className="flex justify-between text-sm text-destructive">
-                    <span>Discount</span>
-                    <span className="tabular-nums">-{formatMoney(discount)}</span>
-                  </div>
+                ) : (
+                  <p className="text-sm font-semibold tabular-nums">{formatMoney(discountValue)}</p>
                 )}
-                {canViewProfit && (
-                  <div className="flex justify-between text-xs text-muted-foreground pb-1">
-                    <span>Profit</span>
-                    <span className="text-emerald-600 font-medium tabular-nums">{formatMoney(profit)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between items-center pt-3 border-t border-border/60">
-                  <span className="font-semibold">Total</span>
-                  <span className="text-xl font-bold text-primary tabular-nums">{formatMoney(total)}</span>
-                </div>
               </div>
-
-              <Button
-                className="w-full h-12 text-base font-semibold shadow-md"
-                size="lg"
-                onClick={handleCheckout}
+              <div className="rounded border bg-background px-2 py-1.5">
+                <p className="text-[10px] uppercase text-muted-foreground">Received ({currency})</p>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={amountReceived}
+                  onChange={(e) => setAmountReceived(e.target.value)}
+                  className="h-7 border-0 p-0 text-sm font-semibold shadow-none focus-visible:ring-0 tabular-nums"
+                  placeholder="0"
+                />
+              </div>
+              <div
+                className={cn(
+                  'rounded border px-2 py-1.5',
+                  changeDue >= 0
+                    ? 'border-emerald-500/30 bg-emerald-500/10'
+                    : 'border-destructive/30 bg-destructive/10'
+                )}
               >
-                <Printer className="w-5 h-5 mr-2" />
-                Complete Sale & Print
+                <p className="text-[10px] uppercase text-muted-foreground">
+                  {changeDue >= 0 ? 'Change' : 'Short'}
+                </p>
+                <p
+                  className={cn(
+                    'text-sm font-bold tabular-nums',
+                    changeDue >= 0 ? 'text-emerald-700' : 'text-destructive'
+                  )}
+                >
+                  {formatMoney(Math.abs(changeDue))}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-[10px] uppercase text-muted-foreground">Remarks</Label>
+              <Textarea
+                value={remarks}
+                onChange={(e) => setRemarks(e.target.value)}
+                placeholder="Optional bill notes..."
+                rows={2}
+                className="min-h-[56px] resize-none text-sm"
+              />
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-baseline gap-3">
+                  <span className="text-sm font-semibold uppercase text-muted-foreground">Net Total</span>
+                  <span className="text-3xl font-black tabular-nums text-primary leading-none">
+                    {formatMoney(total)}
+                  </span>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+                  <Checkbox
+                    checked={printReceipt}
+                    onCheckedChange={(v) => setPrintReceipt(v === true)}
+                  />
+                  Print receipt after save
+                </label>
+              </div>
+              <Button
+                type="button"
+                size="lg"
+                className="h-11 min-w-[200px] text-base font-bold"
+                disabled={cart.length === 0 || checkingOut}
+                onClick={() => void saveBill()}
+              >
+                <Printer className="h-4 w-4 mr-2" />
+                {checkingOut ? 'Saving…' : 'Save Bill (F9)'}
               </Button>
             </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Success Dialog */}
-      <Dialog open={showSuccessDialog} onOpenChange={setShowSuccessDialog}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-green-600">
-              <CheckCircle className="w-6 h-6" />
-              Invoice Created
-            </DialogTitle>
-          </DialogHeader>
-          <div className="py-4 text-center">
-            <p className="text-muted-foreground mb-2">Invoice Number</p>
-            <p className="text-3xl font-bold text-primary">{lastInvoiceNumber}</p>
-            {lastInvoice && (
-              <div className="mt-4 p-4 bg-accent/50 rounded-lg text-sm">
-                <div className="flex justify-between mb-1">
-                  <span className="text-muted-foreground">Customer</span>
-                  <span className="font-medium">{lastInvoice.customerName}</span>
-                </div>
-                <div className="flex justify-between mb-1">
-                  <span className="text-muted-foreground">Items</span>
-                  <span className="font-medium">{lastInvoice.items.length}</span>
-                </div>
-                <div className="flex justify-between text-base font-bold pt-2 border-t">
-                  <span>Total</span>
-                  <span>{formatMoney(lastInvoice.total)}</span>
-                </div>
-              </div>
-            )}
           </div>
-          <DialogFooter className="flex-col sm:flex-row gap-2">
-            <Button variant="outline" onClick={handlePrintAgain} className="w-full sm:w-auto">
-              <Printer className="w-4 h-4 mr-2" />
-              Print Again
-            </Button>
-            <Button onClick={() => setShowSuccessDialog(false)} className="w-full sm:w-auto">
+        </div>
+
+        {/* Item list */}
+        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
+          <div className="border-b bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Item Master Lookup
+            </span>
+          </div>
+          <div className="flex gap-1 overflow-x-auto border-b px-2 py-1.5">
+            {categories.map((cat) => (
+              <Button
+                key={cat}
+                type="button"
+                size="sm"
+                variant={selectedCategory === cat ? 'default' : 'outline'}
+                className="h-7 shrink-0 px-2.5 text-xs"
+                onClick={() => setSelectedCategory(cat)}
+              >
+                {cat === 'all' ? 'All' : cat}
+              </Button>
+            ))}
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="h-8 text-xs">Code</TableHead>
+                  <TableHead className="h-8 text-xs">Name</TableHead>
+                  <TableHead className="h-8 text-right text-xs">Stock</TableHead>
+                  <TableHead className="h-8 text-right text-xs">
+                    {priceMode === 'wholesale' ? 'W.Sale' : 'Retail'}
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredProducts.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={4} className="h-24 text-center text-sm text-muted-foreground">
+                      No items found
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  filteredProducts.map((product) => {
+                    const out = product.stock < 1;
+                    const price = getUnitPrice(product, priceMode);
+                    return (
+                      <TableRow
+                        key={product.id}
+                        onClick={() => {
+                          if (!out) {
+                            addToCart(product.id, parseInt(qtyToAdd, 10) || 1);
+                            searchRef.current?.focus();
+                          }
+                        }}
+                        className={cn(
+                          'text-sm',
+                          out ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-accent/60',
+                          highlightProductId === product.id && 'bg-primary/15'
+                        )}
+                      >
+                        <TableCell className="py-1 font-mono text-xs">{product.sku}</TableCell>
+                        <TableCell className="py-1">
+                          <p className="font-medium leading-tight line-clamp-1">{product.name}</p>
+                          {product.company && (
+                            <p className="text-[10px] text-muted-foreground">{product.company}</p>
+                          )}
+                        </TableCell>
+                        <TableCell
+                          className={cn(
+                            'py-1 text-right tabular-nums text-xs font-semibold',
+                            out && 'text-destructive'
+                          )}
+                        >
+                          {product.stock}
+                        </TableCell>
+                        <TableCell className="py-1 text-right font-semibold tabular-nums text-xs">
+                          {formatMoney(price)}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      </div>
+
+      <HotkeyBar hint="Enter = Add · Retail/Wholesale rates auto">
+        <Hotkey keys="F2" label="Search" />
+        <Hotkey keys="F3" label="New Customer" />
+        <Hotkey keys="F4" label="Qty" />
+        <Hotkey keys="F5" label="Hold" />
+        <Hotkey keys="F6" label="Recall" />
+        <Hotkey keys="F7" label="Customer" />
+        <Hotkey keys="F8" label="Clear" />
+        <Hotkey keys="F9" label="Save Bill" />
+        {canViewProfit && <Hotkey keys="Shift+V" label="Margin" />}
+        <Hotkey keys="Del" label="Remove Line" />
+      </HotkeyBar>
+
+      {/* Abuzar-style temporary margin peek (Shift+V) */}
+      <Dialog open={marginOpen} onOpenChange={setMarginOpen}>
+        <DialogContent className="max-w-xs p-0 gap-0 overflow-hidden">
+          <DialogHeader className="border-b bg-primary/10 px-4 py-2.5">
+            <DialogTitle className="text-base">Invoice Margin</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 px-4 py-3 text-sm">
+            <div className="flex justify-between gap-4">
+              <span className="text-muted-foreground">Subtotal</span>
+              <span className="font-semibold tabular-nums">{formatMoney(subtotal)}</span>
+            </div>
+            <div className="flex justify-between gap-4">
+              <span className="text-muted-foreground">Discount</span>
+              <span className="font-semibold tabular-nums">{formatMoney(discountValue)}</span>
+            </div>
+            <div className="flex justify-between gap-4 border-t pt-2">
+              <span className="text-muted-foreground">Net Total</span>
+              <span className="font-bold tabular-nums">{formatMoney(total)}</span>
+            </div>
+            <div className="flex justify-between gap-4">
+              <span className="text-muted-foreground">Cost</span>
+              <span className="font-semibold tabular-nums">{formatMoney(totalCost)}</span>
+            </div>
+            <div className="flex justify-between gap-4 border-t pt-2">
+              <span className="font-medium">Gross Profit</span>
+              <span
+                className={cn(
+                  'font-bold tabular-nums',
+                  profit >= 0 ? 'text-emerald-600' : 'text-destructive'
+                )}
+              >
+                {formatMoney(profit)}
+              </span>
+            </div>
+            <div className="flex justify-between gap-4">
+              <span className="text-muted-foreground">Margin %</span>
+              <span
+                className={cn(
+                  'font-semibold tabular-nums',
+                  profitPct >= 0 ? 'text-emerald-600' : 'text-destructive'
+                )}
+              >
+                {profitPct.toFixed(1)}%
+              </span>
+            </div>
+          </div>
+          <DialogFooter className="px-4 py-2.5 border-t">
+            <Button size="sm" onClick={() => setMarginOpen(false)}>
               Close
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <HeldBillsDialog
+        open={heldOpen}
+        onOpenChange={setHeldOpen}
+        bills={heldBills}
+        formatMoney={formatMoney}
+        onRecall={(bill) => void handleRecall(bill)}
+        onDelete={(id) => void handleDeleteHeld(id)}
+        onRename={handleRenameHeld}
+      />
+
+      <PosCustomerDialog
+        open={!!customerDialog}
+        onOpenChange={(open) => !open && setCustomerDialog(null)}
+        mode={customerDialog === 'edit' ? 'edit' : 'create'}
+        initial={customerDialog === 'edit' ? selectedCustomerObj : null}
+        saving={customerSaving}
+        onSave={handleCustomerSave}
+      />
     </PageShell>
   );
 }
