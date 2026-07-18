@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { printSimpleA4Table } from '@/lib/print';
@@ -215,14 +216,12 @@ export default function DayClosePage() {
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
-      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg md:text-xl font-bold leading-tight">Day Close</h1>
-          <p className="text-[11px] text-muted-foreground">
-            End-of-day register · Cash drawer
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1.5 items-center">
+      <PageTitleBar
+        title="Day Close"
+        icon={CalendarCheck}
+        subtitle="End-of-day register · Cash drawer"
+        actions={
+          <>
           <Input
             type="date"
             value={date}
@@ -265,8 +264,9 @@ export default function DayClosePage() {
               Closed
             </Badge>
           )}
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {loading && !summary ? (
         <div className="flex h-40 items-center justify-center text-muted-foreground">

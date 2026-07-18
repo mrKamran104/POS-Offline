@@ -43,6 +43,7 @@ import {
   Plus,
   Trash2,
   Search,
+  ShoppingCart,
   Printer,
   Eraser,
   PauseCircle,
@@ -770,6 +771,7 @@ export default function POS() {
     <PageShell fillViewport className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0">
       <PageTitleBar
         title="Sale Invoice"
+        icon={ShoppingCart}
         subtitle={shopTime}
         notice={
           dayClosed ? (

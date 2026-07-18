@@ -10,9 +10,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Loader2, Printer, RefreshCw } from 'lucide-react';
+import { Loader2, Printer, RefreshCw, Hourglass } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { printSimpleA4Table } from '@/lib/print';
@@ -87,12 +88,12 @@ export default function AgingReport() {
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
-      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg md:text-xl font-bold leading-tight">Aging Report</h1>
-          <p className="text-[11px] text-muted-foreground">Customer credit by days outstanding</p>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
+      <PageTitleBar
+        title="Aging Report"
+        icon={Hourglass}
+        subtitle="Customer credit by days outstanding"
+        actions={
+          <>
           <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void load()}>
             <RefreshCw className="h-3.5 w-3.5 mr-1" />
             Refresh
@@ -101,8 +102,9 @@ export default function AgingReport() {
             <Printer className="h-3.5 w-3.5 mr-1" />
             Print
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
         {BUCKET_KEYS.map((k) => (

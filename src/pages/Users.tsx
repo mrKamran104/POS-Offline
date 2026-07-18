@@ -267,6 +267,7 @@ export default function Users() {
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
       <PageTitleBar
         title="Shop Accounts"
+        icon={Shield}
         subtitle="Admin & cashier · page / action access"
         actions={
           canAddCashier ? (

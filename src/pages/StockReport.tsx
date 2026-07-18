@@ -18,9 +18,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Loader2, Printer, RefreshCw, Package } from 'lucide-react';
+import { Loader2, Printer, RefreshCw, Package, Boxes } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { printSimpleA4Table } from '@/lib/print';
@@ -113,12 +114,12 @@ export default function StockReport() {
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
-      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg md:text-xl font-bold leading-tight">Stock Report</h1>
-          <p className="text-[11px] text-muted-foreground">On-hand · Low · Out of stock</p>
-        </div>
-        <div className="flex flex-wrap gap-1.5 items-center">
+      <PageTitleBar
+        title="Stock Report"
+        icon={Boxes}
+        subtitle="On-hand · Low · Out of stock"
+        actions={
+          <>
           <Select value={filter} onValueChange={setFilter}>
             <SelectTrigger className="h-8 w-[140px]">
               <SelectValue />
@@ -137,8 +138,9 @@ export default function StockReport() {
             <Printer className="h-3.5 w-3.5 mr-1" />
             Print
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {data && (
         <div className="flex flex-wrap gap-1.5">

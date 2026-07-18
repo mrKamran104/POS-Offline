@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
 import { useShopLocale } from '@/hooks/useShopLocale';
@@ -286,24 +287,17 @@ export default function Returns() {
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
-      {/* Header */}
-      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg md:text-xl font-bold leading-tight flex items-center gap-2">
-            <RotateCcw className="h-5 w-5 text-orange-600" />
-            Sale Return
-          </h1>
-          <p className="text-[11px] text-muted-foreground">
-            Return against invoice · Stock restore · F9 to process
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
+      <PageTitleBar
+        title="Sale Return"
+        icon={RotateCcw}
+        subtitle="Return against invoice · Stock restore · F9 to process"
+        actions={
           <Button type="button" size="sm" variant="outline" className="h-8" onClick={resetForm}>
             <Eraser className="h-3.5 w-3.5 mr-1" />
             Clear
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Invoice lookup */}
       <div className="rounded-md border bg-card p-2.5">

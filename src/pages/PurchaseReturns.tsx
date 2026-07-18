@@ -31,9 +31,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Search, Save, Trash2, Loader2, RotateCcw, Minus, Plus } from 'lucide-react';
+import { Search, Save, Trash2, Loader2, RotateCcw, Minus, Plus, PackageMinus } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import type { Product, Purchase, PurchaseItem, PurchaseReturn } from '@/types/pos';
@@ -266,24 +267,25 @@ export default function PurchaseReturns() {
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
-      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg md:text-xl font-bold leading-tight">Purchase Returns</h1>
-          <p className="text-[11px] text-muted-foreground">Return stock to supplier · Reduce on-hand</p>
-        </div>
-        {can('purchaseReturns.create') && (
-          <Button
-            type="button"
-            size="sm"
-            className="h-8 font-bold"
-            disabled={saving || lines.length === 0}
-            onClick={() => void handleSave()}
-          >
-            {saving ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
-            Save Return
-          </Button>
-        )}
-      </div>
+      <PageTitleBar
+        title="Purchase Returns"
+        icon={PackageMinus}
+        subtitle="Return stock to supplier · Reduce on-hand"
+        actions={
+          can('purchaseReturns.create') ? (
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 font-bold"
+              disabled={saving || lines.length === 0}
+              onClick={() => void handleSave()}
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
+              Save Return
+            </Button>
+          ) : undefined
+        }
+      />
 
       <div className="rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase text-muted-foreground flex items-center gap-2">

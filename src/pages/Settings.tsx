@@ -15,7 +15,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { Save, Loader2 } from 'lucide-react';
+import { Save, Loader2, Settings } from 'lucide-react';
 import { LicenseInfoCard } from '@/components/LicenseInfoCard';
 import { SoftwareInfoCard } from '@/components/SoftwareInfoCard';
 import { DatabaseBackupCard } from '@/components/DatabaseBackupCard';
@@ -129,6 +129,7 @@ export default function SettingsPage() {
     <PageShell fillViewport>
       <PageTitleBar
         title="Shop Settings"
+        icon={Settings}
         subtitle="Currency, timezone, inventory, backup, software & license"
         actions={
           <Button type="submit" form="shop-settings-form" size="sm" disabled={saving} className="h-8">

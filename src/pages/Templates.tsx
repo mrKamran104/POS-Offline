@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { Save, Loader2, Receipt, FileText, BarChart3, Printer, ImageIcon } from 'lucide-react';
+import { Save, Loader2, Receipt, FileText, BarChart3, Printer, ImageIcon, LayoutTemplate } from 'lucide-react';
 import { Invoice } from '@/types/pos';
 import {
   DEFAULT_PRINT_TEMPLATE,
@@ -254,6 +254,7 @@ export default function Templates() {
     <PageShell fillViewport className="!p-2 md:!p-3 flex flex-col gap-2">
       <PageTitleBar
         title="Print Templates"
+        icon={LayoutTemplate}
         subtitle="Shop identity · Receipt / invoice / report layout"
         actions={
           <>

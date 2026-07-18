@@ -33,9 +33,11 @@ import {
   Loader2,
   ShoppingCart,
   Wallet,
+  Users,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Customer } from '@/types/pos';
@@ -246,15 +248,12 @@ export default function Customers() {
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
-      {/* Header */}
-      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg md:text-xl font-bold leading-tight">Customer Definition</h1>
-          <p className="text-[11px] text-muted-foreground">
-            Customer Master · Contact · Purchase history
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
+      <PageTitleBar
+        title="Customer Definition"
+        icon={Users}
+        subtitle="Customer Master · Contact · Purchase history"
+        actions={
+          <>
           {(can('customers.create') || can('customers.edit')) && (
             <Button type="button" size="sm" className="h-8 font-bold" onClick={() => void handleSave()} disabled={saving}>
               {saving ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
@@ -298,8 +297,9 @@ export default function Customers() {
             <Wallet className="h-3.5 w-3.5 mr-1" />
             Credit
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* Entry form */}
       <div className="rounded-md border bg-card shadow-sm">

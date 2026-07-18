@@ -25,9 +25,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Save, Trash2, Eraser, Search, Loader2, PackagePlus } from 'lucide-react';
+import { Save, Trash2, Eraser, Search, Loader2, PackagePlus, Truck } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Supplier } from '@/types/pos';
@@ -223,12 +224,12 @@ export default function Suppliers() {
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
-      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg md:text-xl font-bold leading-tight">Supplier Definition</h1>
-          <p className="text-[11px] text-muted-foreground">Supplier Master · Purchase parties</p>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
+      <PageTitleBar
+        title="Supplier Definition"
+        icon={Truck}
+        subtitle="Supplier Master · Purchase parties"
+        actions={
+          <>
           {(can('suppliers.create') || can('suppliers.edit')) && (
             <Button type="button" size="sm" className="h-8 font-bold" disabled={saving} onClick={() => void handleSave()}>
               {saving ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
@@ -256,8 +257,9 @@ export default function Suppliers() {
             <PackagePlus className="h-3.5 w-3.5 mr-1" />
             Purchase
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <div className="rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase text-muted-foreground">

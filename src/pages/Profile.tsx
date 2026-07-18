@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { Save, Key, Loader2 } from 'lucide-react';
+import { Save, Key, Loader2, User } from 'lucide-react';
 import { PageShell, PageScroll } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { cn } from '@/lib/utils';
@@ -125,6 +125,7 @@ export default function Profile() {
     <PageShell fillViewport>
       <PageTitleBar
         title="My Profile"
+        icon={User}
         subtitle="Account details & password — Payilo POS"
       />
 

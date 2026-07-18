@@ -33,6 +33,7 @@ import {
   AlertTriangle,
   Plus,
   BarChart3,
+  LayoutDashboard,
   Receipt,
   AlertCircle,
   RotateCcw,
@@ -207,6 +208,7 @@ export default function Dashboard() {
     <PageShell className="space-y-3 !p-3">
       <PageTitleBar
         title="Dashboard"
+        icon={LayoutDashboard}
         subtitle={`Summary · ${todayKey()} · Shop overview`}
         actions={
           <>

@@ -33,6 +33,7 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePermissions } from '@/hooks/usePermissions';
 import { printA4Report, SalesReportData } from '@/lib/print';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import {
   TrendingUp,
@@ -40,6 +41,7 @@ import {
   Printer,
   FileText,
   ShoppingCart,
+  BarChart3,
 } from 'lucide-react';
 import {
   LineChart,
@@ -313,15 +315,12 @@ export default function Analytics() {
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
-      {/* Header */}
-      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg md:text-xl font-bold leading-tight">Sales Report</h1>
-          <p className="text-[11px] text-muted-foreground">
-            Period: <span className="font-medium text-foreground">{periodLabel}</span>
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1.5 items-end">
+      <PageTitleBar
+        title="Sales Report"
+        icon={BarChart3}
+        subtitle={`Period: ${periodLabel}`}
+        actions={
+          <>
           <div className="space-y-1">
             <Label className="text-[10px] uppercase text-muted-foreground">Period</Label>
             <Select value={dateRange} onValueChange={(v) => setDateRange(v as DateRange)}>
@@ -370,8 +369,9 @@ export default function Analytics() {
             <Printer className="h-3.5 w-3.5 mr-1" />
             Print Report
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* KPI strip — report style */}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">

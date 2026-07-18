@@ -14,6 +14,7 @@ import {
 import { Search, Printer, Tags } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { printThermalLabels, mergePrintTemplate } from '@/lib/print';
@@ -83,12 +84,12 @@ export default function Labels() {
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
-      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg md:text-xl font-bold leading-tight">Barcode Labels</h1>
-          <p className="text-[11px] text-muted-foreground">Select items · Print thermal labels</p>
-        </div>
-        <div className="flex flex-wrap gap-1.5 items-center">
+      <PageTitleBar
+        title="Barcode Labels"
+        icon={Tags}
+        subtitle="Select items · Print thermal labels"
+        actions={
+          <>
           <Badge variant="secondary" className="h-8 px-3 tabular-nums">
             {selected.size} selected
           </Badge>
@@ -105,8 +106,9 @@ export default function Labels() {
             <Printer className="h-3.5 w-3.5 mr-1" />
             Print Labels
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <div className="flex min-h-0 flex-1 flex-col rounded-md border overflow-hidden bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">

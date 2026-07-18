@@ -19,7 +19,7 @@ export function HotkeyBar({ children, className, hint }: Props) {
       <div className="mt-auto shrink-0 h-9" aria-hidden />
       <div
         className={cn(
-          'fixed bottom-0 left-0 right-0 z-40 md:left-[220px]',
+          'fixed bottom-0 left-0 right-0 z-40 md:left-[var(--app-sidebar-w,220px)]',
           'border-t border-slate-800 bg-slate-900 text-slate-100',
           'px-2.5 py-1.5 text-[11px] font-medium',
           className

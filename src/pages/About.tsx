@@ -17,6 +17,7 @@ import {
   BarChart3,
   Monitor,
   ExternalLink,
+  Info,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -45,7 +46,7 @@ export default function About() {
   return (
     <div className="relative min-h-0 flex-1 flex flex-col pb-16">
       <PageShell fillViewport className="pb-0">
-        <PageTitleBar title="About" subtitle={`${PRODUCT.name} · ${PRODUCT.tagline}`} />
+        <PageTitleBar title="About" icon={Info} subtitle={`${PRODUCT.name} · ${PRODUCT.tagline}`} />
 
         <PageScroll>
           <div className="space-y-3 pb-4 pt-1">

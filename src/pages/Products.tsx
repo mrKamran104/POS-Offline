@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Product } from '@/types/pos';
@@ -41,6 +42,7 @@ import {
   Eraser,
   Search,
   Loader2,
+  Package,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
@@ -318,15 +320,12 @@ export default function Products() {
 
   return (
     <PageShell className="flex flex-col gap-3 !p-2 md:!p-3 !pb-0 min-h-0">
-      {/* Title + toolbar — classic POS style */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b pb-3">
-        <div>
-          <h1 className="text-xl md:text-2xl font-bold tracking-tight">Item Definition</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Item Master · Trade / Retail / Wholesale · Stock & Expiry
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
+      <PageTitleBar
+        title="Item Definition"
+        icon={Package}
+        subtitle="Item Master · Trade / Retail / Wholesale · Stock & Expiry"
+        actions={
+          <>
           {(can('products.create') || can('products.edit')) && (
             <Button type="button" size="sm" onClick={handleSave} disabled={saving}>
               {saving ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Save className="h-4 w-4 mr-1.5" />}
@@ -349,8 +348,9 @@ export default function Products() {
               Delete
             </Button>
           )}
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* Entry form panel */}
       <div className="rounded-md border bg-card shadow-sm">

@@ -36,14 +36,21 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { type PageId } from '@/lib/permissions';
-import { getRouteTitle } from '@/lib/routeTitles';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { BrandHeader } from '@/components/BrandLogo';
-import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { useShopLocale } from '@/hooks/useShopLocale';
-import { BRAND } from '@/lib/branding';
+import {
+  readSidebarCollapsed,
+  sidebarWidthPx,
+  writeSidebarCollapsed,
+} from '@/lib/sidebarLayout';
 
 type NavItem = {
   name: string;
@@ -114,12 +121,276 @@ const ADMIN_NAV: NavItem[] = [
   { name: 'Settings', href: '/settings', icon: Settings, page: 'settings' },
 ];
 
-function navClass(active: boolean) {
+function navClass(active: boolean, collapsed: boolean) {
   return cn(
-    'group relative flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors',
+    'group relative flex items-center rounded-md text-[13px] font-medium transition-colors',
+    collapsed ? 'justify-center px-0 py-2' : 'gap-2.5 px-2.5 py-1.5',
     active
       ? 'bg-primary text-primary-foreground shadow-sm'
       : 'text-sidebar-foreground/85 hover:bg-primary/10 hover:text-primary'
+  );
+}
+
+/** Dot-circle control to collapse / expand the desktop menu */
+function MenuDotToggle({
+  collapsed,
+  onToggle,
+}: {
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-label={collapsed ? 'Show menu' : 'Hide menu'}
+          title={collapsed ? 'Show menu (Ctrl+\\)' : 'Hide menu (Ctrl+\\)'}
+          className={cn(
+            'absolute top-1/2 z-50 -translate-y-1/2',
+            'flex h-7 w-7 items-center justify-center rounded-full',
+            'border border-primary/35 bg-card text-primary shadow-md',
+            'hover:bg-primary hover:text-primary-foreground hover:border-primary',
+            'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+            '-right-3.5'
+          )}
+        >
+          <span className="flex flex-col items-center justify-center gap-[3px]" aria-hidden>
+            <span className="h-1 w-1 rounded-full bg-current" />
+            <span className="h-1 w-1 rounded-full bg-current" />
+            <span className="h-1 w-1 rounded-full bg-current" />
+          </span>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="right" className="text-xs">
+        {collapsed ? 'Show menu' : 'Hide menu'}
+        <span className="ml-1.5 text-muted-foreground">Ctrl+\</span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+type NavContentProps = {
+  groups: NavGroup[];
+  adminSectionNav: NavItem[];
+  pathname: string;
+  collapsed?: boolean;
+  onNavigate?: () => void;
+  user: { fullName?: string | null; email?: string | null } | null;
+  role: string | null;
+  isAdmin: boolean;
+  onLogout: () => void;
+};
+
+/** Stable component (not nested in Layout) so route changes don't remount and reset scroll */
+function NavContent({
+  groups,
+  adminSectionNav,
+  pathname,
+  collapsed = false,
+  onNavigate,
+  user,
+  role,
+  isAdmin,
+  onLogout,
+}: NavContentProps) {
+  return (
+    <>
+      <div
+        className={cn(
+          'border-b border-sidebar-border bg-gradient-to-br from-primary/18 via-primary/6 to-transparent',
+          collapsed ? 'px-1.5 py-2.5 flex justify-center' : 'px-3 py-3'
+        )}
+      >
+        <BrandHeader
+          showTitle={!collapsed}
+          titleClassName="text-lg text-primary"
+          className={collapsed ? 'justify-center' : undefined}
+        />
+        {!collapsed && (
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-primary/70 pl-10">
+            Shop POS
+          </p>
+        )}
+      </div>
+
+      <nav
+        className={cn(
+          'flex-1 overflow-y-auto min-h-0 py-2 space-y-3',
+          collapsed ? 'px-1' : 'px-2'
+        )}
+      >
+        {groups.map((group) => (
+          <div key={group.id}>
+            {!collapsed ? (
+              <p className="px-2 mb-1 text-[10px] font-bold uppercase tracking-wider text-primary/60">
+                {group.label}
+              </p>
+            ) : (
+              <div className="mx-2 mb-1 border-t border-sidebar-border/80" />
+            )}
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const isActive = pathname === item.href;
+                const link = (
+                  <Link
+                    to={item.href}
+                    onClick={onNavigate}
+                    className={navClass(isActive, collapsed)}
+                  >
+                    {isActive && !collapsed && (
+                      <span className="absolute left-0 top-1 bottom-1 w-0.5 rounded-r bg-primary-foreground/90" />
+                    )}
+                    <Icon className="w-4 h-4 shrink-0 opacity-90" />
+                    {!collapsed && <span className="truncate">{item.name}</span>}
+                  </Link>
+                );
+                if (!collapsed) {
+                  return <div key={item.name}>{link}</div>;
+                }
+                return (
+                  <Tooltip key={item.name}>
+                    <TooltipTrigger asChild>{link}</TooltipTrigger>
+                    <TooltipContent side="right" className="text-xs">
+                      {item.name}
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+
+        {adminSectionNav.length > 0 && (
+          <div>
+            {!collapsed ? (
+              <p className="px-2 mb-1 text-[10px] font-bold uppercase tracking-wider text-primary/60">
+                Admin
+              </p>
+            ) : (
+              <div className="mx-2 mb-1 border-t border-sidebar-border/80" />
+            )}
+            <div className="space-y-0.5">
+              {adminSectionNav.map((item) => {
+                const Icon = item.icon;
+                const isActive = pathname === item.href;
+                const link = (
+                  <Link
+                    to={item.href}
+                    onClick={onNavigate}
+                    className={navClass(isActive, collapsed)}
+                  >
+                    {isActive && !collapsed && (
+                      <span className="absolute left-0 top-1 bottom-1 w-0.5 rounded-r bg-primary-foreground/90" />
+                    )}
+                    <Icon className="w-4 h-4 shrink-0 opacity-90" />
+                    {!collapsed && <span className="truncate">{item.name}</span>}
+                  </Link>
+                );
+                if (!collapsed) {
+                  return <div key={item.name}>{link}</div>;
+                }
+                return (
+                  <Tooltip key={item.name}>
+                    <TooltipTrigger asChild>{link}</TooltipTrigger>
+                    <TooltipContent side="right" className="text-xs">
+                      {item.name}
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </nav>
+
+      {user && (
+        <div
+          className={cn(
+            'border-t border-sidebar-border bg-primary/[0.04] space-y-2',
+            collapsed ? 'p-1.5' : 'p-2'
+          )}
+        >
+          {collapsed ? (
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link
+                    to="/profile"
+                    onClick={onNavigate}
+                    className={cn(
+                      'flex items-center justify-center rounded-md p-1.5 transition-colors',
+                      pathname === '/profile'
+                        ? 'bg-primary/15 ring-1 ring-primary/20'
+                        : 'hover:bg-primary/10'
+                    )}
+                  >
+                    <UserIcon className="w-4 h-4 text-primary" />
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent side="right" className="text-xs">
+                  {user.fullName || user.email}
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-8 w-full border-primary/25 text-primary hover:bg-primary/10"
+                    onClick={onLogout}
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="right" className="text-xs">
+                  Sign Out
+                </TooltipContent>
+              </Tooltip>
+            </>
+          ) : (
+            <>
+              <Link
+                to="/profile"
+                onClick={onNavigate}
+                className={cn(
+                  'flex items-center gap-2 px-2 py-1.5 rounded-md transition-colors border border-transparent',
+                  pathname === '/profile'
+                    ? 'bg-primary/15 border-primary/20'
+                    : 'hover:bg-primary/10'
+                )}
+              >
+                <div className="w-7 h-7 rounded-md bg-primary/15 flex items-center justify-center ring-1 ring-primary/20">
+                  <UserIcon className="w-3.5 h-3.5 text-primary" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-semibold truncate text-sidebar-foreground">
+                    {user.fullName || user.email}
+                  </p>
+                  <Badge
+                    variant={isAdmin ? 'default' : 'secondary'}
+                    className="text-[10px] capitalize h-4 px-1.5"
+                  >
+                    {role || 'cashier'}
+                  </Badge>
+                </div>
+              </Link>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full h-8 border-primary/25 text-primary hover:bg-primary/10 hover:text-primary"
+                onClick={onLogout}
+              >
+                <LogOut className="w-3.5 h-3.5 mr-1.5" />
+                Sign Out
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -128,19 +399,29 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const { user, role, isAdmin, signOut } = useAuth();
   const { canAccessPage } = usePermissions();
-  const { settings } = usePrintAssets();
-  const { formatDate } = useShopLocale();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [now, setNow] = useState(() => new Date());
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 30_000);
-    return () => window.clearInterval(id);
+    writeSidebarCollapsed(sidebarCollapsed);
+    document.documentElement.style.setProperty(
+      '--app-sidebar-w',
+      `${sidebarWidthPx(sidebarCollapsed)}px`
+    );
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && (e.key === '\\' || e.code === 'Backslash')) {
+        e.preventDefault();
+        setSidebarCollapsed((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const pageTitle = getRouteTitle(location.pathname);
-  const shopName = settings?.companyName?.trim() || BRAND.name;
-  const clockLabel = formatDate(now, 'short');
+  const sidebarW = sidebarWidthPx(sidebarCollapsed);
 
   const groups = useMemo(
     () =>
@@ -158,161 +439,62 @@ export function Layout({ children }: { children: React.ReactNode }) {
     navigate('/auth');
   };
 
-  const NavContent = ({ onNavigate }: { onNavigate?: () => void }) => (
-    <>
-      <div className="border-b border-sidebar-border bg-gradient-to-br from-primary/18 via-primary/6 to-transparent px-3 py-3">
-        <BrandHeader titleClassName="text-lg text-primary" />
-        <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-primary/70 pl-10">
-          Shop POS
-        </p>
-      </div>
+  const toggleSidebar = () => setSidebarCollapsed((v) => !v);
 
-      <nav className="flex-1 overflow-y-auto min-h-0 px-2 py-2 space-y-3">
-        {groups.map((group) => (
-          <div key={group.id}>
-            <p className="px-2 mb-1 text-[10px] font-bold uppercase tracking-wider text-primary/60">
-              {group.label}
-            </p>
-            <div className="space-y-0.5">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const isActive = location.pathname === item.href;
-                return (
-                  <Link
-                    key={item.name}
-                    to={item.href}
-                    onClick={onNavigate}
-                    className={navClass(isActive)}
-                  >
-                    {isActive && (
-                      <span className="absolute left-0 top-1 bottom-1 w-0.5 rounded-r bg-primary-foreground/90" />
-                    )}
-                    <Icon className="w-4 h-4 shrink-0 opacity-90" />
-                    <span className="truncate">{item.name}</span>
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-
-        {adminSectionNav.length > 0 && (
-          <div>
-            <p className="px-2 mb-1 text-[10px] font-bold uppercase tracking-wider text-primary/60">
-              Admin
-            </p>
-            <div className="space-y-0.5">
-              {adminSectionNav.map((item) => {
-                const Icon = item.icon;
-                const isActive = location.pathname === item.href;
-                return (
-                  <Link
-                    key={item.name}
-                    to={item.href}
-                    onClick={onNavigate}
-                    className={navClass(isActive)}
-                  >
-                    {isActive && (
-                      <span className="absolute left-0 top-1 bottom-1 w-0.5 rounded-r bg-primary-foreground/90" />
-                    )}
-                    <Icon className="w-4 h-4 shrink-0 opacity-90" />
-                    <span className="truncate">{item.name}</span>
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </nav>
-
-      {user && (
-        <div className="p-2 border-t border-sidebar-border bg-primary/[0.04] space-y-2">
-          <Link
-            to="/profile"
-            onClick={onNavigate}
-            className={cn(
-              'flex items-center gap-2 px-2 py-1.5 rounded-md transition-colors border border-transparent',
-              location.pathname === '/profile'
-                ? 'bg-primary/15 border-primary/20'
-                : 'hover:bg-primary/10'
-            )}
-          >
-            <div className="w-7 h-7 rounded-md bg-primary/15 flex items-center justify-center ring-1 ring-primary/20">
-              <UserIcon className="w-3.5 h-3.5 text-primary" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-xs font-semibold truncate text-sidebar-foreground">
-                {user.fullName || user.email}
-              </p>
-              <Badge variant={isAdmin ? 'default' : 'secondary'} className="text-[10px] capitalize h-4 px-1.5">
-                {role || 'cashier'}
-              </Badge>
-            </div>
-          </Link>
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full h-8 border-primary/25 text-primary hover:bg-primary/10 hover:text-primary"
-            onClick={handleLogout}
-          >
-            <LogOut className="w-3.5 h-3.5 mr-1.5" />
-            Sign Out
-          </Button>
-        </div>
-      )}
-    </>
-  );
+  const navProps = {
+    groups,
+    adminSectionNav,
+    pathname: location.pathname,
+    user,
+    role,
+    isAdmin,
+    onLogout: handleLogout,
+  };
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-background">
-      {/* Mobile top */}
-      <header className="md:hidden fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-3 py-2 border-b border-primary/20 bg-gradient-to-r from-primary/15 via-card to-accent/10">
-        <BrandHeader titleClassName="text-lg text-primary" />
-        <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-          <SheetTrigger asChild>
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-9 w-9 border-primary/30 text-primary hover:bg-primary/10"
+    <TooltipProvider delayDuration={200}>
+      <div className="min-h-screen flex flex-col md:flex-row bg-background">
+        {/* Mobile top */}
+        <header className="md:hidden fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-3 py-2 border-b border-primary/20 bg-gradient-to-r from-primary/15 via-card to-accent/10">
+          <BrandHeader titleClassName="text-lg text-primary" />
+          <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+            <SheetTrigger asChild>
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-9 w-9 border-primary/30 text-primary hover:bg-primary/10"
+              >
+                <Menu className="w-5 h-5" />
+              </Button>
+            </SheetTrigger>
+            <SheetContent
+              side="left"
+              className="w-[260px] p-0 flex flex-col bg-sidebar border-sidebar-border"
             >
-              <Menu className="w-5 h-5" />
-            </Button>
-          </SheetTrigger>
-          <SheetContent
-            side="left"
-            className="w-[260px] p-0 flex flex-col bg-sidebar border-sidebar-border"
-          >
-            <NavContent onNavigate={() => setMobileMenuOpen(false)} />
-          </SheetContent>
-        </Sheet>
-      </header>
+              <NavContent {...navProps} onNavigate={() => setMobileMenuOpen(false)} />
+            </SheetContent>
+          </Sheet>
+        </header>
 
-      {/* Desktop sidebar */}
-      <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 w-[220px] bg-sidebar text-sidebar-foreground border-r border-sidebar-border flex-col z-40 shadow-[2px_0_12px_-4px_rgba(0,120,140,0.12)]">
-        <NavContent />
-      </aside>
+        {/* Desktop sidebar */}
+        <aside
+          className={cn(
+            'relative hidden md:flex md:fixed md:inset-y-0 md:left-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border flex-col z-40 shadow-[2px_0_12px_-4px_rgba(0,120,140,0.12)]',
+            'transition-[width] duration-200 ease-out'
+          )}
+          style={{ width: sidebarW }}
+        >
+          <NavContent {...navProps} collapsed={sidebarCollapsed} />
+          <MenuDotToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
+        </aside>
 
-      {/* Main column: title bar + content */}
-      <div className="flex min-h-0 flex-1 flex-col pt-[52px] md:ml-[220px] md:pt-0">
-        <div className="hidden md:flex h-9 shrink-0 items-center justify-between gap-3 border-b border-primary/20 bg-gradient-to-r from-primary to-primary/85 px-3 text-primary-foreground">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[11px] font-semibold uppercase tracking-wide opacity-80">
-              {BRAND.name}
-            </span>
-            <span className="opacity-50">|</span>
-            <span className="text-sm font-bold truncate">{pageTitle}</span>
-          </div>
-          <div className="flex items-center gap-2 text-[11px] font-medium tabular-nums opacity-95">
-            <span className="truncate max-w-[180px]">{shopName}</span>
-            <span className="opacity-50">·</span>
-            <span>{clockLabel}</span>
-          </div>
+        {/* Main column */}
+        <div className="flex min-h-0 flex-1 flex-col pt-[52px] md:pt-0 transition-[margin] duration-200 ease-out md:ml-[var(--app-sidebar-w,220px)]">
+          <main className="flex min-h-0 flex-1 flex-col overflow-hidden bg-gradient-to-br from-background via-background to-primary/[0.03]">
+            {children}
+          </main>
         </div>
-
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden bg-gradient-to-br from-background via-background to-primary/[0.03]">
-          {children}
-        </main>
       </div>
-    </div>
+    </TooltipProvider>
   );
 }

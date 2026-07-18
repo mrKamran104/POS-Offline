@@ -31,9 +31,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Search, Loader2, Wallet, Truck, RefreshCw, Trash2, Banknote } from 'lucide-react';
+import { Search, Loader2, Wallet, Truck, RefreshCw, Trash2, Banknote, HandCoins } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import type { PayableBalanceRow, SupplierPaymentMethod } from '@/types/pos';
 import { cn } from '@/lib/utils';
@@ -186,12 +187,12 @@ export default function Payables() {
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
-      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg md:text-xl font-bold leading-tight">Supplier Payables</h1>
-          <p className="text-[11px] text-muted-foreground">Purchases · Returns · Payments</p>
-        </div>
-        <div className="flex flex-wrap gap-1.5 items-center">
+      <PageTitleBar
+        title="Supplier Payables"
+        icon={HandCoins}
+        subtitle="Purchases · Returns · Payments"
+        actions={
+          <>
           <Badge variant="secondary" className="h-8 px-3 font-semibold tabular-nums">
             Payable {formatMoney(totalOutstanding)}
           </Badge>
@@ -203,8 +204,9 @@ export default function Payables() {
             <Truck className="h-3.5 w-3.5 mr-1" />
             Suppliers
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[minmax(280px,1fr)_minmax(0,1.4fr)]">
         <div className="flex min-h-[220px] flex-col rounded-md border overflow-hidden bg-card">

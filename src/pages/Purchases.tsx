@@ -43,9 +43,11 @@ import {
   Users,
   Minus,
   Plus,
+  PackagePlus,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Product, Purchase, PurchaseItem } from '@/types/pos';
@@ -347,14 +349,12 @@ export default function Purchases() {
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
-      <div className="flex flex-col gap-2 border-b pb-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg md:text-xl font-bold leading-tight">Purchase / Stock In</h1>
-          <p className="text-[11px] text-muted-foreground">
-            Buy stock · Update trade price · Batch / expiry
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
+      <PageTitleBar
+        title="Purchase / Stock In"
+        icon={PackagePlus}
+        subtitle="Buy stock · Update trade price · Batch / expiry"
+        actions={
+          <>
           {can('purchases.create') && (
             <Button
               type="button"
@@ -375,8 +375,9 @@ export default function Purchases() {
             <Users className="h-3.5 w-3.5 mr-1" />
             Suppliers
           </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <div className="rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase text-muted-foreground flex items-center gap-2">
