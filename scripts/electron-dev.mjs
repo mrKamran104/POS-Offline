@@ -42,5 +42,9 @@ console.log('Starting Vite (frontend)...');
 run('npx', ['vite'], 'vite');
 
 await waitForUrl('http://localhost:8080');
+
+console.log('Checking native backend modules for Electron...');
+require('./ensure-backend-native.cjs');
+
 console.log('Starting Electron (backend starts automatically)...');
 run('npx', ['electron', '.'], 'electron');

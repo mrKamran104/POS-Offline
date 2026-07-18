@@ -314,12 +314,12 @@ ipcMain.handle('get-device-info', async () => {
   return license.getDeviceInfo(getUserDataDir());
 });
 
-ipcMain.handle('activate-license', async (_event, token) => {
-  return license.activateLicense(getUserDataDir(), token);
+ipcMain.handle('activate-license', async (_event, licenseKey, deviceLabel) => {
+  return license.activateLicense(getUserDataDir(), licenseKey, deviceLabel);
 });
 
-ipcMain.handle('register-device', async (_event, shopName) => {
-  return license.registerDeviceOnline(getUserDataDir(), APP_VERSION, shopName);
+ipcMain.handle('validate-license-online', async () => {
+  return license.validateLicenseOnline(getUserDataDir());
 });
 
 const gotLock = app.requestSingleInstanceLock();
@@ -338,10 +338,6 @@ if (!gotLock) {
       await startBackend();
       createWindow();
       setupAutoUpdater();
-
-      license.registerDeviceOnline(getUserDataDir(), APP_VERSION).catch((err) => {
-        console.warn('[license] Device registration:', err.message);
-      });
     } catch (err) {
       console.error(err);
       dialog.showErrorBox(

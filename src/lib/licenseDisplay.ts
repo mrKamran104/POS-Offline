@@ -29,6 +29,10 @@ export function getLicenseStatusLabel(status: LicenseStatus['status']): string {
   switch (status) {
     case 'valid':
       return 'Active';
+    case 'validation_required':
+      return 'Validation required';
+    case 'clock_tamper':
+      return 'Clock error';
     case 'grace':
       return 'Grace period';
     case 'pending':
@@ -52,8 +56,10 @@ export function getLicenseStatusVariant(
   switch (status) {
     case 'valid':
       return 'default';
-    case 'grace':
+    case 'validation_required':
+    case 'clock_tamper':
       return 'secondary';
+    case 'grace':
     case 'pending':
       return 'outline';
     case 'expired':
@@ -67,11 +73,30 @@ export function getLicenseStatusVariant(
   }
 }
 
+/** User must contact developer (cannot self-serve online). */
 export function needsDeveloperContact(status: LicenseStatus['status']): boolean {
-  return status === 'grace' || status === 'expired' || status === 'missing' || status === 'invalid' || status === 'pending';
+  return status === 'invalid' || status === 'expired';
+}
+
+/** POS can fix by going online (validate endpoint). */
+export function needsOnlineValidation(status: LicenseStatus['status']): boolean {
+  return status === 'validation_required' || status === 'clock_tamper';
 }
 
 export function getRemainingLabel(status: LicenseStatus): string {
+  if (status.status === 'valid') {
+    const days = status.daysRemaining ?? 0;
+    if (days === 0) return 'Validation due today';
+    return days === 1
+      ? '1 day until online validation'
+      : `${days} days until online validation`;
+  }
+  if (needsOnlineValidation(status.status)) {
+    return 'Connect to the internet to validate';
+  }
+  if (status.status === 'missing') {
+    return 'Enter your license key to activate';
+  }
   if (status.status === 'pending' && status.startsAt) {
     return `Starts ${formatLicenseDate(status.startsAt)}`;
   }
@@ -79,12 +104,21 @@ export function getRemainingLabel(status: LicenseStatus): string {
     const days = status.graceDaysRemaining ?? 0;
     return days === 1 ? '1 grace day left' : `${days} grace days left`;
   }
-  if (status.status === 'valid') {
-    const days = status.daysRemaining ?? 0;
-    return days === 1 ? '1 day remaining' : `${days} days remaining`;
-  }
   if (needsDeveloperContact(status.status)) {
-    return 'Contact developer to renew';
+    return 'Contact developer for help';
   }
   return status.message || '—';
+}
+
+export function getCustomerDisplayName(status: LicenseStatus): string | undefined {
+  return status.customerName || status.accountName;
+}
+
+export function hasActiveLicenseDetails(status: LicenseStatus): boolean {
+  return Boolean(
+    status.licenseKey &&
+      status.status !== 'missing' &&
+      status.status !== 'invalid' &&
+      status.status !== 'skipped'
+  );
 }

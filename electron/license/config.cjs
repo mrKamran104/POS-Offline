@@ -10,4 +10,7 @@ module.exports = {
   get skipLicenseCheck() {
     return process.env.LICENSE_SKIP === '1';
   },
+  get appPepper() {
+    return process.env.LICENSE_APP_PEPPER || 'payilo-pos-v2';
+  },
 };

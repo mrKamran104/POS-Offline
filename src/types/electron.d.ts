@@ -15,27 +15,47 @@ export interface UpdateStatusPayload {
   percent?: number;
 }
 
+export type LicenseStatusType =
+  | 'valid'
+  | 'missing'
+  | 'validation_required'
+  | 'clock_tamper'
+  | 'invalid'
+  | 'skipped'
+  | 'expired'
+  | 'grace'
+  | 'pending';
+
 export interface LicenseStatus {
-  status: 'valid' | 'grace' | 'missing' | 'expired' | 'invalid' | 'skipped' | 'pending';
+  status: LicenseStatusType;
   valid: boolean;
   locked: boolean;
+  requiresOnline?: boolean;
   message?: string;
+  licenseKey?: string;
+  planName?: string;
+  maxDevices?: number;
+  customerName?: string;
+  accountName?: string;
+  deviceId?: string;
+  licenseId?: string;
+  nextValidationAt?: string;
+  daysRemaining?: number;
+  activatedAt?: string;
+  /** @deprecated v1 fields — kept for backward compat in display helpers */
   startsAt?: string;
   expiresAt?: string;
   graceEndsAt?: string;
   graceDays?: number;
-  daysRemaining?: number;
   graceDaysRemaining?: number;
-  activatedAt?: string;
-  accountName?: string;
-  deviceId?: string;
-  licenseId?: string;
 }
 
 export interface DeviceInfo {
   deviceId: string;
+  fingerprintHash?: string;
+  fingerprintMismatch?: boolean;
   createdAt?: string;
-  fingerprintMeta?: Record<string, string>;
+  fingerprintMeta?: Record<string, string | number | boolean>;
 }
 
 export interface ElectronAPI {
@@ -43,8 +63,8 @@ export interface ElectronAPI {
   getAppInfo: () => Promise<AppInfo>;
   getLicenseStatus: () => Promise<LicenseStatus>;
   getDeviceInfo: () => Promise<DeviceInfo>;
-  activateLicense: (token: string) => Promise<LicenseStatus>;
-  registerDevice: (shopName?: string) => Promise<unknown>;
+  activateLicense: (licenseKey: string, deviceLabel?: string) => Promise<LicenseStatus>;
+  validateLicenseOnline: () => Promise<LicenseStatus>;
   checkForUpdates: () => Promise<{ status: string; message?: string; updateInfo?: string }>;
   downloadUpdate: () => Promise<{ status: string }>;
   installUpdate: () => Promise<{ status: string }>;

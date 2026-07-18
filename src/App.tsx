@@ -7,6 +7,7 @@ import { POSProvider } from "./contexts/POSContext";
 import { AuthProvider } from "./contexts/AuthContext";
 import { InvoiceSettingsProvider } from "./contexts/InvoiceSettingsContext";
 import { ProtectedRoute } from "./components/ProtectedRoute";
+import { LicenseProvider } from "./contexts/LicenseContext";
 import { LicenseGate } from "./components/LicenseGate";
 import { Layout } from "./components/Layout";
 import { isDesktopApp } from "./lib/isDesktop";
@@ -108,13 +109,15 @@ const App = () => (
           <Toaster />
           <Sonner />
           <BrowserRouter>
-            {isDesktop ? (
-              <LicenseGate>
+            <LicenseProvider>
+              {isDesktop ? (
+                <LicenseGate>
+                  <AppRoutes />
+                </LicenseGate>
+              ) : (
                 <AppRoutes />
-              </LicenseGate>
-            ) : (
-              <AppRoutes />
-            )}
+              )}
+            </LicenseProvider>
           </BrowserRouter>
         </TooltipProvider>
         </POSProvider>

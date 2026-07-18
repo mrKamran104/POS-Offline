@@ -2,9 +2,9 @@ const http = require('http');
 const https = require('https');
 const { URL } = require('url');
 const config = require('./config.cjs');
-const { getOrCreateDeviceId } = require('./deviceId.cjs');
+const { getOrCreateDeviceId } = require('./fingerprint.cjs');
 const { loadLicense, saveLicense } = require('./storage.cjs');
-const { verifyToken, evaluateLicense, assertLicenseStarted } = require('./validator.cjs');
+const { verifyToken, evaluateLicense } = require('./validator.cjs');
 
 function httpRequest(url, options, body) {
   return new Promise((resolve, reject) => {
@@ -24,7 +24,7 @@ function httpRequest(url, options, body) {
           ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}),
           ...options.headers,
         },
-        timeout: 15000,
+        timeout: 20000,
       },
       (res) => {
         let raw = '';
@@ -33,7 +33,9 @@ function httpRequest(url, options, body) {
           try {
             const json = raw ? JSON.parse(raw) : {};
             if (res.statusCode >= 400) {
-              reject(new Error(json.error || `HTTP ${res.statusCode}`));
+              const err = new Error(json.error || `HTTP ${res.statusCode}`);
+              err.code = json.requiresRenewal ? 'REQUIRES_RENEWAL' : undefined;
+              reject(err);
             } else {
               resolve(json);
             }
@@ -55,53 +57,104 @@ function httpRequest(url, options, body) {
   });
 }
 
+function apiUrl(path) {
+  return `${config.licenseServerUrl.replace(/\/$/, '')}/api/v1${path}`;
+}
+
 async function getLicenseStatus(userDataDir) {
   if (config.skipLicenseCheck) {
     return { status: 'skipped', valid: true, locked: false, message: 'License check disabled (dev)' };
   }
 
-  const { deviceId } = getOrCreateDeviceId(userDataDir);
-  return evaluateLicense(userDataDir, deviceId);
-}
-
-async function activateLicense(userDataDir, token) {
-  const trimmed = (token || '').trim();
-  if (!trimmed) throw new Error('License token is required');
-
-  const { deviceId } = getOrCreateDeviceId(userDataDir);
-  const payload = await verifyToken(trimmed);
-
-  if (payload.deviceId && payload.deviceId !== deviceId) {
-    throw new Error('This license is for a different device');
+  const deviceInfo = getOrCreateDeviceId(userDataDir);
+  if (deviceInfo.fingerprintMismatch) {
+    return {
+      status: 'invalid',
+      valid: false,
+      locked: true,
+      message: 'Hardware changed significantly. Contact support for device transfer.',
+    };
   }
 
-  assertLicenseStarted(payload);
-
-  saveLicense(userDataDir, {
-    token: trimmed,
-    deviceId,
-    activatedAt: new Date().toISOString(),
-  });
-
-  return evaluateLicense(userDataDir, deviceId);
+  const stored = loadLicense(userDataDir, deviceInfo.fingerprintHash);
+  return evaluateLicense(userDataDir, deviceInfo, stored);
 }
 
-async function registerDeviceOnline(userDataDir, appVersion, shopName) {
+async function activateLicense(userDataDir, licenseKey, deviceLabel) {
+  const trimmed = (licenseKey || '').trim().toUpperCase();
+  if (!trimmed) throw new Error('License key is required');
+
   if (!config.registrationKey) {
-    throw new Error('POS_REGISTRATION_KEY is not set. Add it to .env.license (same value as Render).');
+    throw new Error('POS_REGISTRATION_KEY is not set. Add it to .env.license.');
   }
-  const { deviceId, fingerprintMeta } = getOrCreateDeviceId(userDataDir);
-  const base = config.licenseServerUrl.replace(/\/$/, '');
-  const url = `${base}/api/v1/devices/register`;
 
-  return httpRequest(url, { method: 'POST' }, {
-    deviceId,
-    shopName: shopName || 'Payilo POS Shop',
-    hostname: fingerprintMeta?.hostname,
-    platform: fingerprintMeta?.platform,
-    appVersion,
-    fingerprintMeta,
+  const deviceInfo = getOrCreateDeviceId(userDataDir);
+  if (deviceInfo.fingerprintMismatch) {
+    throw new Error('Hardware fingerprint changed. Request a device transfer from support.');
+  }
+
+  const response = await httpRequest(apiUrl('/activate'), { method: 'POST' }, {
+    licenseKey: trimmed,
+    deviceId: deviceInfo.deviceId,
+    fingerprintHash: deviceInfo.fingerprintHash,
+    deviceLabel: deviceLabel || null,
+    hostname: deviceInfo.fingerprintMeta?.hostname,
+    platform: deviceInfo.fingerprintMeta?.platform,
+    appVersion: process.env.APP_VERSION || '1.0.0',
+    fingerprintMeta: deviceInfo.fingerprintMeta,
   });
+
+  await verifyToken(response.token);
+
+  saveLicense(userDataDir, deviceInfo.fingerprintHash, {
+    token: response.token,
+    licenseKey: trimmed,
+    deviceId: deviceInfo.deviceId,
+    customerName: response.license?.customerName || null,
+    planName: response.license?.planName || response.planName || null,
+    maxDevices: response.maxDevices ?? response.license?.maxDevices ?? null,
+    activatedAt: new Date().toISOString(),
+    lastTrustedTime: new Date().toISOString(),
+    nextValidationAt: response.nextValidationAt,
+  });
+
+  return evaluateLicense(
+    userDataDir,
+    deviceInfo,
+    loadLicense(userDataDir, deviceInfo.fingerprintHash)
+  );
+}
+
+async function validateLicenseOnline(userDataDir) {
+  const deviceInfo = getOrCreateDeviceId(userDataDir);
+  const stored = loadLicense(userDataDir, deviceInfo.fingerprintHash);
+
+  if (!stored?.licenseKey) {
+    throw new Error('No license activated');
+  }
+
+  const response = await httpRequest(apiUrl('/validate'), { method: 'POST' }, {
+    licenseKey: stored.licenseKey,
+    deviceId: deviceInfo.deviceId,
+    fingerprintHash: deviceInfo.fingerprintHash,
+    appVersion: process.env.APP_VERSION || '1.0.0',
+  });
+
+  saveLicense(userDataDir, deviceInfo.fingerprintHash, {
+    ...stored,
+    token: response.token,
+    customerName: stored.customerName || response.license?.customerName || null,
+    planName: response.planName || stored.planName || null,
+    maxDevices: response.maxDevices ?? stored.maxDevices ?? null,
+    lastTrustedTime: new Date().toISOString(),
+    nextValidationAt: response.nextValidationAt,
+  });
+
+  return evaluateLicense(
+    userDataDir,
+    deviceInfo,
+    loadLicense(userDataDir, deviceInfo.fingerprintHash)
+  );
 }
 
 function getDeviceInfo(userDataDir) {
@@ -111,7 +164,7 @@ function getDeviceInfo(userDataDir) {
 module.exports = {
   getLicenseStatus,
   activateLicense,
-  registerDeviceOnline,
+  validateLicenseOnline,
   getDeviceInfo,
   config,
 };

@@ -3,7 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { useLicense } from '@/hooks/useLicense';
 
 export function LicenseGate({ children }: { children: React.ReactNode }) {
-  const { loading, needsActivation, isLocked, isDesktop } = useLicense();
+  const { loading, needsActivation, needsValidation, isLocked, isDesktop } = useLicense();
   const location = useLocation();
 
   if (!isDesktop) {
@@ -20,12 +20,14 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
 
   const onLicensePage = location.pathname === '/license';
 
-  if ((needsActivation || isLocked) && !onLicensePage) {
+  if ((needsActivation || needsValidation || isLocked) && !onLicensePage) {
     return <Navigate to="/license" replace state={{ from: location.pathname }} />;
   }
 
-  if (!needsActivation && !isLocked && onLicensePage) {
-    return <Navigate to="/" replace />;
+  if (!needsActivation && !needsValidation && !isLocked && onLicensePage) {
+    const from = (location.state as { from?: string } | null)?.from;
+    const target = from && from !== '/license' ? from : '/';
+    return <Navigate to={target} replace />;
   }
 
   return <>{children}</>;
