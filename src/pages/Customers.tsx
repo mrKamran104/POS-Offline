@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Plus, Pencil, Trash2, Search, Users, Phone, Mail, MapPin } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { PageShell } from '@/components/PageShell';
 import { useShopLocale } from '@/hooks/useShopLocale';
 
 export default function Customers() {
@@ -104,7 +105,7 @@ export default function Customers() {
   };
 
   return (
-    <div className="p-4 md:p-8">
+    <PageShell>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 md:mb-8">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold text-foreground">Customers</h1>
@@ -271,6 +272,6 @@ export default function Customers() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </PageShell>
   );
 }

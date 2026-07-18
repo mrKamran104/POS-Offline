@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Search, Eye, Printer, Trash2, FileText, TriangleAlert as AlertTriangle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { PageShell } from '@/components/PageShell';
 import { Invoice } from '@/types/pos';
 export default function Invoices() {
   const { invoices, products, deleteInvoice, refreshData } = usePOS();
@@ -60,7 +61,7 @@ export default function Invoices() {
   };
 
   return (
-    <div className="p-4 md:p-8">
+    <PageShell>
       <div className="mb-6">
         <h1 className="text-2xl md:text-3xl font-bold text-foreground">Invoices</h1>
         <p className="text-muted-foreground mt-1">View and manage all invoices</p>
@@ -266,6 +267,6 @@ export default function Invoices() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </PageShell>
   );
 }

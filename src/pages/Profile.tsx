@@ -8,6 +8,7 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { Save, Key, User } from 'lucide-react';
+import { PageShell } from '@/components/PageShell';
 
 export default function Profile() {
   const { user, role, updateProfile, changePassword } = useAuth();
@@ -83,7 +84,7 @@ export default function Profile() {
     : profile.email?.[0]?.toUpperCase() || 'U';
 
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto min-h-[calc(100vh-5rem)]">
+    <PageShell className="min-h-[calc(100vh-5rem)]">
       <div className="mb-6 md:mb-8">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">
@@ -217,6 +218,6 @@ export default function Profile() {
           </CardContent>
         </Card>
       </div>
-    </div>
+    </PageShell>
   );
 }

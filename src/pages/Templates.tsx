@@ -25,6 +25,7 @@ import {
   printThermalReceipt,
 } from '@/lib/print';
 import { PrintPreviewFrame } from '@/components/PrintPreviewFrame';
+import { PageShell, PageScroll } from '@/components/PageShell';
 
 type TemplateTab = 'thermal' | 'a4' | 'report';
 
@@ -156,9 +157,11 @@ export default function Templates() {
 
   if (authLoading || loading || aboutLoading) {
     return (
-      <div className="p-8 flex justify-center min-h-[400px] items-center">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
+      <PageShell fillViewport>
+        <div className="flex flex-1 items-center justify-center min-h-[400px]">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+        </div>
+      </PageShell>
     );
   }
 
@@ -197,8 +200,7 @@ export default function Templates() {
   };
 
   return (
-    <div className="md:fixed md:inset-y-0 md:left-64 md:right-0 md:z-0 md:flex md:flex-col md:overflow-hidden md:bg-background">
-      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col min-h-0 p-4 md:h-full md:overflow-hidden md:p-6 lg:p-8">
+    <PageShell fillViewport>
       <div className="mb-4 shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-4 md:mb-5">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold">Print Templates</h1>
@@ -494,7 +496,6 @@ export default function Templates() {
           </Card>
         </aside>
       </div>
-      </div>
-    </div>
+    </PageShell>
   );
 }

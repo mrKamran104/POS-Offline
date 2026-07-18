@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { usePermissions } from '@/hooks/usePermissions';
 import { Minus, Plus, Trash2, ShoppingCart, Search, Package, Printer, X, CheckCircle, Receipt, Tag } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { PageShell } from '@/components/PageShell';
 import { InvoiceItem, Invoice } from '@/types/pos';
 
 export default function POS() {
@@ -161,7 +162,7 @@ export default function POS() {
   };
 
   return (
-    <div className="h-[calc(100vh-4rem)] flex flex-col lg:flex-row gap-4 p-4">
+    <PageShell fillViewport className="flex flex-col lg:flex-row gap-4">
       {/* Products Section */}
       <div className="flex-1 flex flex-col min-h-0 order-2 lg:order-1">
         <Card className="flex-1 flex flex-col">
@@ -442,6 +443,6 @@ export default function POS() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </PageShell>
   );
 }

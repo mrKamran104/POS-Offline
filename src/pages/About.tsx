@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { DeveloperFooter } from '@/components/DeveloperFooter';
+import { PageShell } from '@/components/PageShell';
 import {
   DEVELOPER,
   PAYILO_LOGO,
@@ -24,7 +25,7 @@ const FEATURE_ICONS = [ShoppingCart, Package, Users, RotateCcw, BarChart3, Monit
 export default function About() {
   return (
     <div className="relative min-h-[calc(100vh-4rem)] pb-28">
-      <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-8">
+      <PageShell className="space-y-8">
         <section className="relative overflow-hidden rounded-2xl border bg-gradient-to-br from-primary/8 via-background to-accent/20 px-6 py-10 md:px-12 md:py-14">
           <div className="flex flex-col items-center text-center gap-6">
             <img
@@ -96,7 +97,7 @@ export default function About() {
             </Button>
           </CardContent>
         </Card>
-      </div>
+      </PageShell>
 
       <DeveloperFooter withSidebar />
     </div>

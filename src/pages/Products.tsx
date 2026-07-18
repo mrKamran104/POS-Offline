@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
+import { PageShell } from '@/components/PageShell';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -121,7 +122,7 @@ export default function Products() {
   const lowStockCount = products.filter((p) => isLowStock(p.stock)).length;
 
   return (
-    <div className="p-4 md:p-8">
+    <PageShell>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 md:mb-8">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold text-foreground">Products</h1>
@@ -374,6 +375,6 @@ export default function Products() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </PageShell>
   );
 }

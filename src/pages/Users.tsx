@@ -23,6 +23,7 @@ import {
 } from '@/lib/permissions';
 import { Plus, Trash2, Loader2, Shield, User, KeyRound, RotateCcw } from 'lucide-react';
 import { z } from 'zod';
+import { PageShell, PageScroll } from '@/components/PageShell';
 
 const cashierSchema = z.object({
   email: z.string().email('Please enter a valid email'),
@@ -240,8 +241,8 @@ export default function Users() {
   };
 
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <PageShell fillViewport>
+      <div className="mb-4 shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 md:mb-5">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold text-foreground">Shop Accounts</h1>
           <p className="text-muted-foreground mt-1">
@@ -289,6 +290,7 @@ export default function Users() {
         )}
       </div>
 
+      <PageScroll className="space-y-6 pb-4">
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -368,6 +370,7 @@ export default function Users() {
           )}
         </CardContent>
       </Card>
+      </PageScroll>
 
       <Sheet open={!!accessUser} onOpenChange={(open) => !open && closeAccessEditor()}>
         <SheetContent className="w-full sm:max-w-lg overflow-y-auto">
@@ -432,6 +435,6 @@ export default function Users() {
           </div>
         </SheetContent>
       </Sheet>
-    </div>
+    </PageShell>
   );
 }

@@ -20,6 +20,7 @@ import { Save, Loader2, Coins, Clock, LayoutTemplate, Package } from 'lucide-rea
 import { LicenseInfoCard } from '@/components/LicenseInfoCard';
 import { SoftwareInfoCard } from '@/components/SoftwareInfoCard';
 import { isDesktopApp } from '@/lib/isDesktop';
+import { PageShell, PageScroll } from '@/components/PageShell';
 
 export default function SettingsPage() {
   const { isAdmin, loading: authLoading } = useAuth();
@@ -73,15 +74,17 @@ export default function SettingsPage() {
 
   if (authLoading || invoiceLoading) {
     return (
-      <div className="p-8 flex justify-center min-h-[400px] items-center">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
+      <PageShell fillViewport>
+        <div className="flex flex-1 items-center justify-center min-h-[400px]">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+        </div>
+      </PageShell>
     );
   }
 
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+    <PageShell fillViewport>
+      <div className="mb-4 shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-4 md:mb-5">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold">Settings</h1>
           <p className="text-muted-foreground mt-1">
@@ -103,7 +106,8 @@ export default function SettingsPage() {
         </Button>
       </div>
 
-      <form id="shop-settings-form" onSubmit={handleSubmit} className="space-y-6">
+      <PageScroll>
+      <form id="shop-settings-form" onSubmit={handleSubmit} className="space-y-6 pb-4">
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           <Card className="h-full shadow-sm">
             <CardHeader>
@@ -210,6 +214,7 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       </form>
-    </div>
+      </PageScroll>
+    </PageShell>
   );
 }

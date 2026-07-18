@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { InvoiceDetailModal } from '@/components/InvoiceDetailModal';
+import { PageShell } from '@/components/PageShell';
 import { Invoice } from '@/types/pos';
 import { 
   DollarSign, 
@@ -92,7 +93,7 @@ export default function Dashboard() {
   };
 
   return (
-    <div className="p-4 md:p-6 lg:p-8 space-y-6">
+    <PageShell className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -381,6 +382,6 @@ export default function Dashboard() {
         open={modalOpen}
         onOpenChange={setModalOpen}
       />
-    </div>
+    </PageShell>
   );
 }

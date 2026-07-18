@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { printA4Report, SalesReportData } from '@/lib/print';
+import { PageShell } from '@/components/PageShell';
 import { 
   DollarSign,
   TrendingUp, 
@@ -258,7 +259,7 @@ export default function Analytics() {
   };
 
   return (
-    <div className="p-4 md:p-8">
+    <PageShell>
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold text-foreground">Analytics</h1>
@@ -467,6 +468,6 @@ export default function Analytics() {
           </CardContent>
         </Card>
       </div>
-    </div>
+    </PageShell>
   );
 }
