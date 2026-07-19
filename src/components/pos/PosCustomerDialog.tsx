@@ -17,7 +17,12 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   mode: 'create' | 'edit';
   initial?: Customer | null;
+  /** Prefill create form from customer search box */
+  prefillName?: string;
+  prefillPhone?: string;
   saving?: boolean;
+  /** One-time bill name — not stored in Customer Master */
+  onUseOnce?: (data: { name: string; phone?: string }) => void;
   onSave: (data: {
     name: string;
     phone: string;
@@ -31,7 +36,10 @@ export function PosCustomerDialog({
   onOpenChange,
   mode,
   initial,
+  prefillName = '',
+  prefillPhone = '',
   saving,
+  onUseOnce,
   onSave,
 }: Props) {
   const [name, setName] = useState('');
@@ -47,14 +55,14 @@ export function PosCustomerDialog({
       setEmail(initial.email || '');
       setAddress(initial.address || '');
     } else {
-      setName('');
-      setPhone('');
+      setName(prefillName || '');
+      setPhone(prefillPhone || '');
       setEmail('');
       setAddress('');
     }
-  }, [open, mode, initial]);
+  }, [open, mode, initial, prefillName, prefillPhone]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const n = name.trim();
     const p = phone.trim();
@@ -67,13 +75,19 @@ export function PosCustomerDialog({
     });
   };
 
+  const handleUseOnce = () => {
+    const n = name.trim();
+    if (!n || !onUseOnce) return;
+    onUseOnce({ name: n, phone: phone.trim() || undefined });
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{mode === 'edit' ? 'Edit Customer' : 'New Customer'}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-3">
+        <form onSubmit={handleSave} className="space-y-3">
           <div className="space-y-1">
             <Label className="text-xs font-semibold">Name *</Label>
             <Input
@@ -81,7 +95,7 @@ export function PosCustomerDialog({
               onChange={(e) => setName(e.target.value)}
               placeholder="Customer / shop name"
               className="h-9"
-              autoFocus
+              autoFocus={mode === 'edit' || !prefillName}
               required
             />
           </div>
@@ -92,6 +106,7 @@ export function PosCustomerDialog({
               onChange={(e) => setPhone(e.target.value)}
               placeholder="03XX-XXXXXXX"
               className="h-9"
+              autoFocus={mode === 'create' && !!prefillName && !prefillPhone}
               required
             />
           </div>
@@ -116,7 +131,7 @@ export function PosCustomerDialog({
               />
             </div>
           </div>
-          <DialogFooter className="gap-2 sm:gap-0">
+          <DialogFooter className="gap-2 sm:gap-0 flex-wrap">
             <Button
               type="button"
               variant="outline"
@@ -126,6 +141,18 @@ export function PosCustomerDialog({
             >
               Cancel
             </Button>
+            {mode === 'create' && onUseOnce && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="h-8"
+                disabled={saving || !name.trim()}
+                onClick={handleUseOnce}
+              >
+                This bill only
+              </Button>
+            )}
             <Button
               type="submit"
               size="sm"

@@ -62,8 +62,18 @@ import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { api } from '@/lib/api';
-import { Invoice, Product } from '@/types/pos';
+import { Customer, Invoice, Product } from '@/types/pos';
 import { cn } from '@/lib/utils';
+
+/** Digits / phone-like search → phone field; otherwise name */
+function splitCustomerPrefill(query: string): { name: string; phone: string } {
+  const q = query.trim();
+  if (!q) return { name: '', phone: '' };
+  if (/^[\d\s+\-()]{6,}$/.test(q)) {
+    return { name: '', phone: q.replace(/[^\d+]/g, '') };
+  }
+  return { name: q, phone: '' };
+}
 
 type PriceMode = 'retail' | 'wholesale';
 
@@ -99,6 +109,15 @@ export default function POS() {
   const [customerOpen, setCustomerOpen] = useState(false);
   const [customerDialog, setCustomerDialog] = useState<'create' | 'edit' | null>(null);
   const [customerSaving, setCustomerSaving] = useState(false);
+  /** Keeps newly created / picked customer visible even before list refresh */
+  const [pickedCustomer, setPickedCustomer] = useState<Customer | null>(null);
+  /** One-time name on bill — not saved to Customer Master */
+  const [guestName, setGuestName] = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
+  const [createPrefill, setCreatePrefill] = useState<{ name: string; phone: string }>({
+    name: '',
+    phone: '',
+  });
   const [discount, setDiscount] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [qtyToAdd, setQtyToAdd] = useState('1');
@@ -259,15 +278,17 @@ export default function POS() {
     };
   }, [searchTerm, selectedCategory, mergeProducts]);
 
-  const selectedCustomerObj = useMemo(
-    () =>
-      selectedCustomer === 'walk-in'
-        ? null
-        : customers.find((c) => c.id === selectedCustomer) || null,
-    [customers, selectedCustomer]
-  );
+  const selectedCustomerObj = useMemo(() => {
+    if (selectedCustomer === 'walk-in') return null;
+    const fromList = customers.find((c) => c.id === selectedCustomer);
+    if (fromList) return fromList;
+    if (pickedCustomer?.id === selectedCustomer) return pickedCustomer;
+    return null;
+  }, [customers, selectedCustomer, pickedCustomer]);
 
-  const customerName = selectedCustomerObj?.name || 'Walk-in Customer';
+  const customerName =
+    selectedCustomerObj?.name || guestName.trim() || 'Walk-in Customer';
+  const isGuestOnBill = !selectedCustomerObj && !!guestName.trim();
 
   const filteredCustomers = useMemo(() => {
     const q = customerQuery.trim().toLowerCase();
@@ -443,6 +464,9 @@ export default function POS() {
   const clearBill = () => {
     setCart([]);
     setSelectedCustomer('walk-in');
+    setPickedCustomer(null);
+    setGuestName('');
+    setGuestPhone('');
     setCustomerQuery('');
     setDiscount('');
     setSearchTerm('');
@@ -461,6 +485,7 @@ export default function POS() {
       toast({ title: 'Permission denied', variant: 'destructive' });
       return;
     }
+    setCreatePrefill(splitCustomerPrefill(customerQuery));
     setCustomerDialog('create');
   };
 
@@ -476,6 +501,22 @@ export default function POS() {
     setCustomerDialog('edit');
   };
 
+  const applyGuestOnBill = (data: { name: string; phone?: string }) => {
+    setSelectedCustomer('walk-in');
+    setPickedCustomer(null);
+    setGuestName(data.name.trim());
+    setGuestPhone(data.phone?.trim() || '');
+    setCustomerDialog(null);
+    setCustomerOpen(false);
+    setCustomerQuery('');
+    setCreatePrefill({ name: '', phone: '' });
+    toast({
+      title: 'Name on this bill only',
+      description: 'Not saved to Customer Master',
+    });
+    searchRef.current?.focus();
+  };
+
   const handleCustomerSave = async (data: {
     name: string;
     phone: string;
@@ -485,16 +526,24 @@ export default function POS() {
     setCustomerSaving(true);
     try {
       if (customerDialog === 'edit' && selectedCustomerObj) {
-        await updateCustomer(selectedCustomerObj.id, data);
+        const updated = await updateCustomer(selectedCustomerObj.id, data);
+        setPickedCustomer(updated);
+        setSelectedCustomer(updated.id);
+        setGuestName('');
+        setGuestPhone('');
         toast({ title: 'Customer updated', description: data.name });
       } else {
         const created = await addCustomer(data);
+        setPickedCustomer(created);
         setSelectedCustomer(created.id);
-        toast({ title: 'Customer saved', description: data.name });
+        setGuestName('');
+        setGuestPhone('');
+        toast({ title: 'Customer saved & selected', description: data.name });
       }
       setCustomerDialog(null);
       setCustomerOpen(false);
       setCustomerQuery('');
+      setCreatePrefill({ name: '', phone: '' });
       searchRef.current?.focus();
     } catch (error) {
       toast({
@@ -701,7 +750,30 @@ export default function POS() {
           return { ...item, rateLocked: !matchesCatalog };
         })
       );
-      setSelectedCustomer(bill.customerId || 'walk-in');
+      const cid = bill.customerId || 'walk-in';
+      setSelectedCustomer(cid);
+      if (cid !== 'walk-in') {
+        setPickedCustomer(
+          customers.find((c) => c.id === cid) || {
+            id: cid,
+            name: bill.customerName || 'Customer',
+            phone: '',
+            createdAt: '',
+            updatedAt: '',
+          }
+        );
+        setGuestName('');
+        setGuestPhone('');
+      } else {
+        setPickedCustomer(null);
+        const gn = (bill.customerName || '').trim();
+        if (gn && gn !== 'Walk-in Customer') {
+          setGuestName(gn);
+        } else {
+          setGuestName('');
+        }
+        setGuestPhone('');
+      }
       setDiscount(bill.discount > 0 ? String(bill.discount) : '');
       setPriceMode(bill.priceMode);
       setSalesman(bill.salesman || '');
@@ -952,109 +1024,205 @@ export default function POS() {
           <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
             Customer (F7)
           </Label>
-          <div className="flex gap-1">
-            <Popover open={customerOpen} onOpenChange={setCustomerOpen}>
-              <PopoverTrigger asChild>
-                <Button
+          <Popover
+            open={customerOpen}
+            onOpenChange={(open) => {
+              setCustomerOpen(open);
+              if (!open) setCustomerQuery('');
+            }}
+          >
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                className={cn(
+                  'h-10 w-full justify-between gap-2 px-2.5 font-normal',
+                  (selectedCustomerObj || isGuestOnBill) && 'border-primary/40 bg-primary/[0.04]'
+                )}
+              >
+                <span className="min-w-0 flex-1 text-left">
+                  {selectedCustomerObj ? (
+                    <>
+                      <span className="block truncate text-sm font-medium leading-tight">
+                        {selectedCustomerObj.name}
+                      </span>
+                      <span className="block truncate text-[10px] text-muted-foreground leading-tight">
+                        {[selectedCustomerObj.phone, selectedCustomerObj.address]
+                          .filter(Boolean)
+                          .join(' · ') || 'Saved · Customer Master'}
+                      </span>
+                    </>
+                  ) : isGuestOnBill ? (
+                    <>
+                      <span className="block truncate text-sm font-medium leading-tight">
+                        {guestName.trim()}
+                      </span>
+                      <span className="block truncate text-[10px] text-muted-foreground leading-tight">
+                        {[guestPhone, 'This bill only'].filter(Boolean).join(' · ')}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-sm text-muted-foreground">Walk-in Customer</span>
+                  )}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-[min(360px,calc(100vw-2rem))] p-0" align="start">
+              <div className="border-b p-2 space-y-2">
+                <div className="relative">
+                  <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={customerQuery}
+                    onChange={(e) => setCustomerQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter' || !customerQuery.trim()) return;
+                      e.preventDefault();
+                      if (filteredCustomers.length === 1) {
+                        const c = filteredCustomers[0];
+                        setSelectedCustomer(c.id);
+                        setPickedCustomer(c);
+                        setGuestName('');
+                        setGuestPhone('');
+                        setCustomerOpen(false);
+                        setCustomerQuery('');
+                        return;
+                      }
+                      if (filteredCustomers.length === 0) {
+                        const pre = splitCustomerPrefill(customerQuery);
+                        applyGuestOnBill({
+                          name: pre.name || customerQuery.trim(),
+                          phone: pre.phone || undefined,
+                        });
+                      }
+                    }}
+                    placeholder="Search saved… or type name for this bill"
+                    className="h-9 pl-8"
+                    autoFocus
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {customerQuery.trim() && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-7 text-xs font-semibold"
+                      onClick={() => {
+                        const pre = splitCustomerPrefill(customerQuery);
+                        applyGuestOnBill({
+                          name: pre.name || customerQuery.trim(),
+                          phone: pre.phone || undefined,
+                        });
+                      }}
+                    >
+                      Use on this bill
+                    </Button>
+                  )}
+                  {canCreateCustomer && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="h-7 text-xs"
+                      onClick={() => {
+                        setCustomerOpen(false);
+                        openNewCustomer();
+                      }}
+                    >
+                      <UserPlus className="h-3 w-3 mr-1" />
+                      New (F3)
+                    </Button>
+                  )}
+                  {canEditCustomer && selectedCustomerObj && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() => {
+                        setCustomerOpen(false);
+                        openEditCustomer();
+                      }}
+                    >
+                      <UserPen className="h-3 w-3 mr-1" />
+                      Edit
+                    </Button>
+                  )}
+                  {(selectedCustomerObj || isGuestOnBill) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs ml-auto"
+                      onClick={() => {
+                        setSelectedCustomer('walk-in');
+                        setPickedCustomer(null);
+                        setGuestName('');
+                        setGuestPhone('');
+                        setCustomerQuery('');
+                        setCustomerOpen(false);
+                      }}
+                    >
+                      Clear → Walk-in
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <div className="max-h-64 overflow-auto py-1">
+                <button
                   type="button"
-                  variant="outline"
-                  className="h-10 flex-1 justify-between px-2.5 font-normal"
+                  className={cn(
+                    'w-full px-3 py-2 text-left text-sm hover:bg-primary/10',
+                    selectedCustomer === 'walk-in' && !isGuestOnBill && 'bg-primary/10 font-medium'
+                  )}
+                  onClick={() => {
+                    setSelectedCustomer('walk-in');
+                    setPickedCustomer(null);
+                    setGuestName('');
+                    setGuestPhone('');
+                    setCustomerOpen(false);
+                    setCustomerQuery('');
+                  }}
                 >
-                  <span className="truncate text-left">
-                    {selectedCustomerObj ? (
-                      <>
-                        <span className="font-medium">{selectedCustomerObj.name}</span>
-                        {selectedCustomerObj.phone && (
-                          <span className="text-muted-foreground text-xs ml-1">
-                            · {selectedCustomerObj.phone}
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      'Walk-in Customer'
-                    )}
+                  Walk-in Customer
+                  <span className="block text-[10px] text-muted-foreground font-normal">
+                    No name on bill
                   </span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-[320px] p-2" align="start">
-                <Input
-                  value={customerQuery}
-                  onChange={(e) => setCustomerQuery(e.target.value)}
-                  placeholder="Search name / phone..."
-                  className="h-8 mb-2"
-                  autoFocus
-                />
-                <div className="max-h-56 overflow-auto rounded border">
+                </button>
+                {filteredCustomers.map((c) => (
                   <button
+                    key={c.id}
                     type="button"
                     className={cn(
-                      'w-full px-2.5 py-1.5 text-left text-sm hover:bg-primary/10',
-                      selectedCustomer === 'walk-in' && 'bg-primary/10 font-medium'
+                      'w-full px-3 py-2 text-left text-sm hover:bg-primary/10 border-t border-border/50',
+                      selectedCustomer === c.id && 'bg-primary/10 font-medium'
                     )}
                     onClick={() => {
-                      setSelectedCustomer('walk-in');
+                      setSelectedCustomer(c.id);
+                      setPickedCustomer(c);
+                      setGuestName('');
+                      setGuestPhone('');
                       setCustomerOpen(false);
                       setCustomerQuery('');
                     }}
                   >
-                    Walk-in Customer
-                  </button>
-                  {filteredCustomers.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      className={cn(
-                        'w-full px-2.5 py-1.5 text-left text-sm hover:bg-primary/10 border-t border-border/60',
-                        selectedCustomer === c.id && 'bg-primary/10 font-medium'
-                      )}
-                      onClick={() => {
-                        setSelectedCustomer(c.id);
-                        setCustomerOpen(false);
-                        setCustomerQuery('');
-                      }}
-                    >
-                      <span className="block truncate">{c.name}</span>
-                      <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                        <Phone className="h-2.5 w-2.5" />
-                        {c.phone || '—'}
+                    <span className="block truncate">{c.name}</span>
+                    <span className="text-[10px] text-muted-foreground flex items-center gap-1 font-normal">
+                      <Phone className="h-2.5 w-2.5 shrink-0" />
+                      <span className="truncate">
+                        {[c.phone || '—', c.address].filter(Boolean).join(' · ')}
                       </span>
-                    </button>
-                  ))}
-                  {filteredCustomers.length === 0 && (
-                    <p className="px-2.5 py-3 text-xs text-muted-foreground text-center">
-                      No match — use New Customer
-                    </p>
-                  )}
-                </div>
-              </PopoverContent>
-            </Popover>
-            {canCreateCustomer && (
-              <Button
-                type="button"
-                size="icon"
-                variant="outline"
-                className="h-10 w-10 shrink-0"
-                title="New customer (F3)"
-                onClick={openNewCustomer}
-              >
-                <UserPlus className="h-4 w-4" />
-              </Button>
-            )}
-            {canEditCustomer && (
-              <Button
-                type="button"
-                size="icon"
-                variant="outline"
-                className="h-10 w-10 shrink-0"
-                title="Edit selected customer"
-                disabled={!selectedCustomerObj}
-                onClick={openEditCustomer}
-              >
-                <UserPen className="h-4 w-4" />
-              </Button>
-            )}
-          </div>
+                    </span>
+                  </button>
+                ))}
+                {filteredCustomers.length === 0 && customerQuery.trim() && (
+                  <p className="px-3 py-3 text-xs text-muted-foreground text-center border-t">
+                    No match — use on this bill, or New (F3) to save
+                  </p>
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
         </div>
         <div className="space-y-1">
           <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Salesman</Label>
@@ -1080,37 +1248,6 @@ export default function POS() {
           </Button>
         </div>
       </div>
-
-      {selectedCustomerObj && (
-        <div className="flex flex-wrap items-center gap-2 rounded border border-primary/20 bg-primary/[0.04] px-2.5 py-1.5 text-[11px]">
-          <Badge variant="secondary" className="font-normal">
-            {selectedCustomerObj.name}
-          </Badge>
-          {selectedCustomerObj.phone && (
-            <span className="text-muted-foreground flex items-center gap-1">
-              <Phone className="h-3 w-3" />
-              {selectedCustomerObj.phone}
-            </span>
-          )}
-          {selectedCustomerObj.address && (
-            <span className="text-muted-foreground truncate max-w-[280px]">
-              {selectedCustomerObj.address}
-            </span>
-          )}
-          {canEditCustomer && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-6 px-2 text-xs ml-auto"
-              onClick={openEditCustomer}
-            >
-              <UserPen className="h-3 w-3 mr-1" />
-              Edit
-            </Button>
-          )}
-        </div>
-      )}
 
       {/* Bill + items */}
       <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[1.35fr_1fr]">
@@ -1460,10 +1597,18 @@ export default function POS() {
 
       <PosCustomerDialog
         open={!!customerDialog}
-        onOpenChange={(open) => !open && setCustomerDialog(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setCustomerDialog(null);
+            setCreatePrefill({ name: '', phone: '' });
+          }
+        }}
         mode={customerDialog === 'edit' ? 'edit' : 'create'}
         initial={customerDialog === 'edit' ? selectedCustomerObj : null}
+        prefillName={createPrefill.name}
+        prefillPhone={createPrefill.phone}
         saving={customerSaving}
+        onUseOnce={customerDialog === 'create' ? applyGuestOnBill : undefined}
         onSave={handleCustomerSave}
       />
     </PageShell>
