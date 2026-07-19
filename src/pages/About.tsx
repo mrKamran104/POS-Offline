@@ -58,11 +58,11 @@ export default function About() {
           <div className="space-y-3 pb-4 pt-1">
             <div className="overflow-hidden rounded-md border border-primary/20 bg-gradient-to-br from-primary/[0.09] via-card to-accent/10">
               <div className="flex flex-col items-center gap-4 px-4 py-6 sm:flex-row sm:items-center sm:gap-6 sm:px-6 sm:py-7">
-                <div className="flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-background/80 p-2 shadow-sm sm:h-20 sm:w-20">
+                <div className="flex h-16 w-[200px] shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-background/80 px-3 py-2 shadow-sm sm:h-[72px] sm:w-[240px]">
                   <img
                     src={PAYILO_LOGO}
                     alt={PRODUCT.name}
-                    className="h-full w-full object-contain"
+                    className="h-full w-full object-contain object-center"
                   />
                 </div>
                 <div className="min-w-0 flex-1 text-center sm:text-left">
