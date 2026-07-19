@@ -129,8 +129,16 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const { invoices, returns, products, customers, purchases, suppliers } = usePOS();
   const { settings: invoiceSettings, logoUrl } = usePrintAssets();
-  const { formatMoney, formatDate, isToday, isThisWeek, isLowStock, isHealthyStock, todayKey } =
-    useShopLocale();
+  const {
+    formatMoney,
+    formatDate,
+    isToday,
+    isThisWeek,
+    isLowStock,
+    isHealthyStock,
+    todayKey,
+    enableDayClose,
+  } = useShopLocale();
   const { canViewProfit, canAccessPage } = usePermissions();
 
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
@@ -332,7 +340,7 @@ export default function Dashboard() {
           {canAccessPage('credit') && (
             <QuickBtn label="Credit" icon={Wallet} onClick={() => navigate('/credit')} />
           )}
-          {canAccessPage('dayClose') && (
+          {enableDayClose && canAccessPage('dayClose') && (
             <QuickBtn label="Day Close" icon={CalendarCheck} onClick={() => navigate('/day-close')} />
           )}
           {canAccessPage('analytics') && (

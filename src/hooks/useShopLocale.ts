@@ -26,6 +26,7 @@ export function useShopLocale() {
   const currency = tpl.currencySymbol || DEFAULT_CURRENCY;
   const timezone = tpl.timezone || DEFAULT_TIMEZONE;
   const lowStockThreshold = tpl.lowStockThreshold;
+  const enableDayClose = tpl.enableDayClose;
 
   return useMemo(
     () => ({
@@ -36,6 +37,7 @@ export function useShopLocale() {
       currency,
       timezone,
       lowStockThreshold,
+      enableDayClose,
       isLowStock: (stock: number) => stock > 0 && stock < lowStockThreshold,
       isHealthyStock: (stock: number) => stock >= lowStockThreshold,
       formatMoney: (amount: number) => fmtMoney(amount, currency),
@@ -55,6 +57,6 @@ export function useShopLocale() {
       subDaysFromKey: (key: string, days: number) => subShopDateKey(key, days),
       nowParts: () => getShopNowParts(timezone),
     }),
-    [settings, loading, updateSettings, refetch, currency, timezone, lowStockThreshold]
+    [settings, loading, updateSettings, refetch, currency, timezone, lowStockThreshold, enableDayClose]
   );
 }

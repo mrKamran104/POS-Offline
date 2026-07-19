@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
@@ -64,7 +65,7 @@ function Stat({
 
 export default function DayClosePage() {
   const { can } = usePermissions();
-  const { formatMoney, formatDate, timezone, todayKey } = useShopLocale();
+  const { formatMoney, formatDate, timezone, todayKey, enableDayClose } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
 
@@ -213,6 +214,10 @@ export default function DayClosePage() {
     const est = summary?.estimatedCash || 0;
     setClosingCash(String(Math.max(0, open + est)));
   };
+
+  if (!enableDayClose) {
+    return <Navigate to="/" replace />;
+  }
 
   return (
     <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">

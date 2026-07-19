@@ -35,6 +35,8 @@ export interface PrintTemplateConfig {
   currencySymbol: string;
   timezone: string;
   lowStockThreshold: number;
+  /** When false, Day Close is hidden from nav/dashboard and POS ignores close status. */
+  enableDayClose: boolean;
   thermal: ThermalTemplateConfig;
   a4: A4TemplateConfig;
 }
@@ -43,6 +45,7 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   currencySymbol: 'Rs',
   timezone: 'Asia/Karachi',
   lowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
+  enableDayClose: true,
   thermal: {
     paperWidth: '80mm',
     receiptLabel: 'SALE RECEIPT',
@@ -91,6 +94,10 @@ export function mergePrintTemplate(
     currencySymbol: partial.currencySymbol ?? DEFAULT_PRINT_TEMPLATE.currencySymbol,
     timezone: partial.timezone ?? DEFAULT_PRINT_TEMPLATE.timezone,
     lowStockThreshold,
+    enableDayClose:
+      typeof partial.enableDayClose === 'boolean'
+        ? partial.enableDayClose
+        : DEFAULT_PRINT_TEMPLATE.enableDayClose,
     thermal: { ...DEFAULT_PRINT_TEMPLATE.thermal, ...partial.thermal },
     a4: { ...DEFAULT_PRINT_TEMPLATE.a4, ...partial.a4 },
   };

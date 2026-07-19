@@ -76,7 +76,7 @@ function getUnitPrice(product: Product, mode: PriceMode) {
 export default function POS() {
   const { products, customers, addInvoice, addCustomer, updateCustomer, loading: posLoading } = usePOS();
   const { settings, logoUrl } = usePrintAssets();
-  const { formatMoney, currency, timezone, todayKey } = useShopLocale();
+  const { formatMoney, currency, timezone, todayKey, enableDayClose } = useShopLocale();
   const { toast } = useToast();
   const { can, canViewProfit } = usePermissions();
   const canApplyDiscount = can('discount.apply');
@@ -124,12 +124,16 @@ export default function POS() {
   }, []);
 
   useEffect(() => {
+    if (!enableDayClose) {
+      setDayClosed(false);
+      return;
+    }
     const key = todayKey();
     api
       .getDayCloseStatus(key)
       .then((res) => setDayClosed(!!res?.closed))
       .catch(() => setDayClosed(false));
-  }, [todayKey, timezone]);
+  }, [todayKey, timezone, enableDayClose]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 30_000);

@@ -35,6 +35,8 @@ import {
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
+import { mergePrintTemplate } from '@/lib/print/types';
 import { type PageId } from '@/lib/permissions';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -399,6 +401,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const { user, role, isAdmin, signOut } = useAuth();
   const { canAccessPage } = usePermissions();
+  const { settings: invoiceSettings } = useInvoiceSettings();
+  const enableDayClose = mergePrintTemplate(invoiceSettings.templateConfig).enableDayClose;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
 
@@ -427,9 +431,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
     () =>
       NAV_GROUPS.map((g) => ({
         ...g,
-        items: g.items.filter((item) => canAccessPage(item.page)),
+        items: g.items.filter((item) => {
+          if (item.page === 'dayClose' && !enableDayClose) return false;
+          return canAccessPage(item.page);
+        }),
       })).filter((g) => g.items.length > 0),
-    [canAccessPage]
+    [canAccessPage, enableDayClose]
   );
 
   const adminSectionNav = ADMIN_NAV.filter((item) => canAccessPage(item.page));

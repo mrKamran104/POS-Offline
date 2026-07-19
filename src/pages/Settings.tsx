@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Navigate, Link } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
 import { mergePrintTemplate, DEFAULT_LOW_STOCK_THRESHOLD } from '@/lib/print/types';
@@ -7,6 +7,7 @@ import { getShopNowPreview, TIMEZONE_OPTIONS } from '@/lib/shopLocale';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import {
   Select,
   SelectContent,
@@ -18,7 +19,6 @@ import { useToast } from '@/hooks/use-toast';
 import { Save, Loader2, Settings } from 'lucide-react';
 import { LicenseInfoCard } from '@/components/LicenseInfoCard';
 import { SoftwareInfoCard } from '@/components/SoftwareInfoCard';
-import { DatabaseBackupCard } from '@/components/DatabaseBackupCard';
 import { isDesktopApp } from '@/lib/isDesktop';
 import { PageShell, PageScroll } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
@@ -71,6 +71,7 @@ export default function SettingsPage() {
   const [currencySymbol, setCurrencySymbol] = useState('Rs');
   const [timezone, setTimezone] = useState('Asia/Karachi');
   const [lowStockThreshold, setLowStockThreshold] = useState(String(DEFAULT_LOW_STOCK_THRESHOLD));
+  const [enableDayClose, setEnableDayClose] = useState(true);
   const [saving, setSaving] = useState(false);
   const isDesktop = isDesktopApp();
 
@@ -80,6 +81,7 @@ export default function SettingsPage() {
       setCurrencySymbol(tpl.currencySymbol || 'Rs');
       setTimezone(tpl.timezone || 'Asia/Karachi');
       setLowStockThreshold(String(tpl.lowStockThreshold));
+      setEnableDayClose(tpl.enableDayClose);
     }
   }, [invoiceLoading, invoiceSettings]);
 
@@ -102,6 +104,7 @@ export default function SettingsPage() {
           currencySymbol: currencySymbol.trim() || 'Rs',
           timezone: timezone || 'Asia/Karachi',
           lowStockThreshold: parsedThreshold,
+          enableDayClose,
         },
       });
       setLowStockThreshold(String(parsedThreshold));
@@ -130,7 +133,7 @@ export default function SettingsPage() {
       <PageTitleBar
         title="Shop Settings"
         icon={Settings}
-        subtitle="Currency, timezone, inventory, backup, software & license"
+        subtitle="Currency, timezone, features, inventory, software & license"
         actions={
           <Button type="submit" form="shop-settings-form" size="sm" disabled={saving} className="h-8">
             {saving ? (
@@ -205,23 +208,28 @@ export default function SettingsPage() {
             </Panel>
           </div>
 
+          <Panel title="Shop features">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <Label htmlFor="enableDayClose" className="text-xs font-semibold text-foreground/80">
+                  Day Close
+                </Label>
+                <p className="text-[10px] text-muted-foreground mt-0.5">
+                  End-of-day cash count &amp; summary. Turn off to hide from menu and POS.
+                </p>
+              </div>
+              <Switch
+                id="enableDayClose"
+                checked={enableDayClose}
+                onCheckedChange={setEnableDayClose}
+              />
+            </div>
+          </Panel>
+
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
             <SoftwareInfoCard />
             {isDesktop && <LicenseInfoCard />}
           </div>
-
-          <DatabaseBackupCard />
-
-          <Panel title="Print templates">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] text-muted-foreground">
-                Receipt layout, shop name on prints, thermal / A4 design
-              </p>
-              <Button type="button" variant="outline" size="sm" className="h-8" asChild>
-                <Link to="/templates">Open Templates</Link>
-              </Button>
-            </div>
-          </Panel>
         </form>
       </PageScroll>
     </PageShell>

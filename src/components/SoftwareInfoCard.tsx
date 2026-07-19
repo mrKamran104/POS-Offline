@@ -3,6 +3,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Download, FolderOpen, RefreshCw, Loader2 } from 'lucide-react';
+import { DatabaseBackupSection } from '@/components/DatabaseBackupCard';
 
 export function SoftwareInfoCard() {
   const {
@@ -48,7 +49,8 @@ export function SoftwareInfoCard() {
       </div>
       <div className="p-3 space-y-3">
         <p className="text-[10px] text-muted-foreground -mt-0.5">
-          {isDesktop ? 'Installed desktop application' : 'Web application'} — version, updates & data
+          {isDesktop ? 'Installed desktop application' : 'Web application'} — version, updates,
+          backup &amp; data
         </p>
 
         <div className="flex flex-wrap gap-1.5">
@@ -102,6 +104,8 @@ export function SoftwareInfoCard() {
             Local database: {info.userDataDir}/pos.db
           </p>
         )}
+
+        <DatabaseBackupSection />
       </div>
     </div>
   );
