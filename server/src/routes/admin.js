@@ -2,7 +2,11 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { query } from '../db/pool.js';
 import { requireAdmin, signAdminToken } from '../middleware/auth.js';
-import { PLAN_PRESETS } from '../services/licenseKey.js';
+import {
+  PLAN_PRESETS,
+  clampValidationPeriodDays,
+  DEFAULT_VALIDATION_PERIOD_DAYS,
+} from '../services/licenseKey.js';
 import {
   createLicenseRecord,
   formatLicense,
@@ -176,7 +180,9 @@ router.post('/licenses', async (req, res) => {
       customerPhone,
       planName: planName || 'standard',
       maxDevices: maxDevices ?? preset?.maxDevices ?? 1,
-      validationPeriodDays: validationPeriodDays ?? preset?.validationPeriodDays ?? 30,
+      validationPeriodDays: clampValidationPeriodDays(
+        validationPeriodDays ?? preset?.validationPeriodDays ?? DEFAULT_VALIDATION_PERIOD_DAYS
+      ),
       notes,
       adminId: req.admin.id,
     });
@@ -220,6 +226,9 @@ router.patch('/licenses/:id', async (req, res) => {
   const { customerName, customerEmail, customerPhone, maxDevices, validationPeriodDays, notes, planName } =
     req.body;
 
+  const periodDays =
+    validationPeriodDays == null ? null : clampValidationPeriodDays(validationPeriodDays);
+
   const result = await query(
     `UPDATE licenses SET
        customer_name = COALESCE($2, customer_name),
@@ -231,7 +240,7 @@ router.patch('/licenses/:id', async (req, res) => {
        plan_name = COALESCE($8, plan_name),
        updated_at = NOW()
      WHERE id = $1 RETURNING *`,
-    [id, customerName, customerEmail, customerPhone, maxDevices, validationPeriodDays, notes, planName]
+    [id, customerName, customerEmail, customerPhone, maxDevices, periodDays, notes, planName]
   );
 
   if (!result.rows.length) return res.status(404).json({ error: 'License not found' });
@@ -242,7 +251,7 @@ router.patch('/licenses/:id', async (req, res) => {
 });
 
 /**
- * POST /renew — Manual renewal approval after payment verification
+ * POST /renew ΓÇö Manual renewal approval after payment verification
  */
 router.post('/licenses/:id/renew', async (req, res) => {
   const { id } = req.params;
@@ -256,7 +265,9 @@ router.post('/licenses/:id/renew', async (req, res) => {
     return res.status(400).json({ error: 'Unblock license before renewing' });
   }
 
-  const periodDays = days ?? row.validation_period_days ?? 30;
+  const periodDays = clampValidationPeriodDays(
+    days ?? row.validation_period_days ?? DEFAULT_VALIDATION_PERIOD_DAYS
+  );
   const now = new Date();
   const previousUntil = new Date(row.current_validation_until);
   const baseDate = previousUntil > now ? previousUntil : now;
@@ -327,7 +338,7 @@ router.post('/licenses/:id/unblock', async (req, res) => {
 });
 
 /**
- * POST /transfer-device — Deactivate old device slot for new machine
+ * POST /transfer-device ΓÇö Deactivate old device slot for new machine
  */
 router.post('/licenses/:id/transfer-device', async (req, res) => {
   const { id } = req.params;

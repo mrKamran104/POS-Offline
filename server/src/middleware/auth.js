@@ -1,4 +1,4 @@
-﻿import { SignJWT, jwtVerify } from 'jose';
+import { SignJWT, jwtVerify } from 'jose';
 
 const secret = () => {
   const s = process.env.ADMIN_JWT_SECRET;
@@ -32,10 +32,15 @@ export async function requireAdmin(req, res, next) {
 }
 
 export function requirePosKey(req, res, next) {
-  // Header only — do not accept apiKey from body (avoids accidental logging)
+  // Header only - do not accept apiKey from body (avoids accidental logging)
   const key = req.headers['x-pos-api-key'];
-  if (!key || key !== process.env.POS_REGISTRATION_KEY) {
+  const keys = String(process.env.POS_REGISTRATION_KEY || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!key || !keys.includes(key)) {
     return res.status(403).json({ error: 'Invalid POS registration key' });
   }
   next();
 }
+

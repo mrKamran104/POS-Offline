@@ -40,7 +40,7 @@ export default function LicenseDetail() {
         setEvents(data.events);
         setValidations(data.validationHistory);
         setMaxDevices(data.license.maxDevices);
-        setRenewDays(data.license.validationPeriodDays);
+        setRenewDays(Math.min(30, Math.max(7, data.license.validationPeriodDays || 30)));
       })
       .finally(() => setLoading(false));
   };
@@ -107,7 +107,7 @@ export default function LicenseDetail() {
     load();
   };
 
-  if (loading) return <LoadingState label="Loading license…" />;
+  if (loading) return <LoadingState label="Loading licenseΓÇª" />;
   if (!license) {
     return (
       <div className="card text-center">
@@ -152,7 +152,7 @@ export default function LicenseDetail() {
               </button>
             </div>
             <p className="mt-2 text-sm text-slate-500 capitalize">
-              {license.planName} plan · {activeDevices.length}/{license.maxDevices} devices active
+              {license.planName} plan ┬╖ {activeDevices.length}/{license.maxDevices} devices active
             </p>
           </div>
 
@@ -192,7 +192,8 @@ export default function LicenseDetail() {
               <label className="label">Extend by (days)</label>
               <input
                 type="number"
-                min={1}
+                min={7}
+                max={30}
                 className="input"
                 value={renewDays}
                 onChange={(e) => setRenewDays(+e.target.value)}
@@ -208,7 +209,8 @@ export default function LicenseDetail() {
             </button>
           </div>
           <p className="text-xs text-slate-400">
-            Valid until: {new Date(license.currentValidationUntil).toLocaleString()}
+            Valid until: {new Date(license.currentValidationUntil).toLocaleString()}. Renewals are
+            capped at 7–30 days so offline revoke windows stay short.
           </p>
         </div>
 
@@ -274,13 +276,13 @@ export default function LicenseDetail() {
                 <tbody>
                   {activeDevices.map((d) => (
                     <tr key={d.id}>
-                      <td className="font-medium">{d.deviceLabel || '—'}</td>
+                      <td className="font-medium">{d.deviceLabel || 'ΓÇö'}</td>
                       <td>
-                        <span className="font-mono text-xs">{d.deviceId.slice(0, 24)}…</span>
+                        <span className="font-mono text-xs">{d.deviceId.slice(0, 24)}ΓÇª</span>
                       </td>
-                      <td>{d.hostname || '—'}</td>
+                      <td>{d.hostname || 'ΓÇö'}</td>
                       <td className="text-slate-500">
-                        {d.lastValidatedAt ? new Date(d.lastValidatedAt).toLocaleString() : '—'}
+                        {d.lastValidatedAt ? new Date(d.lastValidatedAt).toLocaleString() : 'ΓÇö'}
                       </td>
                       <td>
                         <div className="flex flex-wrap gap-2">
@@ -314,11 +316,11 @@ export default function LicenseDetail() {
                   <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
                     <div>
                       <p className="text-xs text-slate-400">Hostname</p>
-                      <p>{d.hostname || '—'}</p>
+                      <p>{d.hostname || 'ΓÇö'}</p>
                     </div>
                     <div>
                       <p className="text-xs text-slate-400">Last validated</p>
-                      <p>{d.lastValidatedAt ? new Date(d.lastValidatedAt).toLocaleDateString() : '—'}</p>
+                      <p>{d.lastValidatedAt ? new Date(d.lastValidatedAt).toLocaleDateString() : 'ΓÇö'}</p>
                     </div>
                   </div>
                   <div className="mt-3 flex gap-2">
@@ -387,7 +389,7 @@ export default function LicenseDetail() {
                   <div className="flex items-center gap-2 min-w-0">
                     <ResultBadge result={String(v.result)} />
                     <span className="truncate font-mono text-xs text-slate-500">
-                      {String(v.device_id).slice(0, 12)}…
+                      {String(v.device_id).slice(0, 12)}ΓÇª
                     </span>
                   </div>
                   <span className="shrink-0 text-xs text-slate-400">

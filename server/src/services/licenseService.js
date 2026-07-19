@@ -1,4 +1,4 @@
-﻿import { query, withTransaction } from '../db/pool.js';
+import { query, withTransaction } from '../db/pool.js';
 import { signLicenseToken } from './licenseToken.js';
 import { hashFingerprint, normalizeLicenseKey } from './licenseKey.js';
 
@@ -330,9 +330,10 @@ export async function createLicenseRecord({
   notes,
   adminId,
 }) {
-  const { generateLicenseKey } = await import('./licenseKey.js');
+  const { generateLicenseKey, clampValidationPeriodDays, DEFAULT_VALIDATION_PERIOD_DAYS } =
+    await import('./licenseKey.js');
   const licenseKey = generateLicenseKey();
-  const days = validationPeriodDays ?? 30;
+  const days = clampValidationPeriodDays(validationPeriodDays ?? DEFAULT_VALIDATION_PERIOD_DAYS);
   const validationUntil = new Date();
   validationUntil.setDate(validationUntil.getDate() + days);
 

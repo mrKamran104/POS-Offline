@@ -8,10 +8,10 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Alert } from '@/components/ui/Alert';
 
 const PLANS = [
-  { id: 'starter', label: 'Starter (1 device)', maxDevices: 1 },
-  { id: 'standard', label: 'Standard (2 devices)', maxDevices: 2 },
-  { id: 'professional', label: 'Professional (5 devices)', maxDevices: 5 },
-  { id: 'enterprise', label: 'Enterprise (custom)', maxDevices: 10 },
+  { id: 'starter', label: 'Starter (1 device, 14d)', maxDevices: 1, validationPeriodDays: 14 },
+  { id: 'standard', label: 'Standard (2 devices, 30d)', maxDevices: 2, validationPeriodDays: 30 },
+  { id: 'professional', label: 'Professional (5 devices, 30d)', maxDevices: 5, validationPeriodDays: 30 },
+  { id: 'enterprise', label: 'Enterprise (10 devices, 30d)', maxDevices: 10, validationPeriodDays: 30 },
 ];
 
 export default function Licenses() {
@@ -41,6 +41,7 @@ export default function Licenses() {
       ...f,
       planName,
       maxDevices: plan?.maxDevices ?? f.maxDevices,
+      validationPeriodDays: plan?.validationPeriodDays ?? f.validationPeriodDays,
     }));
   };
 
@@ -130,11 +131,15 @@ export default function Licenses() {
               <label className="label">Validation period (days)</label>
               <input
                 type="number"
-                min={1}
+                min={7}
+                max={30}
                 className="input"
                 value={form.validationPeriodDays}
                 onChange={(e) => setForm({ ...form, validationPeriodDays: +e.target.value })}
               />
+              <p className="mt-1 text-xs text-slate-400">
+                Short window (7–30 days) so block/revoke applies sooner. Starter default 14d.
+              </p>
             </div>
             <div>
               <label className="label">Email</label>
@@ -160,7 +165,7 @@ export default function Licenses() {
               <textarea
                 className="input min-h-[80px] resize-y"
                 rows={2}
-                placeholder="Internal notes…"
+                placeholder="Internal notesΓÇª"
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
               />
