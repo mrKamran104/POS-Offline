@@ -47,6 +47,7 @@ export async function signLicenseToken({
   maxDevices,
   planName,
   nextValidationAt,
+  tokenEpoch = 1,
   issuedAtEpoch,
 }) {
   const key = await loadPrivateKey();
@@ -62,6 +63,7 @@ export async function signLicenseToken({
     fingerprintHash,
     maxDevices,
     planName,
+    tokenEpoch: Number(tokenEpoch) || 1,
     nextValidationAt: new Date(nextValidationAt).toISOString(),
   })
     .setProtectedHeader({ alg: 'RS256' })

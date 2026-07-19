@@ -105,6 +105,7 @@ export async function issueTokenForDevice(license, deviceRow) {
     maxDevices: license.max_devices,
     planName: license.plan_name,
     nextValidationAt: license.current_validation_until,
+    tokenEpoch: license.token_epoch ?? 1,
   });
 
   await query(
@@ -118,6 +119,7 @@ export async function issueTokenForDevice(license, deviceRow) {
     nextValidationAt: license.current_validation_until,
     maxDevices: license.max_devices,
     planName: license.plan_name,
+    tokenEpoch: license.token_epoch ?? 1,
     activeDevices: await countActiveDevices(license.id),
   };
 }
@@ -292,6 +294,7 @@ export function formatLicense(license, activeDeviceCount) {
     validationPeriodDays: license.validation_period_days,
     currentValidationUntil: license.current_validation_until,
     status: license.status,
+    tokenEpoch: license.token_epoch ?? 1,
     blockedAt: license.blocked_at,
     blockedReason: license.blocked_reason,
     notes: license.notes,
@@ -299,6 +302,29 @@ export function formatLicense(license, activeDeviceCount) {
     activeDeviceCount: activeDeviceCount ?? undefined,
     createdAt: license.created_at,
     updatedAt: license.updated_at,
+  };
+}
+
+/** POS-facing status — no email/phone/notes. */
+export function formatLicensePublic(license, activeDeviceCount) {
+  return {
+    id: license.id,
+    licenseKey: license.license_key,
+    planName: license.plan_name,
+    maxDevices: license.max_devices,
+    validationPeriodDays: license.validation_period_days,
+    currentValidationUntil: license.current_validation_until,
+    status: license.status,
+    tokenEpoch: license.token_epoch ?? 1,
+    activeDeviceCount: activeDeviceCount ?? undefined,
+  };
+}
+
+/** Activate response: public fields + customer display name only. */
+export function formatLicenseForPos(license, activeDeviceCount) {
+  return {
+    ...formatLicensePublic(license, activeDeviceCount),
+    customerName: license.customer_name,
   };
 }
 

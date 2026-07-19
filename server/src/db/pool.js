@@ -1,9 +1,31 @@
-﻿import '../env.js';
+import '../env.js';
 import pg from 'pg';
 
 const { Pool } = pg;
 
 let pool = null;
+
+function buildSsl() {
+  const url = process.env.DATABASE_URL || '';
+  if (!url || url.includes('localhost') || url.includes('127.0.0.1')) {
+    return false;
+  }
+
+  const ca = process.env.DATABASE_CA_CERT
+    ? process.env.DATABASE_CA_CERT.replace(/\\n/g, '\n')
+    : undefined;
+
+  if (ca) {
+    return { rejectUnauthorized: true, ca };
+  }
+
+  // Neon and some managed Postgres providers need this unless a CA is provided.
+  if (url.includes('neon.tech') || process.env.DATABASE_SSL_INSECURE === '1') {
+    return { rejectUnauthorized: false };
+  }
+
+  return { rejectUnauthorized: true };
+}
 
 export function getPool() {
   if (!process.env.DATABASE_URL) {
@@ -12,7 +34,7 @@ export function getPool() {
   if (!pool) {
     pool = new Pool({
       connectionString: process.env.DATABASE_URL,
-      ssl: process.env.DATABASE_URL.includes('localhost') ? false : { rejectUnauthorized: false },
+      ssl: buildSsl(),
     });
   }
   return pool;

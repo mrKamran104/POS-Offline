@@ -1,5 +1,6 @@
-﻿import express from 'express';
+import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -17,6 +18,13 @@ const serveAdminUi = process.env.SERVE_CLIENT !== 'false' && fs.existsSync(clien
 
 const app = express();
 
+app.use(
+  helmet({
+    contentSecurityPolicy: serveAdminUi ? undefined : false,
+    crossOriginEmbedderPolicy: false,
+  })
+);
+
 const defaultOrigins = serveAdminUi ? [] : ['http://localhost:5174'];
 const origins = (process.env.CORS_ORIGINS || defaultOrigins.join(','))
   .split(',')
@@ -25,6 +33,10 @@ const origins = (process.env.CORS_ORIGINS || defaultOrigins.join(','))
 
 if (origins.length > 0) {
   app.use(cors({ origin: origins, credentials: true }));
+} else if (serveAdminUi) {
+  // Same-origin admin UI — no open CORS
+} else if (!isProd) {
+  app.use(cors({ origin: true, credentials: true }));
 }
 
 app.use(express.json({ limit: '1mb' }));
@@ -46,7 +58,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'payilo-license-platform',
-    version: '2.0.1',
+    version: '2.1.0',
     adminUi: serveAdminUi,
   });
 });
@@ -81,7 +93,7 @@ if (!hasFileKeys && !hasEnvKeys) {
 }
 
 app.listen(PORT, () => {
-  console.log(`Payilo License Platform v2: http://localhost:${PORT}`);
+  console.log(`Payilo License Platform v2.1: http://localhost:${PORT}`);
   console.log(`POS API: http://localhost:${PORT}/api/v1/activate`);
   console.log(`Admin API: http://localhost:${PORT}/api/v1/admin`);
 });

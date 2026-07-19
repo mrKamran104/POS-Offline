@@ -14,24 +14,56 @@ import {
   logLicenseEvent,
   countActiveDevices,
 } from '../services/licenseService.js';
+import {
+  getLoginLockout,
+  recordLoginFailure,
+  clearLoginFailures,
+} from '../middleware/loginLockout.js';
 
 const router = Router();
 
 router.post('/login', async (req, res) => {
   try {
     const { email, password } = req.body;
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password are required' });
+    }
+
+    const lock = getLoginLockout(req, email);
+    if (lock.locked) {
+      res.setHeader('Retry-After', String(lock.retryAfterSec || 60));
+      return res.status(429).json({
+        error: 'Too many failed login attempts. Try again later.',
+        retryAfterSec: lock.retryAfterSec,
+      });
+    }
+
     const result = await query('SELECT * FROM admin_users WHERE email = $1', [email]);
     const admin = result.rows[0];
     if (!admin || !(await bcrypt.compare(password, admin.password_hash))) {
-      return res.status(401).json({ error: 'Invalid email or password' });
+      const after = recordLoginFailure(req, email);
+      if (after.locked) {
+        res.setHeader('Retry-After', String(after.retryAfterSec || 60));
+        return res.status(429).json({
+          error: 'Too many failed login attempts. Try again later.',
+          retryAfterSec: after.retryAfterSec,
+        });
+      }
+      return res.status(401).json({
+        error: 'Invalid email or password',
+        remainingAttempts: after.remainingAttempts,
+      });
     }
+
+    clearLoginFailures(req, email);
     const token = await signAdminToken(admin);
     res.json({
       token,
       admin: { id: admin.id, email: admin.email, fullName: admin.full_name },
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error('[admin/login]', error.message || error);
+    res.status(500).json({ error: 'Login failed' });
   }
 });
 
@@ -279,6 +311,7 @@ router.post('/licenses/:id/renew', async (req, res) => {
        current_validation_until = $2,
        validation_period_days = $3,
        status = 'active',
+       token_epoch = COALESCE(token_epoch, 1) + 1,
        updated_at = NOW()
      WHERE id = $1 RETURNING *`,
     [id, newUntil.toISOString(), periodDays]
@@ -307,14 +340,25 @@ router.post('/licenses/:id/block', async (req, res) => {
   const { reason } = req.body;
 
   const result = await query(
-    `UPDATE licenses SET status = 'blocked', blocked_at = NOW(), blocked_reason = $2, updated_at = NOW()
+    `UPDATE licenses SET
+       status = 'blocked',
+       blocked_at = NOW(),
+       blocked_reason = $2,
+       token_epoch = COALESCE(token_epoch, 1) + 1,
+       updated_at = NOW()
      WHERE id = $1 RETURNING *`,
     [id, reason || 'Blocked by admin']
   );
   if (!result.rows.length) return res.status(404).json({ error: 'License not found' });
 
-  await logLicenseEvent(id, 'blocked', { adminId: req.admin.id, details: { reason } });
-  await audit(req.admin.id, 'license.block', 'license', id, { reason });
+  await logLicenseEvent(id, 'blocked', {
+    adminId: req.admin.id,
+    details: { reason, tokenEpoch: result.rows[0].token_epoch },
+  });
+  await audit(req.admin.id, 'license.block', 'license', id, {
+    reason,
+    tokenEpoch: result.rows[0].token_epoch,
+  });
 
   const activeDevices = await countActiveDevices(id);
   res.json(formatLicense(result.rows[0], activeDevices));

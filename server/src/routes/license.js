@@ -1,4 +1,4 @@
-﻿import { Router } from 'express';
+import { Router } from 'express';
 import { z } from 'zod';
 import { getPublicKeyPem } from '../services/licenseToken.js';
 import { requirePosKey } from '../middleware/auth.js';
@@ -13,10 +13,12 @@ import {
   countActiveDevices,
   logLicenseEvent,
   logValidation,
-  formatLicense,
+  formatLicenseForPos,
+  formatLicensePublic,
   formatDevice,
 } from '../services/licenseService.js';
 import { query } from '../db/pool.js';
+import { sendRouteError } from '../utils/httpErrors.js';
 
 const router = Router();
 
@@ -79,18 +81,16 @@ router.post('/activate', requirePosKey, async (req, res) => {
 
     res.status(201).json({
       success: true,
-      license: formatLicense(freshLicense, tokenPayload.activeDevices),
+      license: formatLicenseForPos(freshLicense, tokenPayload.activeDevices),
       device: formatDevice(deviceRow),
       token: tokenPayload.token,
       nextValidationAt: tokenPayload.nextValidationAt,
       maxDevices: tokenPayload.maxDevices,
+      tokenEpoch: tokenPayload.tokenEpoch,
       activeDevices: tokenPayload.activeDevices,
     });
   } catch (error) {
-    const status = error.status || (error.name === 'ZodError' ? 400 : 500);
-    const payload = { error: error.message || 'Activation failed' };
-    if (error.requiresRenewal) payload.requiresRenewal = true;
-    res.status(status).json(payload);
+    sendRouteError(res, error, 'Activation failed');
   }
 });
 
@@ -129,7 +129,6 @@ router.post('/validate', requirePosKey, async (req, res) => {
     const now = new Date();
     const validationUntil = new Date(license.current_validation_until);
 
-    // Validation window ended — admin must approve renewal before a new token is issued
     if (validationUntil < now) {
       await logValidation({
         licenseId: license.id,
@@ -176,15 +175,15 @@ router.post('/validate', requirePosKey, async (req, res) => {
       maxDevices: tokenPayload.maxDevices,
       activeDevices: tokenPayload.activeDevices,
       planName: tokenPayload.planName,
+      tokenEpoch: tokenPayload.tokenEpoch,
     });
   } catch (error) {
-    const status = error.status || (error.name === 'ZodError' ? 400 : 500);
-    res.status(status).json({ error: error.message || 'Validation failed' });
+    sendRouteError(res, error, 'Validation failed');
   }
 });
 
 /**
- * GET /license/:licenseKey — POS can check license status (optional online check)
+ * GET /license/:licenseKey — POS status check (no PII)
  */
 router.get('/license/:licenseKey', requirePosKey, async (req, res) => {
   try {
@@ -194,11 +193,11 @@ router.get('/license/:licenseKey', requirePosKey, async (req, res) => {
 
     const activeDevices = await countActiveDevices(license.id);
     res.json({
-      license: formatLicense(license, activeDevices),
+      license: formatLicensePublic(license, activeDevices),
       requiresValidation: new Date(license.current_validation_until) <= new Date(),
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    sendRouteError(res, error, 'Failed to load license');
   }
 });
 

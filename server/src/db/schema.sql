@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS licenses (
   current_validation_until TIMESTAMPTZ NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending'
     CHECK (status IN ('pending', 'active', 'blocked', 'expired')),
+  token_epoch INT NOT NULL DEFAULT 1,
   blocked_at TIMESTAMPTZ,
   blocked_reason TEXT,
   notes TEXT,
