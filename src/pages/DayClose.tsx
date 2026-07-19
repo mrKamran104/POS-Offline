@@ -496,20 +496,19 @@ export default function DayClosePage() {
             <AlertDialogTitle>Close business day {date}?</AlertDialogTitle>
             <AlertDialogDescription>
               Snapshot sales {formatMoney(summary?.salesTotal || 0)} · estimated cash{' '}
-              {formatMoney(summary?.estimatedCash || 0)}. Daily sheet will print after close. You can
-              reopen later if permitted.
+              {formatMoney(summary?.estimatedCash || 0)}. Choose Close & Print for the daily sheet, or
+              Close only to skip printing. You can reopen later if permitted.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <Button
-              type="button"
-              variant="outline"
+          <AlertDialogFooter className="sm:space-x-2">
+            <AlertDialogCancel disabled={closing}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
               disabled={closing}
+              className="border border-input bg-background text-foreground hover:bg-primary/10 hover:text-primary hover:border-primary/30"
               onClick={() => void handleClose(false)}
             >
-              Close only
-            </Button>
+              {closing ? 'Closing…' : 'Close only'}
+            </AlertDialogAction>
             <AlertDialogAction onClick={() => void handleClose(true)} disabled={closing}>
               {closing ? 'Closing…' : 'Close & Print'}
             </AlertDialogAction>
