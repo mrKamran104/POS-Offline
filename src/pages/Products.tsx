@@ -10,7 +10,6 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import {
   Select,
@@ -588,12 +587,11 @@ export default function Products() {
 
           <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 items-end">
             <Field label="Remarks">
-              <Textarea
+              <Input
                 value={form.description}
                 onChange={(e) => setField('description', e.target.value)}
                 placeholder="Optional remarks"
-                rows={2}
-                className="min-h-[60px] resize-none"
+                className="h-9"
               />
             </Field>
             {canViewCostPrice && retail > 0 && (

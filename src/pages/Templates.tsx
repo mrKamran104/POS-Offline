@@ -385,12 +385,11 @@ export default function Templates() {
                 </div>
               </Field>
               <Field label="Footer notes" className="sm:col-span-2">
-                <Textarea
-                  rows={2}
+                <Input
                   value={companyForm.footerText}
                   onChange={(e) => setCompanyForm({ ...companyForm, footerText: e.target.value })}
                   placeholder="Returns within 7 days with receipt..."
-                  className="min-h-[56px] resize-none"
+                  className="h-9"
                 />
               </Field>
             </div>
@@ -583,11 +582,10 @@ export default function Templates() {
                   />
                 </Field>
                 <Field label="Report footer">
-                  <Textarea
-                    rows={2}
+                  <Input
                     value={templateForm.a4.reportFooter}
                     onChange={(e) => updateA4({ reportFooter: e.target.value })}
-                    className="min-h-[56px] resize-none"
+                    className="h-9"
                   />
                 </Field>
                 <div className="rounded border border-border overflow-hidden">

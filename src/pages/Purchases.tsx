@@ -7,7 +7,6 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -536,11 +535,10 @@ export default function Purchases() {
             )}
           </Field>
           <Field label="Remarks" className="col-span-2 md:col-span-4">
-            <Textarea
+            <Input
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              rows={1}
-              className="min-h-[40px] resize-none"
+              className="h-9"
               placeholder="Invoice # from supplier, notes…"
             />
           </Field>

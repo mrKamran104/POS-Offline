@@ -6,7 +6,6 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import {
   Table,
@@ -585,12 +584,11 @@ export default function Returns() {
               <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
                 Remarks
               </Label>
-              <Textarea
+              <Input
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Return reason (optional)"
-                rows={2}
-                className="min-h-[56px] resize-none text-sm"
+                className="h-9 text-sm"
               />
             </div>
             <div className="flex items-center justify-between gap-3">

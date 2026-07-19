@@ -5,7 +5,6 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import {
   Table,
@@ -403,13 +402,12 @@ export default function DayClosePage() {
               </div>
               <div className="flex flex-col gap-1 col-span-2 md:col-span-5">
                 <Label className="text-xs font-semibold">Close notes</Label>
-                <Textarea
+                <Input
                   value={isClosed ? summary?.closed?.notes || '' : notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  rows={2}
-                  className="min-h-[56px] resize-none"
-                  disabled={isClosed}
+                  className="h-9"
                   placeholder="Shortages, handover…"
+                  disabled={isClosed}
                 />
               </div>
             </div>
