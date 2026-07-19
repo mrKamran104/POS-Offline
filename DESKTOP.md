@@ -84,6 +84,10 @@ npm run electron:build
 
 Output: `release/` folder (`.exe` / `.dmg` / `.AppImage` depending on OS).
 
+### Clear / sharp installer on Windows
+
+The **setup wizard** (`.exe` installer UI) can look blurry on 125%/150%/200% display scaling if NSIS is not DPI-aware. `build/installer.nsh` sets `ManifestDPIAware true` so the installer text looks like a normal Windows setup. Rebuild with `npm run electron:build` after this change.
+
 ---
 
 ## Versioning
