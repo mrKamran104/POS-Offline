@@ -287,7 +287,7 @@ export default function StockAdjust() {
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
           Adjustment Log · {rows.length}
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="app-h-scroll min-h-0 flex-1">
           {loading ? (
             <div className="flex h-24 items-center justify-center">
               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />

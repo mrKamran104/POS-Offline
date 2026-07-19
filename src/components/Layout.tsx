@@ -457,23 +457,33 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="h-dvh max-h-dvh overflow-hidden flex flex-col md:flex-row bg-background">
-        {/* Mobile top */}
-        <header className="md:hidden fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-3 py-2 border-b border-primary/20 bg-gradient-to-r from-primary/15 via-card to-accent/10">
-          <BrandHeader titleClassName="text-lg text-primary" />
+      <div className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-background md:flex-row">
+        {/* Mobile nav — in-flow (avoids fixed header + content offset bugs) */}
+        <header
+          className={cn(
+            'z-50 flex shrink-0 items-center justify-between gap-2 border-b border-primary/20',
+            'bg-gradient-to-r from-primary/15 via-card to-accent/10 px-2.5 py-2 md:hidden',
+            'pt-[max(0.5rem,env(safe-area-inset-top))]'
+          )}
+        >
+          <BrandHeader
+            className="min-w-0 flex-1"
+            titleClassName="text-base text-primary sm:text-lg"
+          />
           <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
             <SheetTrigger asChild>
               <Button
                 variant="outline"
                 size="icon"
-                className="h-9 w-9 border-primary/30 text-primary hover:bg-primary/10"
+                className="h-9 w-9 shrink-0 border-primary/30 text-primary hover:bg-primary/10"
+                aria-label="Open menu"
               >
-                <Menu className="w-5 h-5" />
+                <Menu className="h-5 w-5" />
               </Button>
             </SheetTrigger>
             <SheetContent
               side="left"
-              className="w-[260px] p-0 flex flex-col bg-sidebar border-sidebar-border"
+              className="flex w-[min(20rem,88vw)] flex-col border-sidebar-border bg-sidebar p-0"
             >
               <NavContent {...navProps} onNavigate={() => setMobileMenuOpen(false)} />
             </SheetContent>
@@ -483,7 +493,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
         {/* Desktop sidebar */}
         <aside
           className={cn(
-            'relative hidden md:flex md:fixed md:inset-y-0 md:left-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border flex-col z-40 shadow-[2px_0_12px_-4px_rgba(0,120,140,0.12)]',
+            'relative z-40 hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground',
+            'shadow-[2px_0_12px_-4px_rgba(0,120,140,0.12)] md:fixed md:inset-y-0 md:left-0 md:flex md:flex-col',
             'transition-[width] duration-200 ease-out'
           )}
           style={{ width: sidebarW }}
@@ -492,9 +503,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <MenuDotToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
         </aside>
 
-        {/* Main column — height locked so page headers stay put; body scrolls inside */}
-        <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden pt-[52px] md:pt-0 transition-[margin] duration-200 ease-out md:ml-[var(--app-sidebar-w,220px)]">
-          <main className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-gradient-to-br from-background via-background to-primary/[0.03]">
+        {/* Main column */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-200 ease-out md:ml-[var(--app-sidebar-w,220px)]">
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-gradient-to-br from-background via-background to-primary/[0.03]">
             {children}
           </main>
         </div>

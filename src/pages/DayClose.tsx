@@ -420,7 +420,7 @@ export default function DayClosePage() {
             <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
               Close history · {history.length}
             </div>
-            <div className="min-h-0 flex-1 overflow-auto">
+            <div className="app-h-scroll min-h-0 flex-1">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">

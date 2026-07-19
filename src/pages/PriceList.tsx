@@ -229,7 +229,7 @@ export default function PriceList() {
           />
         )}
 
-        <div className="min-h-0 flex-1 overflow-auto relative">
+        <div className="app-h-scroll min-h-0 flex-1 relative">
           {listLoading && <ListLoadingOverlay />}
           <Table>
             <TableHeader>

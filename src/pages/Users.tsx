@@ -371,7 +371,7 @@ export default function Users() {
             <Loader2 className="w-6 h-6 animate-spin text-primary" />
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="app-h-scroll min-h-0 flex-1">
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">

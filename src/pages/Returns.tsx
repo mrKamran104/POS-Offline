@@ -411,7 +411,7 @@ export default function Returns() {
               Invoice Items
             </span>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="app-h-scroll min-h-0 flex-1">
             {!selectedInvoice ? (
               <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
                 Load an invoice to start return
@@ -498,7 +498,7 @@ export default function Returns() {
               <b className="text-foreground">{itemsCount}</b>
             </span>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="app-h-scroll min-h-0 flex-1">
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -655,7 +655,7 @@ export default function Returns() {
               />
             </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="app-h-scroll min-h-0 flex-1">
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -734,7 +734,7 @@ export default function Returns() {
                   </p>
                 </div>
               </div>
-              <div className="min-h-0 flex-1 overflow-auto">
+              <div className="app-h-scroll min-h-0 flex-1">
                 <Table>
                   <TableHeader>
                     <TableRow className="bg-muted/40 hover:bg-muted/40">

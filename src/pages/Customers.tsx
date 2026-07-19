@@ -424,7 +424,7 @@ export default function Customers() {
             )}
           </span>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="app-h-scroll min-h-0 flex-1">
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">

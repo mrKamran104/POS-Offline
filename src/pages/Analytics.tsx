@@ -446,7 +446,7 @@ export default function Analytics() {
 
       {/* Tab panels */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="app-h-scroll min-h-0 flex-1">
         {activeTab === 'trend' && (
           <div className="p-2 space-y-2">
             <div className="h-[220px] w-full border rounded bg-background">

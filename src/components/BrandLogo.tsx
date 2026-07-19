@@ -49,13 +49,13 @@ export function BrandHeader({
   }
 
   return (
-    <div className={cn('flex items-center gap-2.5 min-w-0', className)}>
-      <BrandLogo variant="mark" className="h-9 w-9 shrink-0" />
+    <div className={cn('flex items-center gap-2 min-w-0 sm:gap-2.5', className)}>
+      <BrandLogo variant="mark" className="h-8 w-8 shrink-0 sm:h-9 sm:w-9" />
       {showTitle && (
         <div className="min-w-0 overflow-x-hidden py-0.5">
           <p
             className={cn(
-              'text-xl font-bold tracking-tight text-primary truncate leading-snug',
+              'truncate text-lg font-bold leading-snug tracking-tight text-primary sm:text-xl',
               titleClassName
             )}
           >

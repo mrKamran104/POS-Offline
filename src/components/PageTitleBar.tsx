@@ -20,8 +20,8 @@ export function PageTitleBar({ title, icon: Icon, subtitle, actions, className, 
   return (
     <div
       className={cn(
-        'shrink-0 bg-background',
-        'flex flex-col gap-2 border-b border-primary/15 pb-2 sm:flex-row sm:items-center sm:justify-between',
+        'shrink-0 bg-background min-w-0',
+        'flex flex-col gap-2 border-b border-primary/15 pb-2 sm:flex-row sm:items-start sm:justify-between md:items-center',
         className
       )}
     >
@@ -29,15 +29,17 @@ export function PageTitleBar({ title, icon: Icon, subtitle, actions, className, 
         <span className="h-5 w-1 rounded-full bg-primary shrink-0" aria-hidden />
         {Icon && <Icon className="h-5 w-5 text-primary shrink-0" aria-hidden />}
         <div className="min-w-0">
-          <h1 className="text-lg font-bold leading-tight text-foreground truncate">{title}</h1>
+          <h1 className="text-base sm:text-lg font-bold leading-tight text-foreground truncate">{title}</h1>
           {subtitle && (
             <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{subtitle}</p>
           )}
-          {notice && <div className="mt-1">{notice}</div>}
+          {notice && <div className="mt-1 text-[11px] leading-snug">{notice}</div>}
         </div>
       </div>
       {actions && (
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">{actions}</div>
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:justify-end">
+          {actions}
+        </div>
       )}
     </div>
   );

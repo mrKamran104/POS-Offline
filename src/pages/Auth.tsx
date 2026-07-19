@@ -36,8 +36,11 @@ function FormRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[110px_1fr] items-center gap-2 sm:grid-cols-[120px_1fr]">
-      <Label htmlFor={htmlFor} className="text-xs font-semibold text-foreground/85 text-right">
+    <div className="grid grid-cols-1 items-center gap-1.5 sm:grid-cols-[120px_1fr] sm:gap-2">
+      <Label
+        htmlFor={htmlFor}
+        className="text-left text-xs font-semibold text-foreground/85 sm:text-right"
+      >
         {label}
       </Label>
       {children}
@@ -57,7 +60,7 @@ function LoginWindow({
   statusLeft?: string;
 }) {
   return (
-    <div className="w-full max-w-[440px] overflow-hidden rounded-md border border-primary/30 bg-card shadow-2xl shadow-primary/10">
+    <div className="w-full max-w-[min(440px,100%)] overflow-hidden rounded-md border border-primary/30 bg-card shadow-2xl shadow-primary/10">
       {/* Classic teal title bar */}
       <div className="flex items-center gap-2 bg-gradient-to-r from-primary via-primary to-primary/90 px-2.5 py-1.5 text-primary-foreground select-none">
         <Lock className="h-3.5 w-3.5 shrink-0 opacity-90" />
@@ -101,11 +104,13 @@ function AuthShell({ children }: { children: React.ReactNode }) {
   return (
     <div
       className={cn(
-        'min-h-screen flex flex-col',
+        'flex min-h-dvh flex-col overflow-x-hidden',
         'bg-[radial-gradient(ellipse_at_top,_hsl(var(--primary)/0.14),_transparent_55%),linear-gradient(180deg,hsl(var(--background)),hsl(210_40%_96%))]'
       )}
     >
-      <div className="flex-1 flex items-center justify-center p-4">{children}</div>
+      <div className="flex flex-1 items-center justify-center p-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4">
+        {children}
+      </div>
       <DeveloperFooter fixed={false} />
     </div>
   );

@@ -679,8 +679,8 @@ export default function Products() {
       {/* Dense item grid — fills leftover height; rows scroll; pager stays visible */}
       <div className="min-h-0 flex-1 flex flex-col rounded-md border overflow-hidden bg-card relative">
         {listLoading && <ListLoadingOverlay />}
-        <div className="min-h-0 flex-1 overflow-auto">
-          <Table>
+        <div className="app-h-scroll min-h-0 flex-1">
+          <Table className="min-w-[640px]">
             <TableHeader>
               <TableRow className="bg-muted/60 hover:bg-muted/60">
                 <TableHead className="h-9 text-xs font-bold">Item Code</TableHead>

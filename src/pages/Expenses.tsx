@@ -243,7 +243,7 @@ export default function Expenses() {
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
           Expense Register · {rows.length}
         </div>
-        <div className="relative min-h-0 flex-1 overflow-auto">
+        <div className="app-h-scroll relative min-h-0 flex-1">
           {loading && <ListLoadingOverlay />}
           <Table>
             <TableHeader>

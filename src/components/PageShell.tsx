@@ -47,8 +47,8 @@ export function PageShell({ children, className, fillViewport }: PageShellProps)
   const hasStrip = containsHotkeyBar(children);
 
   const shellClass = cn(
-    'relative flex h-full min-h-0 flex-1 flex-col overflow-hidden',
-    'px-2 pt-2 md:px-3 md:pt-3',
+    'relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+    'px-2 pt-2 sm:px-2.5 md:px-3 md:pt-3',
     hasStrip ? 'pb-0' : 'pb-2 md:pb-3',
     className
   );
