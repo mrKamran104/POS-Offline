@@ -17,7 +17,7 @@ dist-ssr
 release
 build/icon.iconset
 *.local
-.env.license
+# .env.license
 electron/license/public.pem
 
 # Editor directories and files
