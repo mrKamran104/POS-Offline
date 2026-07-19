@@ -1,3 +1,4 @@
+import { ExternalLink, Globe } from 'lucide-react';
 import { DEVELOPER, PRODUCT } from '@/lib/aboutMeta';
 
 type DeveloperFooterProps = {
@@ -16,32 +17,26 @@ export function DeveloperFooter({ withSidebar = false, fixed = true }: Developer
 
   return (
     <footer
-      className={`${positionClass} border-t bg-background/95 backdrop-blur-md supports-[backdrop-filter]:bg-background/80 shadow-[0_-4px_24px_-8px_rgba(0,0,0,0.08)]`}
+      className={`${positionClass} border-t border-primary/10 bg-gradient-to-r from-primary/[0.06] via-background/95 to-accent/10 backdrop-blur-md supports-[backdrop-filter]:bg-background/85`}
     >
-      <div className="max-w-7xl mx-auto px-4 md:px-8 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left">
-        <p className="text-xs text-muted-foreground">
-          © {year} {PRODUCT.name}. All rights reserved.
+      <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-1.5 px-4 py-1.5 sm:flex-row sm:gap-2 md:px-8">
+        <p className="text-center text-[11px] leading-snug text-muted-foreground sm:text-left">
+          © {year}{' '}
+          <span className="font-semibold text-foreground/80">{PRODUCT.name}</span>
+          <span className="mx-1.5 text-border">·</span>
+          All rights reserved
         </p>
-        <p className="text-xs text-muted-foreground">
-          Developed by{' '}
-          <a
-            href={DEVELOPER.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-foreground/80 hover:text-primary transition-colors"
-          >
-            {DEVELOPER.name}
-          </a>
-          {' · '}
-          <a
-            href={PRODUCT.website}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hover:text-primary transition-colors"
-          >
-            {DEVELOPER.label}
-          </a>
-        </p>
+
+        <a
+          href={PRODUCT.website}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="group inline-flex items-center gap-1.5 rounded-md border border-primary/20 bg-background/80 px-2.5 py-1 text-[11px] font-medium leading-none text-primary transition-colors hover:border-primary/40 hover:bg-primary/10"
+        >
+          <Globe className="h-3 w-3 shrink-0 opacity-80" aria-hidden />
+          <span>{DEVELOPER.label}</span>
+          <ExternalLink className="h-3 w-3 shrink-0 opacity-50 transition-opacity group-hover:opacity-90" aria-hidden />
+        </a>
       </div>
     </footer>
   );

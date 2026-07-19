@@ -1,7 +1,7 @@
-/** Hard-coded product & developer info for the About page */
+/** Product & support copy for the About page */
 export const PRODUCT = {
   name: 'Payilo POS',
-  tagline: 'Smart billing & sales management for shops',
+  tagline: 'Professional point of sale for single-shop retail',
   website: 'https://mrkamran.web.app/',
 } as const;
 
@@ -9,38 +9,54 @@ export const DEVELOPER = {
   name: 'Kamran',
   url: 'https://mrkamran.web.app/',
   label: 'mrkamran.web.app',
-  shortBio: 'Full-stack developer focused on practical business software for local shops.',
+  shortBio:
+    'Payilo POS is developed for retail operations that require reliable billing, inventory control, and reporting — including offline use on a shop computer.',
+  supportLine:
+    'For licensing, deployment assistance, staff onboarding, or product customisation, please contact us through the website.',
+  ctaLabel: 'Contact & support',
 } as const;
 
 export const PAYILO_LOGO = '/PayiloLogo.png';
 
-/** Short summary — what this software is */
 export const SOFTWARE_ABOUT =
-  'Payilo POS is built for single-shop retail in Pakistan: ring up sales, track stock, manage customers, print thermal receipts, and review daily performance — all from one simple screen. Works in the browser or as an offline desktop app.';
+  'Payilo POS is an offline-capable retail system for a single shop. It covers sales invoicing, inventory, purchasing, customer credit, and operational reports, with thermal and A4 printing and local data storage on your machine.';
+
+export const SOFTWARE_HIGHLIGHTS = [
+  'Offline capable',
+  'Local data storage',
+  'Thermal & A4 printing',
+  'Single-shop deployment',
+] as const;
 
 export const SOFTWARE_FEATURES = [
   {
-    title: 'Point of Sale',
-    description: 'Quick checkout, discounts, and instant thermal receipts for customers.',
+    title: 'Sales & checkout',
+    description:
+      'Barcode-assisted invoicing, retail and wholesale pricing, held bills, and receipt printing after sale.',
   },
   {
-    title: 'Inventory & products',
-    description: 'Add products, track stock, and get low-stock alerts before you run out.',
+    title: 'Inventory management',
+    description:
+      'Item master, alternate barcodes, price maintenance, stock adjustments, and low-stock alerts.',
   },
   {
-    title: 'Customers & invoices',
-    description: 'Save customer details, view invoice history, and reprint anytime.',
+    title: 'Purchasing & payables',
+    description:
+      'Supplier purchases, purchase returns, outstanding balances, and payment recording.',
   },
   {
-    title: 'Returns',
-    description: 'Process returns cleanly — stock and totals stay accurate.',
+    title: 'Customers & credit',
+    description:
+      'Customer records for repeat trade, credit sales, collections, and aging analysis.',
   },
   {
-    title: 'Analytics & reports',
-    description: 'See sales, profit, and trends. Print A4 reports for any date range.',
+    title: 'Reporting & close of day',
+    description:
+      'Sales, stock, purchase, and profitability reports, with optional end-of-day cash reconciliation.',
   },
   {
-    title: 'Desktop & offline',
-    description: 'Install on your shop PC — your data stays local and safe across updates.',
+    title: 'Desktop operations',
+    description:
+      'Windows desktop installation, print templates, database backup and restore, and licensed distribution.',
   },
 ] as const;

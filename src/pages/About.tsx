@@ -8,20 +8,22 @@ import {
   PRODUCT,
   SOFTWARE_ABOUT,
   SOFTWARE_FEATURES,
+  SOFTWARE_HIGHLIGHTS,
 } from '@/lib/aboutMeta';
 import {
   ShoppingCart,
   Package,
-  Users,
-  RotateCcw,
+  Truck,
+  Wallet,
   BarChart3,
   Monitor,
   ExternalLink,
   Info,
+  Globe,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-const FEATURE_ICONS = [ShoppingCart, Package, Users, RotateCcw, BarChart3, Monitor] as const;
+const FEATURE_ICONS = [ShoppingCart, Package, Truck, Wallet, BarChart3, Monitor] as const;
 
 function Panel({
   title,
@@ -44,44 +46,62 @@ function Panel({
 
 export default function About() {
   return (
-    <div className="relative min-h-0 flex-1 flex flex-col pb-16">
-      <PageShell fillViewport className="pb-0">
-        <PageTitleBar title="About" icon={Info} subtitle={`${PRODUCT.name} · ${PRODUCT.tagline}`} />
+    <div className="relative min-h-0 flex-1 flex flex-col pb-14">
+      <PageShell fillViewport className="pb-0 !p-2 md:!p-3">
+        <PageTitleBar
+          title="About"
+          icon={Info}
+          subtitle={`${PRODUCT.name} · ${PRODUCT.tagline}`}
+        />
 
         <PageScroll>
           <div className="space-y-3 pb-4 pt-1">
-            <div className="rounded-md border border-border bg-card overflow-hidden">
-              <div className="flex flex-col sm:flex-row items-center gap-4 px-4 py-5 sm:px-6">
-                <img
-                  src={PAYILO_LOGO}
-                  alt={PRODUCT.name}
-                  className="h-14 sm:h-16 w-auto max-w-[240px] object-contain"
-                />
-                <div className="min-w-0 text-center sm:text-left sm:border-l sm:border-border sm:pl-5">
-                  <p className="text-base font-bold text-foreground">{PRODUCT.name}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">{PRODUCT.tagline}</p>
-                  <p className="text-[11px] text-muted-foreground mt-2 max-w-xl leading-relaxed">
+            <div className="overflow-hidden rounded-md border border-primary/20 bg-gradient-to-br from-primary/[0.09] via-card to-accent/10">
+              <div className="flex flex-col items-center gap-4 px-4 py-6 sm:flex-row sm:items-center sm:gap-6 sm:px-6 sm:py-7">
+                <div className="flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-background/80 p-2 shadow-sm sm:h-20 sm:w-20">
+                  <img
+                    src={PAYILO_LOGO}
+                    alt={PRODUCT.name}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0 flex-1 text-center sm:text-left">
+                  <p className="text-xl font-black tracking-tight text-foreground sm:text-2xl">
+                    {PRODUCT.name}
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-primary">{PRODUCT.tagline}</p>
+                  <p className="mt-2.5 max-w-2xl text-[12px] leading-relaxed text-muted-foreground">
                     {SOFTWARE_ABOUT}
                   </p>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 sm:justify-start">
+                    {SOFTWARE_HIGHLIGHTS.map((chip) => (
+                      <span
+                        key={chip}
+                        className="rounded-full border border-primary/20 bg-background/70 px-2.5 py-0.5 text-[10px] font-semibold text-foreground/80"
+                      >
+                        {chip}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
 
-            <Panel title="What you can do">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-px rounded border border-border/70 overflow-hidden bg-border/70">
+            <Panel title="Capabilities">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {SOFTWARE_FEATURES.map((feature, i) => {
                   const Icon = FEATURE_ICONS[i] ?? Package;
                   return (
                     <div
                       key={feature.title}
-                      className="flex gap-2.5 bg-card px-3 py-2.5"
+                      className="flex gap-2.5 rounded-md border border-border/70 bg-muted/20 px-3 py-2.5 transition-colors hover:border-primary/25 hover:bg-primary/[0.04]"
                     >
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-primary/20 bg-primary/[0.06] text-primary">
-                        <Icon className="h-3.5 w-3.5" />
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-primary/25 bg-primary/10 text-primary">
+                        <Icon className="h-4 w-4" />
                       </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold">{feature.title}</p>
-                        <p className="text-[10px] text-muted-foreground mt-0.5 leading-relaxed">
+                      <div className="min-w-0 pt-0.5">
+                        <p className="text-xs font-bold text-foreground">{feature.title}</p>
+                        <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
                           {feature.description}
                         </p>
                       </div>
@@ -91,26 +111,29 @@ export default function About() {
               </div>
             </Panel>
 
-            <Panel title="Developer">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div className="space-y-1 text-xs text-muted-foreground max-w-2xl">
-                  <p>{DEVELOPER.shortBio}</p>
-                  <p>
-                    Questions or custom features? Visit{' '}
+            <Panel title="Support">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 max-w-2xl space-y-1.5 text-xs leading-relaxed text-muted-foreground">
+                  <p className="font-medium text-foreground/90">{DEVELOPER.shortBio}</p>
+                  <p>{DEVELOPER.supportLine}</p>
+                  <p className="text-[11px]">
+                    Website:{' '}
                     <a
                       href={DEVELOPER.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="font-medium text-primary hover:underline inline-flex items-center gap-1"
+                      className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
                     >
                       {DEVELOPER.label}
-                      <ExternalLink className="w-3 h-3" />
+                      <ExternalLink className="h-3 w-3" />
                     </a>
                   </p>
                 </div>
-                <Button variant="outline" size="sm" className="h-8 shrink-0" asChild>
+                <Button size="sm" className="h-9 shrink-0 font-semibold" asChild>
                   <a href={DEVELOPER.url} target="_blank" rel="noopener noreferrer">
-                    {DEVELOPER.name}
+                    <Globe className="mr-1.5 h-3.5 w-3.5" />
+                    {DEVELOPER.ctaLabel}
+                    <ExternalLink className="ml-1.5 h-3 w-3 opacity-70" />
                   </a>
                 </Button>
               </div>
