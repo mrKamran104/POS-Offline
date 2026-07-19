@@ -1,5 +1,6 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
+import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { A4_BASE_CSS } from './styles';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
@@ -97,22 +98,25 @@ export function renderA4InvoiceHtml(
 ): string {
   const tpl = mergePrintTemplate(settings.templateConfig);
   const sym = tpl.currencySymbol;
+  const a4 = tpl.a4;
+
+  const contactBits: string[] = [];
+  if (a4.showPhone && settings.phone) contactBits.push(`Tel: ${escapeHtml(settings.phone)}`);
+  if (a4.showEmail && settings.email) contactBits.push(escapeHtml(settings.email));
+
+  const salesman = invoice.salesman?.trim();
 
   const body = `
     <div class="page">
       <div class="header">
         <div class="brand">
-          ${logoUrl && tpl.a4.showLogo ? `<img class="logo" src="${escapeHtml(logoUrl)}" alt="" />` : ''}
+          ${logoUrl && a4.showLogo ? `<img class="logo" src="${escapeHtml(logoUrl)}" alt="" />` : ''}
           <h1>${escapeHtml(settings.companyName)}</h1>
-          ${settings.address ? `<p>${multilineHtml(settings.address)}</p>` : ''}
-          <p>
-            ${settings.phone ? `Tel: ${escapeHtml(settings.phone)}` : ''}
-            ${settings.phone && settings.email ? ' · ' : ''}
-            ${settings.email ? escapeHtml(settings.email) : ''}
-          </p>
+          ${a4.showAddress && settings.address ? `<p>${multilineHtml(settings.address)}</p>` : ''}
+          ${contactBits.length ? `<p>${contactBits.join(' · ')}</p>` : ''}
         </div>
         <div class="doc-side">
-          <div class="doc-title">${escapeHtml(tpl.a4.invoiceTitle)}</div>
+          <div class="doc-title">${escapeHtml(a4.invoiceTitle)}</div>
           <div class="doc-no">${escapeHtml(invoice.invoiceNumber)}</div>
         </div>
       </div>
@@ -122,10 +126,20 @@ export function renderA4InvoiceHtml(
           <h3>Invoice Details</h3>
           <p><strong>No:</strong> ${escapeHtml(invoice.invoiceNumber)}</p>
           <p><strong>Date:</strong> ${formatShopDate(invoice.createdAt, tpl.timezone, 'long')}</p>
+          ${
+            a4.showSalesman && salesman
+              ? `<p><strong>Salesman:</strong> ${escapeHtml(salesman)}</p>`
+              : ''
+          }
+          ${a4.showPayment ? paymentRowsHtml(invoice, sym, 'a4') : ''}
         </div>
         <div>
           <h3>Bill To</h3>
-          <p><strong>${escapeHtml(invoice.customerName)}</strong></p>
+          ${
+            a4.showCustomer
+              ? `<p><strong>${escapeHtml(invoice.customerName)}</strong></p>`
+              : '<p><strong>Customer</strong></p>'
+          }
           ${invoice.notes ? `<p>${escapeHtml(invoice.notes)}</p>` : ''}
         </div>
       </div>
@@ -184,6 +198,9 @@ export function printA4Invoice(
   invoice: Invoice,
   settings: InvoiceSettings,
   logoUrl?: string | null
-) {
-  openPrintDocument(renderA4InvoiceHtml(invoice, settings, logoUrl), `Invoice ${invoice.invoiceNumber}`);
+): boolean {
+  return openPrintDocument(
+    renderA4InvoiceHtml(invoice, settings, logoUrl),
+    `Invoice ${invoice.invoiceNumber}`
+  );
 }

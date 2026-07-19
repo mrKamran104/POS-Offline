@@ -53,6 +53,7 @@ import {
   UserPen,
   ChevronDown,
   Phone,
+  Loader2,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
@@ -73,7 +74,7 @@ function getUnitPrice(product: Product, mode: PriceMode) {
 }
 
 export default function POS() {
-  const { products, customers, addInvoice, addCustomer, updateCustomer } = usePOS();
+  const { products, customers, addInvoice, addCustomer, updateCustomer, loading: posLoading } = usePOS();
   const { settings, logoUrl } = usePrintAssets();
   const { formatMoney, currency, timezone, todayKey } = useShopLocale();
   const { toast } = useToast();
@@ -530,7 +531,7 @@ export default function POS() {
         total: netTotal,
         profit: netProfit,
         paymentMethod: 'cash',
-        cashAmount: netTotal,
+        cashAmount: receivedValue,
         cardAmount: 0,
         creditAmount: 0,
         salesman: salesmanName,
@@ -548,7 +549,7 @@ export default function POS() {
         total: netTotal,
         profit: netProfit,
         paymentMethod: 'cash',
-        cashAmount: netTotal,
+        cashAmount: receivedValue,
         cardAmount: 0,
         creditAmount: 0,
         salesman: salesmanName,
@@ -559,7 +560,14 @@ export default function POS() {
       clearBill();
 
       if (printReceipt) {
-        printThermalReceipt(invoiceForPrint, settings, logoUrl);
+        const printed = printThermalReceipt(invoiceForPrint, settings, logoUrl);
+        if (!printed) {
+          toast({
+            title: 'Print blocked',
+            description: 'Bill saved. Allow pop-ups to print receipts.',
+            variant: 'destructive',
+          });
+        }
       }
 
       toast({
@@ -766,6 +774,15 @@ export default function POS() {
     hour: '2-digit',
     minute: '2-digit',
   });
+
+  if (posLoading && products.length === 0) {
+    return (
+      <PageShell fillViewport className="flex flex-col items-center justify-center gap-3 !p-6">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <p className="text-sm text-muted-foreground">Loading products for POS...</p>
+      </PageShell>
+    );
+  }
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0">

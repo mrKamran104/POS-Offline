@@ -169,12 +169,26 @@ export default function Invoices() {
   };
 
   const handlePrintReceipt = (invoice: Invoice) => {
-    printThermalReceipt(invoice, settings, logoUrl);
+    if (!printThermalReceipt(invoice, settings, logoUrl)) {
+      toast({
+        title: 'Print blocked',
+        description: 'Allow pop-ups for this app, then try again.',
+        variant: 'destructive',
+      });
+      return;
+    }
     toast({ title: 'Thermal receipt sent to print' });
   };
 
   const handlePrintA4 = (invoice: Invoice) => {
-    printA4Invoice(invoice, settings, logoUrl);
+    if (!printA4Invoice(invoice, settings, logoUrl)) {
+      toast({
+        title: 'Print blocked',
+        description: 'Allow pop-ups for this app, then try again.',
+        variant: 'destructive',
+      });
+      return;
+    }
     toast({ title: 'A4 invoice opened for print' });
   };
 

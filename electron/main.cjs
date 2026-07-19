@@ -283,6 +283,9 @@ function createWindow() {
 
   mainWindow.loadURL(url);
 
+  // Allow renderer window.open (print / external) — never treat as blocked.
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'allow' }));
+
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
   });

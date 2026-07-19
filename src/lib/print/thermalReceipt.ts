@@ -1,5 +1,6 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
+import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 
@@ -108,6 +109,18 @@ export function renderThermalReceiptHtml(
     lines.push(`<div class="row"><span>Customer</span><span class="val">${escapeHtml(invoice.customerName)}</span></div>`);
   }
 
+  if (tpl.thermal.showCashierLine || tpl.thermal.showSalesman) {
+    const cashier =
+      invoice.salesman?.trim() ||
+      (invoice as Invoice & { createdByName?: string }).createdByName ||
+      '';
+    if (cashier) {
+      lines.push(
+        `<div class="row"><span>${tpl.thermal.showSalesman ? 'Salesman' : 'Cashier'}</span><span class="val">${escapeHtml(cashier)}</span></div>`
+      );
+    }
+  }
+
   lines.push('<div class="divider"></div>');
   lines.push('<div class="items-head"><span>Item</span><span>Amount</span></div>');
 
@@ -131,6 +144,11 @@ export function renderThermalReceiptHtml(
   lines.push(`<div class="total-row"><span>TOTAL</span><span>${formatMoney(invoice.total, sym)}</span></div>`);
   lines.push('<div class="divider-bold"></div>');
 
+  if (tpl.thermal.showPayment) {
+    lines.push(paymentRowsHtml(invoice, sym, 'thermal'));
+    lines.push('<div class="divider"></div>');
+  }
+
   if (tpl.thermal.thankYouLine) {
     lines.push(`<div class="thank">${escapeHtml(tpl.thermal.thankYouLine)}</div>`);
   }
@@ -151,6 +169,9 @@ export function printThermalReceipt(
   invoice: Invoice,
   settings: InvoiceSettings,
   logoUrl?: string | null
-) {
-  openPrintDocument(renderThermalReceiptHtml(invoice, settings, logoUrl), `Receipt ${invoice.invoiceNumber}`);
+): boolean {
+  return openPrintDocument(
+    renderThermalReceiptHtml(invoice, settings, logoUrl),
+    `Receipt ${invoice.invoiceNumber}`
+  );
 }

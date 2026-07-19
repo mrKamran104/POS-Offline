@@ -20,6 +20,8 @@ import {
   renderA4ReportHtml,
   renderThermalReceiptHtml,
   printThermalReceipt,
+  printA4Invoice,
+  printA4Report,
 } from '@/lib/print';
 import { PrintPreviewFrame } from '@/components/PrintPreviewFrame';
 import { PageShell } from '@/components/PageShell';
@@ -41,6 +43,9 @@ const SAMPLE_INVOICE: Invoice = {
   discount: 130,
   total: 2700,
   profit: 510,
+  paymentMethod: 'cash',
+  cashAmount: 3000,
+  salesman: 'Cashier 1',
   createdAt: new Date().toISOString(),
 };
 
@@ -232,7 +237,43 @@ export default function Templates() {
   };
 
   const handleTestPrint = () => {
-    printThermalReceipt(SAMPLE_INVOICE, previewSettings, previewLogo);
+    let ok = false;
+    if (activeTab === 'thermal') {
+      ok = printThermalReceipt(SAMPLE_INVOICE, previewSettings, previewLogo);
+    } else if (activeTab === 'a4') {
+      ok = printA4Invoice(SAMPLE_INVOICE, previewSettings, previewLogo);
+    } else {
+      ok = printA4Report(
+        {
+          periodLabel: '01 Jun 2026 - 30 Jun 2026',
+          generatedAt: new Date().toLocaleString(),
+          grossRevenue: 125000,
+          totalRevenue: 118500,
+          totalProfit: 34200,
+          totalRefunds: 6500,
+          totalTransactions: 248,
+          totalReturns: 12,
+          itemsSold: 892,
+          invoices: [
+            { invoiceNumber: 'INV-000041', date: '02 Jun 2026', customerName: 'Ali Khan', itemCount: 5, total: 3200 },
+            { invoiceNumber: 'INV-000042', date: '02 Jun 2026', customerName: 'Walk-in', itemCount: 3, total: 2700 },
+          ],
+          topProducts: [
+            { name: 'Basmati Rice 5kg', quantity: 48, revenue: 45600 },
+            { name: 'Cooking Oil 1L', quantity: 36, revenue: 17280 },
+          ],
+        },
+        previewSettings,
+        previewLogo
+      );
+    }
+    if (!ok) {
+      toast({
+        title: 'Print blocked',
+        description: 'Allow pop-ups for this app, then try again.',
+        variant: 'destructive',
+      });
+    }
   };
 
   const updateThermal = (patch: Partial<PrintTemplateConfig['thermal']>) => {
@@ -260,7 +301,7 @@ export default function Templates() {
           <>
             <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleTestPrint}>
               <Printer className="w-3.5 h-3.5 mr-1" />
-              Test thermal
+              {activeTab === 'thermal' ? 'Test thermal' : activeTab === 'a4' ? 'Test A4' : 'Test report'}
             </Button>
             <Button type="button" size="sm" className="h-8 font-bold" onClick={handleSave} disabled={saving}>
               {saving ? (
@@ -459,6 +500,17 @@ export default function Templates() {
                   checked={templateForm.thermal.showCustomer}
                   onCheckedChange={(c) => updateThermal({ showCustomer: c })}
                 />
+                <ToggleRow
+                  label="Cashier / salesman"
+                  checked={templateForm.thermal.showCashierLine || templateForm.thermal.showSalesman}
+                  onCheckedChange={(c) => updateThermal({ showCashierLine: c, showSalesman: c })}
+                />
+                <ToggleRow
+                  label="Payment & change"
+                  hint="Cash / card / credit / tendered"
+                  checked={templateForm.thermal.showPayment}
+                  onCheckedChange={(c) => updateThermal({ showPayment: c })}
+                />
               </div>
             </Panel>
           )}
@@ -475,11 +527,44 @@ export default function Templates() {
                   />
                 </Field>
                 <div className="rounded border border-border overflow-hidden">
+                  <div className="bg-muted/50 px-2 py-1 text-[10px] font-bold uppercase text-muted-foreground">
+                    Show on invoice
+                  </div>
                   <ToggleRow
-                    label="Show logo"
+                    label="Logo"
                     hint="Uses logo URL above"
                     checked={templateForm.a4.showLogo}
                     onCheckedChange={(c) => updateA4({ showLogo: c })}
+                  />
+                  <ToggleRow
+                    label="Address"
+                    checked={templateForm.a4.showAddress}
+                    onCheckedChange={(c) => updateA4({ showAddress: c })}
+                  />
+                  <ToggleRow
+                    label="Phone"
+                    checked={templateForm.a4.showPhone}
+                    onCheckedChange={(c) => updateA4({ showPhone: c })}
+                  />
+                  <ToggleRow
+                    label="Email"
+                    checked={templateForm.a4.showEmail}
+                    onCheckedChange={(c) => updateA4({ showEmail: c })}
+                  />
+                  <ToggleRow
+                    label="Customer name"
+                    checked={templateForm.a4.showCustomer}
+                    onCheckedChange={(c) => updateA4({ showCustomer: c })}
+                  />
+                  <ToggleRow
+                    label="Salesman"
+                    checked={templateForm.a4.showSalesman}
+                    onCheckedChange={(c) => updateA4({ showSalesman: c })}
+                  />
+                  <ToggleRow
+                    label="Payment details"
+                    checked={templateForm.a4.showPayment}
+                    onCheckedChange={(c) => updateA4({ showPayment: c })}
                   />
                 </div>
               </div>

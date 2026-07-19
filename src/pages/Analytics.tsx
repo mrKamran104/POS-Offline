@@ -291,7 +291,14 @@ export default function Analytics() {
       })),
       topProducts: topProducts.slice(0, 10),
     };
-    printA4Report(report, settings, logoUrl);
+    if (!printA4Report(report, settings, logoUrl)) {
+      toast({
+        title: 'Print blocked',
+        description: 'Allow pop-ups for this app, then try again.',
+        variant: 'destructive',
+      });
+      return;
+    }
     toast({ title: 'Sales report opened for print' });
   };
 

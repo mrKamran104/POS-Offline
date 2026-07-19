@@ -5,6 +5,7 @@ import { Invoice, InvoiceSettings } from '@/types/pos';
 import { Printer, X, Package, Calendar, User, Receipt, FileText } from 'lucide-react';
 import { printA4Invoice, printThermalReceipt } from '@/lib/print';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useToast } from '@/hooks/use-toast';
 
 interface InvoiceDetailModalProps {
   invoice: Invoice | null;
@@ -22,8 +23,23 @@ export function InvoiceDetailModal({
   onOpenChange,
 }: InvoiceDetailModalProps) {
   const { formatMoney, formatDate } = useShopLocale();
+  const { toast } = useToast();
 
   if (!invoice) return null;
+
+  const runPrint = (kind: 'a4' | 'thermal') => {
+    const ok =
+      kind === 'a4'
+        ? printA4Invoice(invoice, settings, logoUrl)
+        : printThermalReceipt(invoice, settings, logoUrl);
+    if (!ok) {
+      toast({
+        title: 'Print blocked',
+        description: 'Allow pop-ups for this app, then try again.',
+        variant: 'destructive',
+      });
+    }
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -125,11 +141,11 @@ export function InvoiceDetailModal({
               <X className="w-3.5 h-3.5" />
               Close
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => printA4Invoice(invoice, settings, logoUrl)}>
+            <Button size="sm" variant="secondary" onClick={() => runPrint('a4')}>
               <FileText className="w-3.5 h-3.5" />
               Print A4
             </Button>
-            <Button size="sm" onClick={() => printThermalReceipt(invoice, settings, logoUrl)}>
+            <Button size="sm" onClick={() => runPrint('thermal')}>
               <Printer className="w-3.5 h-3.5" />
               Print receipt
             </Button>

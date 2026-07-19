@@ -30,12 +30,61 @@ export function padLine(left: string, right: string, width = 32): string {
   return `${trimmed}${' '.repeat(Math.max(1, width - trimmed.length - right.length))}${right}`;
 }
 
-export function openPrintDocument(html: string, title: string) {
-  const printWindow = window.open('', '_blank');
-  if (!printWindow) return;
-  printWindow.document.write(html);
-  printWindow.document.close();
-  setTimeout(() => printWindow.print(), 300);
+/**
+ * Opens the system print dialog without a popup window (hidden iframe).
+ * Avoids browser/Electron popup blockers that break window.open printing.
+ */
+export function openPrintDocument(html: string, title: string): boolean {
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('title', title);
+  iframe.setAttribute('aria-hidden', 'true');
+  Object.assign(iframe.style, {
+    position: 'fixed',
+    right: '0',
+    bottom: '0',
+    width: '0',
+    height: '0',
+    border: '0',
+    opacity: '0',
+    pointerEvents: 'none',
+  });
+  document.body.appendChild(iframe);
+
+  const win = iframe.contentWindow;
+  const doc = win?.document;
+  if (!win || !doc) {
+    iframe.remove();
+    return false;
+  }
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  const cleanup = () => {
+    setTimeout(() => {
+      try {
+        iframe.remove();
+      } catch {
+        /* ignore */
+      }
+    }, 1000);
+  };
+
+  const doPrint = () => {
+    try {
+      win.focus();
+      win.print();
+    } catch {
+      /* ignore */
+    } finally {
+      cleanup();
+    }
+  };
+
+  // Give images/fonts a moment to settle before printing.
+  setTimeout(doPrint, 300);
+  return true;
 }
 
 export function wrapPrintDocument(title: string, body: string, css: string): string {

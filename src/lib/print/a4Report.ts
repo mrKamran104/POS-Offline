@@ -172,5 +172,8 @@ export function printA4Report(
   settings: InvoiceSettings,
   logoUrl?: string | null
 ) {
-  openPrintDocument(renderA4ReportHtml(report, settings, logoUrl), settings.companyName + ' — Report');
+  return openPrintDocument(
+    renderA4ReportHtml(report, settings, logoUrl),
+    settings.companyName + ' - Report'
+  );
 }

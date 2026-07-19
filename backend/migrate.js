@@ -3,7 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 /** Bump when adding a new migration below */
-export const CURRENT_SCHEMA_VERSION = 13;
+export const CURRENT_SCHEMA_VERSION = 14;
 
 function getSchemaVersion(db) {
   const table = db
@@ -455,6 +455,19 @@ function migrationV13(db) {
   `);
 }
 
+function migrationV14(db) {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode);
+    CREATE INDEX IF NOT EXISTS idx_products_barcode_alt ON products(barcode_alt);
+    CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
+    CREATE INDEX IF NOT EXISTS idx_invoices_created_at ON invoices(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_invoices_customer_id ON invoices(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_purchases_supplier_id ON purchases(supplier_id);
+    CREATE INDEX IF NOT EXISTS idx_purchases_created_at ON purchases(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
+  `);
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -469,6 +482,7 @@ const MIGRATIONS = {
   11: migrationV11,
   12: migrationV12,
   13: migrationV13,
+  14: migrationV14,
 };
 
 /**
