@@ -146,6 +146,9 @@ export default function POS() {
 
   const searchRef = useRef<HTMLInputElement>(null);
   const qtyRef = useRef<HTMLInputElement>(null);
+  const holdLabelRef = useRef<HTMLInputElement>(null);
+  const receivedRef = useRef<HTMLInputElement>(null);
+  const scanBusyRef = useRef(false);
 
   const refreshHeldBills = useCallback(async () => {
     try {
@@ -406,16 +409,22 @@ export default function POS() {
         searchRef.current?.focus();
         return;
       }
-      const product = await resolveProduct(term);
-      if (!product) {
-        toast({ title: 'Item not found', description: term, variant: 'destructive' });
-        return;
+      if (scanBusyRef.current) return;
+      scanBusyRef.current = true;
+      try {
+        const product = await resolveProduct(term);
+        if (!product) {
+          toast({ title: 'Item not found', description: term, variant: 'destructive' });
+          return;
+        }
+        const qty = parseInt(qtyToAdd, 10) || 1;
+        addToCart(product.id, qty, product);
+        setSearchTerm('');
+        setQtyToAdd('1');
+        searchRef.current?.focus();
+      } finally {
+        scanBusyRef.current = false;
       }
-      const qty = parseInt(qtyToAdd, 10) || 1;
-      addToCart(product.id, qty, product);
-      setSearchTerm('');
-      setQtyToAdd('1');
-      searchRef.current?.focus();
     })();
   };
 
@@ -697,12 +706,8 @@ export default function POS() {
       toast({ title: 'Nothing to hold', variant: 'destructive' });
       return;
     }
-    let label = holdLabel.trim();
-    if (!label) {
-      const prompted = window.prompt('Hold label (optional)', customerName);
-      if (prompted === null) return;
-      label = prompted.trim();
-    }
+    // Prefer typed hold label; else customer name — never block with window.prompt
+    const label = holdLabel.trim() || (customerName !== 'Walk-in Customer' ? customerName : '');
     try {
       await api.createHeldBill({
         customerId: selectedCustomer,
@@ -830,47 +835,72 @@ export default function POS() {
         return;
       }
 
-      if (heldOpen || customerDialog || marginOpen) {
+      // Escape closes light overlays first
+      if (e.key === 'Escape') {
+        if (customerOpen) {
+          e.preventDefault();
+          setCustomerOpen(false);
+          searchRef.current?.focus();
+          return;
+        }
+        if (marginOpen) {
+          e.preventDefault();
+          setMarginOpen(false);
+          return;
+        }
+      }
+
+      if (heldOpen || customerDialog || marginOpen || customerOpen) {
         return;
       }
 
       const tag = (e.target as HTMLElement)?.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
+      // F2 always returns to item search (cashier home key)
       if (e.key === 'F2') {
         e.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
+        return;
       }
       if (e.key === 'F3') {
         e.preventDefault();
         openNewCustomer();
+        return;
       }
       if (e.key === 'F4') {
         e.preventDefault();
         qtyRef.current?.focus();
         qtyRef.current?.select();
+        return;
       }
       if (e.key === 'F5') {
         e.preventDefault();
-        handleHoldBill();
+        void handleHoldBill();
+        return;
       }
       if (e.key === 'F6') {
         e.preventDefault();
         void refreshHeldBills();
         setHeldOpen(true);
+        return;
       }
       if (e.key === 'F7') {
         e.preventDefault();
         setCustomerOpen(true);
+        return;
       }
+      // Destructive / save: still work from Received field; skip while editing cart line qty/rate
       if (e.key === 'F8') {
         e.preventDefault();
         clearBill();
+        return;
       }
       if (e.key === 'F9') {
         e.preventDefault();
         void saveBill();
+        return;
       }
       if (e.key === 'Delete' && !inInput && activeLineId) {
         e.preventDefault();
@@ -883,6 +913,7 @@ export default function POS() {
   }, [
     heldOpen,
     customerDialog,
+    customerOpen,
     marginOpen,
     activeLineId,
     cart,
@@ -894,6 +925,7 @@ export default function POS() {
     amountReceived,
     remarks,
     checkingOut,
+    holdLabel,
   ]);
 
   const shopTime = new Date(nowTick).toLocaleString(undefined, {
@@ -1236,10 +1268,17 @@ export default function POS() {
         <div className="space-y-1">
           <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Hold label</Label>
           <Input
+            ref={holdLabelRef}
             value={holdLabel}
             onChange={(e) => setHoldLabel(e.target.value)}
-            placeholder="Optional"
+            placeholder="Optional · F5 holds"
             className="h-10"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handleHoldBill();
+              }
+            }}
           />
         </div>
         <div className="flex items-end">
@@ -1406,6 +1445,7 @@ export default function POS() {
               <div className="rounded border bg-background px-2 py-1.5">
                 <p className="text-[10px] uppercase text-muted-foreground">Received ({currency})</p>
                 <Input
+                  ref={receivedRef}
                   type="number"
                   min="0"
                   step="0.01"
@@ -1413,6 +1453,12 @@ export default function POS() {
                   onChange={(e) => setAmountReceived(e.target.value)}
                   className="h-7 border-0 p-0 text-sm font-semibold shadow-none focus-visible:ring-0 tabular-nums"
                   placeholder="0"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void saveBill();
+                    }
+                  }}
                 />
               </div>
               <div
@@ -1518,7 +1564,8 @@ export default function POS() {
         </div>
       </div>
 
-      <HotkeyBar hint="Enter = Add · Retail/Wholesale rates auto">
+      <HotkeyBar hint="Scan → Enter add · Received Enter = save · Esc closes customer">
+        <Hotkey keys="Enter" label="Add / Save" />
         <Hotkey keys="F2" label="Search" />
         <Hotkey keys="F3" label="New Customer" />
         <Hotkey keys="F4" label="Qty" />

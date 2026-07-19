@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
-import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
+import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -35,6 +35,8 @@ import {
   ShoppingCart,
   Wallet,
   Users,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
@@ -43,6 +45,15 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Customer } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
+
+type CustomerRow = Customer & {
+  bills?: number;
+  spent?: number;
+  lastAt?: string;
+};
+
+const PAGE_SIZE = 50;
 
 type FormState = {
   name: string;
@@ -86,72 +97,68 @@ function Field({
 
 export default function Customers() {
   const navigate = useNavigate();
-  useEnsurePOSData('customers', 'invoices');
-  const { customers, invoices, addCustomer, updateCustomer, deleteCustomer } = usePOS();
+  const { addCustomer, updateCustomer, deleteCustomer } = usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerRow | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pageItems, setPageItems] = useState<CustomerRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
+  const [summary, setSummary] = useState({ total: 0, withSales: 0, totalSpent: 0 });
   const nameRef = useRef<HTMLInputElement>(null);
+  const requestIdRef = useRef(0);
 
-  const selected = selectedId ? customers.find((c) => c.id === selectedId) : null;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
+  const selected =
+    selectedCustomer ||
+    (selectedId ? pageItems.find((c) => c.id === selectedId) || null : null);
 
-  const customerStats = useMemo(() => {
-    const map = new Map<string, { bills: number; spent: number; lastAt?: string }>();
-    for (const inv of invoices) {
-      if (!inv.customerId) continue;
-      const prev = map.get(inv.customerId) || { bills: 0, spent: 0 };
-      const lastAt =
-        !prev.lastAt || new Date(inv.createdAt) > new Date(prev.lastAt)
-          ? inv.createdAt
-          : prev.lastAt;
-      map.set(inv.customerId, {
-        bills: prev.bills + 1,
-        spent: prev.spent + inv.total,
-        lastAt,
+  const loadPage = useCallback(async (nextPage: number, q: string) => {
+    const reqId = ++requestIdRef.current;
+    setListLoading(true);
+    setListError(null);
+    try {
+      const result = await api.getCustomersPage({
+        q: q.trim() || undefined,
+        limit: PAGE_SIZE,
+        offset: nextPage * PAGE_SIZE,
       });
+      if (reqId !== requestIdRef.current) return;
+      const items = (result.items || []) as CustomerRow[];
+      setPageItems(items);
+      setTotal(Number(result.total) || 0);
+      setSummary({
+        total: Number(result.summary?.total ?? result.total) || 0,
+        withSales: Number(result.summary?.withSales) || 0,
+        totalSpent: Number(result.summary?.totalSpent) || 0,
+      });
+    } catch (error: unknown) {
+      if (reqId !== requestIdRef.current) return;
+      setListError(error instanceof Error ? error.message : 'Failed to load customers');
+      setPageItems([]);
+      setTotal(0);
+      setSummary({ total: 0, withSales: 0, totalSpent: 0 });
+    } finally {
+      if (reqId === requestIdRef.current) setListLoading(false);
     }
-    return map;
-  }, [invoices]);
-
-  const filtered = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    return customers
-      .filter(
-        (c) =>
-          !term ||
-          c.name.toLowerCase().includes(term) ||
-          c.phone.includes(term) ||
-          (c.email || '').toLowerCase().includes(term) ||
-          (c.address || '').toLowerCase().includes(term)
-      )
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [customers, searchTerm]);
-
-  const summary = useMemo(() => {
-    let withSales = 0;
-    let totalSpent = 0;
-    for (const c of filtered) {
-      const s = customerStats.get(c.id);
-      if (s && s.bills > 0) {
-        withSales += 1;
-        totalSpent += s.spent;
-      }
-    }
-    return { total: filtered.length, withSales, totalSpent };
-  }, [filtered, customerStats]);
+  }, []);
 
   useEffect(() => {
-    if (selectedId && !customers.some((c) => c.id === selectedId)) {
-      setSelectedId(null);
-      setForm(EMPTY_FORM);
-    }
-  }, [customers, selectedId]);
+    const delay = searchTerm.trim() ? 250 : 0;
+    const handle = window.setTimeout(() => {
+      void loadPage(page, searchTerm);
+    }, delay);
+    return () => window.clearTimeout(handle);
+  }, [page, searchTerm, loadPage]);
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -159,12 +166,14 @@ export default function Customers() {
 
   const handleClear = () => {
     setSelectedId(null);
+    setSelectedCustomer(null);
     setForm(EMPTY_FORM);
     setTimeout(() => nameRef.current?.focus(), 50);
   };
 
-  const loadCustomer = (customer: Customer) => {
+  const loadCustomer = (customer: CustomerRow) => {
     setSelectedId(customer.id);
+    setSelectedCustomer(customer);
     setForm(customerToForm(customer));
   };
 
@@ -191,12 +200,16 @@ export default function Customers() {
     setSaving(true);
     try {
       if (selectedId) {
-        await updateCustomer(selectedId, payload);
+        const updated = await updateCustomer(selectedId, payload);
+        setSelectedCustomer((prev) => ({ ...(prev || {}), ...updated }));
         toast({ title: 'Customer updated', description: name });
+        await loadPage(page, searchTerm);
       } else {
         await addCustomer(payload);
         toast({ title: 'Customer saved', description: name });
         handleClear();
+        if (page !== 0) setPage(0);
+        else await loadPage(0, searchTerm);
       }
     } catch (error: unknown) {
       toast({
@@ -216,6 +229,11 @@ export default function Customers() {
       await deleteCustomer(selectedId);
       toast({ title: 'Customer deleted', description: name });
       handleClear();
+      const nextTotal = Math.max(0, total - 1);
+      const maxPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1);
+      const nextPage = Math.min(page, maxPage);
+      if (nextPage !== page) setPage(nextPage);
+      else await loadPage(nextPage, searchTerm);
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -374,20 +392,35 @@ export default function Customers() {
         <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
+          onChange={(e) => {
+            setSearchTerm(e.target.value);
+            setPage(0);
+          }}
           placeholder="Search name, phone, email, address..."
           className="h-9 pl-9"
         />
       </div>
 
+      {listError && (
+        <ListErrorBanner message={listError} onRetry={() => void loadPage(page, searchTerm)} />
+      )}
+
       {/* Dense list */}
-      <div className="flex min-h-0 flex-1 flex-col rounded-md border bg-card overflow-hidden">
-        <div className="flex items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+        {listLoading && <ListLoadingOverlay />}
+        <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
           <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
             Customer List
           </span>
           <span className="text-xs text-muted-foreground">
-            Showing <b className="text-foreground">{filtered.length}</b> / {customers.length}
+            {total === 0 ? (
+              '0'
+            ) : (
+              <>
+                {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
+                <b className="text-foreground">{total}</b>
+              </>
+            )}
           </span>
         </div>
         <div className="min-h-0 flex-1 overflow-auto">
@@ -404,50 +437,81 @@ export default function Customers() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={7} className="h-28 text-center text-sm text-muted-foreground">
-                    {customers.length === 0
-                      ? 'No customers yet. Fill form above and press Save.'
-                      : 'No customers match search.'}
-                  </TableCell>
-                </TableRow>
+              {pageItems.length === 0 && !listLoading ? (
+                <ListEmptyRow
+                  colSpan={7}
+                  message={
+                    listError
+                      ? 'Could not load customers.'
+                      : searchTerm.trim()
+                        ? 'No customers match search.'
+                        : 'No customers yet. Fill form above and press Save.'
+                  }
+                />
               ) : (
-                filtered.map((customer) => {
-                  const stats = customerStats.get(customer.id);
-                  return (
-                    <TableRow
-                      key={customer.id}
-                      onClick={() => loadCustomer(customer)}
-                      className={cn(
-                        'cursor-pointer text-sm',
-                        selectedId === customer.id && 'bg-primary/10 hover:bg-primary/15'
-                      )}
-                    >
-                      <TableCell className="py-1.5 font-medium">{customer.name}</TableCell>
-                      <TableCell className="py-1.5 font-mono text-xs">{customer.phone}</TableCell>
-                      <TableCell className="py-1.5 text-muted-foreground hidden md:table-cell truncate max-w-[140px]">
-                        {customer.email || '—'}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-muted-foreground hidden lg:table-cell truncate max-w-[180px]">
-                        {customer.address || '—'}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-center tabular-nums">
-                        {stats?.bills ?? 0}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                        {formatMoney(stats?.spent ?? 0)}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell whitespace-nowrap">
-                        {stats?.lastAt ? formatDate(stats.lastAt, 'short') : '—'}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })
+                pageItems.map((customer) => (
+                  <TableRow
+                    key={customer.id}
+                    onClick={() => loadCustomer(customer)}
+                    className={cn(
+                      'cursor-pointer text-sm',
+                      selectedId === customer.id && 'bg-primary/10 hover:bg-primary/15'
+                    )}
+                  >
+                    <TableCell className="py-1.5 font-medium">{customer.name}</TableCell>
+                    <TableCell className="py-1.5 font-mono text-xs">{customer.phone}</TableCell>
+                    <TableCell className="py-1.5 text-muted-foreground hidden md:table-cell truncate max-w-[140px]">
+                      {customer.email || '—'}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-muted-foreground hidden lg:table-cell truncate max-w-[180px]">
+                      {customer.address || '—'}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-center tabular-nums">
+                      {customer.bills ?? 0}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                      {formatMoney(customer.spent ?? 0)}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell whitespace-nowrap">
+                      {customer.lastAt ? formatDate(customer.lastAt, 'short') : '—'}
+                    </TableCell>
+                  </TableRow>
+                ))
               )}
             </TableBody>
           </Table>
         </div>
+        {total > 0 && (
+          <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+            <span className="text-xs text-muted-foreground">
+              Page {page + 1} of {totalPages}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listLoading || page <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Prev
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listLoading || page >= totalPages - 1}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       <HotkeyBar hint="Customer Master">

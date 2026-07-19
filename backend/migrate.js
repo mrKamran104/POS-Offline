@@ -3,7 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 /** Bump when adding a new migration below */
-export const CURRENT_SCHEMA_VERSION = 14;
+export const CURRENT_SCHEMA_VERSION = 16;
 
 function getSchemaVersion(db) {
   const table = db
@@ -468,6 +468,28 @@ function migrationV14(db) {
   `);
 }
 
+function migrationV15(db) {
+  const cols = db.prepare('PRAGMA table_info(users)').all();
+  if (!cols.some((c) => c.name === 'password_salt')) {
+    db.exec(`ALTER TABLE users ADD COLUMN password_salt TEXT`);
+  }
+}
+
+function migrationV16(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      expires_at TEXT NOT NULL,
+      last_seen_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+  `);
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -483,6 +505,8 @@ const MIGRATIONS = {
   12: migrationV12,
   13: migrationV13,
   14: migrationV14,
+  15: migrationV15,
+  16: migrationV16,
 };
 
 /**

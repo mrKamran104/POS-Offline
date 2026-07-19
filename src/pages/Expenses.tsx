@@ -35,6 +35,7 @@ import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { ListLoadingOverlay, ListEmptyRow } from '@/components/list';
 import type { Expense } from '@/types/pos';
 
 const CATEGORIES = [
@@ -241,61 +242,52 @@ export default function Expenses() {
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
           Expense Register · {rows.length}
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
-          {loading ? (
-            <div className="flex h-24 items-center justify-center">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="h-8 text-xs">#</TableHead>
-                  <TableHead className="h-8 text-xs">Date</TableHead>
-                  <TableHead className="h-8 text-xs">Category</TableHead>
-                  <TableHead className="h-8 text-xs">Description</TableHead>
-                  <TableHead className="h-8 text-xs text-right">Amount</TableHead>
-                  <TableHead className="h-8 text-xs hidden sm:table-cell">Method</TableHead>
-                  <TableHead className="h-8 w-10" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
-                      No expenses yet.
+        <div className="relative min-h-0 flex-1 overflow-auto">
+          {loading && <ListLoadingOverlay />}
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-muted/40 hover:bg-muted/40">
+                <TableHead className="h-8 text-xs">#</TableHead>
+                <TableHead className="h-8 text-xs">Date</TableHead>
+                <TableHead className="h-8 text-xs">Category</TableHead>
+                <TableHead className="h-8 text-xs">Description</TableHead>
+                <TableHead className="h-8 text-xs text-right">Amount</TableHead>
+                <TableHead className="h-8 text-xs hidden sm:table-cell">Method</TableHead>
+                <TableHead className="h-8 w-10" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.length === 0 && !loading ? (
+                <ListEmptyRow colSpan={7} message="No expenses yet." />
+              ) : (
+                rows.map((r) => (
+                  <TableRow key={r.id} className="text-sm">
+                    <TableCell className="py-1.5 font-mono text-xs">{r.expenseNumber}</TableCell>
+                    <TableCell className="py-1.5 text-xs tabular-nums">{r.expenseDate}</TableCell>
+                    <TableCell className="py-1.5 capitalize text-xs">{r.category}</TableCell>
+                    <TableCell className="py-1.5">{r.description || '—'}</TableCell>
+                    <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                      {formatMoney(r.amount)}
+                    </TableCell>
+                    <TableCell className="py-1.5 capitalize text-xs hidden sm:table-cell">{r.method}</TableCell>
+                    <TableCell className="py-1.5">
+                      {can('expenses.delete') && (
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 text-destructive"
+                          onClick={() => setDeleteTarget(r)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
-                ) : (
-                  rows.map((r) => (
-                    <TableRow key={r.id} className="text-sm">
-                      <TableCell className="py-1.5 font-mono text-xs">{r.expenseNumber}</TableCell>
-                      <TableCell className="py-1.5 text-xs tabular-nums">{r.expenseDate}</TableCell>
-                      <TableCell className="py-1.5 capitalize text-xs">{r.category}</TableCell>
-                      <TableCell className="py-1.5">{r.description || '—'}</TableCell>
-                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                        {formatMoney(r.amount)}
-                      </TableCell>
-                      <TableCell className="py-1.5 capitalize text-xs hidden sm:table-cell">{r.method}</TableCell>
-                      <TableCell className="py-1.5">
-                        {can('expenses.delete') && (
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7 text-destructive"
-                            onClick={() => setDeleteTarget(r)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          )}
+                ))
+              )}
+            </TableBody>
+          </Table>
         </div>
       </div>
 

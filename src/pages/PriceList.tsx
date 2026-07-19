@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
-import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -14,13 +13,17 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Search, Save, Loader2, ListOrdered } from 'lucide-react';
+import { Search, Save, Loader2, ListOrdered, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import type { Product } from '@/types/pos';
 import { cn } from '@/lib/utils';
+
+const PAGE_SIZE = 50;
 
 type EditRow = {
   productId: string;
@@ -34,57 +37,84 @@ type EditRow = {
   origWholesale: number;
 };
 
+function toEditRow(p: Product): EditRow {
+  return {
+    productId: p.id,
+    name: p.name,
+    sku: p.sku,
+    costPrice: String(p.costPrice ?? 0),
+    sellingPrice: String(p.sellingPrice ?? 0),
+    wholesalePrice: String(p.wholesalePrice ?? 0),
+    origCost: p.costPrice ?? 0,
+    origSell: p.sellingPrice ?? 0,
+    origWholesale: p.wholesalePrice ?? 0,
+  };
+}
+
 export default function PriceList() {
-  useEnsurePOSData('products');
-  const { products, refreshData } = usePOS();
+  const { mergeProducts } = usePOS();
   const { can, canViewCostPrice } = usePermissions();
   const { formatMoney } = useShopLocale();
   const { toast } = useToast();
   const [searchTerm, setSearchTerm] = useState('');
   const [rows, setRows] = useState<EditRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
+  const requestIdRef = useRef(0);
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
+
+  const loadPage = useCallback(
+    async (nextPage: number, q: string) => {
+      const reqId = ++requestIdRef.current;
+      setListLoading(true);
+      setListError(null);
+      try {
+        const result = await api.getProductsPage({
+          q: q.trim() || undefined,
+          limit: PAGE_SIZE,
+          offset: nextPage * PAGE_SIZE,
+        });
+        if (reqId !== requestIdRef.current) return;
+        const items = (result.items || []) as Product[];
+        setRows(items.map(toEditRow));
+        setTotal(Number(result.total) || 0);
+        mergeProducts(items);
+      } catch (error: unknown) {
+        if (reqId !== requestIdRef.current) return;
+        const message = error instanceof Error ? error.message : 'Failed to load items';
+        setListError(message);
+        setRows([]);
+        setTotal(0);
+      } finally {
+        if (reqId === requestIdRef.current) setListLoading(false);
+      }
+    },
+    [mergeProducts]
+  );
 
   useEffect(() => {
-    setRows(
-      products.map((p) => ({
-        productId: p.id,
-        name: p.name,
-        sku: p.sku,
-        costPrice: String(p.costPrice ?? 0),
-        sellingPrice: String(p.sellingPrice ?? 0),
-        wholesalePrice: String(p.wholesalePrice ?? 0),
-        origCost: p.costPrice ?? 0,
-        origSell: p.sellingPrice ?? 0,
-        origWholesale: p.wholesalePrice ?? 0,
-      }))
-    );
-  }, [products]);
+    const delay = searchTerm.trim() ? 220 : 0;
+    const handle = window.setTimeout(() => {
+      void loadPage(page, searchTerm);
+    }, delay);
+    return () => window.clearTimeout(handle);
+  }, [page, searchTerm, loadPage]);
 
-  const filtered = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    return rows.filter(
-      (r) =>
-        !term ||
-        r.name.toLowerCase().includes(term) ||
-        r.sku.toLowerCase().includes(term)
+  const dirty = rows.filter((r) => {
+    const cost = parseFloat(r.costPrice) || 0;
+    const sell = parseFloat(r.sellingPrice) || 0;
+    const whole = parseFloat(r.wholesalePrice) || 0;
+    return (
+      Math.abs(cost - r.origCost) > 0.0001 ||
+      Math.abs(sell - r.origSell) > 0.0001 ||
+      Math.abs(whole - r.origWholesale) > 0.0001
     );
-  }, [rows, searchTerm]);
-
-  const dirty = useMemo(
-    () =>
-      rows.filter((r) => {
-        const cost = parseFloat(r.costPrice) || 0;
-        const sell = parseFloat(r.sellingPrice) || 0;
-        const whole = parseFloat(r.wholesalePrice) || 0;
-        return (
-          Math.abs(cost - r.origCost) > 0.0001 ||
-          Math.abs(sell - r.origSell) > 0.0001 ||
-          Math.abs(whole - r.origWholesale) > 0.0001
-        );
-      }),
-    [rows]
-  );
+  });
 
   const updateCell = (productId: string, field: keyof EditRow, value: string) => {
     setRows((prev) => prev.map((r) => (r.productId === productId ? { ...r, [field]: value } : r)));
@@ -106,7 +136,7 @@ export default function PriceList() {
       }));
       const result = await api.updatePriceList(updates);
       toast({ title: result?.message || `Updated ${updates.length} item(s)` });
-      await refreshData();
+      await loadPage(page, searchTerm);
     } catch (error: unknown) {
       toast({
         title: 'Save failed',
@@ -166,20 +196,40 @@ export default function PriceList() {
         <div className="border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-xs font-bold uppercase text-muted-foreground flex items-center gap-1">
             <ListOrdered className="h-3.5 w-3.5" />
-            Items · {filtered.length}
+            {listLoading && total === 0 ? (
+              'Loading…'
+            ) : total === 0 ? (
+              '0 items'
+            ) : (
+              <>
+                Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of {total}
+              </>
+            )}
           </span>
           <div className="relative w-full sm:w-64">
             <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               ref={searchRef}
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                setPage(0);
+              }}
               placeholder="Search…"
               className="h-7 pl-7 text-xs"
             />
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
+
+        {listError && (
+          <ListErrorBanner
+            message={listError}
+            onRetry={() => void loadPage(page, searchTerm)}
+          />
+        )}
+
+        <div className="min-h-0 flex-1 overflow-auto relative">
+          {listLoading && <ListLoadingOverlay />}
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -192,14 +242,13 @@ export default function PriceList() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
-                    No products.
-                  </TableCell>
-                </TableRow>
+              {rows.length === 0 && !listLoading ? (
+                <ListEmptyRow
+                  colSpan={canViewCostPrice ? 4 : 3}
+                  message={listError ? 'Could not load items.' : 'No products.'}
+                />
               ) : (
-                filtered.map((r) => {
+                rows.map((r) => {
                   const isDirty =
                     Math.abs((parseFloat(r.costPrice) || 0) - r.origCost) > 0.0001 ||
                     Math.abs((parseFloat(r.sellingPrice) || 0) - r.origSell) > 0.0001 ||
@@ -256,6 +305,38 @@ export default function PriceList() {
             </TableBody>
           </Table>
         </div>
+
+        {total > 0 && (
+          <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+            <span className="text-xs text-muted-foreground">
+              Page {page + 1} of {totalPages}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listLoading || page <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+              >
+                <ChevronLeft className="h-4 w-4 mr-0.5" />
+                Prev
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listLoading || page >= totalPages - 1}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+                <ChevronRight className="h-4 w-4 ml-0.5" />
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       <HotkeyBar hint="Price List">

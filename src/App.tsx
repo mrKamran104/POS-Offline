@@ -1,7 +1,6 @@
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { POSProvider } from "./contexts/POSContext";
 import { AuthProvider } from "./contexts/AuthContext";
@@ -41,7 +40,6 @@ import Auth from "./pages/Auth";
 import LicenseActivate from "./pages/LicenseActivate";
 import NotFound from "./pages/NotFound";
 
-const queryClient = new QueryClient();
 const isDesktop = isDesktopApp();
 
 function AppRoutes() {
@@ -186,10 +184,9 @@ function AppRoutes() {
 }
 
 const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <AuthProvider>
-      <InvoiceSettingsProvider>
-        <POSProvider>
+  <AuthProvider>
+    <InvoiceSettingsProvider>
+      <POSProvider>
         <TooltipProvider>
           <Toaster />
           <Sonner />
@@ -205,10 +202,9 @@ const App = () => (
             </LicenseProvider>
           </BrowserRouter>
         </TooltipProvider>
-        </POSProvider>
-      </InvoiceSettingsProvider>
-    </AuthProvider>
-  </QueryClientProvider>
+      </POSProvider>
+    </InvoiceSettingsProvider>
+  </AuthProvider>
 );
 
 export default App;

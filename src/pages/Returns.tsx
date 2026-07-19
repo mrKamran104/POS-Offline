@@ -28,7 +28,7 @@ import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
-import { InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
+import { Invoice, InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import {
   RotateCcw,
@@ -47,8 +47,8 @@ interface ReturnCartItem extends ReturnItem {
 }
 
 export default function Returns() {
-  useEnsurePOSData('invoices', 'returns');
-  const { invoices, returns, addReturn, deleteReturn } = usePOS();
+  useEnsurePOSData('returns');
+  const { returns, addReturn, deleteReturn } = usePOS();
   const { can } = usePermissions();
   const canCreate = can('returns.create');
   const canDeleteReturns = can('returns.delete');
@@ -56,45 +56,49 @@ export default function Returns() {
   const { toast } = useToast();
 
   const [searchInvoice, setSearchInvoice] = useState('');
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
+  const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [returnedQty, setReturnedQty] = useState<Record<string, number>>({});
   const [returnCart, setReturnCart] = useState<ReturnCartItem[]>([]);
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSearchingInvoice, setIsSearchingInvoice] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
   const [selectedReturnId, setSelectedReturnId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProductReturn | null>(null);
+  const [lookupInvoices, setLookupInvoices] = useState<Invoice[]>([]);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  const selectedInvoice = useMemo(
-    () => invoices.find((i) => i.id === selectedInvoiceId),
-    [invoices, selectedInvoiceId]
-  );
-
-  const filteredInvoices = useMemo(() => {
-    const term = searchInvoice.trim().toLowerCase();
-    return invoices
-      .filter(
-        (inv) =>
-          !term ||
-          inv.invoiceNumber.toLowerCase().includes(term) ||
-          inv.customerName.toLowerCase().includes(term)
-      )
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .slice(0, 40);
-  }, [invoices, searchInvoice]);
+  // Debounced invoice picker search — queries the server instead of the full
+  // in-memory invoice list (invoices are no longer preloaded on this page).
+  useEffect(() => {
+    const term = searchInvoice.trim();
+    if (!term || selectedInvoice) {
+      setLookupInvoices([]);
+      return;
+    }
+    const handle = setTimeout(() => {
+      api
+        .getInvoicesPage({ q: term, limit: 40 })
+        .then((res) => setLookupInvoices((res.items as Invoice[]) || []))
+        .catch(() => {
+          setLookupInvoices([]);
+          toast({ title: 'Failed to search invoices', variant: 'destructive' });
+        });
+    }, 300);
+    return () => clearTimeout(handle);
+  }, [searchInvoice, selectedInvoice, toast]);
 
   useEffect(() => {
-    if (!selectedInvoiceId) {
+    if (!selectedInvoice) {
       setReturnedQty({});
       setReturnCart([]);
       return;
     }
     api
-      .getReturnedQuantities(selectedInvoiceId)
+      .getReturnedQuantities(selectedInvoice.id)
       .then((data) => setReturnedQty(data.returned || {}))
       .catch(() => setReturnedQty({}));
-  }, [selectedInvoiceId, returns]);
+  }, [selectedInvoice, returns]);
 
   const getMaxReturnable = (item: InvoiceItem) => {
     const already = returnedQty[item.productId] || 0;
@@ -158,8 +162,9 @@ export default function Returns() {
   const itemsCount = returnCart.reduce((sum, c) => sum + c.quantity, 0);
 
   const resetForm = () => {
-    setSelectedInvoiceId('');
+    setSelectedInvoice(null);
     setSearchInvoice('');
+    setLookupInvoices([]);
     setReturnCart([]);
     setNotes('');
     searchRef.current?.focus();
@@ -247,22 +252,30 @@ export default function Returns() {
     return { count, refund, qty };
   }, [filteredReturns]);
 
-  const pickInvoiceBySearch = () => {
-    const term = searchInvoice.trim().toLowerCase();
+  const pickInvoiceBySearch = async () => {
+    const term = searchInvoice.trim();
     if (!term) {
       searchRef.current?.focus();
       return;
     }
-    const exact =
-      invoices.find((i) => i.invoiceNumber.toLowerCase() === term) ||
-      invoices.find((i) => i.invoiceNumber.toLowerCase().includes(term));
-    if (!exact) {
-      toast({ title: 'Invoice not found', variant: 'destructive' });
-      return;
+    setIsSearchingInvoice(true);
+    try {
+      const res = await api.getInvoicesPage({ q: term, limit: 40 });
+      const items = (res.items as Invoice[]) || [];
+      const lower = term.toLowerCase();
+      const exact = items.find((i) => i.invoiceNumber.toLowerCase() === lower) || items[0];
+      if (!exact) {
+        toast({ title: 'Invoice not found', variant: 'destructive' });
+        return;
+      }
+      setSelectedInvoice(exact);
+      setSearchInvoice(exact.invoiceNumber);
+      setReturnCart([]);
+    } catch {
+      toast({ title: 'Failed to search invoices', variant: 'destructive' });
+    } finally {
+      setIsSearchingInvoice(false);
     }
-    setSelectedInvoiceId(exact.id);
-    setSearchInvoice(exact.invoiceNumber);
-    setReturnCart([]);
   };
 
   useEffect(() => {
@@ -285,7 +298,7 @@ export default function Returns() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, selectedInvoiceId, returnCart, isSubmitting, canCreate]);
+  }, [deleteTarget, selectedInvoice, returnCart, isSubmitting, canCreate]);
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
@@ -317,7 +330,7 @@ export default function Returns() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    pickInvoiceBySearch();
+                    void pickInvoiceBySearch();
                   }
                 }}
                 placeholder="Type invoice # then Enter"
@@ -326,7 +339,15 @@ export default function Returns() {
             </div>
           </div>
           <div className="flex items-end">
-            <Button type="button" className="h-9 w-full" onClick={pickInvoiceBySearch}>
+            <Button
+              type="button"
+              className="h-9 w-full"
+              onClick={() => void pickInvoiceBySearch()}
+              disabled={isSearchingInvoice}
+            >
+              {isSearchingInvoice ? (
+                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+              ) : null}
               Load Invoice
             </Button>
           </div>
@@ -348,16 +369,16 @@ export default function Returns() {
         </div>
 
         {/* Quick invoice pick list when searching */}
-        {!selectedInvoiceId && searchInvoice.trim() && filteredInvoices.length > 0 && (
+        {!selectedInvoice && searchInvoice.trim() && lookupInvoices.length > 0 && (
           <div className="mt-2 max-h-36 overflow-auto rounded border">
             <Table>
               <TableBody>
-                {filteredInvoices.map((inv) => (
+                {lookupInvoices.map((inv) => (
                   <TableRow
                     key={inv.id}
                     className="cursor-pointer text-sm"
                     onClick={() => {
-                      setSelectedInvoiceId(inv.id);
+                      setSelectedInvoice(inv);
                       setSearchInvoice(inv.invoiceNumber);
                       setReturnCart([]);
                     }}

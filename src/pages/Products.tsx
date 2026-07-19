@@ -47,8 +47,8 @@ import {
   ChevronLeft,
   ChevronRight,
   RefreshCw,
-  AlertCircle,
 } from 'lucide-react';
+import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 
@@ -672,22 +672,12 @@ export default function Products() {
       </div>
 
       {listError && (
-        <div className="shrink-0 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span className="flex-1">{listError}</span>
-          <Button type="button" variant="outline" size="sm" className="h-7" onClick={refreshList}>
-            Retry
-          </Button>
-        </div>
+        <ListErrorBanner message={listError} onRetry={refreshList} />
       )}
 
       {/* Dense item grid — fills leftover height; rows scroll; pager stays visible */}
       <div className="min-h-0 flex-1 flex flex-col rounded-md border overflow-hidden bg-card relative">
-        {listLoading && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/50">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
-        )}
+        {listLoading && <ListLoadingOverlay />}
         <div className="min-h-0 flex-1 overflow-auto">
           <Table>
             <TableHeader>
@@ -708,15 +698,16 @@ export default function Products() {
             </TableHeader>
             <TableBody>
               {pageItems.length === 0 && !listLoading ? (
-                <TableRow>
-                  <TableCell colSpan={10} className="h-24 text-center text-muted-foreground text-sm">
-                    {listError
+                <ListEmptyRow
+                  colSpan={canViewCostPrice ? 10 : 9}
+                  message={
+                    listError
                       ? 'Could not load items.'
                       : searchTerm.trim() || categoryFilter !== 'all'
                         ? 'No items match your search.'
-                        : 'No items in master. Fill the form above and press Save.'}
-                  </TableCell>
-                </TableRow>
+                        : 'No items in master. Fill the form above and press Save.'
+                  }
+                />
               ) : (
                 pageItems.map((product) => {
                   const low =

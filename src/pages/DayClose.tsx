@@ -27,7 +27,6 @@ import {
 } from '@/components/ui/alert-dialog';
 import {
   CalendarCheck,
-  Loader2,
   RefreshCw,
   Lock,
   Unlock,
@@ -39,7 +38,8 @@ import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { printSimpleA4Table } from '@/lib/print';
+import { printDayCloseReport } from '@/lib/print';
+import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
 import type { DayClose, DayCloseSummary } from '@/types/pos';
 import { cn } from '@/lib/utils';
 
@@ -64,8 +64,8 @@ function Stat({
 }
 
 export default function DayClosePage() {
-  const { can } = usePermissions();
-  const { formatMoney, formatDate, timezone, todayKey, enableDayClose } = useShopLocale();
+  const { can, canViewProfit } = usePermissions();
+  const { formatMoney, formatDate, timezone, todayKey, enableDayClose, currency } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
 
@@ -131,39 +131,25 @@ export default function DayClosePage() {
   const expectedCash = openingNum + estimatedCash;
   const cashDifference = Number.isFinite(closingNum) ? closingNum - expectedCash : null;
 
-  const handlePrintZReport = () => {
+  const handlePrintDailySheet = () => {
     if (!summary) return;
-    const diffLabel =
-      cashDifference == null
-        ? '—'
-        : `${cashDifference >= 0 ? '+' : ''}${formatMoney(cashDifference)}`;
-    printSimpleA4Table({
-      title: 'Z-Report / Day Close',
-      subtitle: `Business date ${date}${isClosed ? ' · CLOSED' : ' · Open'}`,
+    printDayCloseReport({
+      businessDate: date,
       shopName: settings?.companyName || 'Payilo POS',
-      columns: [
-        { key: 'label', label: 'Particulars' },
-        { key: 'value', label: 'Amount', align: 'right' },
-      ],
-      rows: [
-        { label: 'Gross sales', value: formatMoney(summary.salesTotal || 0) },
-        { label: 'Returns', value: formatMoney(summary.returnsTotal || 0) },
-        { label: 'Purchases', value: formatMoney(summary.purchasesTotal || 0) },
-        { label: 'Credit collected', value: formatMoney(summary.creditCollected || 0) },
-        { label: 'Expenses (deducted from cash)', value: formatMoney(summary.expensesTotal || 0) },
-        { label: 'Estimated cash movement', value: formatMoney(estimatedCash) },
-        { label: 'Opening cash', value: formatMoney(openingNum) },
-        {
-          label: 'Closing cash (counted)',
-          value: Number.isFinite(closingNum) ? formatMoney(closingNum) : '—',
-        },
-        { label: 'Difference (close − open − est.)', value: diffLabel },
-      ],
-      footerNote: 'Sales are cash. Expenses are deducted from estimated cash.',
+      currency,
+      summary,
+      openingCash: openingNum,
+      closingCash: Number.isFinite(closingNum) ? closingNum : null,
+      expectedCash,
+      cashDifference,
+      isClosed,
+      notes: notes.trim() || summary.closed?.notes,
+      closedBy: summary.closed?.closedBy,
+      includeProfit: canViewProfit,
     });
   };
 
-  const handleClose = async () => {
+  const handleClose = async (printAfter = true) => {
     if (!can('dayClose.close')) return;
     setClosing(true);
     try {
@@ -174,12 +160,35 @@ export default function DayClosePage() {
         closingCash: closingCash === '' ? undefined : parseFloat(closingCash) || 0,
         notes: notes.trim() || undefined,
       });
+      const snap = summary;
+      const openSnap = parseFloat(openingCash) || 0;
+      const closeSnap = closingCash === '' ? null : parseFloat(closingCash) || 0;
+      const notesSnap = notes.trim();
       setNotes('');
       await load();
       toast({
         title: 'Day closed',
-        description: `Business date ${date}`,
+        description: printAfter ? `Business date ${date} · printing daily sheet` : `Business date ${date}`,
       });
+      if (printAfter && snap) {
+        const est = snap.estimatedCash || 0;
+        const expected = openSnap + est;
+        const diff =
+          closeSnap == null || !Number.isFinite(closeSnap) ? null : closeSnap - expected;
+        printDayCloseReport({
+          businessDate: date,
+          shopName: settings?.companyName || 'Payilo POS',
+          currency,
+          summary: snap,
+          openingCash: openSnap,
+          closingCash: closeSnap,
+          expectedCash: expected,
+          cashDifference: diff,
+          isClosed: true,
+          notes: notesSnap || undefined,
+          includeProfit: canViewProfit,
+        });
+      }
     } catch (error: unknown) {
       toast({
         title: 'Close failed',
@@ -246,10 +255,10 @@ export default function DayClosePage() {
             variant="outline"
             className="h-8"
             disabled={!summary}
-            onClick={handlePrintZReport}
+            onClick={handlePrintDailySheet}
           >
             <Printer className="h-3.5 w-3.5 mr-1" />
-            Print Z-Report
+            Print Daily Sheet
           </Button>
           {can('dayClose.close') && !isClosed && (
             <Button
@@ -260,7 +269,7 @@ export default function DayClosePage() {
               onClick={() => setConfirmClose(true)}
             >
               <Lock className="h-3.5 w-3.5 mr-1" />
-              Close Day
+              Close & Print
             </Button>
           )}
           {isClosed && (
@@ -274,8 +283,8 @@ export default function DayClosePage() {
       />
 
       {loading && !summary ? (
-        <div className="flex h-40 items-center justify-center text-muted-foreground">
-          <Loader2 className="h-6 w-6 animate-spin" />
+        <div className="relative flex h-40 items-center justify-center">
+          <ListLoadingOverlay />
         </div>
       ) : (
         <>
@@ -424,11 +433,7 @@ export default function DayClosePage() {
                 </TableHeader>
                 <TableBody>
                   {history.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={6} className="h-20 text-center text-sm text-muted-foreground">
-                        No days closed yet.
-                      </TableCell>
-                    </TableRow>
+                    <ListEmptyRow colSpan={6} message="No days closed yet." />
                   ) : (
                     history.map((row) => {
                       const sales =
@@ -491,13 +496,22 @@ export default function DayClosePage() {
             <AlertDialogTitle>Close business day {date}?</AlertDialogTitle>
             <AlertDialogDescription>
               Snapshot sales {formatMoney(summary?.salesTotal || 0)} · estimated cash{' '}
-              {formatMoney(summary?.estimatedCash || 0)}. You can reopen later if permitted.
+              {formatMoney(summary?.estimatedCash || 0)}. Daily sheet will print after close. You can
+              reopen later if permitted.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void handleClose()} disabled={closing}>
-              {closing ? 'Closing…' : 'Confirm close'}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={closing}
+              onClick={() => void handleClose(false)}
+            >
+              Close only
+            </Button>
+            <AlertDialogAction onClick={() => void handleClose(true)} disabled={closing}>
+              {closing ? 'Closing…' : 'Close & Print'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

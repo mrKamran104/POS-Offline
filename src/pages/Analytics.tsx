@@ -1,15 +1,6 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { usePOS } from '@/contexts/POSContext';
-import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
-import {
-  getNetSales,
-  getNetProfit,
-  getItemsSoldCount,
-  getItemsReturnedCount,
-  getReturnAmount,
-  getGrossSales,
-} from '@/lib/metrics';
+import { api } from '@/lib/api';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -43,6 +34,7 @@ import {
   FileText,
   ShoppingCart,
   BarChart3,
+  Loader2,
 } from 'lucide-react';
 import {
   LineChart,
@@ -59,202 +51,191 @@ import { useToast } from '@/hooks/use-toast';
 
 type DateRange = 'today' | 'week' | 'month' | 'custom';
 
+interface AnalyticsMetrics {
+  grossRevenue: number;
+  totalRevenue: number;
+  totalProfit: number;
+  totalRefunds: number;
+  itemsSold: number;
+  itemsReturned: number;
+  totalTransactions: number;
+  totalReturns: number;
+  avgTransactionValue: number;
+  profitMargin: number;
+  revenueChange: number;
+}
+
+interface AnalyticsTrendRow {
+  key: string;
+  revenue: number;
+  profit: number;
+  transactions: number;
+  returns: number;
+}
+
+interface AnalyticsTopProduct {
+  productId?: string;
+  name: string;
+  quantity: number;
+  revenue: number;
+}
+
+interface AnalyticsLowStockItem {
+  id: string;
+  name: string;
+  sku: string;
+  stock: number;
+  reorderLevel?: number;
+}
+
+interface AnalyticsBillItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  total: number;
+}
+
+interface AnalyticsBill {
+  id: string;
+  invoiceNumber: string;
+  createdAt: string;
+  customerName: string;
+  total: number;
+  itemCount: number;
+  items: AnalyticsBillItem[];
+}
+
+interface AnalyticsSummaryResponse {
+  from: string | null;
+  to: string | null;
+  showProfit: boolean;
+  metrics: AnalyticsMetrics;
+  trend: AnalyticsTrendRow[];
+  topProducts: AnalyticsTopProduct[];
+  lowStock: AnalyticsLowStockItem[];
+  bills: AnalyticsBill[];
+}
+
+const EMPTY_METRICS: AnalyticsMetrics = {
+  grossRevenue: 0,
+  totalRevenue: 0,
+  totalProfit: 0,
+  totalRefunds: 0,
+  itemsSold: 0,
+  itemsReturned: 0,
+  totalTransactions: 0,
+  totalReturns: 0,
+  avgTransactionValue: 0,
+  profitMargin: 0,
+  revenueChange: 0,
+};
+
 export default function Analytics() {
   const navigate = useNavigate();
-  useEnsurePOSData('invoices', 'returns', 'products');
-  const { invoices, returns, products } = usePOS();
   const { settings, logoUrl } = usePrintAssets();
   const { canViewProfit } = usePermissions();
   const { toast } = useToast();
   const {
     formatMoney,
     formatDate,
-    isToday,
-    isInMonth,
-    isInRange,
     nowParts,
     todayKey,
     subDaysFromKey,
-    dateKey,
     timezone,
-    isLowStock,
   } = useShopLocale();
 
   const [dateRange, setDateRange] = useState<DateRange>('month');
   const [customStart, setCustomStart] = useState(() => subDaysFromKey(todayKey(), 30));
   const [customEnd, setCustomEnd] = useState(() => todayKey());
   const [activeTab, setActiveTab] = useState<'trend' | 'products' | 'stock' | 'bills'>('trend');
+  const [data, setData] = useState<AnalyticsSummaryResponse | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  const inSelectedPeriod = useMemo(() => {
-    const { year, month } = nowParts();
+  // Same period semantics as before: 'today' = single day, 'week' = trailing 7 days,
+  // 'month' = full calendar month, 'custom' = user-picked range. Prev period mirrors
+  // the previous window of equal length immediately before the current one.
+  const range = useMemo(() => {
     const today = todayKey();
-    return (date: Date | string) => {
-      switch (dateRange) {
-        case 'today':
-          return isToday(date);
-        case 'week':
-          return isInRange(date, subDaysFromKey(today, 6), today);
-        case 'month':
-          return isInMonth(date, year, month);
-        case 'custom':
-          return isInRange(date, customStart, customEnd);
-        default:
-          return true;
-      }
-    };
-  }, [dateRange, customStart, customEnd, isToday, isInMonth, isInRange, nowParts, todayKey, subDaysFromKey]);
+    const pad = (n: number) => String(n).padStart(2, '0');
 
-  const inPrevPeriod = useMemo(() => {
+    if (dateRange === 'today') {
+      const prev = subDaysFromKey(today, 1);
+      return { from: today, to: today, prevFrom: prev, prevTo: prev };
+    }
+
+    if (dateRange === 'week') {
+      return {
+        from: subDaysFromKey(today, 6),
+        to: today,
+        prevFrom: subDaysFromKey(today, 13),
+        prevTo: subDaysFromKey(today, 7),
+      };
+    }
+
+    if (dateRange === 'custom') {
+      const [sy, sm, sd] = customStart.split('-').map(Number);
+      const [ey, em, ed] = customEnd.split('-').map(Number);
+      const days = Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86400000);
+      const prevTo = subDaysFromKey(customStart, 1);
+      const prevFrom = subDaysFromKey(prevTo, days);
+      return { from: customStart, to: customEnd, prevFrom, prevTo };
+    }
+
+    // month
     const { year, month } = nowParts();
-    const today = todayKey();
-    return (date: Date | string) => {
-      switch (dateRange) {
-        case 'today':
-          return dateKey(date) === subDaysFromKey(today, 1);
-        case 'week':
-          return isInRange(date, subDaysFromKey(today, 13), subDaysFromKey(today, 7));
-        case 'month': {
-          const prevMonth = month === 1 ? 12 : month - 1;
-          const prevYear = month === 1 ? year - 1 : year;
-          return isInMonth(date, prevYear, prevMonth);
-        }
-        case 'custom': {
-          const [sy, sm, sd] = customStart.split('-').map(Number);
-          const [ey, em, ed] = customEnd.split('-').map(Number);
-          const days = Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86400000);
-          const prevEnd = subDaysFromKey(customStart, 1);
-          const prevStart = subDaysFromKey(prevEnd, days);
-          return isInRange(date, prevStart, prevEnd);
-        }
-        default:
-          return false;
-      }
+    const monthStart = `${year}-${pad(month)}-01`;
+    const nextMonth = month === 12 ? 1 : month + 1;
+    const nextYear = month === 12 ? year + 1 : year;
+    const monthEnd = subDaysFromKey(`${nextYear}-${pad(nextMonth)}-01`, 1);
+    const prevMonth = month === 1 ? 12 : month - 1;
+    const prevYear = month === 1 ? year - 1 : year;
+    const prevMonthStart = `${prevYear}-${pad(prevMonth)}-01`;
+    const prevMonthEnd = subDaysFromKey(monthStart, 1);
+    return { from: monthStart, to: monthEnd, prevFrom: prevMonthStart, prevTo: prevMonthEnd };
+  }, [dateRange, customStart, customEnd, nowParts, todayKey, subDaysFromKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    api
+      .getAnalyticsSummary(range)
+      .then((res: AnalyticsSummaryResponse) => {
+        if (cancelled) return;
+        setData(res);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const message = error instanceof Error ? error.message : 'Failed to load analytics';
+        toast({ title: message, variant: 'destructive' });
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
     };
-  }, [dateRange, customStart, customEnd, isInMonth, isInRange, nowParts, todayKey, subDaysFromKey, dateKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range.from, range.to, range.prevFrom, range.prevTo]);
 
-  const filteredInvoices = useMemo(
-    () => invoices.filter((inv) => inSelectedPeriod(inv.createdAt)),
-    [invoices, inSelectedPeriod]
-  );
+  const showProfit = canViewProfit && (data ? data.showProfit : true);
 
-  const filteredReturns = useMemo(
-    () => returns.filter((ret) => inSelectedPeriod(ret.createdAt)),
-    [returns, inSelectedPeriod]
-  );
+  const metrics = data?.metrics ?? EMPTY_METRICS;
 
-  const metrics = useMemo(() => {
-    const grossRevenue = getGrossSales(filteredInvoices);
-    const totalRevenue = getNetSales(filteredInvoices, filteredReturns);
-    const totalProfit = getNetProfit(filteredInvoices, filteredReturns);
-    const totalRefunds = getReturnAmount(filteredReturns);
-    const itemsSold = getItemsSoldCount(filteredInvoices);
-    const itemsReturned = getItemsReturnedCount(filteredReturns);
-    const totalTransactions = filteredInvoices.length;
-    const totalReturns = filteredReturns.length;
-    const avgTransactionValue = totalTransactions > 0 ? totalRevenue / totalTransactions : 0;
-    const profitMargin = totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0;
-
-    const prevInvoices = invoices.filter((inv) => inPrevPeriod(inv.createdAt));
-    const prevReturns = returns.filter((ret) => inPrevPeriod(ret.createdAt));
-    const prevRevenue = getNetSales(prevInvoices, prevReturns);
-    const revenueChange = prevRevenue > 0 ? ((totalRevenue - prevRevenue) / prevRevenue) * 100 : 0;
-
-    return {
-      grossRevenue,
-      totalRevenue,
-      totalProfit,
-      totalRefunds,
-      itemsSold,
-      itemsReturned,
-      totalTransactions,
-      totalReturns,
-      avgTransactionValue,
-      profitMargin,
-      revenueChange,
-    };
-  }, [filteredInvoices, filteredReturns, inPrevPeriod, invoices, returns]);
-
-  const salesTrendData = useMemo(() => {
-    const groupedByDate: Record<
-      string,
-      { revenue: number; profit: number; transactions: number; returns: number; key: string }
-    > = {};
-
-    filteredInvoices.forEach((inv) => {
-      const key = dateKey(inv.createdAt);
-      if (!groupedByDate[key]) {
-        groupedByDate[key] = { revenue: 0, profit: 0, transactions: 0, returns: 0, key };
-      }
-      groupedByDate[key].revenue += inv.total;
-      groupedByDate[key].profit += inv.profit;
-      groupedByDate[key].transactions += 1;
-    });
-
-    filteredReturns.forEach((ret) => {
-      const key = dateKey(ret.createdAt);
-      if (!groupedByDate[key]) {
-        groupedByDate[key] = { revenue: 0, profit: 0, transactions: 0, returns: 0, key };
-      }
-      groupedByDate[key].revenue -= ret.total;
-      groupedByDate[key].profit -= ret.profitReversed;
-      groupedByDate[key].returns += 1;
-    });
-
-    return Object.values(groupedByDate)
-      .sort((a, b) => a.key.localeCompare(b.key))
-      .map((row) => ({
+  const salesTrendData = useMemo(
+    () =>
+      (data?.trend ?? []).map((row) => ({
         date: formatDate(row.key, 'date'),
         revenue: row.revenue,
         profit: row.profit,
         transactions: row.transactions,
         returns: row.returns,
-      }));
-  }, [filteredInvoices, filteredReturns, formatDate, dateKey]);
-
-  const topProducts = useMemo(() => {
-    const productSales: Record<string, { name: string; quantity: number; revenue: number }> = {};
-
-    filteredInvoices.forEach((inv) => {
-      inv.items.forEach((item) => {
-        if (!productSales[item.productId]) {
-          productSales[item.productId] = { name: item.productName, quantity: 0, revenue: 0 };
-        }
-        productSales[item.productId].quantity += item.quantity;
-        productSales[item.productId].revenue += item.total;
-      });
-    });
-
-    filteredReturns.forEach((ret) => {
-      ret.items.forEach((item) => {
-        if (productSales[item.productId]) {
-          productSales[item.productId].quantity -= item.quantity;
-          productSales[item.productId].revenue -= item.total;
-        }
-      });
-    });
-
-    return Object.values(productSales)
-      .filter((p) => p.quantity > 0)
-      .sort((a, b) => b.quantity - a.quantity)
-      .slice(0, 15);
-  }, [filteredInvoices, filteredReturns]);
-
-  const lowStockProducts = useMemo(
-    () =>
-      products
-        .filter((p) => p.stock === 0 || isLowStock(p.stock))
-        .sort((a, b) => a.stock - b.stock)
-        .slice(0, 20),
-    [products, isLowStock]
+      })),
+    [data, formatDate]
   );
 
-  const periodBills = useMemo(
-    () =>
-      [...filteredInvoices].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      ),
-    [filteredInvoices]
-  );
+  const topProducts = data?.topProducts ?? [];
+  const lowStockProducts = data?.lowStock ?? [];
+  const periodBills = data?.bills ?? [];
 
   const periodLabel = useMemo(() => {
     const today = todayKey();
@@ -284,11 +265,11 @@ export default function Analytics() {
       totalTransactions: metrics.totalTransactions,
       totalReturns: metrics.totalReturns,
       itemsSold: metrics.itemsSold - metrics.itemsReturned,
-      invoices: filteredInvoices.map((inv) => ({
+      invoices: periodBills.map((inv) => ({
         invoiceNumber: inv.invoiceNumber,
         date: formatDate(inv.createdAt, 'datetime'),
         customerName: inv.customerName,
-        itemCount: inv.items.length,
+        itemCount: inv.itemCount,
         total: inv.total,
       })),
       topProducts: topProducts.slice(0, 10),
@@ -327,7 +308,7 @@ export default function Analytics() {
       <PageTitleBar
         title="Sales Report"
         icon={BarChart3}
-        subtitle={`Period: ${periodLabel}`}
+        subtitle={loading ? `Period: ${periodLabel} · Loading…` : `Period: ${periodLabel}`}
         actions={
           <>
           <div className="space-y-1">
@@ -374,8 +355,12 @@ export default function Analytics() {
             <ShoppingCart className="h-3.5 w-3.5 mr-1" />
             New Sale
           </Button>
-          <Button type="button" size="sm" className="h-8 font-bold" onClick={handlePrintReport}>
-            <Printer className="h-3.5 w-3.5 mr-1" />
+          <Button type="button" size="sm" className="h-8 font-bold" onClick={handlePrintReport} disabled={loading}>
+            {loading ? (
+              <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+            ) : (
+              <Printer className="h-3.5 w-3.5 mr-1" />
+            )}
             Print Report
           </Button>
           </>
@@ -413,7 +398,7 @@ export default function Analytics() {
             </span>
           }
         />
-        {canViewProfit ? (
+        {showProfit ? (
           <MetricBox
             label="Gross Profit"
             value={formatMoney(metrics.totalProfit)}
@@ -480,14 +465,14 @@ export default function Analytics() {
                     />
                     <Legend />
                     <Line type="monotone" dataKey="revenue" name="Net Sales" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
-                    {canViewProfit && (
+                    {showProfit && (
                       <Line type="monotone" dataKey="profit" name="GP" stroke="#10b981" strokeWidth={2} dot={false} />
                     )}
                   </LineChart>
                 </ResponsiveContainer>
               ) : (
                 <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
-                  No sales data for selected period
+                  {loading ? 'Loading sales data…' : 'No sales data for selected period'}
                 </div>
               )}
             </div>
@@ -498,14 +483,14 @@ export default function Analytics() {
                   <TableHead className="h-8 text-right text-xs">Bills</TableHead>
                   <TableHead className="h-8 text-right text-xs">Returns</TableHead>
                   <TableHead className="h-8 text-right text-xs">Net Sales</TableHead>
-                  {canViewProfit && <TableHead className="h-8 text-right text-xs">GP</TableHead>}
+                  {showProfit && <TableHead className="h-8 text-right text-xs">GP</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {salesTrendData.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={5} className="h-16 text-center text-sm text-muted-foreground">
-                      No day-wise data
+                      {loading ? 'Loading…' : 'No day-wise data'}
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -519,7 +504,7 @@ export default function Analytics() {
                       <TableCell className="py-1.5 text-right font-semibold tabular-nums">
                         {formatMoney(row.revenue)}
                       </TableCell>
-                      {canViewProfit && (
+                      {showProfit && (
                         <TableCell className="py-1.5 text-right tabular-nums text-emerald-600">
                           {formatMoney(row.profit)}
                         </TableCell>
@@ -546,12 +531,12 @@ export default function Analytics() {
               {topProducts.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
-                    No item sales in this period
+                    {loading ? 'Loading…' : 'No item sales in this period'}
                   </TableCell>
                 </TableRow>
               ) : (
                 topProducts.map((product, index) => (
-                  <TableRow key={product.name} className="text-sm">
+                  <TableRow key={product.productId || product.name} className="text-sm">
                     <TableCell className="py-1.5 text-xs text-muted-foreground">{index + 1}</TableCell>
                     <TableCell className="py-1.5 font-medium">{product.name}</TableCell>
                     <TableCell className="py-1.5 text-right tabular-nums font-semibold">
@@ -573,7 +558,6 @@ export default function Analytics() {
               <TableRow className="bg-muted/40 hover:bg-muted/40">
                 <TableHead className="h-8 text-xs">Item Code</TableHead>
                 <TableHead className="h-8 text-xs">Item Name</TableHead>
-                <TableHead className="h-8 text-xs hidden sm:table-cell">Category</TableHead>
                 <TableHead className="h-8 text-right text-xs">Qty on Hand</TableHead>
                 <TableHead className="h-8 text-xs">Status</TableHead>
               </TableRow>
@@ -581,8 +565,8 @@ export default function Analytics() {
             <TableBody>
               {lowStockProducts.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
-                    All items are above reorder level
+                  <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
+                    {loading ? 'Loading…' : 'All items are above reorder level'}
                   </TableCell>
                 </TableRow>
               ) : (
@@ -590,9 +574,6 @@ export default function Analytics() {
                   <TableRow key={product.id} className="text-sm">
                     <TableCell className="py-1.5 font-mono text-xs">{product.sku}</TableCell>
                     <TableCell className="py-1.5 font-medium">{product.name}</TableCell>
-                    <TableCell className="py-1.5 text-muted-foreground hidden sm:table-cell">
-                      {product.category || '—'}
-                    </TableCell>
                     <TableCell
                       className={cn(
                         'py-1.5 text-right tabular-nums font-bold',
@@ -634,7 +615,7 @@ export default function Analytics() {
               {periodBills.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
-                    No bills in selected period
+                    {loading ? 'Loading…' : 'No bills in selected period'}
                   </TableCell>
                 </TableRow>
               ) : (
@@ -647,7 +628,7 @@ export default function Analytics() {
                       {formatDate(inv.createdAt, 'datetime')}
                     </TableCell>
                     <TableCell className="py-1.5 truncate max-w-[140px]">{inv.customerName}</TableCell>
-                    <TableCell className="py-1.5 text-center tabular-nums">{inv.items.length}</TableCell>
+                    <TableCell className="py-1.5 text-center tabular-nums">{inv.itemCount}</TableCell>
                     <TableCell className="py-1.5 text-right font-semibold tabular-nums">
                       {formatMoney(inv.total)}
                     </TableCell>

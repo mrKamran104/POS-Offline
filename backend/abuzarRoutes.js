@@ -881,6 +881,206 @@ export function registerAbuzarRoutes(app, db, {
     }
   });
 
+  app.get('/api/reports/analytics-summary', attachUser, requirePage('analytics'), (req, res) => {
+    try {
+      const from = String(req.query.from || '').trim() || null;
+      const to = String(req.query.to || '').trim() || null;
+      const prevFrom = String(req.query.prevFrom || '').trim() || null;
+      const prevTo = String(req.query.prevTo || '').trim() || null;
+      const showProfit =
+        canPerformAction(req.perms, 'view.profit') || req.user?.role === 'admin';
+
+      const loadInvoices = (f, t) => {
+        const where = [];
+        const params = [];
+        if (f) {
+          where.push(`date(created_at) >= date(?)`);
+          params.push(f);
+        }
+        if (t) {
+          where.push(`date(created_at) <= date(?)`);
+          params.push(t);
+        }
+        const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+        return db
+          .prepare(`SELECT * FROM invoices ${whereSql} ORDER BY created_at DESC`)
+          .all(...params);
+      };
+
+      const loadReturns = (f, t) => {
+        const where = [];
+        const params = [];
+        if (f) {
+          where.push(`date(created_at) >= date(?)`);
+          params.push(f);
+        }
+        if (t) {
+          where.push(`date(created_at) <= date(?)`);
+          params.push(t);
+        }
+        const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+        return db
+          .prepare(`SELECT * FROM returns ${whereSql} ORDER BY created_at DESC`)
+          .all(...params);
+      };
+
+      const parseItems = (row) => {
+        try {
+          return JSON.parse(row.items || '[]');
+        } catch {
+          return [];
+        }
+      };
+
+      const summarize = (invoiceRows, returnRows) => {
+        let grossRevenue = 0;
+        let invoiceProfit = 0;
+        let itemsSold = 0;
+        for (const inv of invoiceRows) {
+          grossRevenue += Number(inv.total) || 0;
+          invoiceProfit += Number(inv.profit) || 0;
+          for (const item of parseItems(inv)) {
+            itemsSold += Number(item.quantity) || 0;
+          }
+        }
+        let totalRefunds = 0;
+        let profitReversed = 0;
+        let itemsReturned = 0;
+        for (const ret of returnRows) {
+          totalRefunds += Number(ret.total) || 0;
+          profitReversed += Number(ret.profit_reversed) || 0;
+          for (const item of parseItems(ret)) {
+            itemsReturned += Number(item.quantity) || 0;
+          }
+        }
+        const totalRevenue = grossRevenue - totalRefunds;
+        const totalProfit = invoiceProfit - profitReversed;
+        const totalTransactions = invoiceRows.length;
+        const totalReturns = returnRows.length;
+        return {
+          grossRevenue,
+          totalRevenue,
+          totalProfit: showProfit ? totalProfit : 0,
+          totalRefunds,
+          itemsSold,
+          itemsReturned,
+          totalTransactions,
+          totalReturns,
+          avgTransactionValue: totalTransactions > 0 ? totalRevenue / totalTransactions : 0,
+          profitMargin: totalRevenue > 0 && showProfit ? (totalProfit / totalRevenue) * 100 : 0,
+        };
+      };
+
+      const invoices = loadInvoices(from, to);
+      const returns = loadReturns(from, to);
+      const metrics = summarize(invoices, returns);
+
+      let revenueChange = 0;
+      if (prevFrom || prevTo) {
+        const prevInv = loadInvoices(prevFrom, prevTo);
+        const prevRet = loadReturns(prevFrom, prevTo);
+        const prev = summarize(prevInv, prevRet);
+        revenueChange =
+          prev.totalRevenue > 0
+            ? ((metrics.totalRevenue - prev.totalRevenue) / prev.totalRevenue) * 100
+            : 0;
+      }
+
+      const trendMap = {};
+      for (const inv of invoices) {
+        const key = String(inv.created_at || '').slice(0, 10);
+        if (!key) continue;
+        if (!trendMap[key]) {
+          trendMap[key] = { key, revenue: 0, profit: 0, transactions: 0, returns: 0 };
+        }
+        trendMap[key].revenue += Number(inv.total) || 0;
+        trendMap[key].profit += showProfit ? Number(inv.profit) || 0 : 0;
+        trendMap[key].transactions += 1;
+      }
+      for (const ret of returns) {
+        const key = String(ret.created_at || '').slice(0, 10);
+        if (!key) continue;
+        if (!trendMap[key]) {
+          trendMap[key] = { key, revenue: 0, profit: 0, transactions: 0, returns: 0 };
+        }
+        trendMap[key].revenue -= Number(ret.total) || 0;
+        trendMap[key].profit -= showProfit ? Number(ret.profit_reversed) || 0 : 0;
+        trendMap[key].returns += 1;
+      }
+      const trend = Object.values(trendMap).sort((a, b) => a.key.localeCompare(b.key));
+
+      const productSales = {};
+      for (const inv of invoices) {
+        for (const item of parseItems(inv)) {
+          const id = item.productId || item.productName;
+          if (!productSales[id]) {
+            productSales[id] = {
+              productId: item.productId,
+              name: item.productName,
+              quantity: 0,
+              revenue: 0,
+            };
+          }
+          productSales[id].quantity += Number(item.quantity) || 0;
+          productSales[id].revenue += Number(item.total) || 0;
+        }
+      }
+      for (const ret of returns) {
+        for (const item of parseItems(ret)) {
+          const id = item.productId || item.productName;
+          if (!productSales[id]) continue;
+          productSales[id].quantity -= Number(item.quantity) || 0;
+          productSales[id].revenue -= Number(item.total) || 0;
+        }
+      }
+      const topProducts = Object.values(productSales)
+        .filter((p) => p.quantity > 0)
+        .sort((a, b) => b.quantity - a.quantity)
+        .slice(0, 15);
+
+      const lowStock = db
+        .prepare(
+          `SELECT id, name, sku, stock, reorder_level AS reorderLevel
+           FROM products
+           WHERE stock <= 0 OR stock <= IFNULL(reorder_level, 5)
+           ORDER BY stock ASC, name ASC
+           LIMIT 20`
+        )
+        .all();
+
+      const bills = invoices.slice(0, 150).map((inv) => {
+        const items = parseItems(inv);
+        return {
+          id: inv.id,
+          invoiceNumber: inv.invoice_number,
+          createdAt: inv.created_at,
+          customerName: inv.customer_name,
+          total: Number(inv.total) || 0,
+          itemCount: items.length,
+          items: items.map((it) => ({
+            productId: it.productId,
+            productName: it.productName,
+            quantity: it.quantity,
+            total: it.total,
+          })),
+        };
+      });
+
+      res.json({
+        from,
+        to,
+        showProfit,
+        metrics: { ...metrics, revenueChange },
+        trend,
+        topProducts,
+        lowStock,
+        bills,
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.get('/api/reports/aging', attachUser, requirePage('agingReport'), (req, res) => {
     try {
       // Reuse credit balance logic lightly

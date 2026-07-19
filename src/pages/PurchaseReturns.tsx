@@ -47,9 +47,23 @@ function newKey() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function purchaseItemToProduct(item: PurchaseItem): Product {
+  return {
+    id: item.productId,
+    name: item.productName,
+    sku: item.sku,
+    costPrice: item.tradePrice,
+    sellingPrice: 0,
+    stock: 0,
+    category: '',
+    createdAt: '',
+    updatedAt: '',
+  };
+}
+
 export default function PurchaseReturns() {
-  useEnsurePOSData('products', 'suppliers', 'purchases');
-  const { products, suppliers, purchases, refreshData } = usePOS();
+  useEnsurePOSData('suppliers', 'purchases');
+  const { suppliers, purchases, mergeProducts, patchProductStock } = usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
@@ -65,6 +79,9 @@ export default function PurchaseReturns() {
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PurchaseReturn | null>(null);
+  const [apiMatches, setApiMatches] = useState<Product[]>([]);
+  const [matchesLoading, setMatchesLoading] = useState(false);
+  const requestIdRef = useRef(0);
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
@@ -97,21 +114,45 @@ export default function PurchaseReturns() {
     [lines]
   );
 
-  const productMatches = useMemo(() => {
+  const purchaseItemMatches = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    if (!term) return [];
-    const source = selectedPurchase
-      ? products.filter((p) => selectedPurchase.items.some((i) => i.productId === p.id))
-      : products;
-    return source
+    if (!term || !selectedPurchase) return [];
+    return selectedPurchase.items
       .filter(
-        (p) =>
-          p.name.toLowerCase().includes(term) ||
-          p.sku.toLowerCase().includes(term) ||
-          (p.barcode || '').toLowerCase().includes(term)
+        (item) =>
+          item.productName.toLowerCase().includes(term) ||
+          item.sku.toLowerCase().includes(term)
       )
-      .slice(0, 10);
-  }, [products, searchTerm, selectedPurchase]);
+      .slice(0, 10)
+      .map(purchaseItemToProduct);
+  }, [searchTerm, selectedPurchase]);
+
+  const productMatches = selectedPurchase ? purchaseItemMatches : apiMatches;
+
+  useEffect(() => {
+    const term = searchTerm.trim();
+    if (selectedPurchase || !term) {
+      setApiMatches([]);
+      setMatchesLoading(false);
+      return;
+    }
+    const reqId = ++requestIdRef.current;
+    setMatchesLoading(true);
+    const handle = window.setTimeout(async () => {
+      try {
+        const page = await api.getProductsPage({ q: term, limit: 12 });
+        if (reqId !== requestIdRef.current) return;
+        const items = page.items as Product[];
+        setApiMatches(items);
+        mergeProducts(items);
+      } catch {
+        if (reqId === requestIdRef.current) setApiMatches([]);
+      } finally {
+        if (reqId === requestIdRef.current) setMatchesLoading(false);
+      }
+    }, 220);
+    return () => window.clearTimeout(handle);
+  }, [searchTerm, selectedPurchase, mergeProducts]);
 
   const addProductLine = (product: Product, qty = 1) => {
     const fromPurchase = selectedPurchase?.items.find((i) => i.productId === product.id);
@@ -169,19 +210,16 @@ export default function PurchaseReturns() {
     setSupplierId(p.supplierId || '');
     setWalkInName('');
     setLines(
-      p.items.map((item) => {
-        const prod = products.find((pr) => pr.id === item.productId);
-        return {
-          key: newKey(),
-          productId: item.productId,
-          productName: item.productName,
-          sku: item.sku,
-          quantity: 1,
-          tradePrice: item.tradePrice,
-          total: item.tradePrice,
-          currentStock: prod?.stock ?? 0,
-        };
-      })
+      p.items.map((item) => ({
+        key: newKey(),
+        productId: item.productId,
+        productName: item.productName,
+        sku: item.sku,
+        quantity: 1,
+        tradePrice: item.tradePrice,
+        total: item.tradePrice,
+        currentStock: 0,
+      }))
     );
   };
 
@@ -214,13 +252,14 @@ export default function PurchaseReturns() {
         total: subtotal,
         notes: notes.trim() || undefined,
       });
+      patchProductStock(lines.map((l) => ({ productId: l.productId, delta: -l.quantity })));
       toast({ title: 'Purchase return saved' });
       setPurchaseId('');
       setSupplierId('');
       setWalkInName('');
       setLines([]);
       setNotes('');
-      await Promise.all([loadHistory(), refreshData()]);
+      await loadHistory();
     } catch (error: unknown) {
       toast({
         title: 'Return failed',
@@ -236,8 +275,11 @@ export default function PurchaseReturns() {
     if (!deleteTarget || !can('purchaseReturns.delete')) return;
     try {
       await api.deletePurchaseReturn(deleteTarget.id);
+      patchProductStock(
+        deleteTarget.items.map((item) => ({ productId: item.productId, delta: item.quantity }))
+      );
       toast({ title: 'Return deleted · stock restored' });
-      await Promise.all([loadHistory(), refreshData()]);
+      await loadHistory();
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -357,6 +399,9 @@ export default function PurchaseReturns() {
                 className="h-9 pl-9"
                 disabled={!can('purchaseReturns.create')}
               />
+              {matchesLoading && (
+                <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
+              )}
             </div>
             {searchTerm.trim() && productMatches.length > 0 && (
               <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-48 overflow-auto">

@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
-import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { printThermalReceipt, printA4Invoice } from '@/lib/print';
+import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -43,131 +43,160 @@ import {
   ShoppingCart,
   Eye,
   Download,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/list';
 import { Invoice } from '@/types/pos';
 import { cn } from '@/lib/utils';
 
 type DatePreset = 'today' | 'week' | 'month' | 'all' | 'custom';
 
-function escapeCsvCell(value: string | number | undefined | null): string {
-  const s = value == null ? '' : String(value);
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
-}
+const PAGE_SIZE = 50;
 
 export default function Invoices() {
-  useEnsurePOSData('invoices');
   const navigate = useNavigate();
-  const { invoices, deleteInvoice, refreshData } = usePOS();
+  const { deleteInvoice } = usePOS();
   const { can, canViewProfit } = usePermissions();
   const { settings, logoUrl } = usePrintAssets();
-  const { formatMoney, formatDate, isToday, isThisWeek, dateKey, todayKey, isInRange, isInMonth, nowParts } =
-    useShopLocale();
+  const { formatMoney, formatDate, dateKey, todayKey, subDaysFromKey, nowParts } = useShopLocale();
   const { toast } = useToast();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [datePreset, setDatePreset] = useState<DatePreset>('all');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [page, setPage] = useState(0);
+  const [pageItems, setPageItems] = useState<Invoice[]>([]);
+  const [total, setTotal] = useState(0);
+  const [summary, setSummary] = useState({
+    count: 0,
+    sales: 0,
+    discount: 0,
+    profit: 0,
+    items: 0,
+  });
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [deleteDialog, setDeleteDialog] = useState<Invoice | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const requestIdRef = useRef(0);
 
-  const filteredInvoices = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    const parts = nowParts();
+  const dateRange = useMemo(() => {
+    const today = todayKey();
+    if (datePreset === 'today') return { from: today, to: today };
+    if (datePreset === 'week') return { from: subDaysFromKey(today, 6), to: today };
+    if (datePreset === 'month') {
+      const { year, month } = nowParts();
+      return { from: `${year}-${String(month).padStart(2, '0')}-01`, to: today };
+    }
+    if (datePreset === 'custom') {
+      return {
+        from: fromDate || undefined,
+        to: toDate || undefined,
+      };
+    }
+    return { from: undefined as string | undefined, to: undefined as string | undefined };
+  }, [datePreset, fromDate, toDate, todayKey, subDaysFromKey, nowParts]);
 
-    return invoices
-      .filter((invoice) => {
-        const matchSearch =
-          !term ||
-          invoice.invoiceNumber.toLowerCase().includes(term) ||
-          invoice.customerName.toLowerCase().includes(term) ||
-          (invoice.notes || '').toLowerCase().includes(term);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
-        let matchDate = true;
-        if (datePreset === 'today') matchDate = isToday(invoice.createdAt);
-        else if (datePreset === 'week') matchDate = isThisWeek(invoice.createdAt);
-        else if (datePreset === 'month') {
-          matchDate = isInMonth(invoice.createdAt, parts.year, parts.month);
-        } else if (datePreset === 'custom' && fromDate && toDate) {
-          matchDate = isInRange(invoice.createdAt, fromDate, toDate);
-        }
-
-        return matchSearch && matchDate;
-      })
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [
-    invoices,
-    searchTerm,
-    datePreset,
-    fromDate,
-    toDate,
-    isToday,
-    isThisWeek,
-    isInMonth,
-    isInRange,
-    nowParts,
-  ]);
-
-  const selected = useMemo(
-    () => filteredInvoices.find((i) => i.id === selectedId) || null,
-    [filteredInvoices, selectedId]
+  const loadPage = useCallback(
+    async (nextPage: number, q: string, from?: string, to?: string) => {
+      const reqId = ++requestIdRef.current;
+      setListLoading(true);
+      setListError(null);
+      try {
+        const result = await api.getInvoicesPage({
+          q: q.trim() || undefined,
+          from,
+          to,
+          limit: PAGE_SIZE,
+          offset: nextPage * PAGE_SIZE,
+        });
+        if (reqId !== requestIdRef.current) return;
+        const items = (result.items || []) as Invoice[];
+        setPageItems(items);
+        setTotal(Number(result.total) || 0);
+        const s = result.summary;
+        setSummary({
+          count: Number(s?.count ?? result.total) || 0,
+          sales: Number(s?.sales) || 0,
+          discount: Number(s?.discount) || 0,
+          profit: Number(s?.profit) || 0,
+          items: Number(s?.itemsPage) || 0,
+        });
+      } catch (error: unknown) {
+        if (reqId !== requestIdRef.current) return;
+        setListError(error instanceof Error ? error.message : 'Failed to load invoices');
+        setPageItems([]);
+        setTotal(0);
+        setSummary({ count: 0, sales: 0, discount: 0, profit: 0, items: 0 });
+      } finally {
+        if (reqId === requestIdRef.current) setListLoading(false);
+      }
+    },
+    []
   );
 
-  const summary = useMemo(() => {
-    const count = filteredInvoices.length;
-    const sales = filteredInvoices.reduce((s, i) => s + i.total, 0);
-    const discount = filteredInvoices.reduce((s, i) => s + i.discount, 0);
-    const profit = filteredInvoices.reduce((s, i) => s + i.profit, 0);
-    const items = filteredInvoices.reduce(
-      (s, i) => s + i.items.reduce((q, line) => q + line.quantity, 0),
-      0
-    );
-    return { count, sales, discount, profit, items };
-  }, [filteredInvoices]);
+  useEffect(() => {
+    const delay = searchTerm.trim() ? 250 : 0;
+    const handle = window.setTimeout(() => {
+      void loadPage(page, searchTerm, dateRange.from, dateRange.to);
+    }, delay);
+    return () => window.clearTimeout(handle);
+  }, [page, searchTerm, dateRange.from, dateRange.to, loadPage]);
 
-  const handleExportCsv = () => {
-    const headers = [
-      'invoiceNumber',
-      'date',
-      'customer',
-      'subtotal',
-      'discount',
-      'total',
-      'profit',
-      'salesman',
-      'remarks',
-    ];
-    const lines = [
-      headers.join(','),
-      ...filteredInvoices.map((inv) =>
-        [
-          escapeCsvCell(inv.invoiceNumber),
-          escapeCsvCell(inv.createdAt),
-          escapeCsvCell(inv.customerName),
-          escapeCsvCell(inv.subtotal),
-          escapeCsvCell(inv.discount),
-          escapeCsvCell(inv.total),
-          escapeCsvCell(inv.profit),
-          escapeCsvCell(inv.salesman || ''),
-          escapeCsvCell(inv.notes || ''),
-        ].join(',')
-      ),
-    ];
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `sale-register-${todayKey()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast({ title: 'CSV exported', description: `${filteredInvoices.length} invoices` });
+  const selected =
+    selectedInvoice ||
+    (selectedId ? pageItems.find((i) => i.id === selectedId) || null : null);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setSelectedInvoice(null);
+      return;
+    }
+    const onPage = pageItems.find((i) => i.id === selectedId);
+    if (onPage) setSelectedInvoice(onPage);
+  }, [pageItems, selectedId]);
+
+  const handleExportCsv = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { blob, filename, count } = await api.downloadInvoicesCsv({
+        q: searchTerm.trim() || undefined,
+        from: dateRange.from,
+        to: dateRange.to,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast({
+        title: 'CSV exported',
+        description: `${count} invoice${count === 1 ? '' : 's'} matching current filters`,
+      });
+    } catch (error: unknown) {
+      toast({
+        title: 'Export failed',
+        description: error instanceof Error ? error.message : 'Could not export CSV',
+        variant: 'destructive',
+      });
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handlePrintReceipt = (invoice: Invoice) => {
@@ -197,7 +226,7 @@ export default function Invoices() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshData();
+      await loadPage(page, searchTerm, dateRange.from, dateRange.to);
       toast({ title: 'Sale register refreshed' });
     } finally {
       setRefreshing(false);
@@ -209,10 +238,13 @@ export default function Invoices() {
     setDeleting(true);
     try {
       await deleteInvoice(deleteDialog.id);
-      await refreshData();
       toast({ title: 'Invoice deleted', description: 'Stock restored to item master.' });
-      if (selectedId === deleteDialog.id) setSelectedId(null);
+      if (selectedId === deleteDialog.id) {
+        setSelectedId(null);
+        setSelectedInvoice(null);
+      }
       setDeleteDialog(null);
+      await loadPage(page, searchTerm, dateRange.from, dateRange.to);
     } catch {
       toast({ title: 'Failed to delete invoice', variant: 'destructive' });
     } finally {
@@ -248,11 +280,15 @@ export default function Invoices() {
             size="sm"
             variant="outline"
             className="h-8"
-            onClick={handleExportCsv}
-            disabled={filteredInvoices.length === 0}
+            onClick={() => void handleExportCsv()}
+            disabled={exporting || total === 0 || listLoading}
           >
-            <Download className="h-3.5 w-3.5 mr-1" />
-            Export CSV
+            {exporting ? (
+              <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5 mr-1" />
+            )}
+            {exporting ? 'Exporting…' : 'Export CSV'}
           </Button>
           </>
         }
@@ -269,7 +305,10 @@ export default function Invoices() {
               <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setPage(0);
+                }}
                 placeholder="Invoice no. / customer / remarks..."
                 className="h-9 pl-8"
               />
@@ -282,6 +321,7 @@ export default function Invoices() {
               onValueChange={(v) => {
                 const preset = v as DatePreset;
                 setDatePreset(preset);
+                setPage(0);
                 if (preset === 'custom' && !fromDate) {
                   setFromDate(todayKey());
                   setToDate(todayKey());
@@ -307,7 +347,10 @@ export default function Invoices() {
                 <Input
                   type="date"
                   value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
+                  onChange={(e) => {
+                    setFromDate(e.target.value);
+                    setPage(0);
+                  }}
                   className="h-9"
                 />
               </div>
@@ -316,7 +359,10 @@ export default function Invoices() {
                 <Input
                   type="date"
                   value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
+                  onChange={(e) => {
+                    setToDate(e.target.value);
+                    setPage(0);
+                  }}
                   className="h-9"
                 />
               </div>
@@ -341,7 +387,7 @@ export default function Invoices() {
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">
-            {canViewProfit ? 'Gross Profit' : 'Items Sold'}
+            {canViewProfit ? 'Gross Profit' : 'Items (page)'}
           </p>
           <p className="text-lg font-bold tabular-nums text-emerald-600">
             {canViewProfit ? formatMoney(summary.profit) : summary.items}
@@ -349,16 +395,31 @@ export default function Invoices() {
         </div>
       </div>
 
+      {listError && (
+        <ListErrorBanner
+          message={listError}
+          onRetry={() => void loadPage(page, searchTerm, dateRange.from, dateRange.to)}
+        />
+      )}
+
       {/* Master-detail */}
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.2fr_1fr]">
         {/* Invoice list */}
-        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card relative">
+          {listLoading && <ListLoadingOverlay />}
           <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
               Invoice List
             </span>
             <span className="text-xs text-muted-foreground">
-              Showing <b className="text-foreground">{filteredInvoices.length}</b>
+              {total === 0 ? (
+                '0'
+              ) : (
+                <>
+                  {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
+                  <b className="text-foreground">{total}</b>
+                </>
+              )}
             </span>
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
@@ -373,17 +434,23 @@ export default function Invoices() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredInvoices.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className="h-28 text-center text-sm text-muted-foreground">
-                      No invoices found. Create sales from POS.
-                    </TableCell>
-                  </TableRow>
+                {pageItems.length === 0 && !listLoading ? (
+                  <ListEmptyRow
+                    colSpan={5}
+                    message={
+                      listError
+                        ? 'Could not load invoices.'
+                        : 'No invoices found. Create sales from POS.'
+                    }
+                  />
                 ) : (
-                  filteredInvoices.map((invoice) => (
+                  pageItems.map((invoice) => (
                     <TableRow
                       key={invoice.id}
-                      onClick={() => setSelectedId(invoice.id)}
+                      onClick={() => {
+                        setSelectedId(invoice.id);
+                        setSelectedInvoice(invoice);
+                      }}
                       onDoubleClick={() => handlePrintReceipt(invoice)}
                       className={cn(
                         'cursor-pointer text-sm',
@@ -411,6 +478,37 @@ export default function Invoices() {
               </TableBody>
             </Table>
           </div>
+          {total > 0 && (
+            <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+              <span className="text-xs text-muted-foreground">
+                Page {page + 1} of {totalPages}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  disabled={listLoading || page <= 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Prev
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  disabled={listLoading || page >= totalPages - 1}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Bill detail */}

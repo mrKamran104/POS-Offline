@@ -49,8 +49,8 @@ function newKey() {
 
 export default function Quotations() {
   const navigate = useNavigate();
-  useEnsurePOSData('products', 'customers');
-  const { products, customers, refreshData } = usePOS();
+  useEnsurePOSData('customers');
+  const { customers, mergeProducts, refreshData } = usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
@@ -63,10 +63,13 @@ export default function Quotations() {
   const [lines, setLines] = useState<Line[]>([]);
   const [discount, setDiscount] = useState('0');
   const [searchTerm, setSearchTerm] = useState('');
+  const [productMatches, setProductMatches] = useState<Product[]>([]);
+  const [matchesLoading, setMatchesLoading] = useState(false);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Quotation | null>(null);
   const [convertingId, setConvertingId] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -93,18 +96,30 @@ export default function Quotations() {
   const discountNum = Math.max(0, parseFloat(discount) || 0);
   const total = Math.max(0, subtotal - discountNum);
 
-  const productMatches = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    if (!term) return [];
-    return products
-      .filter(
-        (p) =>
-          p.name.toLowerCase().includes(term) ||
-          p.sku.toLowerCase().includes(term) ||
-          (p.barcode || '').toLowerCase().includes(term)
-      )
-      .slice(0, 10);
-  }, [products, searchTerm]);
+  useEffect(() => {
+    const term = searchTerm.trim();
+    if (!term) {
+      setProductMatches([]);
+      setMatchesLoading(false);
+      return;
+    }
+    const reqId = ++requestIdRef.current;
+    setMatchesLoading(true);
+    const handle = window.setTimeout(async () => {
+      try {
+        const page = await api.getProductsPage({ q: term, limit: 10 });
+        if (reqId !== requestIdRef.current) return;
+        const items = page.items as Product[];
+        setProductMatches(items);
+        mergeProducts(items);
+      } catch {
+        if (reqId === requestIdRef.current) setProductMatches([]);
+      } finally {
+        if (reqId === requestIdRef.current) setMatchesLoading(false);
+      }
+    }, 220);
+    return () => window.clearTimeout(handle);
+  }, [searchTerm, mergeProducts]);
 
   const addProduct = (product: Product, qty = 1) => {
     setLines((prev) => {
@@ -338,6 +353,9 @@ export default function Quotations() {
                 placeholder="Scan / search…"
                 className="h-9 pl-9"
               />
+              {matchesLoading && (
+                <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
+              )}
             </div>
             {searchTerm.trim() && productMatches.length > 0 && (
               <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-48 overflow-auto">

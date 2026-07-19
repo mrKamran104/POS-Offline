@@ -34,6 +34,7 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Supplier } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { ListEmptyRow } from '@/components/list';
 
 type FormState = {
   name: string;
@@ -327,11 +328,7 @@ export default function Suppliers() {
             </TableHeader>
             <TableBody>
               {filtered.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} className="h-24 text-center text-sm text-muted-foreground">
-                    No suppliers yet. Save a supplier above.
-                  </TableCell>
-                </TableRow>
+                <ListEmptyRow colSpan={6} message="No suppliers yet. Save a supplier above." />
               ) : (
                 filtered.map((s) => {
                   const st = statsMap.get(s.id);

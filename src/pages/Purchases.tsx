@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
+import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -83,8 +84,8 @@ function newKey() {
 
 export default function Purchases() {
   const navigate = useNavigate();
-  useEnsurePOSData('products', 'suppliers', 'purchases');
-  const { products, suppliers, purchases, addPurchase, deletePurchase } = usePOS();
+  useEnsurePOSData('suppliers', 'purchases');
+  const { suppliers, purchases, addPurchase, deletePurchase, mergeProducts } = usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
@@ -101,7 +102,10 @@ export default function Purchases() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Purchase | null>(null);
+  const [productMatches, setProductMatches] = useState<Product[]>([]);
+  const [matchesLoading, setMatchesLoading] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const requestIdRef = useRef(0);
 
   const selectedSupplier = suppliers.find((s) => s.id === supplierId);
   const supplierName = selectedSupplier?.name || walkInName.trim() || 'Walk-in Supplier';
@@ -113,20 +117,30 @@ export default function Purchases() {
   const discountNum = Math.max(0, parseFloat(discount) || 0);
   const total = Math.max(0, subtotal - discountNum);
 
-  const productMatches = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    if (!term) return [];
-    return products
-      .filter(
-        (p) =>
-          p.name.toLowerCase().includes(term) ||
-          p.sku.toLowerCase().includes(term) ||
-          (p.barcode || '').toLowerCase().includes(term) ||
-          (p.barcodeAlt || '').toLowerCase().includes(term) ||
-          (p.company || '').toLowerCase().includes(term)
-      )
-      .slice(0, 12);
-  }, [products, searchTerm]);
+  useEffect(() => {
+    const term = searchTerm.trim();
+    if (!term) {
+      setProductMatches([]);
+      setMatchesLoading(false);
+      return;
+    }
+    const reqId = ++requestIdRef.current;
+    setMatchesLoading(true);
+    const handle = window.setTimeout(async () => {
+      try {
+        const page = await api.getProductsPage({ q: term, limit: 12 });
+        if (reqId !== requestIdRef.current) return;
+        const items = page.items as Product[];
+        setProductMatches(items);
+        mergeProducts(items);
+      } catch {
+        if (reqId === requestIdRef.current) setProductMatches([]);
+      } finally {
+        if (reqId === requestIdRef.current) setMatchesLoading(false);
+      }
+    }, 220);
+    return () => window.clearTimeout(handle);
+  }, [searchTerm, mergeProducts]);
 
   const filteredHistory = useMemo(() => {
     const term = historySearch.trim().toLowerCase();
@@ -191,24 +205,45 @@ export default function Purchases() {
     []
   );
 
-  const resolveAndAdd = () => {
-    const term = searchTerm.trim().toLowerCase();
+  const resolveAndAdd = async () => {
+    const term = searchTerm.trim();
+    const termLower = term.toLowerCase();
     if (!term) return;
-    const exact =
-      products.find((p) => (p.barcode || '').toLowerCase() === term) ||
-      products.find((p) => (p.barcodeAlt || '').toLowerCase() === term) ||
-      products.find((p) => p.sku.toLowerCase() === term);
-    if (exact) {
-      addProductLine(exact, 1);
+
+    const exactFromMatches =
+      productMatches.find((p) => (p.barcode || '').toLowerCase() === termLower) ||
+      productMatches.find((p) => (p.barcodeAlt || '').toLowerCase() === termLower) ||
+      productMatches.find((p) => p.sku.toLowerCase() === termLower);
+    if (exactFromMatches) {
+      addProductLine(exactFromMatches, 1);
       return;
     }
     if (productMatches.length === 1) {
       addProductLine(productMatches[0], 1);
       return;
     }
-    if (productMatches.length === 0) {
-      toast({ title: 'Item not found', variant: 'destructive' });
+
+    try {
+      const page = await api.getProductsPage({ q: term, limit: 8 });
+      const hits = page.items as Product[];
+      mergeProducts(hits);
+      const exact =
+        hits.find((p) => (p.barcode || '').toLowerCase() === termLower) ||
+        hits.find((p) => (p.barcodeAlt || '').toLowerCase() === termLower) ||
+        hits.find((p) => p.sku.toLowerCase() === termLower);
+      if (exact) {
+        addProductLine(exact, 1);
+        return;
+      }
+      if (hits.length === 1) {
+        addProductLine(hits[0], 1);
+        return;
+      }
+    } catch {
+      /* fall through to not found */
     }
+
+    toast({ title: 'Item not found', variant: 'destructive' });
   };
 
   const updateLine = (key: string, patch: Partial<Line>) => {
@@ -471,6 +506,9 @@ export default function Purchases() {
                 className="h-9 pl-9"
                 disabled={!can('purchases.create')}
               />
+              {matchesLoading && (
+                <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
+              )}
             </div>
             {searchTerm.trim() && productMatches.length > 0 && (
               <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-56 overflow-auto">

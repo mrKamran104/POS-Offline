@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';
 import { runMigrations, CURRENT_SCHEMA_VERSION } from './migrate.js';
 import {
@@ -26,12 +27,15 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+/** Loopback only — desktop POS backend must not listen on LAN. */
+const HOST = process.env.HOST || '127.0.0.1';
 const APP_VERSION = process.env.APP_VERSION || '1.0.0';
 const MAX_USERS = 2;
 
 // Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '100mb' }));
+app.use(express.urlencoded({ extended: false, limit: '100mb' }));
 
 // User data outside app folder (desktop updates won't overwrite shop DB)
 const dataDir = process.env.POS_DATA_DIR || path.join(__dirname, 'data');
@@ -66,8 +70,8 @@ function formatUser(row) {
   };
 }
 
-// Simple hash function for passwords
-function simpleHash(password) {
+// Legacy hash function kept only to verify (and migrate) passwords created before scrypt was introduced
+function legacyVerify(password) {
   let hash = 0;
   for (let i = 0; i < password.length; i++) {
     const char = password.charCodeAt(i);
@@ -75,6 +79,53 @@ function simpleHash(password) {
     hash = hash & hash;
   }
   return Math.abs(hash).toString(16);
+}
+
+const SCRYPT_KEYLEN = 64;
+
+// Hash a password with scrypt, generating a random salt unless one is supplied
+function hashPassword(password, salt) {
+  const passwordSalt = salt || crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, passwordSalt, SCRYPT_KEYLEN).toString('hex');
+  return { hash, salt: passwordSalt };
+}
+
+// Verify a password against a stored scrypt hash + salt using a timing-safe comparison
+function verifyPassword(password, storedHash, salt) {
+  if (!storedHash || !salt) return false;
+  const candidate = crypto.scryptSync(password, salt, SCRYPT_KEYLEN);
+  const stored = Buffer.from(storedHash, 'hex');
+  if (candidate.length !== stored.length) return false;
+  return crypto.timingSafeEqual(candidate, stored);
+}
+
+/** Session lifetime for offline shop PCs (days). */
+const SESSION_TTL_DAYS = 30;
+
+function purgeExpiredSessions() {
+  try {
+    db.prepare(`DELETE FROM sessions WHERE datetime(expires_at) <= datetime('now')`).run();
+  } catch {
+    /* table may not exist yet during early boot */
+  }
+}
+
+function createSession(userId) {
+  purgeExpiredSessions();
+  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  db.prepare(
+    `INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)`
+  ).run(token, userId, expiresAt);
+  return { token, expiresAt };
+}
+
+function revokeUserSessions(userId, exceptToken = null) {
+  if (exceptToken) {
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(userId, exceptToken);
+  } else {
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  }
 }
 
 // ===================== AUTH ROUTES =====================
@@ -93,15 +144,36 @@ app.get('/api/auth/admin-exists', (req, res) => {
 app.post('/api/auth/login', (req, res) => {
   try {
     const { email, password } = req.body;
-    const passwordHash = simpleHash(password);
 
-    const user = db.prepare('SELECT * FROM users WHERE email = ? AND password_hash = ?').get(email, passwordHash);
-
+    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
     if (!user) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    res.json({ user: formatUser(user) });
+    if (user.password_salt) {
+      // Already migrated: verify with scrypt
+      if (!verifyPassword(password, user.password_hash, user.password_salt)) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+    } else {
+      // Legacy account: verify with the old simple hash, then upgrade to scrypt+salt
+      if (legacyVerify(password) !== user.password_hash) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+      const { hash, salt } = hashPassword(password);
+      db.prepare(
+        "UPDATE users SET password_hash = ?, password_salt = ?, updated_at = datetime('now') WHERE id = ?"
+      ).run(hash, salt, user.id);
+      user.password_hash = hash;
+      user.password_salt = salt;
+    }
+
+    const session = createSession(user.id);
+    res.json({
+      user: formatUser(user),
+      token: session.token,
+      expiresAt: session.expiresAt,
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -147,15 +219,40 @@ app.post('/api/auth/register', (req, res) => {
     }
 
     const id = uuidv4();
-    const passwordHash = simpleHash(password);
+    const { hash: passwordHash, salt: passwordSalt } = hashPassword(password);
 
-    db.prepare('INSERT INTO users (id, email, password_hash, full_name, role) VALUES (?, ?, ?, ?, ?)').run(id, email, passwordHash, fullName, role);
+    db.prepare(
+      'INSERT INTO users (id, email, password_hash, password_salt, full_name, role) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(id, email, passwordHash, passwordSalt, fullName, role);
 
+    const created = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    const session = createSession(id);
     res.status(201).json({
-      user: formatUser(
-        db.prepare('SELECT * FROM users WHERE id = ?').get(id)
-      ),
+      user: formatUser(created),
+      token: session.token,
+      expiresAt: session.expiresAt,
     });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Current session user
+app.get('/api/auth/me', attachUser, (req, res) => {
+  try {
+    res.json({ user: formatUser(req.user) });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Logout — revoke current session token
+app.post('/api/auth/logout', attachUser, (req, res) => {
+  try {
+    if (req.sessionToken) {
+      db.prepare('DELETE FROM sessions WHERE id = ?').run(req.sessionToken);
+    }
+    res.json({ message: 'Logged out' });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -177,14 +274,21 @@ app.put('/api/auth/password/:userId', attachUser, requireSelfOrAdmin('userId'), 
     }
 
     if (currentPassword) {
-      const currentHash = simpleHash(currentPassword);
-      if (user.password_hash !== currentHash) {
+      const isValid = user.password_salt
+        ? verifyPassword(currentPassword, user.password_hash, user.password_salt)
+        : legacyVerify(currentPassword) === user.password_hash;
+      if (!isValid) {
         return res.status(401).json({ error: 'Current password is incorrect' });
       }
     }
 
-    const passwordHash = simpleHash(newPassword);
-    db.prepare("UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?").run(passwordHash, userId);
+    const { hash: passwordHash, salt: passwordSalt } = hashPassword(newPassword);
+    db.prepare(
+      "UPDATE users SET password_hash = ?, password_salt = ?, updated_at = datetime('now') WHERE id = ?"
+    ).run(passwordHash, passwordSalt, userId);
+
+    // Drop other devices' sessions; keep this request's session valid
+    revokeUserSessions(userId, req.sessionToken || null);
 
     res.json({ message: 'Password updated successfully' });
   } catch (error) {
@@ -277,6 +381,7 @@ app.put('/api/users/:id/permissions', attachUser, requireAdmin, (req, res) => {
 // Delete user
 app.delete('/api/users/:id', attachUser, requireAdmin, (req, res) => {
   try {
+    revokeUserSessions(req.params.id);
     db.prepare('DELETE FROM users WHERE id = ?').run(req.params.id);
     res.json({ message: 'User deleted successfully' });
   } catch (error) {
@@ -799,7 +904,7 @@ function mapCustomerRow(c) {
   };
 }
 
-// Get customers — optional q / limit / offset
+// Get customers — optional q / limit / offset (paged includes invoice stats)
 app.get('/api/customers', attachUser, (req, res) => {
   try {
     if (!canReadCustomers(req.perms)) {
@@ -812,15 +917,16 @@ app.get('/api/customers', attachUser, (req, res) => {
     const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
     const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
     const paged = limit > 0 || String(req.query.paged || '') === '1';
+    const withStats = paged || String(req.query.stats || '') === '1';
 
     const where = [];
     const params = [];
     if (q) {
       where.push(
-        `(name LIKE ? COLLATE NOCASE OR phone LIKE ? OR IFNULL(email,'') LIKE ? COLLATE NOCASE)`
+        `(name LIKE ? COLLATE NOCASE OR phone LIKE ? OR IFNULL(email,'') LIKE ? COLLATE NOCASE OR IFNULL(address,'') LIKE ? COLLATE NOCASE)`
       );
       const like = `%${q}%`;
-      params.push(like, like, like);
+      params.push(like, like, like, like);
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const orderSql = 'ORDER BY created_at DESC';
@@ -831,10 +937,62 @@ app.get('/api/customers', attachUser, (req, res) => {
     }
 
     const total = db.prepare(`SELECT COUNT(*) AS c FROM customers ${whereSql}`).get(...params).c;
+    const pageLimit = limit || 100;
     const customers = db
       .prepare(`SELECT * FROM customers ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
-      .all(...params, limit || 100, offset);
-    res.json({ items: customers.map(mapCustomerRow), total, limit: limit || 100, offset });
+      .all(...params, pageLimit, offset);
+
+    const billStmt = db.prepare(
+      `SELECT COUNT(*) AS bills, COALESCE(SUM(total), 0) AS spent, MAX(created_at) AS lastAt
+       FROM invoices WHERE customer_id = ?`
+    );
+
+    const items = customers.map((c) => {
+      const row = mapCustomerRow(c);
+      if (!withStats) return row;
+      const st = billStmt.get(c.id);
+      return {
+        ...row,
+        bills: Number(st?.bills) || 0,
+        spent: Number(st?.spent) || 0,
+        lastAt: st?.lastAt || undefined,
+      };
+    });
+
+    let summary = { total, withSales: 0, totalSpent: 0 };
+    if (withStats) {
+      const agg = db
+        .prepare(
+          `SELECT
+             COUNT(*) AS total,
+             COALESCE(SUM(CASE WHEN inv.bills > 0 THEN 1 ELSE 0 END), 0) AS withSales,
+             COALESCE(SUM(inv.spent), 0) AS totalSpent
+           FROM customers c
+           LEFT JOIN (
+             SELECT customer_id,
+                    COUNT(*) AS bills,
+                    COALESCE(SUM(total), 0) AS spent
+             FROM invoices
+             WHERE customer_id IS NOT NULL AND customer_id != ''
+             GROUP BY customer_id
+           ) inv ON inv.customer_id = c.id
+           ${whereSql}`
+        )
+        .get(...params);
+      summary = {
+        total: Number(agg?.total) || total,
+        withSales: Number(agg?.withSales) || 0,
+        totalSpent: Number(agg?.totalSpent) || 0,
+      };
+    }
+
+    res.json({
+      items,
+      total,
+      limit: pageLimit,
+      offset,
+      summary,
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -976,15 +1134,36 @@ app.get('/api/invoices', attachUser, (req, res) => {
       return res.json(invoices.map((i) => mapInvoice(i, req.perms)));
     }
 
-    const total = db.prepare(`SELECT COUNT(*) AS c FROM invoices ${whereSql}`).get(...params).c;
+    const aggregates = db
+      .prepare(
+        `SELECT COUNT(*) AS count,
+                COALESCE(SUM(total), 0) AS sales,
+                COALESCE(SUM(discount), 0) AS discount,
+                COALESCE(SUM(profit), 0) AS profit
+         FROM invoices ${whereSql}`
+      )
+      .get(...params);
     const invoices = db
       .prepare(`SELECT * FROM invoices ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
       .all(...params, limit || 100, offset);
+    const items = invoices.map((i) => mapInvoice(i, req.perms));
+    let itemsSold = 0;
+    for (const inv of items) {
+      for (const line of inv.items || []) itemsSold += Number(line.quantity) || 0;
+    }
     res.json({
-      items: invoices.map((i) => mapInvoice(i, req.perms)),
-      total,
+      items,
+      total: Number(aggregates.count) || 0,
       limit: limit || 100,
       offset,
+      summary: {
+        count: Number(aggregates.count) || 0,
+        sales: Number(aggregates.sales) || 0,
+        discount: Number(aggregates.discount) || 0,
+        profit: Number(aggregates.profit) || 0,
+        /** Qty sold on the current page only (full-period qty would require scanning all item JSON). */
+        itemsPage: itemsSold,
+      },
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -999,6 +1178,93 @@ app.get('/api/invoices/count', attachUser, (req, res) => {
     }
     const result = db.prepare('SELECT COUNT(*) as count FROM invoices').get();
     res.json({ count: result.count });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+function escapeCsvCell(value) {
+  const s = value == null ? '' : String(value);
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+/** CSV export — all invoices matching current Sale Register filters (not just one page). */
+app.get('/api/invoices/export', attachUser, (req, res) => {
+  try {
+    if (!canReadInvoices(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
+    const q = String(req.query.q || '').trim();
+    const from = String(req.query.from || '').trim();
+    const to = String(req.query.to || '').trim();
+
+    const where = [];
+    const params = [];
+    if (q) {
+      where.push(
+        `(invoice_number LIKE ? COLLATE NOCASE OR customer_name LIKE ? COLLATE NOCASE OR IFNULL(notes,'') LIKE ? COLLATE NOCASE)`
+      );
+      const like = `%${q}%`;
+      params.push(like, like, like);
+    }
+    if (from) {
+      where.push(`date(created_at) >= date(?)`);
+      params.push(from);
+    }
+    if (to) {
+      where.push(`date(created_at) <= date(?)`);
+      params.push(to);
+    }
+
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const rows = db
+      .prepare(`SELECT * FROM invoices ${whereSql} ORDER BY created_at DESC`)
+      .all(...params)
+      .map((i) => mapInvoice(i, req.perms));
+
+    const includeProfit = canPerformAction(req.perms, 'view.profit');
+    const headers = [
+      'invoiceNumber',
+      'date',
+      'customer',
+      'subtotal',
+      'discount',
+      'total',
+      ...(includeProfit ? ['profit'] : []),
+      'paymentMethod',
+      'salesman',
+      'remarks',
+    ];
+
+    const lines = [headers.join(',')];
+    for (const inv of rows) {
+      const cells = [
+        escapeCsvCell(inv.invoiceNumber),
+        escapeCsvCell(inv.createdAt),
+        escapeCsvCell(inv.customerName),
+        escapeCsvCell(inv.subtotal),
+        escapeCsvCell(inv.discount),
+        escapeCsvCell(inv.total),
+      ];
+      if (includeProfit) cells.push(escapeCsvCell(inv.profit));
+      cells.push(
+        escapeCsvCell(inv.paymentMethod || ''),
+        escapeCsvCell(inv.salesman || ''),
+        escapeCsvCell(inv.notes || '')
+      );
+      lines.push(cells.join(','));
+    }
+
+    const rangeHint =
+      from && to ? `${from}_to_${to}` : from ? `from_${from}` : to ? `to_${to}` : 'all';
+    const filename = `sale-register-${rangeHint}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('X-Export-Count', String(rows.length));
+    res.setHeader('X-Export-Filename', filename);
+    res.send('\uFEFF' + lines.join('\n'));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1098,17 +1364,32 @@ app.delete('/api/invoices/:id', attachUser, requireAction('invoices.delete'), (r
   try {
     const { id } = req.params;
 
-    // Restore stock
     const invoice = db.prepare('SELECT items FROM invoices WHERE id = ?').get(id);
-    if (invoice) {
-      const items = JSON.parse(invoice.items || '[]');
-      for (const item of items) {
-        db.prepare("UPDATE products SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?").run(item.quantity, item.productId);
-      }
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice not found' });
     }
 
-    db.prepare('DELETE FROM invoices WHERE id = ?').run(id);
-    res.json({ message: 'Invoice deleted successfully' });
+    const items = JSON.parse(invoice.items || '[]');
+    const productIds = [];
+    const tx = db.transaction(() => {
+      for (const item of items) {
+        if (!item.productId || !item.quantity) continue;
+        db.prepare(
+          "UPDATE products SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?"
+        ).run(item.quantity, item.productId);
+        productIds.push(item.productId);
+      }
+      db.prepare('DELETE FROM invoices WHERE id = ?').run(id);
+    });
+    tx();
+
+    const uniqueIds = [...new Set(productIds)];
+    const products = uniqueIds
+      .map((pid) => db.prepare('SELECT * FROM products WHERE id = ?').get(pid))
+      .filter(Boolean)
+      .map(mapProduct);
+
+    res.json({ message: 'Invoice deleted successfully', products });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -2067,7 +2348,7 @@ if (fs.existsSync(indexHtml)) {
 // Initialize and start server
 initializeDatabase();
 
-app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`Server running on http://${HOST}:${PORT}`);
   console.log(`SQLite database: ${dbPath}`);
 });

@@ -4,19 +4,49 @@ import {
   resolvePermissions,
 } from '../permissions.js';
 
+function extractSessionToken(req) {
+  const header = req.headers['x-session-token'];
+  if (header && String(header).trim()) return String(header).trim();
+
+  const auth = req.headers.authorization;
+  if (auth && typeof auth === 'string') {
+    const m = auth.match(/^Bearer\s+(.+)$/i);
+    if (m?.[1]) return m[1].trim();
+  }
+  return null;
+}
+
 export function createAuthMiddleware(db) {
   function attachUser(req, res, next) {
-    const userId = req.headers['x-user-id'];
-    if (!userId) {
+    const token = extractSessionToken(req);
+    if (!token) {
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-    if (!user) {
+    const session = db.prepare('SELECT * FROM sessions WHERE id = ?').get(token);
+    if (!session) {
       return res.status(401).json({ error: 'Invalid session' });
     }
 
+    // SQLite datetime comparison (ISO strings work with datetime())
+    const valid = db
+      .prepare(`SELECT datetime(?) > datetime('now') AS ok`)
+      .get(session.expires_at);
+    if (!valid?.ok) {
+      db.prepare('DELETE FROM sessions WHERE id = ?').run(token);
+      return res.status(401).json({ error: 'Session expired' });
+    }
+
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(session.user_id);
+    if (!user) {
+      db.prepare('DELETE FROM sessions WHERE id = ?').run(token);
+      return res.status(401).json({ error: 'Invalid session' });
+    }
+
+    db.prepare(`UPDATE sessions SET last_seen_at = datetime('now') WHERE id = ?`).run(token);
+
     req.user = user;
+    req.sessionToken = token;
     req.perms = resolvePermissions(user.role, user.permissions);
     next();
   }

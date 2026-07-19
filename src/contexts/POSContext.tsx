@@ -308,33 +308,37 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const addCustomer = async (
     customer: Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>
   ): Promise<Customer> => {
-    const created = await api.createCustomer({
+    const created = (await api.createCustomer({
       name: customer.name,
       email: customer.email,
       phone: customer.phone,
       address: customer.address,
+    })) as Customer;
+    setCustomers((prev) => {
+      const others = prev.filter((c) => c.id !== created.id);
+      return [created, ...others];
     });
-    await fetchCustomers();
-    return created as Customer;
+    markLoaded('customers');
+    return created;
   };
 
   const updateCustomer = async (
     id: string,
     updates: Partial<Customer>
   ): Promise<Customer> => {
-    const updated = await api.updateCustomer(id, {
+    const updated = (await api.updateCustomer(id, {
       name: updates.name,
       email: updates.email,
       phone: updates.phone,
       address: updates.address,
-    });
-    await fetchCustomers();
-    return updated as Customer;
+    })) as Customer;
+    setCustomers((prev) => prev.map((c) => (c.id === id ? { ...c, ...updated } : c)));
+    return updated;
   };
 
   const deleteCustomer = async (id: string) => {
     await api.deleteCustomer(id);
-    await fetchCustomers();
+    setCustomers((prev) => prev.filter((c) => c.id !== id));
   };
 
   const addSupplier = async (supplier: Omit<Supplier, 'id' | 'createdAt' | 'updatedAt'>) => {
@@ -424,8 +428,11 @@ export function POSProvider({ children }: { children: ReactNode }) {
     setSyncStatus('saving');
     setSyncMessage('Deleting bill…');
     try {
-      await api.deleteInvoice(id);
-      await Promise.all([fetchInvoices(), fetchProducts()]);
+      const result = (await api.deleteInvoice(id)) as { products?: Product[] };
+      setInvoices((prev) => prev.filter((inv) => inv.id !== id));
+      if (Array.isArray(result?.products) && result.products.length) {
+        mergeProducts(result.products as Product[]);
+      }
       flashSaved('Bill deleted');
     } catch (e) {
       setSyncError(e instanceof Error ? e.message : 'Delete failed');

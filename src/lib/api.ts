@@ -1,19 +1,33 @@
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 const AUTH_STORAGE_KEY = 'pos_auth_user';
 
-function getAuthHeaders(): HeadersInit {
+function getSessionToken(): string | null {
   try {
     const saved = localStorage.getItem(AUTH_STORAGE_KEY);
-    if (saved) {
-      const user = JSON.parse(saved);
-      if (user?.id) {
-        return { 'X-User-Id': user.id };
-      }
-    }
+    if (!saved) return null;
+    const parsed = JSON.parse(saved);
+    const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
+    return token || null;
+  } catch {
+    return null;
+  }
+}
+
+function getAuthHeaders(): HeadersInit {
+  const token = getSessionToken();
+  if (token) return { 'X-Session-Token': token };
+  return {};
+}
+
+function clearAuthStorage() {
+  try {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
   } catch {
     // ignore
   }
-  return {};
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('pos-auth-invalid'));
+  }
 }
 
 async function fetchAPI(endpoint: string, options: RequestInit = {}) {
@@ -28,10 +42,18 @@ async function fetchAPI(endpoint: string, options: RequestInit = {}) {
     },
   });
 
-  const data = await response.json();
+  const data = await response.json().catch(() => ({}));
+
+  if (response.status === 401) {
+    const isAuthAttempt =
+      endpoint.startsWith('/auth/login') || endpoint.startsWith('/auth/register');
+    if (!isAuthAttempt && getSessionToken()) {
+      clearAuthStorage();
+    }
+  }
 
   if (!response.ok) {
-    throw new Error(data.error || 'An error occurred');
+    throw new Error((data as { error?: string }).error || 'An error occurred');
   }
 
   return data;
@@ -91,6 +113,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ email, password, fullName, role }),
     });
+  },
+
+  async me() {
+    return fetchAPI('/auth/me');
+  },
+
+  async logout() {
+    try {
+      return await fetchAPI('/auth/logout', { method: 'POST' });
+    } catch {
+      return { message: 'Logged out' };
+    }
   },
 
   async updatePassword(userId: string, currentPassword: string, newPassword: string) {
@@ -244,6 +278,31 @@ export const api = {
     return data?.items ?? [];
   },
 
+  async getCustomersPage(params?: {
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{
+    items: unknown[];
+    total: number;
+    summary?: { total: number; withSales: number; totalSpent: number };
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('offset', String(params?.offset ?? 0));
+    qs.set('stats', '1');
+    const data = await fetchAPI(`/customers?${qs.toString()}`);
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length };
+    }
+    return {
+      items: data?.items ?? [],
+      total: Number(data?.total) || 0,
+      summary: data?.summary,
+    };
+  },
+
   async createCustomer(customer: {
     name: string;
     email?: string;
@@ -300,18 +359,83 @@ export const api = {
     to?: string;
     limit?: number;
     offset?: number;
-  }): Promise<{ items: unknown[]; total: number }> {
+  }): Promise<{
+    items: unknown[];
+    total: number;
+    summary?: {
+      count: number;
+      sales: number;
+      discount: number;
+      profit: number;
+      itemsPage?: number;
+    };
+  }> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.from) qs.set('from', params.from);
     if (params?.to) qs.set('to', params.to);
-    qs.set('limit', String(params?.limit ?? 100));
+    qs.set('limit', String(params?.limit ?? 50));
     qs.set('offset', String(params?.offset ?? 0));
     const data = await fetchAPI(`/invoices?${qs.toString()}`);
     if (Array.isArray(data)) {
       return { items: data, total: data.length };
     }
-    return { items: data?.items ?? [], total: Number(data?.total) || 0 };
+    return {
+      items: data?.items ?? [],
+      total: Number(data?.total) || 0,
+      summary: data?.summary,
+    };
+  },
+
+  /** Download Sale Register CSV for all rows matching filters (not just current page). */
+  async downloadInvoicesCsv(params?: {
+    q?: string;
+    from?: string;
+    to?: string;
+  }): Promise<{ blob: Blob; filename: string; count: number }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    const q = qs.toString();
+    const response = await fetch(`${API_BASE_URL}/invoices/export${q ? `?${q}` : ''}`, {
+      headers: {
+        ...getAuthHeaders(),
+      },
+    });
+
+    if (!response.ok) {
+      let message = 'Export failed';
+      try {
+        const data = await response.json();
+        message = data.error || message;
+      } catch {
+        // ignore
+      }
+      throw new Error(message);
+    }
+
+    const filename =
+      response.headers.get('X-Export-Filename') ||
+      `sale-register-${new Date().toISOString().slice(0, 10)}.csv`;
+    const count = Number(response.headers.get('X-Export-Count')) || 0;
+    const blob = await response.blob();
+    return { blob, filename, count };
+  },
+
+  async getAnalyticsSummary(params?: {
+    from?: string;
+    to?: string;
+    prevFrom?: string;
+    prevTo?: string;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.prevFrom) qs.set('prevFrom', params.prevFrom);
+    if (params?.prevTo) qs.set('prevTo', params.prevTo);
+    const s = qs.toString();
+    return fetchAPI(`/reports/analytics-summary${s ? `?${s}` : ''}`);
   },
 
   async getInvoiceCount() {

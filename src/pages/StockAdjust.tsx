@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
-import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -48,8 +47,7 @@ const REASONS = [
 ] as const;
 
 export default function StockAdjust() {
-  useEnsurePOSData('products');
-  const { products, refreshData } = usePOS();
+  const { mergeProducts, patchProductStock } = usePOS();
   const { can } = usePermissions();
   const { formatDate } = useShopLocale();
   const { toast } = useToast();
@@ -57,12 +55,15 @@ export default function StockAdjust() {
   const [rows, setRows] = useState<StockAdjustment[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const [productId, setProductId] = useState('');
+  const [matches, setMatches] = useState<Product[]>([]);
+  const [matchesLoading, setMatchesLoading] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [qtyDelta, setQtyDelta] = useState('');
   const [reason, setReason] = useState<string>('adjustment');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<StockAdjustment | null>(null);
+  const requestIdRef = useRef(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -83,48 +84,60 @@ export default function StockAdjust() {
     void load();
   }, [load]);
 
-  const matches = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    if (!term) return [];
-    return products
-      .filter(
-        (p) =>
-          p.name.toLowerCase().includes(term) ||
-          p.sku.toLowerCase().includes(term) ||
-          (p.barcode || '').toLowerCase().includes(term)
-      )
-      .slice(0, 12);
-  }, [products, searchTerm]);
-
-  const selected: Product | undefined = products.find((p) => p.id === productId);
+  useEffect(() => {
+    const term = searchTerm.trim();
+    if (!term || selectedProduct) {
+      setMatches([]);
+      setMatchesLoading(false);
+      return;
+    }
+    const reqId = ++requestIdRef.current;
+    setMatchesLoading(true);
+    const handle = window.setTimeout(async () => {
+      try {
+        const page = await api.getProductsPage({ q: term, limit: 12 });
+        if (reqId !== requestIdRef.current) return;
+        const items = page.items as Product[];
+        setMatches(items);
+        mergeProducts(items);
+      } catch {
+        if (reqId === requestIdRef.current) setMatches([]);
+      } finally {
+        if (reqId === requestIdRef.current) setMatchesLoading(false);
+      }
+    }, 220);
+    return () => window.clearTimeout(handle);
+  }, [searchTerm, selectedProduct, mergeProducts]);
 
   const pickProduct = (p: Product) => {
-    setProductId(p.id);
+    setSelectedProduct(p);
     setSearchTerm(p.name);
+    setMatches([]);
   };
 
   const handleSave = async () => {
     if (!can('stockAdjust.create')) return;
     const delta = parseFloat(qtyDelta);
-    if (!productId || !delta || Number.isNaN(delta)) {
+    if (!selectedProduct || !delta || Number.isNaN(delta)) {
       toast({ title: 'Select product and enter qty (+/−)', variant: 'destructive' });
       return;
     }
     setSaving(true);
     try {
       await api.createStockAdjustment({
-        productId,
+        productId: selectedProduct.id,
         quantityDelta: delta,
         reason,
         notes: notes.trim() || undefined,
       });
+      patchProductStock([{ productId: selectedProduct.id, delta }]);
       toast({ title: 'Stock adjusted' });
-      setProductId('');
+      setSelectedProduct(null);
       setQtyDelta('');
       setNotes('');
       setSearchTerm('');
       setReason('adjustment');
-      await Promise.all([load(), refreshData()]);
+      await load();
     } catch (error: unknown) {
       toast({
         title: 'Adjustment failed',
@@ -140,8 +153,9 @@ export default function StockAdjust() {
     if (!deleteTarget || !can('stockAdjust.delete')) return;
     try {
       await api.deleteStockAdjustment(deleteTarget.id);
+      patchProductStock([{ productId: deleteTarget.productId, delta: -deleteTarget.quantityDelta }]);
       toast({ title: 'Adjustment deleted · stock reversed' });
-      await Promise.all([load(), refreshData()]);
+      await load();
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -164,7 +178,7 @@ export default function StockAdjust() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, productId, saving]);
+  }, [deleteTarget, selectedProduct, saving]);
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
@@ -178,7 +192,7 @@ export default function StockAdjust() {
               type="button"
               size="sm"
               className="h-8 font-bold"
-              disabled={saving || !productId}
+              disabled={saving || !selectedProduct}
               onClick={() => void handleSave()}
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
@@ -202,14 +216,17 @@ export default function StockAdjust() {
                 value={searchTerm}
                 onChange={(e) => {
                   setSearchTerm(e.target.value);
-                  setProductId('');
+                  setSelectedProduct(null);
                 }}
                 placeholder="Search name / SKU / barcode…"
                 className="h-9 pl-9"
                 disabled={!can('stockAdjust.create')}
               />
+              {matchesLoading && (
+                <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
+              )}
             </div>
-            {searchTerm.trim() && !productId && matches.length > 0 && (
+            {searchTerm.trim() && !selectedProduct && matches.length > 0 && (
               <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-48 overflow-auto">
                 {matches.map((p) => (
                   <button
@@ -226,9 +243,9 @@ export default function StockAdjust() {
                 ))}
               </div>
             )}
-            {selected && (
+            {selectedProduct && (
               <p className="text-[10px] text-muted-foreground">
-                Selected · On hand <strong>{selected.stock}</strong>
+                Selected · On hand <strong>{selectedProduct.stock}</strong>
               </p>
             )}
           </div>
