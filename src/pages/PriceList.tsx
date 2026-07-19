@@ -22,6 +22,7 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import type { Product } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 
 const PAGE_SIZE = 50;
 
@@ -86,7 +87,7 @@ export default function PriceList() {
         mergeProducts(items);
       } catch (error: unknown) {
         if (reqId !== requestIdRef.current) return;
-        const message = error instanceof Error ? error.message : 'Failed to load items';
+        const message = getErrorMessage(error, 'Failed to load items');
         setListError(message);
         setRows([]);
         setTotal(0);
@@ -140,7 +141,7 @@ export default function PriceList() {
     } catch (error: unknown) {
       toast({
         title: 'Save failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

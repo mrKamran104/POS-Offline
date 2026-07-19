@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/errors';
 import { parseUserPermissions, type AppRole, type UserPermissions } from '@/lib/permissions';
 
 interface User {
@@ -140,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       persistUser(newUser, String(data.token));
       return { error: null };
     } catch (error) {
-      return { error: error as Error };
+      return { error: new Error(getErrorMessage(error, 'Login failed')) };
     }
   };
 
@@ -154,7 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       persistUser(newUser, String(data.token));
       return { error: null };
     } catch (error) {
-      return { error: error as Error };
+      return { error: new Error(getErrorMessage(error, 'Registration failed')) };
     }
   };
 
@@ -180,7 +181,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       persistUser(updatedUser, token);
       return { error: null };
     } catch (error) {
-      return { error: error as Error };
+      return { error: new Error(getErrorMessage(error, 'Failed to update profile')) };
     }
   };
 
@@ -193,7 +194,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await api.updatePassword(user.id, oldPassword, newPassword);
       return { error: null };
     } catch (error) {
-      return { error: error as Error };
+      return { error: new Error(getErrorMessage(error, 'Failed to change password')) };
     }
   };
 

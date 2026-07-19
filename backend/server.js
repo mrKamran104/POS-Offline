@@ -2346,10 +2346,47 @@ if (fs.existsSync(indexHtml)) {
   console.error('Desktop mode but dist not found at:', distPath);
 }
 
-// Initialize and start server
-initializeDatabase();
+// Central JSON error handler (routes that call next(err))
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = Number(err?.statusCode || err?.status || 500);
+  const message =
+    typeof err?.message === 'string' && err.message.trim()
+      ? err.message
+      : 'Internal server error';
+  if (status >= 500) {
+    console.error('[api]', req.method, req.path, err);
+  }
+  res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+});
 
-app.listen(PORT, HOST, () => {
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err);
+});
+
+// Initialize and start server
+try {
+  initializeDatabase();
+} catch (err) {
+  console.error('Database initialization failed:', err);
+  process.exit(1);
+}
+
+const server = app.listen(PORT, HOST, () => {
   console.log(`Server running on http://${HOST}:${PORT}`);
   console.log(`SQLite database: ${dbPath}`);
+});
+
+server.on('error', (err) => {
+  if (err?.code === 'EADDRINUSE') {
+    console.error(`Port ${PORT} is already in use. Stop the other process or change PORT.`);
+  } else {
+    console.error('Server failed to start:', err);
+  }
+  process.exit(1);
 });

@@ -11,6 +11,7 @@ import { BrandLogo } from '@/components/BrandLogo';
 import { DeveloperFooter } from '@/components/DeveloperFooter';
 import { BRAND } from '@/lib/branding';
 import { getDefaultRoute } from '@/lib/permissions';
+import { notifyError } from '@/lib/notifyError';
 import { z } from 'zod';
 import { cn } from '@/lib/utils';
 
@@ -172,11 +173,7 @@ export default function Auth() {
     setIsSubmitting(false);
 
     if (error) {
-      toast({
-        variant: 'destructive',
-        title: 'Login Failed',
-        description: error.message,
-      });
+      notifyError(error, 'Login Failed', 'Invalid email or password');
     }
   };
 
@@ -208,12 +205,7 @@ export default function Auth() {
       setPassword('');
       setFullName('');
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Failed to create admin';
-      toast({
-        variant: 'destructive',
-        title: 'Setup Failed',
-        description: message,
-      });
+      notifyError(error, 'Setup Failed', 'Failed to create admin');
     } finally {
       setIsSubmitting(false);
     }

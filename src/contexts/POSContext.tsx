@@ -1,3 +1,4 @@
+import { getErrorMessage } from '@/lib/errors';
 import React, {
   createContext,
   useContext,
@@ -265,7 +266,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       mergeProducts([created]);
       flashSaved('Product saved');
     } catch (e) {
-      setSyncError(e instanceof Error ? e.message : 'Save failed');
+      setSyncError(getErrorMessage(e, 'Save failed'));
       throw e;
     }
   };
@@ -295,7 +296,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       mergeProducts([updated]);
       flashSaved('Product updated');
     } catch (e) {
-      setSyncError(e instanceof Error ? e.message : 'Update failed');
+      setSyncError(getErrorMessage(e, 'Update failed'));
       throw e;
     }
   };
@@ -415,7 +416,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       // Revert optimistic stock
       patchProductStock(stockDeltas.map((d) => ({ productId: d.productId, delta: -d.delta })));
-      setSyncError(e instanceof Error ? e.message : 'Bill save failed');
+      setSyncError(getErrorMessage(e, 'Bill save failed'));
       throw e;
     }
   };
@@ -435,7 +436,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       }
       flashSaved('Bill deleted');
     } catch (e) {
-      setSyncError(e instanceof Error ? e.message : 'Delete failed');
+      setSyncError(getErrorMessage(e, 'Delete failed'));
       throw e;
     }
   };
@@ -455,7 +456,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       flashSaved(`Return ${result.returnNumber} saved`);
       return { returnNumber: result.returnNumber, id: result.id };
     } catch (e) {
-      setSyncError(e instanceof Error ? e.message : 'Return failed');
+      setSyncError(getErrorMessage(e, 'Return failed'));
       throw e;
     }
   };
@@ -484,7 +485,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       flashSaved(`Purchase ${result.purchaseNumber} saved`);
       return { purchaseNumber: result.purchaseNumber, id: result.id };
     } catch (e) {
-      setSyncError(e instanceof Error ? e.message : 'Purchase failed');
+      setSyncError(getErrorMessage(e, 'Purchase failed'));
       throw e;
     }
   };

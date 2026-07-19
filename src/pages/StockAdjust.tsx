@@ -1,3 +1,4 @@
+import { getErrorMessage } from '@/lib/errors';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -72,7 +73,7 @@ export default function StockAdjust() {
     } catch (error: unknown) {
       toast({
         title: 'Failed to load adjustments',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -141,7 +142,7 @@ export default function StockAdjust() {
     } catch (error: unknown) {
       toast({
         title: 'Adjustment failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -159,7 +160,7 @@ export default function StockAdjust() {
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

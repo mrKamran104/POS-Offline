@@ -64,6 +64,7 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { api } from '@/lib/api';
 import { Customer, Invoice, Product } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 
 /** Digits / phone-like search → phone field; otherwise name */
 function splitCustomerPrefill(query: string): { name: string; phone: string } {
@@ -557,7 +558,7 @@ export default function POS() {
     } catch (error) {
       toast({
         title: 'Customer save failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -725,7 +726,7 @@ export default function POS() {
     } catch (err) {
       toast({
         title: 'Failed to hold bill',
-        description: err instanceof Error ? err.message : 'Try again',
+        description: getErrorMessage(err, 'Try again'),
         variant: 'destructive',
       });
     }
@@ -790,7 +791,7 @@ export default function POS() {
     } catch (err) {
       toast({
         title: 'Failed to recall bill',
-        description: err instanceof Error ? err.message : 'Try again',
+        description: getErrorMessage(err, 'Try again'),
         variant: 'destructive',
       });
     }
@@ -803,7 +804,7 @@ export default function POS() {
     } catch (err) {
       toast({
         title: 'Failed to delete held bill',
-        description: err instanceof Error ? err.message : 'Try again',
+        description: getErrorMessage(err, 'Try again'),
         variant: 'destructive',
       });
     }
@@ -816,7 +817,7 @@ export default function POS() {
     } catch (err) {
       toast({
         title: 'Failed to rename',
-        description: err instanceof Error ? err.message : 'Try again',
+        description: getErrorMessage(err, 'Try again'),
         variant: 'destructive',
       });
     }

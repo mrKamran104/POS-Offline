@@ -40,6 +40,7 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import type { Product, Purchase, PurchaseItem, PurchaseReturn } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 
 type Line = PurchaseItem & { key: string; currentStock: number };
 
@@ -90,7 +91,7 @@ export default function PurchaseReturns() {
     } catch (error: unknown) {
       toast({
         title: 'Failed to load returns',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -263,7 +264,7 @@ export default function PurchaseReturns() {
     } catch (error: unknown) {
       toast({
         title: 'Return failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -283,7 +284,7 @@ export default function PurchaseReturns() {
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

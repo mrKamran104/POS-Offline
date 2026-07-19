@@ -51,6 +51,7 @@ import {
 import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 
 const PAGE_SIZE = 50;
 
@@ -208,7 +209,7 @@ export default function Products() {
         mergeProducts(items);
       } catch (error: unknown) {
         if (reqId !== requestIdRef.current) return;
-        const message = error instanceof Error ? error.message : 'Failed to load items';
+        const message = getErrorMessage(error, 'Failed to load items');
         setListError(message);
         setPageItems([]);
         setTotal(0);
@@ -324,7 +325,7 @@ export default function Products() {
     } catch (error: unknown) {
       toast({
         title: 'Save failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -349,7 +350,7 @@ export default function Products() {
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

@@ -1,3 +1,4 @@
+import { getErrorMessage } from '@/lib/errors';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -50,7 +51,7 @@ export default function AgingReport() {
     } catch (error: unknown) {
       toast({
         title: 'Failed to load aging report',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

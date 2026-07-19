@@ -42,6 +42,7 @@ import { printDayCloseReport } from '@/lib/print';
 import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
 import type { DayClose, DayCloseSummary } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 
 function Stat({
   label,
@@ -104,7 +105,7 @@ export default function DayClosePage() {
       } catch (error: unknown) {
         toast({
           title: 'Failed to load day summary',
-          description: error instanceof Error ? error.message : 'Unknown error',
+          description: getErrorMessage(error),
           variant: 'destructive',
         });
       } finally {
@@ -192,7 +193,7 @@ export default function DayClosePage() {
     } catch (error: unknown) {
       toast({
         title: 'Close failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -210,7 +211,7 @@ export default function DayClosePage() {
     } catch (error: unknown) {
       toast({
         title: 'Reopen failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

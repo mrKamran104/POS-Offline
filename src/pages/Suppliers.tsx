@@ -34,6 +34,7 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Supplier } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 import { ListEmptyRow } from '@/components/list';
 
 type FormState = {
@@ -179,7 +180,7 @@ export default function Suppliers() {
     } catch (error: unknown) {
       toast({
         title: 'Save failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -196,7 +197,7 @@ export default function Suppliers() {
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

@@ -1,3 +1,4 @@
+import { getErrorMessage } from '@/lib/errors';
 import { useCallback, useEffect, useState } from 'react';
 import { DatabaseBackup, Download, Loader2, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -91,7 +92,7 @@ export function DatabaseBackupSection() {
     } catch (error) {
       toast({
         title: 'Backup failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -123,7 +124,7 @@ export function DatabaseBackupSection() {
     } catch (error) {
       toast({
         title: 'Restore failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

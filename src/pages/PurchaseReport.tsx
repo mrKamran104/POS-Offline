@@ -1,3 +1,4 @@
+import { getErrorMessage } from '@/lib/errors';
 import { useCallback, useEffect, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
@@ -82,7 +83,7 @@ export default function PurchaseReport() {
     } catch (error: unknown) {
       toast({
         title: 'Failed to load purchase report',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

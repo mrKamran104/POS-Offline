@@ -41,6 +41,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 
 interface ReturnCartItem extends ReturnItem {
   maxQuantity: number;
@@ -205,7 +206,7 @@ export default function Returns() {
       });
       searchRef.current?.focus();
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Failed to process return';
+      const message = getErrorMessage(error, 'Failed to process return');
       toast({ title: message, variant: 'destructive' });
     } finally {
       setIsSubmitting(false);

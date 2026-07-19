@@ -38,6 +38,7 @@ import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import type { PayableBalanceRow, SupplierPaymentMethod } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 
 type LedgerEntry = {
   id: string;
@@ -84,7 +85,7 @@ export default function Payables() {
     } catch (error: unknown) {
       toast({
         title: 'Failed to load payables',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -100,7 +101,7 @@ export default function Payables() {
       } catch (error: unknown) {
         toast({
           title: 'Failed to load ledger',
-          description: error instanceof Error ? error.message : 'Unknown error',
+          description: getErrorMessage(error),
           variant: 'destructive',
         });
       } finally {
@@ -160,7 +161,7 @@ export default function Payables() {
     } catch (error: unknown) {
       toast({
         title: 'Payment failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -177,7 +178,7 @@ export default function Payables() {
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

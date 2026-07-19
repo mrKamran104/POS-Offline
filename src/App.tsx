@@ -11,6 +11,7 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { LicenseProvider } from "./contexts/LicenseContext";
 import { LicenseGate } from "./components/LicenseGate";
 import { Layout } from "./components/Layout";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { isDesktopApp } from "./lib/isDesktop";
 
 const Products = lazy(() => import("./pages/Products"));
@@ -61,11 +62,13 @@ function FullPageFallback() {
   );
 }
 
-/** Keep Layout mounted; only page content suspends. */
+/** Keep Layout mounted; only page content suspends / crashes. */
 function AppPage({ children }: { children: ReactNode }) {
   return (
     <Layout>
-      <Suspense fallback={<PageFallback />}>{children}</Suspense>
+      <ErrorBoundary variant="page">
+        <Suspense fallback={<PageFallback />}>{children}</Suspense>
+      </ErrorBoundary>
     </Layout>
   );
 }
@@ -76,18 +79,22 @@ function AppRoutes() {
       <Route
         path="/auth"
         element={
-          <Suspense fallback={<FullPageFallback />}>
-            <Auth />
-          </Suspense>
+          <ErrorBoundary variant="app">
+            <Suspense fallback={<FullPageFallback />}>
+              <Auth />
+            </Suspense>
+          </ErrorBoundary>
         }
       />
       {isDesktop && (
         <Route
           path="/license"
           element={
-            <Suspense fallback={<FullPageFallback />}>
-              <LicenseActivate />
-            </Suspense>
+            <ErrorBoundary variant="app">
+              <Suspense fallback={<FullPageFallback />}>
+                <LicenseActivate />
+              </Suspense>
+            </ErrorBoundary>
           }
         />
       )}
@@ -235,27 +242,29 @@ function AppRoutes() {
 }
 
 const App = () => (
-  <AuthProvider>
-    <InvoiceSettingsProvider>
-      <POSProvider>
-        <TooltipProvider>
-          <Toaster />
-          <Sonner />
-          <BrowserRouter>
-            <LicenseProvider>
-              {isDesktop ? (
-                <LicenseGate>
+  <ErrorBoundary variant="app">
+    <AuthProvider>
+      <InvoiceSettingsProvider>
+        <POSProvider>
+          <TooltipProvider>
+            <Toaster />
+            <Sonner />
+            <BrowserRouter>
+              <LicenseProvider>
+                {isDesktop ? (
+                  <LicenseGate>
+                    <AppRoutes />
+                  </LicenseGate>
+                ) : (
                   <AppRoutes />
-                </LicenseGate>
-              ) : (
-                <AppRoutes />
-              )}
-            </LicenseProvider>
-          </BrowserRouter>
-        </TooltipProvider>
-      </POSProvider>
-    </InvoiceSettingsProvider>
-  </AuthProvider>
+                )}
+              </LicenseProvider>
+            </BrowserRouter>
+          </TooltipProvider>
+        </POSProvider>
+      </InvoiceSettingsProvider>
+    </AuthProvider>
+  </ErrorBoundary>
 );
 
 export default App;

@@ -54,6 +54,7 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/list';
 import { Invoice } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 
 type DatePreset = 'today' | 'week' | 'month' | 'all' | 'custom';
 
@@ -137,7 +138,7 @@ export default function Invoices() {
         });
       } catch (error: unknown) {
         if (reqId !== requestIdRef.current) return;
-        setListError(error instanceof Error ? error.message : 'Failed to load invoices');
+        setListError(getErrorMessage(error, 'Failed to load invoices'));
         setPageItems([]);
         setTotal(0);
         setSummary({ count: 0, sales: 0, discount: 0, profit: 0, items: 0 });
@@ -191,7 +192,7 @@ export default function Invoices() {
     } catch (error: unknown) {
       toast({
         title: 'Export failed',
-        description: error instanceof Error ? error.message : 'Could not export CSV',
+        description: getErrorMessage(error, 'Could not export CSV'),
         variant: 'destructive',
       });
     } finally {

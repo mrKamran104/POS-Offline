@@ -47,6 +47,7 @@ import {
   Legend,
 } from 'recharts';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 import { useToast } from '@/hooks/use-toast';
 
 type DateRange = 'today' | 'week' | 'month' | 'custom';
@@ -205,7 +206,7 @@ export default function Analytics() {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        const message = error instanceof Error ? error.message : 'Failed to load analytics';
+        const message = getErrorMessage(error, 'Failed to load analytics');
         toast({ title: message, variant: 'destructive' });
       })
       .finally(() => {

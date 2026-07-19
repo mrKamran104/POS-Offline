@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { getErrorMessage } from '@/lib/errors';
 
 const DEVICE_LABELS = ['Admin PC', 'Cashier PC', 'Inventory PC', 'Back Office', 'Other'];
 
@@ -42,8 +43,7 @@ export function LicenseActivationForm({ mode, onSuccess, compact }: LicenseActiv
         onSuccess?.();
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Activation failed';
-      setError(msg);
+      setError(getErrorMessage(err, 'Activation failed'));
     } finally {
       setLoading(false);
     }
@@ -63,7 +63,7 @@ export function LicenseActivationForm({ mode, onSuccess, compact }: LicenseActiv
         onSuccess?.();
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Validation failed';
+      const msg = getErrorMessage(err, 'Validation failed');
       if (msg.toLowerCase().includes('renewal') || msg.toLowerCase().includes('expired')) {
         setError(`${msg} Contact support after payment is verified.`);
       } else {

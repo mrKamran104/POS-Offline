@@ -24,6 +24,7 @@ import { z } from 'zod';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 
 const cashierSchema = z.object({
   email: z.string().email('Please enter a valid email'),
@@ -99,7 +100,7 @@ export default function Users() {
       toast({
         variant: 'destructive',
         title: 'Failed to load accounts',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
       });
     }
     setLoading(false);
@@ -193,7 +194,7 @@ export default function Users() {
       toast({
         variant: 'destructive',
         title: 'Failed to save access',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
       });
     } finally {
       setSavingAccess(false);
@@ -225,7 +226,7 @@ export default function Users() {
       });
       fetchUsers();
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Failed to create cashier';
+      const message = getErrorMessage(error, 'Failed to create cashier');
       toast({
         variant: 'destructive',
         title: 'Failed to Create Cashier',
@@ -254,7 +255,7 @@ export default function Users() {
       });
       fetchUsers();
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Failed to delete user';
+      const message = getErrorMessage(error, 'Failed to delete user');
       toast({
         variant: 'destructive',
         title: 'Delete Failed',

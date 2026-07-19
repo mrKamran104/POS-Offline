@@ -1,3 +1,5 @@
+import { ApiError, messageForHttpStatus } from '@/lib/errors';
+
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 const AUTH_STORAGE_KEY = 'pos_auth_user';
 
@@ -33,16 +35,32 @@ function clearAuthStorage() {
 async function fetchAPI(endpoint: string, options: RequestInit = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
 
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...getAuthHeaders(),
-      ...options.headers,
-    },
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+        ...options.headers,
+      },
+    });
+  } catch {
+    throw new ApiError(
+      'Cannot reach the server. Make sure the backend is running and try again.',
+      0,
+      'NETWORK',
+    );
+  }
 
-  const data = await response.json().catch(() => ({}));
+  const contentType = response.headers.get('content-type') || '';
+  let data: unknown = {};
+  if (contentType.includes('application/json')) {
+    data = await response.json().catch(() => ({}));
+  } else {
+    const text = await response.text().catch(() => '');
+    data = text ? { error: text.slice(0, 200) } : {};
+  }
 
   if (response.status === 401) {
     const isAuthAttempt =
@@ -53,7 +71,11 @@ async function fetchAPI(endpoint: string, options: RequestInit = {}) {
   }
 
   if (!response.ok) {
-    throw new Error((data as { error?: string }).error || 'An error occurred');
+    const serverMessage =
+      typeof data === 'object' && data && 'error' in data
+        ? String((data as { error?: unknown }).error || '')
+        : '';
+    throw new ApiError(messageForHttpStatus(response.status, serverMessage), response.status);
   }
 
   return data;
@@ -67,11 +89,20 @@ export const api = {
 
   /** Download a consistent SQLite backup (admin). Returns blob + suggested filename. */
   async downloadBackup(): Promise<{ blob: Blob; filename: string }> {
-    const response = await fetch(`${API_BASE_URL}/backup`, {
-      headers: {
-        ...getAuthHeaders(),
-      },
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE_URL}/backup`, {
+        headers: {
+          ...getAuthHeaders(),
+        },
+      });
+    } catch {
+      throw new ApiError(
+        'Cannot reach the server. Make sure the backend is running and try again.',
+        0,
+        'NETWORK',
+      );
+    }
 
     if (!response.ok) {
       let message = 'Backup failed';
@@ -81,7 +112,10 @@ export const api = {
       } catch {
         // ignore
       }
-      throw new Error(message);
+      if (response.status === 401 && getSessionToken()) {
+        clearAuthStorage();
+      }
+      throw new ApiError(messageForHttpStatus(response.status, message), response.status);
     }
 
     const headerName = response.headers.get('X-Backup-Filename');

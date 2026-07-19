@@ -50,6 +50,7 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { printSimpleA4Table } from '@/lib/print';
 import type { CreditBalanceRow, CreditLedger, CreditPaymentMethod } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 
 const AGING_BUCKETS = ['0-30', '31-60', '61-90', '90+'] as const;
 
@@ -91,7 +92,7 @@ export default function Credit() {
     } catch (error: unknown) {
       toast({
         title: 'Failed to load credit balances',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -108,7 +109,7 @@ export default function Credit() {
       } catch (error: unknown) {
         toast({
           title: 'Failed to load ledger',
-          description: error instanceof Error ? error.message : 'Unknown error',
+          description: getErrorMessage(error),
           variant: 'destructive',
         });
       } finally {
@@ -201,7 +202,7 @@ export default function Credit() {
     } catch (error: unknown) {
       toast({
         title: 'Collection failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -221,7 +222,7 @@ export default function Credit() {
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {

@@ -45,6 +45,7 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Customer } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 
 type CustomerRow = Customer & {
@@ -143,7 +144,7 @@ export default function Customers() {
       });
     } catch (error: unknown) {
       if (reqId !== requestIdRef.current) return;
-      setListError(error instanceof Error ? error.message : 'Failed to load customers');
+      setListError(getErrorMessage(error, 'Failed to load customers'));
       setPageItems([]);
       setTotal(0);
       setSummary({ total: 0, withSales: 0, totalSpent: 0 });
@@ -214,7 +215,7 @@ export default function Customers() {
     } catch (error: unknown) {
       toast({
         title: 'Save failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
@@ -237,7 +238,7 @@ export default function Customers() {
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
-        description: error instanceof Error ? error.message : 'Unknown error',
+        description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
