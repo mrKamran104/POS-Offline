@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, shell, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { fork } = require('child_process');
@@ -268,6 +268,7 @@ function createWindow() {
     minHeight: 640,
     title: 'Payilo POS',
     show: false,
+    autoHideMenuBar: true,
     ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: preloadPath,
@@ -554,6 +555,9 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     try {
+      // Remove default File / Edit / View / Window / Help menu
+      Menu.setApplicationMenu(null);
+
       // Publish HMAC gate file before backend accepts /api traffic
       await license.getLicenseStatus(getUserDataDir());
       await startBackend();
