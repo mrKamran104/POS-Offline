@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
@@ -143,6 +144,7 @@ function Field({
 }
 
 export default function Products() {
+  useEnsurePOSData('products');
   const { products, addProduct, updateProduct, deleteProduct } = usePOS();
   const { can, canViewCostPrice } = usePermissions();
   const { formatMoney, currency } = useShopLocale();

@@ -128,8 +128,51 @@ export const api = {
   },
 
   // Products
-  async getProducts() {
-    return fetchAPI('/products');
+  async getProducts(params?: {
+    q?: string;
+    category?: string;
+    limit?: number;
+    offset?: number;
+    paged?: boolean;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.category) qs.set('category', params.category);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    if (params?.paged) qs.set('paged', '1');
+    const q = qs.toString();
+    const data = await fetchAPI(`/products${q ? `?${q}` : ''}`);
+    if (Array.isArray(data)) return data;
+    return data?.items ?? [];
+  },
+
+  async getProductsPage(params?: {
+    q?: string;
+    category?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: unknown[]; total: number; limit: number; offset: number }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.category) qs.set('category', params.category);
+    qs.set('limit', String(params?.limit ?? 100));
+    qs.set('offset', String(params?.offset ?? 0));
+    const data = await fetchAPI(`/products?${qs.toString()}`);
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length, limit: data.length, offset: 0 };
+    }
+    return {
+      items: data?.items ?? [],
+      total: Number(data?.total) || 0,
+      limit: Number(data?.limit) || params?.limit || 100,
+      offset: Number(data?.offset) || 0,
+    };
+  },
+
+  async getProductCategories(): Promise<string[]> {
+    const data = await fetchAPI('/products/categories');
+    return Array.isArray(data) ? data : [];
   },
 
   async getProduct(id: string) {
@@ -189,8 +232,16 @@ export const api = {
   },
 
   // Customers
-  async getCustomers() {
-    return fetchAPI('/customers');
+  async getCustomers(params?: { q?: string; limit?: number; offset?: number; paged?: boolean }) {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    if (params?.paged) qs.set('paged', '1');
+    const q = qs.toString();
+    const data = await fetchAPI(`/customers${q ? `?${q}` : ''}`);
+    if (Array.isArray(data)) return data;
+    return data?.items ?? [];
   },
 
   async createCustomer(customer: {
@@ -222,8 +273,45 @@ export const api = {
   },
 
   // Invoices
-  async getInvoices() {
-    return fetchAPI('/invoices');
+  async getInvoices(params?: {
+    q?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+    offset?: number;
+    paged?: boolean;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    if (params?.paged) qs.set('paged', '1');
+    const q = qs.toString();
+    const data = await fetchAPI(`/invoices${q ? `?${q}` : ''}`);
+    if (Array.isArray(data)) return data;
+    return data?.items ?? [];
+  },
+
+  async getInvoicesPage(params?: {
+    q?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: unknown[]; total: number }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    qs.set('limit', String(params?.limit ?? 100));
+    qs.set('offset', String(params?.offset ?? 0));
+    const data = await fetchAPI(`/invoices?${qs.toString()}`);
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length };
+    }
+    return { items: data?.items ?? [], total: Number(data?.total) || 0 };
   },
 
   async getInvoiceCount() {

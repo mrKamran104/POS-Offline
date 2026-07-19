@@ -2,7 +2,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { POSProvider } from "./contexts/POSContext";
 import { AuthProvider } from "./contexts/AuthContext";
 import { InvoiceSettingsProvider } from "./contexts/InvoiceSettingsContext";
@@ -11,7 +11,6 @@ import { LicenseProvider } from "./contexts/LicenseContext";
 import { LicenseGate } from "./components/LicenseGate";
 import { Layout } from "./components/Layout";
 import { isDesktopApp } from "./lib/isDesktop";
-import Dashboard from "./pages/Dashboard";
 import Products from "./pages/Products";
 import Customers from "./pages/Customers";
 import Suppliers from "./pages/Suppliers";
@@ -51,8 +50,8 @@ function AppRoutes() {
       <Route path="/auth" element={<Auth />} />
       {isDesktop && <Route path="/license" element={<LicenseActivate />} />}
       <Route path="/" element={
-        <ProtectedRoute page="dashboard">
-          <Layout><Dashboard /></Layout>
+        <ProtectedRoute page="pos">
+          <Layout><POS /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/products" element={
@@ -140,11 +139,7 @@ function AppRoutes() {
           <Layout><DayClosePage /></Layout>
         </ProtectedRoute>
       } />
-      <Route path="/pos" element={
-        <ProtectedRoute page="pos">
-          <Layout><POS /></Layout>
-        </ProtectedRoute>
-      } />
+      <Route path="/pos" element={<Navigate to="/" replace />} />
       <Route path="/invoices" element={
         <ProtectedRoute page="invoices">
           <Layout><Invoices /></Layout>

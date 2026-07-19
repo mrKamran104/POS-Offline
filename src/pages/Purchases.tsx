@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -82,6 +83,7 @@ function newKey() {
 
 export default function Purchases() {
   const navigate = useNavigate();
+  useEnsurePOSData('products', 'suppliers', 'purchases');
   const { products, suppliers, purchases, addPurchase, deletePurchase } = usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard,
   Package,
   Users,
   ShoppingCart,
@@ -48,6 +47,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { BrandHeader } from '@/components/BrandLogo';
+import { SyncStatusBadge } from '@/components/SyncStatusBadge';
 import {
   readSidebarCollapsed,
   sidebarWidthPx,
@@ -72,7 +72,7 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'sales',
     label: 'Sales',
     items: [
-      { name: 'POS', href: '/pos', icon: ShoppingCart, page: 'pos' },
+      { name: 'POS', href: '/', icon: ShoppingCart, page: 'pos' },
       { name: 'Sale Register', href: '/invoices', icon: FileText, page: 'invoices' },
       { name: 'Sale Return', href: '/returns', icon: RotateCcw, page: 'returns' },
       { name: 'Credit Ledger', href: '/credit', icon: Wallet, page: 'credit' },
@@ -98,7 +98,6 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'reports',
     label: 'Reports',
     items: [
-      { name: 'Dashboard', href: '/', icon: LayoutDashboard, page: 'dashboard' },
       { name: 'Sales Report', href: '/analytics', icon: BarChart3, page: 'analytics' },
       { name: 'Stock Report', href: '/stock-report', icon: Boxes, page: 'stockReport' },
       { name: 'Purchase Report', href: '/purchase-report', icon: ClipboardList, page: 'purchaseReport' },
@@ -354,6 +353,9 @@ function NavContent({
             </>
           ) : (
             <>
+              <div className="px-1">
+                <SyncStatusBadge className="w-full justify-center" />
+              </div>
               <Link
                 to="/profile"
                 onClick={onNavigate}
@@ -460,7 +462,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="min-h-screen flex flex-col md:flex-row bg-background">
+      <div className="h-dvh max-h-dvh overflow-hidden flex flex-col md:flex-row bg-background">
         {/* Mobile top */}
         <header className="md:hidden fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-3 py-2 border-b border-primary/20 bg-gradient-to-r from-primary/15 via-card to-accent/10">
           <BrandHeader titleClassName="text-lg text-primary" />
@@ -495,9 +497,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <MenuDotToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
         </aside>
 
-        {/* Main column */}
-        <div className="flex min-h-0 flex-1 flex-col pt-[52px] md:pt-0 transition-[margin] duration-200 ease-out md:ml-[var(--app-sidebar-w,220px)]">
-          <main className="flex min-h-0 flex-1 flex-col overflow-hidden bg-gradient-to-br from-background via-background to-primary/[0.03]">
+        {/* Main column — height locked so page headers stay put; body scrolls inside */}
+        <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden pt-[52px] md:pt-0 transition-[margin] duration-200 ease-out md:ml-[var(--app-sidebar-w,220px)]">
+          <main className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-gradient-to-br from-background via-background to-primary/[0.03]">
             {children}
           </main>
         </div>

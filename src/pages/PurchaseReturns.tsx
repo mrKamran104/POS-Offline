@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -47,6 +48,7 @@ function newKey() {
 }
 
 export default function PurchaseReturns() {
+  useEnsurePOSData('products', 'suppliers', 'purchases');
   const { products, suppliers, purchases, refreshData } = usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();

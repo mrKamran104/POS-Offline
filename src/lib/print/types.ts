@@ -35,7 +35,7 @@ export interface PrintTemplateConfig {
   currencySymbol: string;
   timezone: string;
   lowStockThreshold: number;
-  /** When false, Day Close is hidden from nav/dashboard and POS ignores close status. */
+  /** When false, Day Close is hidden from nav and POS ignores close status. */
   enableDayClose: boolean;
   thermal: ThermalTemplateConfig;
   a4: A4TemplateConfig;

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -20,6 +21,7 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { printThermalLabels, mergePrintTemplate } from '@/lib/print';
 
 export default function Labels() {
+  useEnsurePOSData('products');
   const { products } = usePOS();
   const { formatMoney } = useShopLocale();
   const { settings } = usePrintAssets();

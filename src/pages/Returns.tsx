@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -46,6 +47,7 @@ interface ReturnCartItem extends ReturnItem {
 }
 
 export default function Returns() {
+  useEnsurePOSData('invoices', 'returns');
   const { invoices, returns, addReturn, deleteReturn } = usePOS();
   const { can } = usePermissions();
   const canCreate = can('returns.create');

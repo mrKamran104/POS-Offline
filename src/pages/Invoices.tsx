@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
@@ -59,6 +60,7 @@ function escapeCsvCell(value: string | number | undefined | null): string {
 }
 
 export default function Invoices() {
+  useEnsurePOSData('invoices');
   const navigate = useNavigate();
   const { invoices, deleteInvoice, refreshData } = usePOS();
   const { can, canViewProfit } = usePermissions();

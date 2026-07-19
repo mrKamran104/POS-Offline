@@ -310,14 +310,71 @@ function mapProduct(p) {
   };
 }
 
-// Get all products
+// Distinct product categories (must be before /products/:id)
+app.get('/api/products/categories', attachUser, (req, res) => {
+  try {
+    if (!canReadProducts(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    const rows = db
+      .prepare(
+        `SELECT DISTINCT category AS category FROM products
+         WHERE category IS NOT NULL AND TRIM(category) != ''
+         ORDER BY category COLLATE NOCASE`
+      )
+      .all();
+    res.json(rows.map((r) => r.category));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Get products — optional q / category / limit / offset (paged response when limit set)
 app.get('/api/products', attachUser, (req, res) => {
   try {
     if (!canReadProducts(req.perms)) {
       return res.status(403).json({ error: 'Access denied' });
     }
-    const products = db.prepare('SELECT * FROM products ORDER BY created_at DESC').all();
-    res.json(products.map(mapProduct));
+
+    const q = String(req.query.q || '').trim();
+    const category = String(req.query.category || '').trim();
+    const limitRaw = parseInt(String(req.query.limit || ''), 10);
+    const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+    const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
+    const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+    const paged = limit > 0 || String(req.query.paged || '') === '1';
+
+    const where = [];
+    const params = [];
+
+    if (q) {
+      where.push(
+        `(name LIKE ? COLLATE NOCASE OR sku LIKE ? COLLATE NOCASE
+          OR IFNULL(barcode,'') LIKE ? COLLATE NOCASE
+          OR IFNULL(barcode_alt,'') LIKE ? COLLATE NOCASE
+          OR IFNULL(company,'') LIKE ? COLLATE NOCASE)`
+      );
+      const like = `%${q}%`;
+      params.push(like, like, like, like, like);
+    }
+    if (category && category !== 'all') {
+      where.push(`category = ?`);
+      params.push(category);
+    }
+
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const orderSql = 'ORDER BY created_at DESC';
+
+    if (!paged) {
+      const products = db.prepare(`SELECT * FROM products ${whereSql} ${orderSql}`).all(...params);
+      return res.json(products.map(mapProduct));
+    }
+
+    const total = db.prepare(`SELECT COUNT(*) AS c FROM products ${whereSql}`).get(...params).c;
+    const products = db
+      .prepare(`SELECT * FROM products ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
+      .all(...params, limit || 100, offset);
+    res.json({ items: products.map(mapProduct), total, limit: limit || 100, offset });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -730,22 +787,54 @@ app.delete('/api/purchases/:id', attachUser, requireAction('purchases.delete'), 
 
 // ===================== CUSTOMER ROUTES =====================
 
-// Get all customers
+function mapCustomerRow(c) {
+  return {
+    id: c.id,
+    name: c.name,
+    email: c.email,
+    phone: c.phone,
+    address: c.address,
+    createdAt: c.created_at,
+    updatedAt: c.updated_at,
+  };
+}
+
+// Get customers — optional q / limit / offset
 app.get('/api/customers', attachUser, (req, res) => {
   try {
     if (!canReadCustomers(req.perms)) {
       return res.status(403).json({ error: 'Access denied' });
     }
-    const customers = db.prepare('SELECT * FROM customers ORDER BY created_at DESC').all();
-    res.json(customers.map(c => ({
-      id: c.id,
-      name: c.name,
-      email: c.email,
-      phone: c.phone,
-      address: c.address,
-      createdAt: c.created_at,
-      updatedAt: c.updated_at
-    })));
+
+    const q = String(req.query.q || '').trim();
+    const limitRaw = parseInt(String(req.query.limit || ''), 10);
+    const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+    const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
+    const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+    const paged = limit > 0 || String(req.query.paged || '') === '1';
+
+    const where = [];
+    const params = [];
+    if (q) {
+      where.push(
+        `(name LIKE ? COLLATE NOCASE OR phone LIKE ? OR IFNULL(email,'') LIKE ? COLLATE NOCASE)`
+      );
+      const like = `%${q}%`;
+      params.push(like, like, like);
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const orderSql = 'ORDER BY created_at DESC';
+
+    if (!paged) {
+      const customers = db.prepare(`SELECT * FROM customers ${whereSql} ${orderSql}`).all(...params);
+      return res.json(customers.map(mapCustomerRow));
+    }
+
+    const total = db.prepare(`SELECT COUNT(*) AS c FROM customers ${whereSql}`).get(...params).c;
+    const customers = db
+      .prepare(`SELECT * FROM customers ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
+      .all(...params, limit || 100, offset);
+    res.json({ items: customers.map(mapCustomerRow), total, limit: limit || 100, offset });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -845,14 +934,58 @@ function invoicePaymentSplit(row) {
   return { cash, card, credit, total };
 }
 
-// Get all invoices
+// Get invoices — optional q / from / to / limit / offset
 app.get('/api/invoices', attachUser, (req, res) => {
   try {
     if (!canReadInvoices(req.perms)) {
       return res.status(403).json({ error: 'Access denied' });
     }
-    const invoices = db.prepare('SELECT * FROM invoices ORDER BY created_at DESC').all();
-    res.json(invoices.map((i) => mapInvoice(i, req.perms)));
+
+    const q = String(req.query.q || '').trim();
+    const from = String(req.query.from || '').trim();
+    const to = String(req.query.to || '').trim();
+    const limitRaw = parseInt(String(req.query.limit || ''), 10);
+    const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+    const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
+    const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+    const paged = limit > 0 || String(req.query.paged || '') === '1';
+
+    const where = [];
+    const params = [];
+    if (q) {
+      where.push(
+        `(invoice_number LIKE ? COLLATE NOCASE OR customer_name LIKE ? COLLATE NOCASE OR IFNULL(notes,'') LIKE ? COLLATE NOCASE)`
+      );
+      const like = `%${q}%`;
+      params.push(like, like, like);
+    }
+    if (from) {
+      where.push(`date(created_at) >= date(?)`);
+      params.push(from);
+    }
+    if (to) {
+      where.push(`date(created_at) <= date(?)`);
+      params.push(to);
+    }
+
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const orderSql = 'ORDER BY created_at DESC';
+
+    if (!paged) {
+      const invoices = db.prepare(`SELECT * FROM invoices ${whereSql} ${orderSql}`).all(...params);
+      return res.json(invoices.map((i) => mapInvoice(i, req.perms)));
+    }
+
+    const total = db.prepare(`SELECT COUNT(*) AS c FROM invoices ${whereSql}`).get(...params).c;
+    const invoices = db
+      .prepare(`SELECT * FROM invoices ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
+      .all(...params, limit || 100, offset);
+    res.json({
+      items: invoices.map((i) => mapInvoice(i, req.perms)),
+      total,
+      limit: limit || 100,
+      offset,
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1030,7 +1163,7 @@ app.get('/api/returns/invoice/:invoiceId', attachUser, (req, res) => {
 });
 
 // Get all returns
-app.get('/api/returns', attachUser, requirePage('returns', 'dashboard', 'analytics'), (req, res) => {
+app.get('/api/returns', attachUser, requirePage('returns', 'pos', 'analytics'), (req, res) => {
   try {
     const rows = db.prepare('SELECT * FROM returns ORDER BY created_at DESC').all();
     res.json(rows.map(formatReturn));

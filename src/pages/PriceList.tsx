@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -34,6 +35,7 @@ type EditRow = {
 };
 
 export default function PriceList() {
+  useEnsurePOSData('products');
   const { products, refreshData } = usePOS();
   const { can, canViewCostPrice } = usePermissions();
   const { formatMoney } = useShopLocale();

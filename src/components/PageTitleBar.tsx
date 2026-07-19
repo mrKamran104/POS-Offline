@@ -14,11 +14,13 @@ type Props = {
 
 /**
  * Shared page title: primary bar → icon → heading (same size on every page).
+ * PageShell keeps this outside the scroll region so it never moves.
  */
 export function PageTitleBar({ title, icon: Icon, subtitle, actions, className, notice }: Props) {
   return (
     <div
       className={cn(
+        'shrink-0 bg-background',
         'flex flex-col gap-2 border-b border-primary/15 pb-2 sm:flex-row sm:items-center sm:justify-between',
         className
       )}
@@ -40,3 +42,5 @@ export function PageTitleBar({ title, icon: Icon, subtitle, actions, className, 
     </div>
   );
 }
+
+PageTitleBar.displayName = 'PageTitleBar';

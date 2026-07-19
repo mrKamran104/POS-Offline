@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -47,6 +48,7 @@ const REASONS = [
 ] as const;
 
 export default function StockAdjust() {
+  useEnsurePOSData('products');
   const { products, refreshData } = usePOS();
   const { can } = usePermissions();
   const { formatDate } = useShopLocale();

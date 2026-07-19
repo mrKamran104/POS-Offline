@@ -1,7 +1,19 @@
-import React, { createContext, useContext, ReactNode, useState, useEffect, useCallback } from 'react';
+import React, {
+  createContext,
+  useContext,
+  ReactNode,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import { Product, Customer, Invoice, ProductReturn, Supplier, Purchase, PurchaseItem } from '@/types/pos';
 import { api } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
+
+export type SyncStatus = 'idle' | 'saving' | 'saved' | 'error';
+
+export type POSDataKey = 'products' | 'customers' | 'suppliers' | 'invoices' | 'returns' | 'purchases';
 
 interface POSContextType {
   products: Product[];
@@ -11,6 +23,8 @@ interface POSContextType {
   returns: ProductReturn[];
   purchases: Purchase[];
   loading: boolean;
+  syncStatus: SyncStatus;
+  syncMessage: string;
   addProduct: (product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   updateProduct: (id: string, product: Partial<Product>) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
@@ -22,7 +36,9 @@ interface POSContextType {
   addSupplier: (supplier: Omit<Supplier, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   updateSupplier: (id: string, supplier: Partial<Supplier>) => Promise<void>;
   deleteSupplier: (id: string) => Promise<void>;
-  addInvoice: (invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>) => Promise<{ invoiceNumber: string; id: string }>;
+  addInvoice: (
+    invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>
+  ) => Promise<{ invoiceNumber: string; id: string }>;
   updateInvoice: (id: string, invoice: Partial<Invoice>) => Promise<void>;
   deleteInvoice: (id: string) => Promise<void>;
   addReturn: (data: {
@@ -43,7 +59,12 @@ interface POSContextType {
     dueDate?: string;
   }) => Promise<{ purchaseNumber: string; id: string }>;
   deletePurchase: (id: string) => Promise<void>;
+  /** Full reload of core + any already-loaded lazy sets */
   refreshData: () => Promise<void>;
+  /** Lazy-load datasets the current page needs (no-op if already loaded, unless force) */
+  ensureLoaded: (keys: POSDataKey[], force?: boolean) => Promise<void>;
+  mergeProducts: (items: Product[]) => void;
+  patchProductStock: (deltas: { productId: string; delta: number }[]) => void;
 }
 
 const POSContext = createContext<POSContextType | undefined>(undefined);
@@ -57,73 +78,128 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const [returns, setReturns] = useState<ProductReturn[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [loading, setLoading] = useState(true);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+  const [syncMessage, setSyncMessage] = useState('');
+  const loadedRef = useRef<Set<POSDataKey>>(new Set());
+  const savedTimerRef = useRef<number | null>(null);
 
-  const fetchProducts = async () => {
+  const markLoaded = (key: POSDataKey) => {
+    loadedRef.current.add(key);
+  };
+
+  const flashSaved = (message: string) => {
+    if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+    setSyncStatus('saved');
+    setSyncMessage(message);
+    savedTimerRef.current = window.setTimeout(() => {
+      setSyncStatus('idle');
+      setSyncMessage('');
+    }, 2500);
+  };
+
+  const setSyncError = (message: string) => {
+    if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+    setSyncStatus('error');
+    setSyncMessage(message);
+  };
+
+  const fetchProducts = useCallback(async () => {
     try {
-      setProducts(await api.getProducts());
+      setProducts((await api.getProducts()) as Product[]);
+      markLoaded('products');
     } catch {
       setProducts([]);
     }
-  };
+  }, []);
 
-  const fetchCustomers = async () => {
+  const fetchCustomers = useCallback(async () => {
     try {
-      setCustomers(await api.getCustomers());
+      setCustomers((await api.getCustomers()) as Customer[]);
+      markLoaded('customers');
     } catch {
       setCustomers([]);
     }
-  };
+  }, []);
 
-  const fetchSuppliers = async () => {
+  const fetchSuppliers = useCallback(async () => {
     try {
-      setSuppliers(await api.getSuppliers());
+      setSuppliers((await api.getSuppliers()) as Supplier[]);
+      markLoaded('suppliers');
     } catch {
       setSuppliers([]);
     }
-  };
+  }, []);
 
-  const fetchInvoices = async () => {
+  const fetchInvoices = useCallback(async () => {
     try {
-      setInvoices(await api.getInvoices());
+      setInvoices((await api.getInvoices()) as Invoice[]);
+      markLoaded('invoices');
     } catch {
       setInvoices([]);
     }
-  };
+  }, []);
 
-  const fetchReturns = async () => {
+  const fetchReturns = useCallback(async () => {
     try {
-      setReturns(await api.getReturns());
+      setReturns((await api.getReturns()) as ProductReturn[]);
+      markLoaded('returns');
     } catch {
       setReturns([]);
     }
-  };
+  }, []);
 
-  const fetchPurchases = async () => {
+  const fetchPurchases = useCallback(async () => {
     try {
-      setPurchases(await api.getPurchases());
+      setPurchases((await api.getPurchases()) as Purchase[]);
+      markLoaded('purchases');
     } catch {
       setPurchases([]);
     }
+  }, []);
+
+  const loaders: Record<POSDataKey, () => Promise<void>> = {
+    products: fetchProducts,
+    customers: fetchCustomers,
+    suppliers: fetchSuppliers,
+    invoices: fetchInvoices,
+    returns: fetchReturns,
+    purchases: fetchPurchases,
   };
 
+  const ensureLoaded = useCallback(
+    async (keys: POSDataKey[], force = false) => {
+      if (!user) return;
+      const jobs = keys
+        .filter((k) => force || !loadedRef.current.has(k))
+        .map((k) => loaders[k]());
+      if (jobs.length) await Promise.all(jobs);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user, fetchProducts, fetchCustomers, fetchSuppliers, fetchInvoices, fetchReturns, fetchPurchases]
+  );
+
+  /**
+   * Startup lean load: customers only.
+   * Products / invoices / purchases / etc. load when a page calls ensureLoaded.
+   * Already-loaded lazy sets refresh if previously opened this session.
+   */
   const refreshData = useCallback(async () => {
     if (!user) return;
     setLoading(true);
-    await Promise.all([
-      fetchProducts(),
-      fetchCustomers(),
-      fetchSuppliers(),
-      fetchInvoices(),
-      fetchReturns(),
-      fetchPurchases(),
-    ]);
+    const core: POSDataKey[] = ['customers'];
+    const extra = (
+      ['products', 'suppliers', 'invoices', 'returns', 'purchases'] as POSDataKey[]
+    ).filter((k) => loadedRef.current.has(k));
+    await Promise.all([...core, ...extra].map((k) => loaders[k]()));
     setLoading(false);
-  }, [user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, fetchProducts, fetchCustomers, fetchSuppliers, fetchInvoices, fetchReturns, fetchPurchases]);
 
   useEffect(() => {
     if (user) {
       refreshData();
     } else {
+      loadedRef.current.clear();
       setProducts([]);
       setCustomers([]);
       setSuppliers([]);
@@ -131,51 +207,91 @@ export function POSProvider({ children }: { children: ReactNode }) {
       setReturns([]);
       setPurchases([]);
       setLoading(false);
+      setSyncStatus('idle');
+      setSyncMessage('');
     }
   }, [user, refreshData]);
 
-  const addProduct = async (product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) => {
-    await api.createProduct({
-      name: product.name,
-      sku: product.sku,
-      barcode: product.barcode,
-      barcodeAlt: product.barcodeAlt,
-      unit: product.unit,
-      company: product.company,
-      costPrice: product.costPrice,
-      sellingPrice: product.sellingPrice,
-      wholesalePrice: product.wholesalePrice,
-      stock: product.stock,
-      reorderLevel: product.reorderLevel,
-      maxStock: product.maxStock,
-      category: product.category,
-      description: product.description,
-      batchNo: product.batchNo,
-      expiryDate: product.expiryDate ?? null,
+  const mergeProducts = useCallback((items: Product[]) => {
+    if (!items.length) return;
+    setProducts((prev) => {
+      const map = new Map(prev.map((p) => [p.id, p]));
+      for (const item of items) map.set(item.id, item);
+      return Array.from(map.values());
     });
-    await fetchProducts();
+    markLoaded('products');
+  }, []);
+
+  const patchProductStock = useCallback((deltas: { productId: string; delta: number }[]) => {
+    if (!deltas.length) return;
+    const byId = new Map(deltas.map((d) => [d.productId, d.delta]));
+    setProducts((prev) =>
+      prev.map((p) => {
+        const d = byId.get(p.id);
+        if (d == null) return p;
+        return { ...p, stock: Math.max(0, p.stock + d) };
+      })
+    );
+  }, []);
+
+  const addProduct = async (product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) => {
+    setSyncStatus('saving');
+    setSyncMessage('Saving product…');
+    try {
+      await api.createProduct({
+        name: product.name,
+        sku: product.sku,
+        barcode: product.barcode,
+        barcodeAlt: product.barcodeAlt,
+        unit: product.unit,
+        company: product.company,
+        costPrice: product.costPrice,
+        sellingPrice: product.sellingPrice,
+        wholesalePrice: product.wholesalePrice,
+        stock: product.stock,
+        reorderLevel: product.reorderLevel,
+        maxStock: product.maxStock,
+        category: product.category,
+        description: product.description,
+        batchNo: product.batchNo,
+        expiryDate: product.expiryDate ?? null,
+      });
+      await fetchProducts();
+      flashSaved('Product saved');
+    } catch (e) {
+      setSyncError(e instanceof Error ? e.message : 'Save failed');
+      throw e;
+    }
   };
 
   const updateProduct = async (id: string, updates: Partial<Product>) => {
-    const payload: Parameters<typeof api.updateProduct>[1] = {};
-    if (updates.name !== undefined) payload.name = updates.name;
-    if (updates.sku !== undefined) payload.sku = updates.sku;
-    if (updates.barcode !== undefined) payload.barcode = updates.barcode;
-    if (updates.barcodeAlt !== undefined) payload.barcodeAlt = updates.barcodeAlt;
-    if (updates.unit !== undefined) payload.unit = updates.unit;
-    if (updates.company !== undefined) payload.company = updates.company;
-    if (updates.costPrice !== undefined) payload.costPrice = updates.costPrice;
-    if (updates.sellingPrice !== undefined) payload.sellingPrice = updates.sellingPrice;
-    if (updates.wholesalePrice !== undefined) payload.wholesalePrice = updates.wholesalePrice;
-    if (updates.stock !== undefined) payload.stock = updates.stock;
-    if (updates.reorderLevel !== undefined) payload.reorderLevel = updates.reorderLevel;
-    if (updates.maxStock !== undefined) payload.maxStock = updates.maxStock;
-    if (updates.category !== undefined) payload.category = updates.category;
-    if (updates.description !== undefined) payload.description = updates.description;
-    if (updates.batchNo !== undefined) payload.batchNo = updates.batchNo;
-    if (updates.expiryDate !== undefined) payload.expiryDate = updates.expiryDate;
-    await api.updateProduct(id, payload);
-    await fetchProducts();
+    setSyncStatus('saving');
+    setSyncMessage('Updating product…');
+    try {
+      const payload: Parameters<typeof api.updateProduct>[1] = {};
+      if (updates.name !== undefined) payload.name = updates.name;
+      if (updates.sku !== undefined) payload.sku = updates.sku;
+      if (updates.barcode !== undefined) payload.barcode = updates.barcode;
+      if (updates.barcodeAlt !== undefined) payload.barcodeAlt = updates.barcodeAlt;
+      if (updates.unit !== undefined) payload.unit = updates.unit;
+      if (updates.company !== undefined) payload.company = updates.company;
+      if (updates.costPrice !== undefined) payload.costPrice = updates.costPrice;
+      if (updates.sellingPrice !== undefined) payload.sellingPrice = updates.sellingPrice;
+      if (updates.wholesalePrice !== undefined) payload.wholesalePrice = updates.wholesalePrice;
+      if (updates.stock !== undefined) payload.stock = updates.stock;
+      if (updates.reorderLevel !== undefined) payload.reorderLevel = updates.reorderLevel;
+      if (updates.maxStock !== undefined) payload.maxStock = updates.maxStock;
+      if (updates.category !== undefined) payload.category = updates.category;
+      if (updates.description !== undefined) payload.description = updates.description;
+      if (updates.batchNo !== undefined) payload.batchNo = updates.batchNo;
+      if (updates.expiryDate !== undefined) payload.expiryDate = updates.expiryDate;
+      await api.updateProduct(id, payload);
+      await fetchProducts();
+      flashSaved('Product updated');
+    } catch (e) {
+      setSyncError(e instanceof Error ? e.message : 'Update failed');
+      throw e;
+    }
   };
 
   const deleteProduct = async (id: string) => {
@@ -247,24 +363,51 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const addInvoice = async (
     invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>
   ): Promise<{ invoiceNumber: string; id: string }> => {
-    const data = await api.createInvoice({
-      customerId: invoice.customerId || undefined,
-      customerName: invoice.customerName,
-      items: invoice.items,
-      subtotal: invoice.subtotal,
-      discount: invoice.discount,
-      total: invoice.total,
-      profit: invoice.profit,
-      paymentMethod: invoice.paymentMethod,
-      cashAmount: invoice.cashAmount,
-      cardAmount: invoice.cardAmount,
-      creditAmount: invoice.creditAmount,
-      salesman: invoice.salesman,
-      notes: invoice.notes,
-    });
+    const stockDeltas = invoice.items.map((item) => ({
+      productId: item.productId,
+      delta: -Math.abs(item.quantity),
+    }));
 
-    await Promise.all([fetchInvoices(), fetchProducts()]);
-    return { invoiceNumber: data.invoiceNumber, id: data.id };
+    // Optimistic: drop stock immediately for snappy POS feel
+    patchProductStock(stockDeltas);
+    setSyncStatus('saving');
+    setSyncMessage('Saving bill…');
+
+    try {
+      const data = await api.createInvoice({
+        customerId: invoice.customerId || undefined,
+        customerName: invoice.customerName,
+        items: invoice.items,
+        subtotal: invoice.subtotal,
+        discount: invoice.discount,
+        total: invoice.total,
+        profit: invoice.profit,
+        paymentMethod: invoice.paymentMethod,
+        cashAmount: invoice.cashAmount,
+        cardAmount: invoice.cardAmount,
+        creditAmount: invoice.creditAmount,
+        salesman: invoice.salesman,
+        notes: invoice.notes,
+      });
+
+      if (loadedRef.current.has('invoices')) {
+        const created: Invoice = {
+          ...invoice,
+          id: data.id,
+          invoiceNumber: data.invoiceNumber,
+          createdAt: new Date().toISOString(),
+        };
+        setInvoices((prev) => [created, ...prev]);
+      }
+
+      flashSaved(`Bill ${data.invoiceNumber} saved`);
+      return { invoiceNumber: data.invoiceNumber, id: data.id };
+    } catch (e) {
+      // Revert optimistic stock
+      patchProductStock(stockDeltas.map((d) => ({ productId: d.productId, delta: -d.delta })));
+      setSyncError(e instanceof Error ? e.message : 'Bill save failed');
+      throw e;
+    }
   };
 
   const updateInvoice = async (id: string, updates: Partial<Invoice>) => {
@@ -272,8 +415,16 @@ export function POSProvider({ children }: { children: ReactNode }) {
   };
 
   const deleteInvoice = async (id: string) => {
-    await api.deleteInvoice(id);
-    await Promise.all([fetchInvoices(), fetchProducts()]);
+    setSyncStatus('saving');
+    setSyncMessage('Deleting bill…');
+    try {
+      await api.deleteInvoice(id);
+      await Promise.all([fetchInvoices(), fetchProducts()]);
+      flashSaved('Bill deleted');
+    } catch (e) {
+      setSyncError(e instanceof Error ? e.message : 'Delete failed');
+      throw e;
+    }
   };
 
   const addReturn = async (data: {
@@ -281,9 +432,19 @@ export function POSProvider({ children }: { children: ReactNode }) {
     items: { productId: string; productName: string; quantity: number }[];
     notes?: string;
   }): Promise<{ returnNumber: string; id: string }> => {
-    const result = await api.createReturn(data);
-    await Promise.all([fetchReturns(), fetchProducts(), fetchInvoices()]);
-    return { returnNumber: result.returnNumber, id: result.id };
+    setSyncStatus('saving');
+    setSyncMessage('Saving return…');
+    try {
+      const result = await api.createReturn(data);
+      const jobs: Promise<void>[] = [fetchReturns(), fetchProducts()];
+      if (loadedRef.current.has('invoices')) jobs.push(fetchInvoices());
+      await Promise.all(jobs);
+      flashSaved(`Return ${result.returnNumber} saved`);
+      return { returnNumber: result.returnNumber, id: result.id };
+    } catch (e) {
+      setSyncError(e instanceof Error ? e.message : 'Return failed');
+      throw e;
+    }
   };
 
   const deleteReturn = async (id: string) => {
@@ -302,9 +463,17 @@ export function POSProvider({ children }: { children: ReactNode }) {
     paidAmount?: number;
     dueDate?: string;
   }): Promise<{ purchaseNumber: string; id: string }> => {
-    const result = await api.createPurchase(data);
-    await Promise.all([fetchPurchases(), fetchProducts()]);
-    return { purchaseNumber: result.purchaseNumber, id: result.id };
+    setSyncStatus('saving');
+    setSyncMessage('Saving purchase…');
+    try {
+      const result = await api.createPurchase(data);
+      await Promise.all([fetchPurchases(), fetchProducts()]);
+      flashSaved(`Purchase ${result.purchaseNumber} saved`);
+      return { purchaseNumber: result.purchaseNumber, id: result.id };
+    } catch (e) {
+      setSyncError(e instanceof Error ? e.message : 'Purchase failed');
+      throw e;
+    }
   };
 
   const deletePurchase = async (id: string) => {
@@ -322,6 +491,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
         returns,
         purchases,
         loading,
+        syncStatus,
+        syncMessage,
         addProduct,
         updateProduct,
         deleteProduct,
@@ -339,6 +510,9 @@ export function POSProvider({ children }: { children: ReactNode }) {
         addPurchase,
         deletePurchase,
         refreshData,
+        ensureLoaded,
+        mergeProducts,
+        patchProductStock,
       }}
     >
       {children}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -71,6 +72,7 @@ function Field({
 
 export default function Suppliers() {
   const navigate = useNavigate();
+  useEnsurePOSData('suppliers', 'purchases');
   const { suppliers, purchases, addSupplier, updateSupplier, deleteSupplier } = usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();

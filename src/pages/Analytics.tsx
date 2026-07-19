@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import {
   getNetSales,
   getNetProfit,
@@ -60,6 +61,7 @@ type DateRange = 'today' | 'week' | 'month' | 'custom';
 
 export default function Analytics() {
   const navigate = useNavigate();
+  useEnsurePOSData('invoices', 'returns', 'products');
   const { invoices, returns, products } = usePOS();
   const { settings, logoUrl } = usePrintAssets();
   const { canViewProfit } = usePermissions();

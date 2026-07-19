@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -48,6 +49,7 @@ function newKey() {
 
 export default function Quotations() {
   const navigate = useNavigate();
+  useEnsurePOSData('products', 'customers');
   const { products, customers, refreshData } = usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();

@@ -1,6 +1,6 @@
 /** Human titles for layout chrome / status bar */
 export const ROUTE_TITLES: Record<string, string> = {
-  '/': 'Dashboard',
+  '/': 'Sale Invoice',
   '/pos': 'Sale Invoice',
   '/customers': 'Customer Definition',
   '/suppliers': 'Supplier Definition',

@@ -5,6 +5,8 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { printThermalReceipt } from '@/lib/print';
 import { HeldBillsDialog } from '@/components/pos/HeldBillsDialog';
 import { PosCustomerDialog } from '@/components/pos/PosCustomerDialog';
+import { VirtualProductLookup } from '@/components/pos/VirtualProductLookup';
+import { SyncStatusBadge } from '@/components/SyncStatusBadge';
 import {
   drainLegacyLocalHeldBills,
   toInvoiceItems,
@@ -74,7 +76,15 @@ function getUnitPrice(product: Product, mode: PriceMode) {
 }
 
 export default function POS() {
-  const { products, customers, addInvoice, addCustomer, updateCustomer, loading: posLoading } = usePOS();
+  const {
+    products,
+    customers,
+    addInvoice,
+    addCustomer,
+    updateCustomer,
+    loading: posLoading,
+    mergeProducts,
+  } = usePOS();
   const { settings, logoUrl } = usePrintAssets();
   const { formatMoney, currency, timezone, todayKey, enableDayClose } = useShopLocale();
   const { toast } = useToast();
@@ -110,6 +120,10 @@ export default function POS() {
   const [marginOpen, setMarginOpen] = useState(false);
   /** Skip first priceMode effect so cart is not rewritten on mount */
   const priceModeReady = useRef(false);
+  const [categories, setCategories] = useState<string[]>(['all']);
+  const [lookupProducts, setLookupProducts] = useState<Product[]>([]);
+  const [lookupLoading, setLookupLoading] = useState(true);
+  const [lookupTotal, setLookupTotal] = useState(0);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const qtyRef = useRef<HTMLInputElement>(null);
@@ -202,25 +216,48 @@ export default function POS() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [priceMode]);
 
-  const categories = useMemo(() => {
-    const cats = new Set(products.map((p) => p.category).filter(Boolean));
-    return ['all', ...Array.from(cats).sort()];
-  }, [products]);
-
+  // Lean lookup: server search/pagination — stock patched from context cache when present
   const filteredProducts = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    return products.filter((product) => {
-      const matchesSearch =
-        !term ||
-        product.name.toLowerCase().includes(term) ||
-        product.sku.toLowerCase().includes(term) ||
-        (product.barcode || '').toLowerCase().includes(term) ||
-        (product.barcodeAlt || '').toLowerCase().includes(term) ||
-        (product.company || '').toLowerCase().includes(term);
-      const matchesCategory = selectedCategory === 'all' || product.category === selectedCategory;
-      return matchesSearch && matchesCategory;
-    });
-  }, [products, searchTerm, selectedCategory]);
+    return lookupProducts.map((p) => products.find((x) => x.id === p.id) || p);
+  }, [lookupProducts, products]);
+
+  useEffect(() => {
+    void api
+      .getProductCategories()
+      .then((cats) => setCategories(['all', ...cats]))
+      .catch(() => setCategories(['all']));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const handle = window.setTimeout(async () => {
+      setLookupLoading(true);
+      try {
+        const page = await api.getProductsPage({
+          q: searchTerm.trim() || undefined,
+          category: selectedCategory !== 'all' ? selectedCategory : undefined,
+          limit: 150,
+          offset: 0,
+        });
+        if (cancelled) return;
+        const items = page.items as Product[];
+        setLookupProducts(items);
+        setLookupTotal(page.total);
+        mergeProducts(items);
+      } catch {
+        if (!cancelled) {
+          setLookupProducts([]);
+          setLookupTotal(0);
+        }
+      } finally {
+        if (!cancelled) setLookupLoading(false);
+      }
+    }, searchTerm.trim() ? 200 : 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
+  }, [searchTerm, selectedCategory, mergeProducts]);
 
   const selectedCustomerObj = useMemo(
     () =>
@@ -245,30 +282,41 @@ export default function POS() {
     return list.slice(0, 40);
   }, [customers, customerQuery]);
 
-  const findProduct = useCallback(
-    (term: string): Product | undefined => {
+  const resolveProduct = useCallback(
+    async (term: string): Promise<Product | undefined> => {
       const q = term.trim().toLowerCase();
       if (!q) return undefined;
-      return (
-        products.find((p) => (p.barcode || '').toLowerCase() === q) ||
-        products.find((p) => (p.barcodeAlt || '').toLowerCase() === q) ||
-        products.find((p) => p.sku.toLowerCase() === q) ||
-        products.find((p) => p.name.toLowerCase() === q) ||
-        products.find(
+      const fromCache = (list: Product[]) =>
+        list.find((p) => (p.barcode || '').toLowerCase() === q) ||
+        list.find((p) => (p.barcodeAlt || '').toLowerCase() === q) ||
+        list.find((p) => p.sku.toLowerCase() === q) ||
+        list.find((p) => p.name.toLowerCase() === q) ||
+        list.find(
           (p) =>
             p.name.toLowerCase().includes(q) ||
             p.sku.toLowerCase().includes(q) ||
             (p.barcode || '').toLowerCase().includes(q) ||
             (p.barcodeAlt || '').toLowerCase().includes(q)
-        )
-      );
+        );
+      const local = fromCache(lookupProducts) || fromCache(products);
+      if (local) return local;
+      try {
+        const hits = (await api.getProducts({ q: term.trim(), limit: 8 })) as Product[];
+        mergeProducts(hits);
+        return fromCache(hits);
+      } catch {
+        return undefined;
+      }
     },
-    [products]
+    [lookupProducts, products, mergeProducts]
   );
 
   const addToCart = useCallback(
-    (productId: string, qty = 1) => {
-      const product = products.find((p) => p.id === productId);
+    (productId: string, qty = 1, productHint?: Product) => {
+      const product =
+        productHint ||
+        products.find((p) => p.id === productId) ||
+        lookupProducts.find((p) => p.id === productId);
       if (!product) return;
 
       if (product.stock < 1) {
@@ -320,33 +368,39 @@ export default function POS() {
           },
         ];
       });
+      if (!products.some((p) => p.id === product.id)) {
+        mergeProducts([product]);
+      }
       setActiveLineId(productId);
       setHighlightProductId(productId);
       window.setTimeout(() => setHighlightProductId(null), 600);
     },
-    [products, priceMode, toast]
+    [products, lookupProducts, priceMode, toast, mergeProducts]
   );
 
   const handleScanAdd = () => {
-    const term = searchTerm.trim();
-    if (!term) {
+    void (async () => {
+      const term = searchTerm.trim();
+      if (!term) {
+        searchRef.current?.focus();
+        return;
+      }
+      const product = await resolveProduct(term);
+      if (!product) {
+        toast({ title: 'Item not found', description: term, variant: 'destructive' });
+        return;
+      }
+      const qty = parseInt(qtyToAdd, 10) || 1;
+      addToCart(product.id, qty, product);
+      setSearchTerm('');
+      setQtyToAdd('1');
       searchRef.current?.focus();
-      return;
-    }
-    const product = findProduct(term);
-    if (!product) {
-      toast({ title: 'Item not found', description: term, variant: 'destructive' });
-      return;
-    }
-    const qty = parseInt(qtyToAdd, 10) || 1;
-    addToCart(product.id, qty);
-    setSearchTerm('');
-    setQtyToAdd('1');
-    searchRef.current?.focus();
+    })();
   };
 
   const updateQuantity = (productId: string, nextQty: number) => {
-    const product = products.find((p) => p.id === productId);
+    const product =
+      products.find((p) => p.id === productId) || lookupProducts.find((p) => p.id === productId);
     if (!product) return;
     const qty = Math.max(0, Math.min(product.stock, Math.floor(nextQty)));
     if (qty <= 0) {
@@ -779,11 +833,11 @@ export default function POS() {
     minute: '2-digit',
   });
 
-  if (posLoading && products.length === 0) {
+  if (posLoading && customers.length === 0 && lookupLoading && lookupProducts.length === 0) {
     return (
       <PageShell fillViewport className="flex flex-col items-center justify-center gap-3 !p-6">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="text-sm text-muted-foreground">Loading products for POS...</p>
+        <p className="text-sm text-muted-foreground">Loading POS...</p>
       </PageShell>
     );
   }
@@ -804,6 +858,7 @@ export default function POS() {
         }
         actions={
           <>
+          <SyncStatusBadge />
           <div className="flex items-center gap-0.5 rounded border p-0.5 mr-1">
             <Button
               type="button"
@@ -1286,11 +1341,14 @@ export default function POS() {
           </div>
         </div>
 
-        {/* Item list */}
+        {/* Item list — virtualized + server search */}
         <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
-          <div className="border-b bg-muted/50 px-3 py-1.5">
+          <div className="flex items-center justify-between gap-2 border-b bg-muted/50 px-3 py-1.5">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
               Item Master Lookup
+            </span>
+            <span className="text-[10px] text-muted-foreground tabular-nums">
+              {lookupLoading ? 'Searching…' : `${filteredProducts.length}${lookupTotal > filteredProducts.length ? ` / ${lookupTotal}` : ''} items`}
             </span>
           </div>
           <div className="flex gap-1 overflow-x-auto border-b px-2 py-1.5">
@@ -1307,69 +1365,19 @@ export default function POS() {
               </Button>
             ))}
           </div>
-          <div className="min-h-0 flex-1 overflow-auto">
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="h-8 text-xs">Code</TableHead>
-                  <TableHead className="h-8 text-xs">Name</TableHead>
-                  <TableHead className="h-8 text-right text-xs">Stock</TableHead>
-                  <TableHead className="h-8 text-right text-xs">
-                    {priceMode === 'wholesale' ? 'W.Sale' : 'Retail'}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredProducts.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={4} className="h-24 text-center text-sm text-muted-foreground">
-                      No items found
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredProducts.map((product) => {
-                    const out = product.stock < 1;
-                    const price = getUnitPrice(product, priceMode);
-                    return (
-                      <TableRow
-                        key={product.id}
-                        onClick={() => {
-                          if (!out) {
-                            addToCart(product.id, parseInt(qtyToAdd, 10) || 1);
-                            searchRef.current?.focus();
-                          }
-                        }}
-                        className={cn(
-                          'text-sm',
-                          out ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-accent/60',
-                          highlightProductId === product.id && 'bg-primary/15'
-                        )}
-                      >
-                        <TableCell className="py-1 font-mono text-xs">{product.sku}</TableCell>
-                        <TableCell className="py-1">
-                          <p className="font-medium leading-tight line-clamp-1">{product.name}</p>
-                          {product.company && (
-                            <p className="text-[10px] text-muted-foreground">{product.company}</p>
-                          )}
-                        </TableCell>
-                        <TableCell
-                          className={cn(
-                            'py-1 text-right tabular-nums text-xs font-semibold',
-                            out && 'text-destructive'
-                          )}
-                        >
-                          {product.stock}
-                        </TableCell>
-                        <TableCell className="py-1 text-right font-semibold tabular-nums text-xs">
-                          {formatMoney(price)}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })
-                )}
-              </TableBody>
-            </Table>
-          </div>
+          <VirtualProductLookup
+            products={filteredProducts}
+            priceMode={priceMode}
+            highlightProductId={highlightProductId}
+            formatMoney={formatMoney}
+            getUnitPrice={getUnitPrice}
+            emptyLabel={lookupLoading ? 'Loading items…' : 'No items found — try search'}
+            onPick={(productId) => {
+              const p = filteredProducts.find((x) => x.id === productId);
+              addToCart(productId, parseInt(qtyToAdd, 10) || 1, p);
+              searchRef.current?.focus();
+            }}
+          />
         </div>
       </div>
 

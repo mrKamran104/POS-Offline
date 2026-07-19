@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
+import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -57,6 +58,7 @@ function monthStart() {
 }
 
 export default function PurchaseReport() {
+  useEnsurePOSData('suppliers');
   const { suppliers } = usePOS();
   const { formatMoney, formatDate } = useShopLocale();
   const { settings } = usePrintAssets();

@@ -1,7 +1,6 @@
 export type AppRole = 'admin' | 'cashier';
 
 export type PageId =
-  | 'dashboard'
   | 'pos'
   | 'products'
   | 'customers'
@@ -71,7 +70,6 @@ export interface UserPermissions {
 }
 
 export const ALL_PAGES: PageId[] = [
-  'dashboard',
   'pos',
   'products',
   'customers',
@@ -158,7 +156,6 @@ export const PERMISSION_SECTIONS: {
     title: 'Page access',
     description: 'Which sections appear in the sidebar and can be opened.',
     items: [
-      { id: 'dashboard', label: 'Dashboard', hint: 'Sales overview & stats' },
       { id: 'pos', label: 'POS', hint: 'Point of sale checkout' },
       { id: 'products', label: 'Item Master', hint: 'Inventory management' },
       { id: 'customers', label: 'Customer Master', hint: 'Customer database' },
@@ -231,7 +228,7 @@ export const PERMISSION_SECTIONS: {
 ];
 
 export const ROUTE_PAGES: Record<string, PageId> = {
-  '/': 'dashboard',
+  '/': 'pos',
   '/pos': 'pos',
   '/products': 'products',
   '/customers': 'customers',
@@ -296,7 +293,6 @@ export function canPerformAction(
 
 const DEFAULT_ROUTE_PRIORITY: PageId[] = [
   'pos',
-  'dashboard',
   'customers',
   'invoices',
   'returns',
