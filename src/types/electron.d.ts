@@ -31,6 +31,8 @@ export interface LicenseStatus {
   valid: boolean;
   locked: boolean;
   requiresOnline?: boolean;
+  /** True when valid but within 7 days of online validation deadline. */
+  validationWarning?: boolean;
   message?: string;
   licenseKey?: string;
   planName?: string;
@@ -68,7 +70,7 @@ export interface ElectronAPI {
   checkForUpdates: () => Promise<{ status: string; message?: string; updateInfo?: string }>;
   downloadUpdate: () => Promise<{ status: string }>;
   installUpdate: () => Promise<{ status: string }>;
-  openDataFolder: () => Promise<void>;
+  openDataFolder: () => Promise<void | { ok?: boolean; error?: string }>;
   backupDatabase: (userId: string) => Promise<{
     ok?: boolean;
     canceled?: boolean;

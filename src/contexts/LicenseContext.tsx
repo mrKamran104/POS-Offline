@@ -18,7 +18,7 @@ interface LicenseContextValue {
   needsActivation: boolean;
   needsValidation: boolean;
   isLocked: boolean;
-  refresh: () => Promise<void>;
+  refresh: (options?: { quiet?: boolean }) => Promise<void>;
   activate: (licenseKey: string, deviceLabel?: string) => Promise<LicenseStatus>;
   validateOnline: () => Promise<LicenseStatus>;
 }
@@ -31,14 +31,15 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
   const [device, setDevice] = useState<DeviceInfo | null>(null);
   const [loading, setLoading] = useState(isDesktop);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (options?: { quiet?: boolean }) => {
     if (!isDesktop || !window.electronAPI?.getLicenseStatus) {
       setStatus({ status: 'skipped', valid: true, locked: false });
       setLoading(false);
       return;
     }
 
-    setLoading(true);
+    const quiet = Boolean(options?.quiet);
+    if (!quiet) setLoading(true);
     try {
       const [licenseStatus, deviceInfo] = await Promise.all([
         window.electronAPI.getLicenseStatus(),
@@ -47,13 +48,22 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
       setStatus(licenseStatus);
       setDevice(deviceInfo);
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }, [isDesktop]);
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
+
+  // Soft refresh after main-process opportunistic validate may have updated the token
+  useEffect(() => {
+    if (!isDesktop) return;
+    const id = window.setInterval(() => {
+      void refresh({ quiet: true });
+    }, 30 * 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [isDesktop, refresh]);
 
   const activate = useCallback(async (licenseKey: string, deviceLabel?: string) => {
     if (!window.electronAPI?.activateLicense) {

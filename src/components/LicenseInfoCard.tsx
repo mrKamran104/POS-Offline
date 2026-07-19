@@ -14,6 +14,7 @@ import {
   getRemainingLabel,
   hasActiveLicenseDetails,
   needsDeveloperContact,
+  showValidationWarning,
 } from '@/lib/licenseDisplay';
 
 function InfoRow({ label, value }: { label: string; value: ReactNode }) {
@@ -72,14 +73,21 @@ export function LicenseInfoCard() {
               )}
             </div>
 
-            {status?.status === 'valid' && status.message && (
+            {status?.status === 'valid' && !showValidationWarning(status) && status.message && (
               <p className="rounded border border-primary/20 bg-primary/5 px-2 py-1.5 text-xs text-muted-foreground">
                 {status.message}
               </p>
             )}
 
-            {needsValidation && status && (
+            {status && showValidationWarning(status) && (
               <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
+                {status.message ||
+                  'Online validation is due within 7 days. Connect to the internet before the period ends — the app will lock after expiry.'}
+              </p>
+            )}
+
+            {needsValidation && status && (
+              <p className="rounded border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
                 {status.message || 'Online validation is required to continue using Payilo POS.'}
               </p>
             )}

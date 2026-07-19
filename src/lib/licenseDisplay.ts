@@ -34,7 +34,7 @@ export function getLicenseStatusLabel(status: LicenseStatus['status']): string {
     case 'clock_tamper':
       return 'Clock error';
     case 'grace':
-      return 'Grace period';
+      return 'Validation required';
     case 'pending':
       return 'Not started yet';
     case 'expired':
@@ -59,9 +59,9 @@ export function getLicenseStatusVariant(
     case 'validation_required':
     case 'clock_tamper':
       return 'secondary';
-    case 'grace':
     case 'pending':
       return 'outline';
+    case 'grace':
     case 'expired':
     case 'invalid':
     case 'missing':
@@ -80,12 +80,23 @@ export function needsDeveloperContact(status: LicenseStatus['status']): boolean 
 
 /** POS can fix by going online (validate endpoint). */
 export function needsOnlineValidation(status: LicenseStatus['status']): boolean {
-  return status === 'validation_required' || status === 'clock_tamper';
+  return status === 'validation_required' || status === 'clock_tamper' || status === 'grace';
+}
+
+/** Warn before expiry (within 7 days); never used as a post-expiry grace. */
+export function showValidationWarning(status: LicenseStatus): boolean {
+  return status.status === 'valid' && Boolean(status.validationWarning);
 }
 
 export function getRemainingLabel(status: LicenseStatus): string {
   if (status.status === 'valid') {
     const days = status.daysRemaining ?? 0;
+    if (status.validationWarning) {
+      if (days === 0) return 'Validation due today — connect soon';
+      return days === 1
+        ? '1 day left — connect before lock'
+        : `${days} days left — connect before lock`;
+    }
     if (days === 0) return 'Validation due today';
     return days === 1
       ? '1 day until online validation'
@@ -99,10 +110,6 @@ export function getRemainingLabel(status: LicenseStatus): string {
   }
   if (status.status === 'pending' && status.startsAt) {
     return `Starts ${formatLicenseDate(status.startsAt)}`;
-  }
-  if (status.status === 'grace') {
-    const days = status.graceDaysRemaining ?? 0;
-    return days === 1 ? '1 grace day left' : `${days} grace days left`;
   }
   if (needsDeveloperContact(status.status)) {
     return 'Contact developer for help';

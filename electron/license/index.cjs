@@ -5,6 +5,12 @@ const config = require('./config.cjs');
 const { getOrCreateDeviceId } = require('./fingerprint.cjs');
 const { loadLicense, saveLicense } = require('./storage.cjs');
 const { verifyToken, evaluateLicense } = require('./validator.cjs');
+const { writeGateStatus } = require('./gateStatus.cjs');
+
+const OPPORTUNISTIC_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const OPPORTUNISTIC_STARTUP_DELAY_MS = 45 * 1000;
+
+let opportunisticTimer = null;
 
 function httpRequest(url, options, body) {
   return new Promise((resolve, reject) => {
@@ -61,23 +67,38 @@ function apiUrl(path) {
   return `${config.licenseServerUrl.replace(/\/$/, '')}/api/v1${path}`;
 }
 
+function publishGate(userDataDir, status) {
+  try {
+    writeGateStatus(userDataDir, status);
+  } catch (err) {
+    console.error('[license] failed to write gate status:', err.message || err);
+  }
+  return status;
+}
+
 async function getLicenseStatus(userDataDir) {
   if (config.skipLicenseCheck) {
-    return { status: 'skipped', valid: true, locked: false, message: 'License check disabled (dev)' };
+    return publishGate(userDataDir, {
+      status: 'skipped',
+      valid: true,
+      locked: false,
+      message: 'License check disabled (dev)',
+    });
   }
 
   const deviceInfo = getOrCreateDeviceId(userDataDir);
   if (deviceInfo.fingerprintMismatch) {
-    return {
+    return publishGate(userDataDir, {
       status: 'invalid',
       valid: false,
       locked: true,
       message: 'Hardware changed significantly. Contact support for device transfer.',
-    };
+    });
   }
 
   const stored = loadLicense(userDataDir, deviceInfo.fingerprintHash);
-  return evaluateLicense(userDataDir, deviceInfo, stored);
+  const status = await evaluateLicense(userDataDir, deviceInfo, stored);
+  return publishGate(userDataDir, status);
 }
 
 async function activateLicense(userDataDir, licenseKey, deviceLabel) {
@@ -118,11 +139,12 @@ async function activateLicense(userDataDir, licenseKey, deviceLabel) {
     nextValidationAt: response.nextValidationAt,
   });
 
-  return evaluateLicense(
+  const status = await evaluateLicense(
     userDataDir,
     deviceInfo,
     loadLicense(userDataDir, deviceInfo.fingerprintHash)
   );
+  return publishGate(userDataDir, status);
 }
 
 async function validateLicenseOnline(userDataDir) {
@@ -140,6 +162,12 @@ async function validateLicenseOnline(userDataDir) {
     appVersion: process.env.APP_VERSION || '1.0.0',
   });
 
+  if (!response.token) {
+    throw new Error('License server returned no token');
+  }
+
+  await verifyToken(response.token);
+
   saveLicense(userDataDir, deviceInfo.fingerprintHash, {
     ...stored,
     token: response.token,
@@ -150,21 +178,75 @@ async function validateLicenseOnline(userDataDir) {
     nextValidationAt: response.nextValidationAt,
   });
 
-  return evaluateLicense(
+  const status = await evaluateLicense(
     userDataDir,
     deviceInfo,
     loadLicense(userDataDir, deviceInfo.fingerprintHash)
   );
+  return publishGate(userDataDir, status);
+}
+
+/**
+ * If the local license is still within its offline window and the network is up,
+ * refresh the token in the background. Failures (offline / server errors) are ignored
+ * so the app keeps running until nextValidationAt.
+ */
+async function tryOpportunisticValidate(userDataDir) {
+  if (config.skipLicenseCheck) return null;
+
+  try {
+    const status = await getLicenseStatus(userDataDir);
+    if (!status.valid || status.locked || status.status !== 'valid') {
+      return null;
+    }
+    return await validateLicenseOnline(userDataDir);
+  } catch {
+    return null;
+  }
+}
+
+function startOpportunisticValidation(getUserDataDir) {
+  stopOpportunisticValidation();
+
+  const run = async () => {
+    try {
+      await tryOpportunisticValidate(getUserDataDir());
+    } catch {
+      /* ignore */
+    }
+  };
+
+  setTimeout(run, OPPORTUNISTIC_STARTUP_DELAY_MS);
+  opportunisticTimer = setInterval(run, OPPORTUNISTIC_INTERVAL_MS);
+  if (typeof opportunisticTimer.unref === 'function') {
+    opportunisticTimer.unref();
+  }
+}
+
+function stopOpportunisticValidation() {
+  if (opportunisticTimer) {
+    clearInterval(opportunisticTimer);
+    opportunisticTimer = null;
+  }
 }
 
 function getDeviceInfo(userDataDir) {
   return getOrCreateDeviceId(userDataDir);
 }
 
+/** True when POS data APIs / privileged IPC should be allowed. */
+function isLicenseUnlocked(status) {
+  return Boolean(status?.valid) && !status?.locked;
+}
+
 module.exports = {
   getLicenseStatus,
   activateLicense,
   validateLicenseOnline,
+  tryOpportunisticValidate,
+  startOpportunisticValidation,
+  stopOpportunisticValidation,
   getDeviceInfo,
+  isLicenseUnlocked,
   config,
 };

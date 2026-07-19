@@ -16,6 +16,7 @@ import {
   getRemainingLabel,
   hasActiveLicenseDetails,
   needsDeveloperContact,
+  showValidationWarning,
 } from '@/lib/licenseDisplay';
 
 export default function LicenseActivate() {
@@ -94,6 +95,13 @@ export default function LicenseActivate() {
                 </Badge>
                 <span className="text-xs text-muted-foreground">{getRemainingLabel(status)}</span>
               </div>
+            )}
+
+            {status && showValidationWarning(status) && (
+              <p className="rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
+                {status.message ||
+                  'Connect to the internet within 7 days. After expiry the app locks with no grace period.'}
+              </p>
             )}
 
             {status && hasActiveLicenseDetails(status) && (

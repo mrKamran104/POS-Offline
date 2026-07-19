@@ -18,6 +18,7 @@ import {
   canAccessPage,
 } from './permissions.js';
 import { createAuthMiddleware } from './middleware/auth.js';
+import { createLicenseMiddleware } from './middleware/license.js';
 import { registerAbuzarRoutes } from './abuzarRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -35,6 +36,9 @@ app.use(express.json());
 // User data outside app folder (desktop updates won't overwrite shop DB)
 const dataDir = process.env.POS_DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(dataDir, { recursive: true });
+
+// Desktop: block /api/* until Electron writes a valid HMAC license-gate.json
+app.use('/api', createLicenseMiddleware(dataDir));
 
 // Initialize SQLite database
 const dbPath = path.join(dataDir, 'pos.db');

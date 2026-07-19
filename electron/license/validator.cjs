@@ -4,6 +4,8 @@ const { hashFingerprint } = require('./fingerprint.cjs');
 
 const PUBLIC_KEY_PATH = path.join(__dirname, 'public.pem');
 const CLOCK_TOLERANCE_MS = 5 * 60 * 1000;
+/** Warn in UI this many days before online validation is required (no post-expiry grace). */
+const VALIDATION_WARNING_DAYS = 7;
 
 async function verifyToken(token) {
   if (!fs.existsSync(PUBLIC_KEY_PATH)) {
@@ -63,7 +65,11 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
 
     const tokenFingerprint = payload.fingerprintHash;
     const localFingerprint = hashFingerprint(deviceInfo.fingerprintHash);
-    if (tokenFingerprint && tokenFingerprint !== localFingerprint && tokenFingerprint !== deviceInfo.fingerprintHash) {
+    if (
+      tokenFingerprint &&
+      tokenFingerprint !== localFingerprint &&
+      tokenFingerprint !== deviceInfo.fingerprintHash
+    ) {
       return {
         status: 'invalid',
         valid: false,
@@ -76,14 +82,27 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
     const nextDate = new Date(nextValidationAt);
     const now = new Date();
     const daysRemaining = Math.max(0, Math.ceil((nextDate - now) / 86400000));
+    const validationWarning =
+      now <= nextDate && daysRemaining <= VALIDATION_WARNING_DAYS;
 
     if (now <= nextDate) {
+      let message = `${daysRemaining} day(s) until online validation required`;
+      if (validationWarning) {
+        message =
+          daysRemaining === 0
+            ? 'Online validation due today. Connect to the internet soon — the app will lock after expiry.'
+            : daysRemaining === 1
+              ? '1 day left until online validation. Connect to the internet before the app locks.'
+              : `${daysRemaining} days left until online validation. Connect to the internet before the app locks.`;
+      }
+
       return {
         status: 'valid',
         valid: true,
         locked: false,
         requiresOnline: false,
-        message: `${daysRemaining} day(s) until online validation required`,
+        validationWarning,
+        message,
         licenseKey: payload.licenseKey || stored.licenseKey,
         planName: payload.planName || stored.planName,
         maxDevices: payload.maxDevices ?? stored.maxDevices,
@@ -95,12 +114,14 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
       };
     }
 
+    // No grace after expiry — lock immediately
     return {
       status: 'validation_required',
       valid: false,
       locked: true,
       requiresOnline: true,
-      message: 'Online validation required. Connect to the internet to continue.',
+      validationWarning: false,
+      message: 'Offline validation period ended. Connect to the internet to continue.',
       licenseKey: payload.licenseKey || stored.licenseKey,
       nextValidationAt,
       planName: payload.planName || stored.planName,
@@ -119,4 +140,9 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
   }
 }
 
-module.exports = { verifyToken, evaluateLicense, checkClockRollback };
+module.exports = {
+  verifyToken,
+  evaluateLicense,
+  checkClockRollback,
+  VALIDATION_WARNING_DAYS,
+};

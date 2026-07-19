@@ -66,7 +66,11 @@ JWT license tokens must include a signed **`startDate`** (ISO string or Unix sec
 
 Web app (`npm run dev`) has **no license check**.
 
-Dev shortcut: `LICENSE_SKIP=1` in `.env.license`.
+Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged / `electron:dev` only). Packaged builds ignore it, and `npm run electron:build` fails if it is set.
+
+**Offline license behavior:** After activation, POS works offline until `nextValidationAt`. A warning appears in the last 7 days. After expiry there is **no grace** — the app locks until online validation. When the internet is available, the app may refresh the license in the background without interrupting use.
+
+**Phase 2 enforcement:** Electron writes a signed `license-gate.json` into the user data folder. The local desktop backend rejects `/api/*` (except `/api/health` and `/api/app/info`) with HTTP 402 until the gate is valid. Backup/restore and opening the data folder are also blocked while locked. Web/`npm run dev` backend is unchanged (`IS_DESKTOP` not set).
 
 ---
 

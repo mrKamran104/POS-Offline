@@ -8,9 +8,11 @@ const { loadLicenseEnv } = require('./loadEnv.cjs');
 loadLicenseEnv({
   userDataDir: app.getPath('userData'),
   resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
+  packaged: app.isPackaged,
 });
 
 const license = require('./license/index.cjs');
+license.config.setPackaged(app.isPackaged);
 
 const IS_DEV = !app.isPackaged;
 const BACKEND_PORT = process.env.PORT || '3001';
@@ -74,7 +76,13 @@ function startBackend() {
       APP_VERSION,
       IS_DESKTOP: '1',
       DIST_PATH: distDir,
+      ELECTRON_IS_PACKAGED: app.isPackaged ? '1' : '0',
+      LICENSE_APP_PEPPER: process.env.LICENSE_APP_PEPPER || license.config.appPepper,
     };
+    // Packaged builds must never inherit a skip flag into the backend child
+    if (app.isPackaged) {
+      delete backendEnv.LICENSE_SKIP;
+    }
 
     // fork + execPath works reliably in packaged .app (avoids spawn ENOTDIR)
     backendProcess = fork(serverEntry, [], {
@@ -389,12 +397,31 @@ ipcMain.handle('install-update', () => {
   return { status: 'installing' };
 });
 
-ipcMain.handle('open-data-folder', () => {
+async function assertLicenseAllowsPrivilegedIpc() {
+  const status = await license.getLicenseStatus(getUserDataDir());
+  if (!license.isLicenseUnlocked(status)) {
+    const err = new Error(
+      status?.message || 'Activate or validate your license to use this feature.'
+    );
+    err.code = 'LICENSE_REQUIRED';
+    throw err;
+  }
+  return status;
+}
+
+ipcMain.handle('open-data-folder', async () => {
+  try {
+    await assertLicenseAllowsPrivilegedIpc();
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
   shell.openPath(getUserDataDir());
+  return { ok: true };
 });
 
 ipcMain.handle('backup-database', async (_event, userId) => {
   try {
+    await assertLicenseAllowsPrivilegedIpc();
     if (!userId) {
       return { ok: false, error: 'Not signed in' };
     }
@@ -424,6 +451,7 @@ ipcMain.handle('backup-database', async (_event, userId) => {
 
 ipcMain.handle('restore-database', async () => {
   try {
+    await assertLicenseAllowsPrivilegedIpc();
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       title: 'Restore Payilo POS Backup',
       properties: ['openFile'],
@@ -526,9 +554,12 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     try {
+      // Publish HMAC gate file before backend accepts /api traffic
+      await license.getLicenseStatus(getUserDataDir());
       await startBackend();
       createWindow();
       setupAutoUpdater();
+      license.startOpportunisticValidation(getUserDataDir);
     } catch (err) {
       console.error(err);
       dialog.showErrorBox(
@@ -559,6 +590,7 @@ if (!gotLock) {
   });
 
   app.on('before-quit', () => {
+    license.stopOpportunisticValidation();
     void stopBackend();
   });
 }

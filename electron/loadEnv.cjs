@@ -1,8 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 
-function parseEnvFile(filePath) {
+/** Keys that must never be loaded from writable userData (packaged bypass hardening). */
+const USERDATA_DENY_KEYS = new Set(['LICENSE_SKIP']);
+
+function parseEnvFile(filePath, options = {}) {
   if (!fs.existsSync(filePath)) return;
+  const denyKeys = options.denyKeys || new Set();
   const lines = fs.readFileSync(filePath, 'utf8').split('\n');
   for (const line of lines) {
     const trimmed = line.trim();
@@ -10,6 +14,7 @@ function parseEnvFile(filePath) {
     const eq = trimmed.indexOf('=');
     if (eq === -1) continue;
     const key = trimmed.slice(0, eq).trim();
+    if (denyKeys.has(key)) continue;
     let value = trimmed.slice(eq + 1).trim();
     if (
       (value.startsWith('"') && value.endsWith('"')) ||
@@ -27,22 +32,30 @@ function parseEnvFile(filePath) {
 /**
  * Load `.env.license` from project root, user data, and packaged resources.
  * Also loads `.env` from project root (dev only).
+ *
+ * When packaged, LICENSE_SKIP is never taken from userData and is cleared after load.
  */
 function loadLicenseEnv(options = {}) {
-  const roots = [path.join(__dirname, '..')];
+  const projectRoot = path.join(__dirname, '..');
+  const packaged = Boolean(options.packaged);
+
+  parseEnvFile(path.join(projectRoot, '.env.license'));
 
   if (options.userDataDir) {
-    roots.push(options.userDataDir);
+    parseEnvFile(path.join(options.userDataDir, '.env.license'), {
+      denyKeys: packaged ? USERDATA_DENY_KEYS : new Set(),
+    });
   }
+
   if (options.resourcesPath) {
-    roots.push(options.resourcesPath);
+    parseEnvFile(path.join(options.resourcesPath, '.env.license'));
   }
 
-  for (const root of roots) {
-    parseEnvFile(path.join(root, '.env.license'));
+  if (packaged) {
+    delete process.env.LICENSE_SKIP;
   }
 
-  parseEnvFile(path.join(roots[0], '.env'));
+  parseEnvFile(path.join(projectRoot, '.env'));
 }
 
 module.exports = { loadLicenseEnv, parseEnvFile };
