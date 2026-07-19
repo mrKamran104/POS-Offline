@@ -81,7 +81,7 @@ export default function Profile() {
     }
   };
 
-  if (loading) return <LoadingState label="Loading profile…" />;
+  if (loading) return <LoadingState label="Loading profile..." />;
 
   return (
     <div className="max-w-2xl">
@@ -181,7 +181,7 @@ export default function Profile() {
         {success && <Alert type="success">{success}</Alert>}
 
         <button type="submit" className="btn-primary w-full sm:w-auto" disabled={saving}>
-          {saving ? 'Saving…' : 'Save changes'}
+          {saving ? 'Saving...' : 'Save changes'}
         </button>
       </form>
     </div>

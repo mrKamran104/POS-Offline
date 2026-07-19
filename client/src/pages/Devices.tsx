@@ -5,16 +5,24 @@ import { api, LicenseDevice } from '@/lib/api';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { DeviceStatusBadge } from '@/components/ui/StatusBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { Alert } from '@/components/ui/Alert';
 
 export default function Devices() {
   const [devices, setDevices] = useState<LicenseDevice[]>([]);
   const [filter, setFilter] = useState('active');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     setLoading(true);
-    api.devices(filter ? { status: filter } : undefined)
+    setLoadError('');
+    api
+      .devices(filter ? { status: filter } : undefined)
       .then(setDevices)
+      .catch((err) => {
+        setDevices([]);
+        setLoadError(err instanceof Error ? err.message : 'Failed to load devices');
+      })
       .finally(() => setLoading(false));
   }, [filter]);
 
@@ -35,6 +43,12 @@ export default function Devices() {
           </select>
         }
       />
+
+      {loadError && (
+        <div className="mb-4">
+          <Alert type="error">{loadError}</Alert>
+        </div>
+      )}
 
       <div className="card">
         {loading ? (
@@ -67,7 +81,7 @@ export default function Devices() {
                 <tbody>
                   {devices.map((d) => (
                     <tr key={d.id}>
-                      <td className="font-medium text-slate-900">{d.customerName || '—'}</td>
+                      <td className="font-medium text-slate-900">{d.customerName || '-'}</td>
                       <td>
                         <Link
                           to={`/licenses/${d.licenseId}`}
@@ -76,16 +90,16 @@ export default function Devices() {
                           {d.licenseKey}
                         </Link>
                       </td>
-                      <td>{d.deviceLabel || '—'}</td>
+                      <td>{d.deviceLabel || '-'}</td>
                       <td>
                         <span className="font-mono text-xs text-slate-600" title={d.deviceId}>
-                          {d.deviceId.slice(0, 20)}…
+                          {d.deviceId.slice(0, 20)}...
                         </span>
                       </td>
-                      <td className="capitalize">{d.platform || '—'}</td>
+                      <td className="capitalize">{d.platform || '-'}</td>
                       <td><DeviceStatusBadge status={d.status} /></td>
                       <td className="text-slate-500">
-                        {d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleString() : '—'}
+                        {d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleString() : '-'}
                       </td>
                     </tr>
                   ))}
@@ -98,7 +112,7 @@ export default function Devices() {
                 <div key={d.id} className="mobile-card">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="font-semibold text-slate-900">{d.customerName || '—'}</p>
+                      <p className="font-semibold text-slate-900">{d.customerName || '-'}</p>
                       <p className="text-sm text-slate-500">{d.deviceLabel || 'Unlabeled device'}</p>
                     </div>
                     <DeviceStatusBadge status={d.status} />
@@ -114,12 +128,12 @@ export default function Devices() {
                   <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
                     <div>
                       <p className="text-xs text-slate-400">Platform</p>
-                      <p className="capitalize font-medium">{d.platform || '—'}</p>
+                      <p className="capitalize font-medium">{d.platform || '-'}</p>
                     </div>
                     <div>
                       <p className="text-xs text-slate-400">Last seen</p>
                       <p className="font-medium">
-                        {d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleDateString() : '—'}
+                        {d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleDateString() : '-'}
                       </p>
                     </div>
                     <div className="col-span-2">

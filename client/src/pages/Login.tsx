@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Shield, Mail, Lock, ArrowRight } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
@@ -12,6 +12,14 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const sessionNotice = useMemo(
+    () =>
+      searchParams.get('reason') === 'session'
+        ? 'Your session expired. Please sign in again.'
+        : '',
+    [searchParams]
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,7 +38,7 @@ export default function Login() {
 
   return (
     <div className="flex min-h-screen min-h-[100dvh]">
-      {/* Brand panel — hidden on small mobile */}
+      {/* Brand panel - hidden on small mobile */}
       <div className="relative hidden w-1/2 overflow-hidden bg-surface-sidebar lg:flex lg:flex-col lg:justify-between lg:p-12">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,_var(--tw-gradient-stops))] from-brand-600/30 via-transparent to-transparent" />
         <div className="absolute -right-20 -top-20 h-72 w-72 rounded-full bg-brand-500/20 blur-3xl" />
@@ -51,7 +59,7 @@ export default function Login() {
             Manage licenses,<br />devices & renewals
           </h2>
           <p className="max-w-md text-slate-400">
-            Create license keys, approve renewals, monitor activations, and control device limits — all from one dashboard.
+            Create license keys, approve renewals, monitor activations, and control device limits - all from one dashboard.
           </p>
           <div className="flex flex-wrap gap-3">
             {['Multi-device plans', 'Offline validation', 'RSA signed tokens'].map((tag) => (
@@ -62,7 +70,7 @@ export default function Login() {
           </div>
         </div>
 
-        <p className="relative text-xs text-slate-500">© Payilo POS · License Platform v2</p>
+        <p className="relative text-xs text-slate-500">© Payilo POS | License Platform v2</p>
       </div>
 
       {/* Form panel */}
@@ -108,7 +116,7 @@ export default function Login() {
                     id="password"
                     type="password"
                     className="input pl-10"
-                    placeholder="••••••••"
+                    placeholder="********"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     required
@@ -117,10 +125,11 @@ export default function Login() {
                 </div>
               </div>
 
+              {sessionNotice && !error && <Alert type="error">{sessionNotice}</Alert>}
               {error && <Alert type="error">{error}</Alert>}
 
               <button type="submit" className="btn-primary w-full" disabled={loading}>
-                {loading ? 'Signing in…' : (
+                {loading ? 'Signing in...' : (
                   <>
                     Sign in
                     <ArrowRight className="h-4 w-4" />

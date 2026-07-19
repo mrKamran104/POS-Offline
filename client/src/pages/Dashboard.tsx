@@ -5,6 +5,7 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { StatCard } from '@/components/ui/StatCard';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { Alert } from '@/components/ui/Alert';
 
 export default function Dashboard() {
   const [stats, setStats] = useState({
@@ -16,6 +17,7 @@ export default function Dashboard() {
   });
   const [events, setEvents] = useState<LicenseEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     api
@@ -23,11 +25,15 @@ export default function Dashboard() {
       .then((d) => {
         setStats(d.stats);
         setEvents(d.recentEvents);
+        setLoadError('');
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : 'Failed to load dashboard');
       })
       .finally(() => setLoading(false));
   }, []);
 
-  if (loading) return <LoadingState label="Loading dashboard…" />;
+  if (loading) return <LoadingState label="Loading dashboard..." />;
 
   return (
     <div>
@@ -35,6 +41,12 @@ export default function Dashboard() {
         title="Dashboard"
         subtitle="Overview of licenses, devices, and recent activity"
       />
+
+      {loadError && (
+        <div className="mb-4">
+          <Alert type="error">{loadError}</Alert>
+        </div>
+      )}
 
       <div className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard label="Total licenses" value={stats.totalLicenses} icon={Key} tone="brand" />
@@ -70,7 +82,7 @@ export default function Dashboard() {
                       <td className="capitalize font-medium text-slate-900">
                         {e.eventType.replace(/_/g, ' ')}
                       </td>
-                      <td>{e.customerName || '—'}</td>
+                      <td>{e.customerName || '-'}</td>
                       <td>
                         <span className="font-mono text-xs text-brand-600">{e.licenseKey}</span>
                       </td>
@@ -93,7 +105,7 @@ export default function Dashboard() {
                       {new Date(e.createdAt).toLocaleDateString()}
                     </span>
                   </div>
-                  <p className="mt-1 text-sm text-slate-600">{e.customerName || '—'}</p>
+                  <p className="mt-1 text-sm text-slate-600">{e.customerName || '-'}</p>
                   <p className="mt-1 font-mono text-xs text-brand-600">{e.licenseKey}</p>
                 </div>
               ))}

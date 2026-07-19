@@ -1,4 +1,4 @@
-export function LoadingState({ label = 'Loading…' }: { label?: string }) {
+export function LoadingState({ label = 'Loading...' }: { label?: string }) {
   return (
     <div className="flex flex-col items-center justify-center py-20">
       <div className="mb-4 h-10 w-10 animate-spin rounded-full border-[3px] border-brand-200 border-t-brand-600" />

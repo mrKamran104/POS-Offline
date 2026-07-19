@@ -283,7 +283,7 @@ router.patch('/licenses/:id', async (req, res) => {
 });
 
 /**
- * POST /renew ΓÇö Manual renewal approval after payment verification
+ * POST /renew - Manual renewal approval after payment verification
  */
 router.post('/licenses/:id/renew', async (req, res) => {
   const { id } = req.params;
@@ -382,7 +382,7 @@ router.post('/licenses/:id/unblock', async (req, res) => {
 });
 
 /**
- * POST /transfer-device ΓÇö Deactivate old device slot for new machine
+ * POST /transfer-device - Deactivate old device slot for new machine
  */
 router.post('/licenses/:id/transfer-device', async (req, res) => {
   const { id } = req.params;

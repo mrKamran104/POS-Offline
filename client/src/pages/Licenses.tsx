@@ -20,6 +20,7 @@ export default function Licenses() {
   const [copiedKey, setCopiedKey] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [form, setForm] = useState({
     customerName: '',
     customerEmail: '',
@@ -30,10 +31,19 @@ export default function Licenses() {
     notes: '',
   });
 
-  const load = () =>
-    api.licenses().then(setLicenses).finally(() => setLoading(false));
+  const load = () => {
+    setLoadError('');
+    return api
+      .licenses()
+      .then(setLicenses)
+      .catch((err) => {
+        setLicenses([]);
+        setLoadError(err instanceof Error ? err.message : 'Failed to load licenses');
+      })
+      .finally(() => setLoading(false));
+  };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, []);
 
   const handlePlanChange = (planName: string) => {
     const plan = PLANS.find((p) => p.id === planName);
@@ -89,6 +99,12 @@ export default function Licenses() {
         }
       />
 
+      {loadError && (
+        <div className="mb-4">
+          <Alert type="error">{loadError}</Alert>
+        </div>
+      )}
+
       {showForm && (
         <form onSubmit={handleCreate} className="card mb-8 animate-slide-up space-y-5 shadow-glow">
           <div>
@@ -138,7 +154,7 @@ export default function Licenses() {
                 onChange={(e) => setForm({ ...form, validationPeriodDays: +e.target.value })}
               />
               <p className="mt-1 text-xs text-slate-400">
-                Short window (7–30 days) so block/revoke applies sooner. Starter default 14d.
+                Short window (7-30 days) so block/revoke applies sooner. Starter default 14d.
               </p>
             </div>
             <div>
@@ -165,7 +181,7 @@ export default function Licenses() {
               <textarea
                 className="input min-h-[80px] resize-y"
                 rows={2}
-                placeholder="Internal notesΓÇª"
+                placeholder="Internal notes..."
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
               />

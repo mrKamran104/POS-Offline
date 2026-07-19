@@ -2,8 +2,30 @@ const API =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.PROD ? '/api/v1' : 'http://localhost:4000/api/v1');
 
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 function getToken() {
   return localStorage.getItem('license_admin_token');
+}
+
+function clearSession() {
+  localStorage.removeItem('license_admin_token');
+  localStorage.removeItem('license_admin_email');
+}
+
+function redirectToLogin() {
+  if (typeof window === 'undefined') return;
+  if (window.location.pathname.startsWith('/login')) return;
+  const params = new URLSearchParams({ reason: 'session' });
+  window.location.assign(`/login?${params.toString()}`);
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -14,9 +36,25 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`${API}${path}`, { ...options, headers });
+  let res: Response;
+  try {
+    res = await fetch(`${API}${path}`, { ...options, headers });
+  } catch {
+    throw new ApiError('Network error. Check your connection and try again.', 0);
+  }
+
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText);
+
+  if (res.status === 401 && !path.includes('/admin/login')) {
+    clearSession();
+    redirectToLogin();
+    throw new ApiError(data.error || 'Session expired. Please sign in again.', 401);
+  }
+
+  if (!res.ok) {
+    throw new ApiError(data.error || res.statusText || 'Request failed', res.status);
+  }
+
   return data as T;
 }
 
@@ -126,6 +164,7 @@ export interface License {
   firstActivatedAt?: string;
   activeDeviceCount?: number;
   createdAt?: string;
+  tokenEpoch?: number;
 }
 
 export interface LicenseDevice {
