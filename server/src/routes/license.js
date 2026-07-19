@@ -1,4 +1,4 @@
-import { Router } from 'express';
+﻿import { Router } from 'express';
 import { z } from 'zod';
 import { getPublicKeyPem } from '../services/licenseToken.js';
 import { requirePosKey } from '../middleware/auth.js';
@@ -6,6 +6,7 @@ import { normalizeLicenseKey, isValidLicenseKeyFormat, hashFingerprint } from '.
 import {
   getLicenseByKey,
   assertLicenseUsable,
+  assertValidationWindowOpen,
   registerDeviceOnLicense,
   issueTokenForDevice,
   getActiveDevice,
@@ -56,6 +57,7 @@ router.post('/activate', requirePosKey, async (req, res) => {
 
     const license = await getLicenseByKey(licenseKey);
     assertLicenseUsable(license);
+    assertValidationWindowOpen(license);
 
     const deviceRow = await registerDeviceOnLicense(license, {
       deviceId: body.deviceId,
@@ -86,13 +88,15 @@ router.post('/activate', requirePosKey, async (req, res) => {
     });
   } catch (error) {
     const status = error.status || (error.name === 'ZodError' ? 400 : 500);
-    res.status(status).json({ error: error.message || 'Activation failed' });
+    const payload = { error: error.message || 'Activation failed' };
+    if (error.requiresRenewal) payload.requiresRenewal = true;
+    res.status(status).json(payload);
   }
 });
 
 /**
  * POST /validate
- * Required after nextValidationAt — server extends validation if approved.
+ * Required after nextValidationAt — server issues a new token if window still open.
  */
 router.post('/validate', requirePosKey, async (req, res) => {
   try {

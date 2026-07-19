@@ -1,4 +1,4 @@
-import express from 'express';
+﻿import express from 'express';
 import cors from 'cors';
 import fs from 'fs';
 import path from 'path';
@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { repoRoot } from './env.js';
 import licenseRoutes from './routes/license.js';
 import adminRoutes from './routes/admin.js';
+import { createRateLimiter } from './middleware/rateLimit.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -29,14 +30,30 @@ if (origins.length > 0) {
 app.use(express.json({ limit: '1mb' }));
 app.set('trust proxy', 1);
 
+const posApiLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  message: 'Too many license requests. Try again later.',
+});
+
+const adminLoginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: 'Too many login attempts. Try again later.',
+});
+
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'payilo-license-platform',
-    version: '2.0.0',
+    version: '2.0.1',
     adminUi: serveAdminUi,
   });
 });
+
+app.use('/api/v1/activate', posApiLimiter);
+app.use('/api/v1/validate', posApiLimiter);
+app.use('/api/v1/admin/login', adminLoginLimiter);
 
 // POS licensing API (activate, validate, public-key)
 app.use('/api/v1', licenseRoutes);

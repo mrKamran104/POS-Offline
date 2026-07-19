@@ -1,5 +1,4 @@
-import { v4 as uuidv4 } from 'uuid';
-import { query } from '../db/pool.js';
+﻿import { query, withTransaction } from '../db/pool.js';
 import { signLicenseToken } from './licenseToken.js';
 import { hashFingerprint, normalizeLicenseKey } from './licenseKey.js';
 
@@ -9,12 +8,10 @@ export async function getLicenseByKey(licenseKey) {
   return result.rows[0] || null;
 }
 
-export async function countActiveDevices(licenseId) {
-  const result = await query(
-    `SELECT COUNT(*)::int AS c FROM license_devices
-     WHERE license_id = $1 AND status = 'active'`,
-    [licenseId]
-  );
+export async function countActiveDevices(licenseId, client = null) {
+  const sql = `SELECT COUNT(*)::int AS c FROM license_devices
+     WHERE license_id = $1 AND status = 'active'`;
+  const result = client ? await client.query(sql, [licenseId]) : await query(sql, [licenseId]);
   return result.rows[0].c;
 }
 
@@ -24,6 +21,15 @@ export async function getActiveDevice(licenseId, deviceId) {
      WHERE license_id = $1 AND device_id = $2 AND status = 'active'`,
     [licenseId, deviceId]
   );
+  return result.rows[0] || null;
+}
+
+export async function getDeviceRow(licenseId, deviceId, client = null) {
+  const sql = `SELECT * FROM license_devices
+     WHERE license_id = $1 AND device_id = $2`;
+  const result = client
+    ? await client.query(sql, [licenseId, deviceId])
+    : await query(sql, [licenseId, deviceId]);
   return result.rows[0] || null;
 }
 
@@ -78,6 +84,18 @@ export function assertLicenseUsable(license) {
   }
 }
 
+/** Reject activate/validate when the offline validation window has ended (admin must renew). */
+export function assertValidationWindowOpen(license) {
+  if (!license?.current_validation_until) return;
+  const until = new Date(license.current_validation_until);
+  if (until < new Date()) {
+    const err = new Error('Validation period expired. Contact support for renewal approval.');
+    err.status = 403;
+    err.requiresRenewal = true;
+    throw err;
+  }
+}
+
 export async function issueTokenForDevice(license, deviceRow) {
   const { token, jti } = await signLicenseToken({
     licenseId: license.id,
@@ -104,6 +122,10 @@ export async function issueTokenForDevice(license, deviceRow) {
   };
 }
 
+/**
+ * Register or re-activate a device under a license.
+ * Uses a transaction + row lock to avoid max_devices races, and UPSERTs deactivated rows.
+ */
 export async function registerDeviceOnLicense(license, payload) {
   const {
     deviceId,
@@ -116,56 +138,146 @@ export async function registerDeviceOnLicense(license, payload) {
   } = payload;
 
   const fpHash = hashFingerprint(fingerprintHash);
-  const existing = await getActiveDevice(license.id, deviceId);
 
-  if (existing) {
-    if (existing.fingerprint_hash !== fpHash) {
-      const err = new Error('Device fingerprint mismatch. Contact support for device transfer.');
+  return withTransaction(async (client) => {
+    await client.query('SELECT id FROM licenses WHERE id = $1 FOR UPDATE', [license.id]);
+
+    const existing = await getDeviceRow(license.id, deviceId, client);
+
+    if (existing) {
+      if (existing.status === 'active') {
+        if (existing.fingerprint_hash !== fpHash) {
+          const err = new Error('Device fingerprint mismatch. Contact support for device transfer.');
+          err.status = 403;
+          throw err;
+        }
+        const updated = await client.query(
+          `UPDATE license_devices SET
+             device_label = COALESCE($2, device_label),
+             hostname = COALESCE($3, hostname),
+             platform = COALESCE($4, platform),
+             app_version = COALESCE($5, app_version),
+             fingerprint_meta = COALESCE($6::jsonb, fingerprint_meta),
+             last_seen_at = NOW()
+           WHERE id = $1
+           RETURNING *`,
+          [
+            existing.id,
+            deviceLabel || null,
+            hostname || null,
+            platform || null,
+            appVersion || null,
+            JSON.stringify(fingerprintMeta || {}),
+          ]
+        );
+        return updated.rows[0];
+      }
+
+      // Deactivated row for same device_id — reactivate if under limit
+      const activeCount = await countActiveDevices(license.id, client);
+      if (activeCount >= license.max_devices) {
+        const err = new Error(
+          `Device limit reached (${license.max_devices}). Deactivate a device or upgrade your plan.`
+        );
+        err.status = 403;
+        throw err;
+      }
+
+      const reactivated = await client.query(
+        `UPDATE license_devices SET
+           status = 'active',
+           fingerprint_hash = $2,
+           device_label = COALESCE($3, device_label),
+           hostname = COALESCE($4, hostname),
+           platform = COALESCE($5, platform),
+           app_version = COALESCE($6, app_version),
+           fingerprint_meta = COALESCE($7::jsonb, fingerprint_meta),
+           deactivated_at = NULL,
+           activated_at = NOW(),
+           last_seen_at = NOW()
+         WHERE id = $1
+         RETURNING *`,
+        [
+          existing.id,
+          fpHash,
+          deviceLabel || null,
+          hostname || null,
+          platform || null,
+          appVersion || null,
+          JSON.stringify(fingerprintMeta || {}),
+        ]
+      );
+
+      await client.query(
+        `INSERT INTO license_events (license_id, event_type, device_id, admin_id, details)
+         VALUES ($1, $2, $3, NULL, $4::jsonb)`,
+        [
+          license.id,
+          'device_reactivated',
+          deviceId,
+          JSON.stringify({ deviceLabel, hostname, platform }),
+        ]
+      );
+
+      return reactivated.rows[0];
+    }
+
+    const activeCount = await countActiveDevices(license.id, client);
+    if (activeCount >= license.max_devices) {
+      const err = new Error(
+        `Device limit reached (${license.max_devices}). Deactivate a device or upgrade your plan.`
+      );
       err.status = 403;
       throw err;
     }
-    return existing;
-  }
 
-  const activeCount = await countActiveDevices(license.id);
-  if (activeCount >= license.max_devices) {
-    const err = new Error(
-      `Device limit reached (${license.max_devices}). Deactivate a device or upgrade your plan.`
+    let insert;
+    try {
+      insert = await client.query(
+        `INSERT INTO license_devices
+         (license_id, device_id, fingerprint_hash, device_label, hostname, platform, app_version, fingerprint_meta)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+         RETURNING *`,
+        [
+          license.id,
+          deviceId,
+          fpHash,
+          deviceLabel || null,
+          hostname || null,
+          platform || null,
+          appVersion || null,
+          JSON.stringify(fingerprintMeta || {}),
+        ]
+      );
+    } catch (err) {
+      if (err.code === '23505') {
+        const conflict = new Error('Device registration conflict. Retry activation.');
+        conflict.status = 409;
+        throw conflict;
+      }
+      throw err;
+    }
+
+    if (!license.first_activated_at) {
+      await client.query(
+        `UPDATE licenses SET status = 'active', first_activated_at = NOW(), updated_at = NOW() WHERE id = $1`,
+        [license.id]
+      );
+    }
+
+    await client.query(
+      `INSERT INTO license_events (license_id, event_type, device_id, admin_id, details)
+       VALUES ($1, $2, $3, NULL, $4::jsonb)`,
+      [
+        license.id,
+        'device_activated',
+        deviceId,
+        JSON.stringify({ deviceLabel, hostname, platform }),
+      ]
     );
-    err.status = 403;
-    throw err;
-  }
 
-  const insert = await query(
-    `INSERT INTO license_devices
-     (license_id, device_id, fingerprint_hash, device_label, hostname, platform, app_version, fingerprint_meta)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-     RETURNING *`,
-    [
-      license.id,
-      deviceId,
-      fpHash,
-      deviceLabel || null,
-      hostname || null,
-      platform || null,
-      appVersion || null,
-      JSON.stringify(fingerprintMeta || {}),
-    ]
-  );
-
-  if (!license.first_activated_at) {
-    await query(
-      `UPDATE licenses SET status = 'active', first_activated_at = NOW(), updated_at = NOW() WHERE id = $1`,
-      [license.id]
-    );
-  }
-
-  await logLicenseEvent(license.id, 'device_activated', {
-    deviceId,
-    details: { deviceLabel, hostname, platform },
+    return insert.rows[0];
   });
-
-  return insert.rows[0];
 }
 
 export function formatLicense(license, activeDeviceCount) {
