@@ -48,5 +48,24 @@ export default defineConfig(({ mode }) => {
         "@": path.resolve(__dirname, "./src"),
       },
     },
+    build: {
+      // recharts is lazy-loaded with Analytics; keep warning threshold above that chunk
+      chunkSizeWarningLimit: 600,
+      rollupOptions: {
+        output: {
+          // Only isolate heavy, lazy-only vendors. Do NOT split react/radix —
+          // that breaks React.forwardRef across chunks in production.
+          manualChunks(id) {
+            if (
+              id.includes("node_modules/recharts") ||
+              id.includes("node_modules/victory-vendor") ||
+              id.includes("node_modules/d3-")
+            ) {
+              return "recharts";
+            }
+          },
+        },
+      },
+    },
   };
 });

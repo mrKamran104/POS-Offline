@@ -23,8 +23,9 @@
     "license:assert-release-env": "node scripts/assert-release-license-env.cjs",
     "icons:prepare": "node scripts/prepare-icons.mjs",
     "electron:publish": "node scripts/build-and-publish.mjs",
-    "electron:build": "npm run license:assert-release-env && npm run icons:prepare && npm run build && npm run license:copy-public-key && npm run electron:rebuild-native && electron-builder",
-    "electron:build:dir": "npm run license:assert-release-env && npm run icons:prepare && npm run build && npm run license:copy-public-key && npm run electron:rebuild-native && electron-builder --dir",
+    "electron:restore-node-native": "npm rebuild better-sqlite3 --prefix backend",
+    "electron:build": "npm run license:assert-release-env && npm run icons:prepare && npm run build && npm run license:copy-public-key && npm run electron:rebuild-native && electron-builder && npm run electron:restore-node-native",
+    "electron:build:dir": "npm run license:assert-release-env && npm run icons:prepare && npm run build && npm run license:copy-public-key && npm run electron:rebuild-native && electron-builder --dir && npm run electron:restore-node-native",
     "postinstall": "electron-builder install-app-deps"
   },
   "dependencies": {
@@ -112,6 +113,10 @@
       "output": "release",
       "buildResources": "build"
     },
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US"
+    ],
     "asar": true,
     "asarUnpack": [
       "**/*.node"
@@ -120,7 +125,25 @@
       "electron/**/*",
       "package.json",
       "!backend/**",
-      "!dist/**"
+      "!dist/**",
+      "!node_modules/**/*",
+      "node_modules/argparse/**/*",
+      "node_modules/builder-util-runtime/**/*",
+      "node_modules/debug/**/*",
+      "node_modules/electron-updater/**/*",
+      "node_modules/fs-extra/**/*",
+      "node_modules/graceful-fs/**/*",
+      "node_modules/jose/**/*",
+      "node_modules/js-yaml/**/*",
+      "node_modules/jsonfile/**/*",
+      "node_modules/lazy-val/**/*",
+      "node_modules/lodash.escaperegexp/**/*",
+      "node_modules/lodash.isequal/**/*",
+      "node_modules/ms/**/*",
+      "node_modules/sax/**/*",
+      "node_modules/semver/**/*",
+      "node_modules/tiny-typed-emitter/**/*",
+      "node_modules/universalify/**/*"
     ],
     "extraMetadata": {
       "main": "electron/main.cjs"
@@ -132,7 +155,13 @@
         "filter": [
           "**/*",
           "!data",
-          "!data/**"
+          "!data/**",
+          "!package-lock.json",
+          "!node_modules/better-sqlite3/deps/**",
+          "!node_modules/better-sqlite3/src/**",
+          "!node_modules/**/{test,tests,__tests__,powered-test,example,examples,docs,doc}/**",
+          "!node_modules/**/*.{md,markdown,ts,map}",
+          "!node_modules/**/{CHANGELOG,README,HISTORY}*"
         ]
       },
       {
