@@ -75,8 +75,10 @@ function LoginWindow({
       <div className="flex items-center gap-3 border-b border-primary/10 bg-primary/[0.05] px-4 py-3">
         <BrandLogo variant="mark" className="h-10 w-10 shrink-0" />
         <div className="min-w-0">
-          <p className="text-sm font-bold text-foreground leading-tight">{BRAND.name}</p>
-          <p className="text-[11px] text-muted-foreground">Shop billing & sales management</p>
+          <p className="text-lg font-bold tracking-tight text-primary leading-snug">
+            {BRAND.name}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground leading-snug">{BRAND.tagline}</p>
         </div>
       </div>
 

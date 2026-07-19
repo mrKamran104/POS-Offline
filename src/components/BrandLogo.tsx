@@ -27,14 +27,18 @@ interface BrandHeaderProps {
   layout?: 'compact' | 'wordmark';
   className?: string;
   titleClassName?: string;
+  taglineClassName?: string;
   showTitle?: boolean;
+  showTagline?: boolean;
 }
 
 export function BrandHeader({
   layout = 'compact',
   className,
   titleClassName,
+  taglineClassName,
   showTitle = true,
+  showTagline = false,
 }: BrandHeaderProps) {
   if (layout === 'wordmark') {
     return (
@@ -45,12 +49,29 @@ export function BrandHeader({
   }
 
   return (
-    <div className={cn('flex items-center gap-2 min-w-0', className)}>
-      <BrandLogo variant="mark" className="h-8 w-8 shrink-0" />
+    <div className={cn('flex items-center gap-2.5 min-w-0', className)}>
+      <BrandLogo variant="mark" className="h-9 w-9 shrink-0" />
       {showTitle && (
-        <span className={cn('font-bold tracking-tight truncate text-primary', titleClassName)}>
-          {BRAND.name}
-        </span>
+        <div className="min-w-0 overflow-x-hidden py-0.5">
+          <p
+            className={cn(
+              'text-xl font-bold tracking-tight text-primary truncate leading-snug',
+              titleClassName
+            )}
+          >
+            {BRAND.name}
+          </p>
+          {showTagline && (
+            <p
+              className={cn(
+                'mt-0.5 text-[11px] text-muted-foreground truncate leading-snug',
+                taglineClassName
+              )}
+            >
+              {BRAND.tagline}
+            </p>
+          )}
+        </div>
       )}
     </div>
   );

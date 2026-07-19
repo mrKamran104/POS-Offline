@@ -201,19 +201,14 @@ function NavContent({
       <div
         className={cn(
           'border-b border-sidebar-border bg-gradient-to-br from-primary/18 via-primary/6 to-transparent',
-          collapsed ? 'px-1.5 py-2.5 flex justify-center' : 'px-3 py-3'
+          collapsed ? 'px-1.5 py-2.5 flex justify-center' : 'px-3 py-3.5'
         )}
       >
         <BrandHeader
           showTitle={!collapsed}
-          titleClassName="text-lg text-primary"
+          showTagline={!collapsed}
           className={collapsed ? 'justify-center' : undefined}
         />
-        {!collapsed && (
-          <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-primary/70 pl-10">
-            Shop POS
-          </p>
-        )}
       </div>
 
       <nav
