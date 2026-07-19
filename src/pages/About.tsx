@@ -47,7 +47,7 @@ function Panel({
 export default function About() {
   return (
     <div className="relative min-h-0 flex-1 flex flex-col pb-14">
-      <PageShell fillViewport className="pb-0 !p-2 md:!p-3">
+      <PageShell fillViewport>
         <PageTitleBar
           title="About"
           icon={Info}

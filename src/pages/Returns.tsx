@@ -288,7 +288,7 @@ export default function Returns() {
   }, [deleteTarget, selectedInvoiceId, returnCart, isSubmitting, canCreate]);
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Sale Return"
         icon={RotateCcw}
@@ -302,7 +302,7 @@ export default function Returns() {
       />
 
       {/* Invoice lookup */}
-      <div className="rounded-md border bg-card p-2.5">
+      <div className="shrink-0 rounded-md border bg-card p-2.5">
         <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_160px_1fr]">
           <div className="space-y-1">
             <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
@@ -381,9 +381,9 @@ export default function Returns() {
       </div>
 
       {/* Return entry workspace */}
-      <div className="grid min-h-[280px] flex-1 gap-2 lg:grid-cols-2">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-2">
         {/* Original invoice items */}
-        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
           <div className="border-b bg-muted/50 px-3 py-1.5">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
               Invoice Items
@@ -466,8 +466,8 @@ export default function Returns() {
         </div>
 
         {/* Return bill */}
-        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
-          <div className="flex items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
               Return Bill
             </span>
@@ -600,7 +600,7 @@ export default function Returns() {
       </div>
 
       {/* Return register */}
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="shrink-0 grid gap-2 sm:grid-cols-3">
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Returns</p>
           <p className="text-lg font-bold tabular-nums">{historySummary.count}</p>
@@ -617,9 +617,9 @@ export default function Returns() {
         </div>
       </div>
 
-      <div className="grid min-h-[220px] gap-2 lg:grid-cols-[1.2fr_1fr]">
-        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
-          <div className="flex flex-col gap-2 border-b bg-muted/50 px-3 py-1.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.2fr_1fr]">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/50 px-3 py-1.5 sm:flex-row sm:items-center sm:justify-between">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
               Return Register
             </span>
@@ -680,8 +680,8 @@ export default function Returns() {
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
-          <div className="border-b bg-muted/50 px-3 py-1.5">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
               Return Detail
             </span>

@@ -152,7 +152,7 @@ export default function SettingsPage() {
       />
 
       <PageScroll>
-        <form id="shop-settings-form" onSubmit={handleSubmit} className="space-y-3 pb-4 pt-1">
+        <form id="shop-settings-form" onSubmit={handleSubmit} className="space-y-3 pt-1">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
             <Panel title="Currency">
               <Field

@@ -249,7 +249,7 @@ export default function Customers() {
   }, [confirmDelete, form, selectedId]);
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Customer Definition"
         icon={Users}
@@ -304,7 +304,7 @@ export default function Customers() {
       />
 
       {/* Entry form */}
-      <div className="rounded-md border bg-card shadow-sm">
+      <div className="shrink-0 rounded-md border bg-card shadow-sm">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           {selectedId ? `Editing: ${selected?.name || ''}` : 'New Customer Entry'}
           {selectedId && (
@@ -355,7 +355,7 @@ export default function Customers() {
       </div>
 
       {/* Summary + search */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Customers</p>
           <p className="text-lg font-bold tabular-nums">{summary.total}</p>
@@ -370,7 +370,7 @@ export default function Customers() {
         </div>
       </div>
 
-      <div className="relative">
+      <div className="relative shrink-0">
         <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={searchTerm}

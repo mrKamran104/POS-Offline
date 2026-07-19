@@ -350,7 +350,7 @@ export default function Purchases() {
   }, [deleteTarget, lines, saving, supplierId]);
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Purchase / Stock In"
         icon={PackagePlus}
@@ -381,7 +381,7 @@ export default function Purchases() {
         }
       />
 
-      <div className="rounded-md border bg-card">
+      <div className="shrink-0 rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase text-muted-foreground flex items-center gap-2">
           <Truck className="h-3.5 w-3.5" />
           Purchase Entry
@@ -508,8 +508,8 @@ export default function Purchases() {
         </div>
       </div>
 
-      <div className="flex min-h-[200px] flex-1 flex-col rounded-md border overflow-hidden bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex justify-between">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+        <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex justify-between">
           <span>Purchase Items</span>
           <span className="normal-case font-semibold tabular-nums">
             Subtotal {formatMoney(subtotal)} · Total {formatMoney(total)}
@@ -658,8 +658,8 @@ export default function Purchases() {
         </div>
       </div>
 
-      <div className="flex min-h-[180px] flex-col rounded-md border overflow-hidden bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+        <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-xs font-bold uppercase text-muted-foreground">
             Purchase Register · {filteredHistory.length}
           </span>
@@ -673,8 +673,8 @@ export default function Purchases() {
             />
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto grid md:grid-cols-2">
-          <div className="overflow-auto border-b md:border-b-0 md:border-r">
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden md:grid-cols-2">
+          <div className="min-h-0 overflow-auto border-b md:border-b-0 md:border-r">
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -759,7 +759,7 @@ export default function Purchases() {
               </TableBody>
             </Table>
           </div>
-          <div className="p-3 overflow-auto text-sm">
+          <div className="min-h-0 overflow-auto p-3 text-sm">
             {selectedPurchase ? (
               <>
                 <div className="flex justify-between gap-2 mb-2">

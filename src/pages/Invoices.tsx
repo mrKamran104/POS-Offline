@@ -221,7 +221,7 @@ export default function Invoices() {
   };
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Sale Register"
         icon={FileText}
@@ -259,7 +259,7 @@ export default function Invoices() {
       />
 
       {/* Filters */}
-      <div className="rounded-md border bg-card p-2.5">
+      <div className="shrink-0 rounded-md border bg-card p-2.5">
         <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
           <div className="col-span-2 space-y-1">
             <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
@@ -326,7 +326,7 @@ export default function Invoices() {
       </div>
 
       {/* Summary strip */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Bills</p>
           <p className="text-lg font-bold tabular-nums">{summary.count}</p>
@@ -350,10 +350,10 @@ export default function Invoices() {
       </div>
 
       {/* Master-detail */}
-      <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[1.2fr_1fr]">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.2fr_1fr]">
         {/* Invoice list */}
-        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
-          <div className="flex items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
               Invoice List
             </span>
@@ -414,7 +414,7 @@ export default function Invoices() {
         </div>
 
         {/* Bill detail */}
-        <div className="flex min-h-0 flex-col rounded-md border bg-card overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-col rounded-md border bg-card overflow-hidden">
           <div className="border-b bg-muted/50 px-3 py-1.5 flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
               Bill Detail

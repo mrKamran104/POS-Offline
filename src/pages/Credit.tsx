@@ -230,7 +230,7 @@ export default function Credit() {
   };
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Credit Ledger"
         icon={Wallet}
@@ -258,7 +258,7 @@ export default function Credit() {
         }
       />
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+      <div className="shrink-0 grid grid-cols-2 md:grid-cols-5 gap-2">
         {AGING_BUCKETS.map((k) => (
           <div key={k} className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">{k} days</p>
@@ -279,15 +279,15 @@ export default function Credit() {
         </Button>
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[minmax(280px,1fr)_minmax(0,1.4fr)]">
-        <div className="flex min-h-[220px] flex-col rounded-md border overflow-hidden bg-card">
-          <div className="border-b bg-muted/50 px-3 py-1.5 flex items-center justify-between gap-2">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[minmax(280px,1fr)_minmax(0,1.4fr)]">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 flex items-center justify-between gap-2">
             <span className="text-xs font-bold uppercase text-muted-foreground flex items-center gap-1">
               <Wallet className="h-3.5 w-3.5" />
               Debtors · {filtered.length}
             </span>
           </div>
-          <div className="p-2 border-b">
+          <div className="shrink-0 p-2 border-b">
             <div className="relative">
               <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -344,8 +344,8 @@ export default function Credit() {
           </div>
         </div>
 
-        <div className="flex min-h-[220px] flex-col gap-2 min-w-0">
-          <div className="rounded-md border bg-card">
+        <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden">
+          <div className="shrink-0 rounded-md border bg-card">
             <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
               {ledger ? (
                 <>
@@ -425,8 +425,8 @@ export default function Credit() {
             )}
           </div>
 
-          <div className="flex min-h-0 flex-1 flex-col rounded-md border overflow-hidden bg-card">
-            <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+            <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
               Account statement
             </div>
             <div className="min-h-0 flex-1 overflow-auto">

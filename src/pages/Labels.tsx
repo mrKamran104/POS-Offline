@@ -85,7 +85,7 @@ export default function Labels() {
   const allVisibleSelected = filtered.length > 0 && filtered.every((p) => selected.has(p.id));
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Barcode Labels"
         icon={Tags}

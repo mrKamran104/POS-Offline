@@ -292,7 +292,7 @@ export default function Templates() {
         : 'A4 Sales Report';
 
   return (
-    <PageShell fillViewport className="!p-2 md:!p-3 flex flex-col gap-2">
+    <PageShell fillViewport className="flex flex-col gap-2">
       <PageTitleBar
         title="Print Templates"
         icon={LayoutTemplate}
@@ -315,9 +315,10 @@ export default function Templates() {
         }
       />
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.95fr)] overflow-hidden">
-        {/* Editor column */}
-        <div className="min-h-0 min-w-0 flex flex-col gap-2 overflow-y-auto pr-0.5">
+      <div className="grid h-full min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.95fr)]">
+        {/* Editor column — own scrollport (grid row is height-capped) */}
+        <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain pr-0.5">
+          <div className="flex flex-col gap-2 pb-1">
           <Panel title="Shop identity">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <Field label="Shop name *" className="sm:col-span-2">
@@ -599,10 +600,11 @@ export default function Templates() {
               </div>
             </Panel>
           )}
+          </div>
         </div>
 
         {/* Preview column */}
-        <aside className="flex min-h-[320px] lg:min-h-0 min-w-0 flex-col rounded-md border border-border bg-card overflow-hidden">
+        <aside className="flex h-full min-h-[320px] min-w-0 flex-col overflow-hidden rounded-md border border-border bg-card lg:min-h-0">
           <div className="flex items-center justify-between gap-2 border-b border-primary/15 bg-primary/[0.06] px-3 py-1.5 shrink-0">
             <h2 className="text-xs font-bold uppercase tracking-wide text-primary">Live preview</h2>
             <span className="text-[10px] font-semibold text-muted-foreground tabular-nums">

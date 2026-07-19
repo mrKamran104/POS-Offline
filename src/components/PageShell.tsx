@@ -1,6 +1,7 @@
 import { Children, isValidElement, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { PageTitleBar } from '@/components/PageTitleBar';
+import { HotkeyBar } from '@/components/HotkeyBar';
 
 interface PageShellProps {
   children: React.ReactNode;
@@ -11,6 +12,16 @@ interface PageShellProps {
 
 function isPageTitleBar(node: ReactNode): boolean {
   return isValidElement(node) && node.type === PageTitleBar;
+}
+
+function containsHotkeyBar(node: ReactNode): boolean {
+  return Children.toArray(node).some((child) => {
+    if (!isValidElement(child)) return false;
+    if (child.type === HotkeyBar) return true;
+    return containsHotkeyBar(
+      (child.props as { children?: ReactNode }).children
+    );
+  });
 }
 
 /** Pull gap / space-y from shell className so the scroll body keeps the same rhythm. */
@@ -26,14 +37,19 @@ function bodySpacingClass(className?: string): string {
 /**
  * App page wrapper inside Layout main column.
  * Keeps PageTitleBar fixed; everything after it scrolls (or fills for fillViewport).
+ * Padding: top/side always tight; bottom flush only when HotkeyBar is present,
+ * otherwise matches top (pb-2 / md:pb-3).
  */
 export function PageShell({ children, className, fillViewport }: PageShellProps) {
   const items = Children.toArray(children);
   const titleIndex = items.findIndex(isPageTitleBar);
   const spacing = bodySpacingClass(className);
+  const hasStrip = containsHotkeyBar(children);
 
   const shellClass = cn(
-    'relative flex h-full min-h-0 flex-1 flex-col overflow-hidden p-4',
+    'relative flex h-full min-h-0 flex-1 flex-col overflow-hidden',
+    'px-2 pt-2 md:px-3 md:pt-3',
+    hasStrip ? 'pb-0' : 'pb-2 md:pb-3',
     className
   );
 

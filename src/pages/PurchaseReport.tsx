@@ -118,7 +118,7 @@ export default function PurchaseReport() {
   };
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Purchase Report"
         icon={ClipboardList}
@@ -137,7 +137,7 @@ export default function PurchaseReport() {
         }
       />
 
-      <div className="rounded-md border bg-card p-3 grid grid-cols-2 md:grid-cols-4 gap-2">
+      <div className="shrink-0 rounded-md border bg-card p-3 grid grid-cols-2 md:grid-cols-4 gap-2">
         <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold">From</Label>
           <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-9" />
@@ -165,7 +165,7 @@ export default function PurchaseReport() {
       </div>
 
       {data && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1.5 shrink-0">
           <Badge variant="secondary" className="h-7 tabular-nums">
             Bills {data.totals.count}
           </Badge>
@@ -175,8 +175,8 @@ export default function PurchaseReport() {
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[1.4fr_1fr]">
-        <div className="flex min-h-[180px] flex-col rounded-md border overflow-hidden bg-card">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.4fr_1fr]">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
           <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
             Purchases
           </div>
@@ -224,7 +224,7 @@ export default function PurchaseReport() {
           </div>
         </div>
 
-        <div className="flex min-h-[180px] flex-col rounded-md border overflow-hidden bg-card">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
           <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
             By Supplier
           </div>

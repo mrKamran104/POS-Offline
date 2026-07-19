@@ -87,7 +87,7 @@ export default function AgingReport() {
   };
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Aging Report"
         icon={Hourglass}
@@ -106,7 +106,7 @@ export default function AgingReport() {
         }
       />
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-2 shrink-0">
         {BUCKET_KEYS.map((k) => (
           <div key={k} className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">{k} days</p>
@@ -121,7 +121,7 @@ export default function AgingReport() {
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col rounded-md border overflow-hidden bg-card">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex items-center gap-2">
           Debtors
           {data && (

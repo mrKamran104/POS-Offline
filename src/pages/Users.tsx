@@ -264,7 +264,7 @@ export default function Users() {
   };
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Shop Accounts"
         icon={Shield}

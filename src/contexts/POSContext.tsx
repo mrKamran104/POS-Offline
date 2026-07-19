@@ -64,6 +64,8 @@ interface POSContextType {
   /** Lazy-load datasets the current page needs (no-op if already loaded, unless force) */
   ensureLoaded: (keys: POSDataKey[], force?: boolean) => Promise<void>;
   mergeProducts: (items: Product[]) => void;
+  /** Drop a product from the in-memory cache (after server delete). */
+  removeProduct: (id: string) => void;
   patchProductStock: (deltas: { productId: string; delta: number }[]) => void;
 }
 
@@ -222,6 +224,10 @@ export function POSProvider({ children }: { children: ReactNode }) {
     markLoaded('products');
   }, []);
 
+  const removeProduct = useCallback((id: string) => {
+    setProducts((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
   const patchProductStock = useCallback((deltas: { productId: string; delta: number }[]) => {
     if (!deltas.length) return;
     const byId = new Map(deltas.map((d) => [d.productId, d.delta]));
@@ -238,7 +244,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     setSyncStatus('saving');
     setSyncMessage('Saving product…');
     try {
-      await api.createProduct({
+      const created = (await api.createProduct({
         name: product.name,
         sku: product.sku,
         barcode: product.barcode,
@@ -255,8 +261,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
         description: product.description,
         batchNo: product.batchNo,
         expiryDate: product.expiryDate ?? null,
-      });
-      await fetchProducts();
+      })) as Product;
+      mergeProducts([created]);
       flashSaved('Product saved');
     } catch (e) {
       setSyncError(e instanceof Error ? e.message : 'Save failed');
@@ -285,8 +291,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
       if (updates.description !== undefined) payload.description = updates.description;
       if (updates.batchNo !== undefined) payload.batchNo = updates.batchNo;
       if (updates.expiryDate !== undefined) payload.expiryDate = updates.expiryDate;
-      await api.updateProduct(id, payload);
-      await fetchProducts();
+      const updated = (await api.updateProduct(id, payload)) as Product;
+      mergeProducts([updated]);
       flashSaved('Product updated');
     } catch (e) {
       setSyncError(e instanceof Error ? e.message : 'Update failed');
@@ -296,7 +302,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const deleteProduct = async (id: string) => {
     await api.deleteProduct(id);
-    await fetchProducts();
+    removeProduct(id);
   };
 
   const addCustomer = async (
@@ -512,6 +518,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
         refreshData,
         ensureLoaded,
         mergeProducts,
+        removeProduct,
         patchProductStock,
       }}
     >

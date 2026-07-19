@@ -220,7 +220,7 @@ export default function DayClosePage() {
   }
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Day Close"
         icon={CalendarCheck}
@@ -279,7 +279,7 @@ export default function DayClosePage() {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 shrink-0">
             <Stat
               label="Gross sales"
               value={formatMoney(summary?.salesTotal || 0)}
@@ -302,7 +302,7 @@ export default function DayClosePage() {
             />
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 shrink-0">
             <Stat
               label="Expenses"
               value={formatMoney(summary?.expensesTotal || 0)}
@@ -311,7 +311,7 @@ export default function DayClosePage() {
             />
           </div>
 
-          <div className="rounded-md border bg-card">
+          <div className="shrink-0 rounded-md border bg-card">
             <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex items-center gap-2">
               <Banknote className="h-3.5 w-3.5" />
               Cash drawer
@@ -406,7 +406,7 @@ export default function DayClosePage() {
 
           </div>
 
-          <div className="flex min-h-[160px] flex-1 flex-col rounded-md border overflow-hidden bg-card">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
             <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
               Close history · {history.length}
             </div>

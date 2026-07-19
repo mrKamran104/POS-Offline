@@ -323,7 +323,7 @@ export default function Analytics() {
   );
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Sales Report"
         icon={BarChart3}
@@ -383,7 +383,7 @@ export default function Analytics() {
       />
 
       {/* KPI strip — report style */}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6 shrink-0">
         <MetricBox
           label="Gross Sales"
           value={formatMoney(metrics.grossRevenue)}
@@ -436,7 +436,7 @@ export default function Analytics() {
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-1 border-b pb-1">
+      <div className="flex flex-wrap gap-1 border-b pb-1 shrink-0">
         {(
           [
             ['trend', 'Day-wise Trend'],
@@ -459,7 +459,8 @@ export default function Analytics() {
       </div>
 
       {/* Tab panels */}
-      <div className="min-h-0 flex-1 overflow-auto rounded-md border bg-card">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+        <div className="min-h-0 flex-1 overflow-auto">
         {activeTab === 'trend' && (
           <div className="p-2 space-y-2">
             <div className="h-[220px] w-full border rounded bg-background">
@@ -656,6 +657,7 @@ export default function Analytics() {
             </TableBody>
           </Table>
         )}
+        </div>
       </div>
 
       <HotkeyBar hint={`Live from Sale Register · ${todayKey()}`}>

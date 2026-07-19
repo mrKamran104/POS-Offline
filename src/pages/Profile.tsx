@@ -130,7 +130,7 @@ export default function Profile() {
       />
 
       <PageScroll>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pb-4 pt-1">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
           <Panel title="Profile information">
             <form onSubmit={handleProfileUpdate} className="space-y-3">
               <div className="flex items-center gap-3 rounded border border-border/70 bg-muted/30 px-3 py-2.5">

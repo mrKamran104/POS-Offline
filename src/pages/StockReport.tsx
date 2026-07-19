@@ -113,7 +113,7 @@ export default function StockReport() {
   };
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Stock Report"
         icon={Boxes}
@@ -143,7 +143,7 @@ export default function StockReport() {
       />
 
       {data && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1.5 shrink-0">
           <Badge variant="secondary" className="h-7 tabular-nums">
             Items {data.count}
           </Badge>

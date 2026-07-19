@@ -167,7 +167,7 @@ export default function StockAdjust() {
   }, [deleteTarget, productId, saving]);
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Stock Adjustment"
         icon={SlidersHorizontal}
@@ -188,7 +188,7 @@ export default function StockAdjust() {
         }
       />
 
-      <div className="rounded-md border bg-card">
+      <div className="shrink-0 rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase text-muted-foreground flex items-center gap-2">
           <SlidersHorizontal className="h-3.5 w-3.5" />
           Adjust Entry
@@ -265,7 +265,7 @@ export default function StockAdjust() {
         </div>
       </div>
 
-      <div className="flex min-h-[200px] flex-1 flex-col rounded-md border overflow-hidden bg-card">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
           Adjustment Log · {rows.length}
         </div>

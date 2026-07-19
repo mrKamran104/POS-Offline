@@ -5,6 +5,8 @@ type Props = {
   className?: string;
   /** Trailing hint on the right (desktop) */
   hint?: React.ReactNode;
+  /** Override in-flow spacer height (default h-8) */
+  spacerClassName?: string;
 };
 
 /**
@@ -12,16 +14,16 @@ type Props = {
  * (offset for desktop sidebar). Includes an in-flow spacer so page
  * content is not hidden underneath.
  */
-export function HotkeyBar({ children, className, hint }: Props) {
+export function HotkeyBar({ children, className, hint, spacerClassName }: Props) {
   return (
     <>
-      {/* In-flow spacer matching bar height */}
-      <div className="mt-auto shrink-0 h-9" aria-hidden />
+      {/* In-flow spacer: h-7 + -mt-2 cancels typical page gap-2 above the fixed strip */}
+      <div className={cn('mt-auto shrink-0 h-7 -mt-2', spacerClassName)} aria-hidden />
       <div
         className={cn(
           'fixed bottom-0 left-0 right-0 z-40 md:left-[var(--app-sidebar-w,220px)]',
           'border-t border-slate-800 bg-slate-900 text-slate-100',
-          'px-2.5 py-1.5 text-[11px] font-medium',
+          'px-2.5 py-1 text-[11px] font-medium',
           className
         )}
       >

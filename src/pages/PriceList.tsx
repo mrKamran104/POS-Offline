@@ -136,7 +136,7 @@ export default function PriceList() {
   }, [saving, dirty.length]);
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Price List"
         icon={ListOrdered}

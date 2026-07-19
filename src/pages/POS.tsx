@@ -915,7 +915,7 @@ export default function POS() {
   }
 
   return (
-    <PageShell fillViewport className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Sale Invoice"
         icon={ShoppingCart}
@@ -980,13 +980,13 @@ export default function POS() {
       />
 
       {/* Scan + customer row */}
-      <div className="grid grid-cols-1 gap-2 lg:grid-cols-[1.2fr_90px_minmax(220px,1.1fr)_110px_110px_100px]">
+      <div className="grid grid-cols-1 gap-2 shrink-0 lg:grid-cols-[1.2fr_90px_minmax(220px,1.1fr)_110px_110px_100px]">
         <div className="space-y-1">
           <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
             Item Code / Barcode / Name
           </Label>
           <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Search className="absolute left-2.5 top-1/2 z-[1] h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               ref={searchRef}
               value={searchTerm}

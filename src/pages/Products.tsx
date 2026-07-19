@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
-import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Product } from '@/types/pos';
+import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -44,9 +44,15 @@ import {
   Search,
   Loader2,
   Package,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  AlertCircle,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+
+const PAGE_SIZE = 50;
 
 const UNITS = ['Pcs', 'Box', 'Pack', 'Dozen', 'Kg', 'Gram', 'Liter', 'Bottle', 'Strip', 'Carton'] as const;
 
@@ -144,53 +150,86 @@ function Field({
 }
 
 export default function Products() {
-  useEnsurePOSData('products');
-  const { products, addProduct, updateProduct, deleteProduct } = usePOS();
+  const { mergeProducts, removeProduct } = usePOS();
   const { can, canViewCostPrice } = usePermissions();
   const { formatMoney, currency } = useShopLocale();
   const { toast } = useToast();
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pageItems, setPageItems] = useState<Product[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
+  const [categories, setCategories] = useState<string[]>([]);
   const nameRef = useRef<HTMLInputElement>(null);
+  const requestIdRef = useRef(0);
 
-  const categories = useMemo(
-    () => [...new Set(products.map((p) => p.category).filter(Boolean))].sort(),
-    [products]
-  );
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
   const companies = useMemo(
-    () => [...new Set(products.map((p) => p.company).filter(Boolean))].sort() as string[],
-    [products]
+    () => [...new Set(pageItems.map((p) => p.company).filter(Boolean))].sort() as string[],
+    [pageItems]
   );
 
-  const filtered = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    return products.filter((p) => {
-      const matchSearch =
-        !term ||
-        p.name.toLowerCase().includes(term) ||
-        p.sku.toLowerCase().includes(term) ||
-        (p.barcode || '').toLowerCase().includes(term) ||
-        (p.barcodeAlt || '').toLowerCase().includes(term) ||
-        (p.company || '').toLowerCase().includes(term) ||
-        (p.category || '').toLowerCase().includes(term);
-      const matchCat = categoryFilter === 'all' || p.category === categoryFilter;
-      return matchSearch && matchCat;
-    });
-  }, [products, searchTerm, categoryFilter]);
+  const selected =
+    selectedProduct ||
+    (selectedId ? pageItems.find((p) => p.id === selectedId) || null : null);
 
-  const selected = selectedId ? products.find((p) => p.id === selectedId) : null;
+  const loadCategories = useCallback(async () => {
+    try {
+      setCategories(await api.getProductCategories());
+    } catch {
+      /* keep previous categories */
+    }
+  }, []);
+
+  const loadPage = useCallback(
+    async (nextPage: number, q: string, category: string) => {
+      const reqId = ++requestIdRef.current;
+      setListLoading(true);
+      setListError(null);
+      try {
+        const result = await api.getProductsPage({
+          q: q.trim() || undefined,
+          category: category !== 'all' ? category : undefined,
+          limit: PAGE_SIZE,
+          offset: nextPage * PAGE_SIZE,
+        });
+        if (reqId !== requestIdRef.current) return;
+        const items = (result.items || []) as Product[];
+        setPageItems(items);
+        setTotal(Number(result.total) || 0);
+        mergeProducts(items);
+      } catch (error: unknown) {
+        if (reqId !== requestIdRef.current) return;
+        const message = error instanceof Error ? error.message : 'Failed to load items';
+        setListError(message);
+        setPageItems([]);
+        setTotal(0);
+      } finally {
+        if (reqId === requestIdRef.current) setListLoading(false);
+      }
+    },
+    [mergeProducts]
+  );
 
   useEffect(() => {
-    if (selectedId && !products.some((p) => p.id === selectedId)) {
-      setSelectedId(null);
-      setForm(EMPTY_FORM);
-    }
-  }, [products, selectedId]);
+    void loadCategories();
+  }, [loadCategories]);
+
+  useEffect(() => {
+    const delay = searchTerm.trim() ? 250 : 0;
+    const handle = window.setTimeout(() => {
+      void loadPage(page, searchTerm, categoryFilter);
+    }, delay);
+    return () => window.clearTimeout(handle);
+  }, [page, searchTerm, categoryFilter, loadPage]);
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -198,13 +237,20 @@ export default function Products() {
 
   const handleClear = () => {
     setSelectedId(null);
+    setSelectedProduct(null);
     setForm(EMPTY_FORM);
     setTimeout(() => nameRef.current?.focus(), 50);
   };
 
   const loadItem = (product: Product) => {
     setSelectedId(product.id);
+    setSelectedProduct(product);
     setForm(productToForm(product));
+  };
+
+  const refreshList = () => {
+    void loadCategories();
+    void loadPage(page, searchTerm, categoryFilter);
   };
 
   const buildPayload = () => {
@@ -259,12 +305,21 @@ export default function Products() {
     setSaving(true);
     try {
       if (selectedId) {
-        await updateProduct(selectedId, payload);
+        const updated = (await api.updateProduct(selectedId, payload)) as Product;
+        mergeProducts([updated]);
+        setSelectedProduct(updated);
+        setForm(productToForm(updated));
         toast({ title: 'Item updated', description: payload.name });
+        await loadPage(page, searchTerm, categoryFilter);
+        void loadCategories();
       } else {
-        await addProduct(payload);
+        const created = (await api.createProduct(payload)) as Product;
+        mergeProducts([created]);
         toast({ title: 'Item saved', description: payload.name });
         handleClear();
+        if (page !== 0) setPage(0);
+        else await loadPage(0, searchTerm, categoryFilter);
+        void loadCategories();
       }
     } catch (error: unknown) {
       toast({
@@ -281,9 +336,16 @@ export default function Products() {
     if (!selectedId || !can('products.delete')) return;
     try {
       const name = selected?.name || 'Item';
-      await deleteProduct(selectedId);
+      await api.deleteProduct(selectedId);
+      removeProduct(selectedId);
       toast({ title: 'Item deleted', description: name });
       handleClear();
+      const nextTotal = Math.max(0, total - 1);
+      const maxPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1);
+      const nextPage = Math.min(page, maxPage);
+      if (nextPage !== page) setPage(nextPage);
+      else await loadPage(nextPage, searchTerm, categoryFilter);
+      void loadCategories();
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -321,7 +383,7 @@ export default function Products() {
   }, [confirmDelete, form, selectedId, saving]);
 
   return (
-    <PageShell className="flex flex-col gap-3 !p-2 md:!p-3 !pb-0 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Item Definition"
         icon={Package}
@@ -355,7 +417,7 @@ export default function Products() {
       />
 
       {/* Entry form panel */}
-      <div className="rounded-md border bg-card shadow-sm">
+      <div className="shrink-0 rounded-md border bg-card shadow-sm">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           {selectedId ? `Editing: ${selected?.name || ''}` : 'New Item Entry'}
           {selectedId && (
@@ -549,17 +611,26 @@ export default function Products() {
       </div>
 
       {/* List toolbar */}
-      <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+      <div className="shrink-0 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
         <div className="relative flex-1">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setPage(0);
+            }}
             placeholder="Search by name, item code, barcode, company..."
             className="h-9 pl-9"
           />
         </div>
-        <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+        <Select
+          value={categoryFilter}
+          onValueChange={(value) => {
+            setCategoryFilter(value);
+            setPage(0);
+          }}
+        >
           <SelectTrigger className="h-9 w-full sm:w-[180px]">
             <SelectValue placeholder="Category" />
           </SelectTrigger>
@@ -572,14 +643,52 @@ export default function Products() {
             ))}
           </SelectContent>
         </Select>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-9"
+          onClick={refreshList}
+          disabled={listLoading}
+          title="Refresh list"
+        >
+          <RefreshCw className={cn('h-4 w-4', listLoading && 'animate-spin')} />
+        </Button>
         <div className="text-xs text-muted-foreground sm:text-right whitespace-nowrap px-1">
-          Showing <span className="font-semibold text-foreground">{filtered.length}</span> / {products.length} items
+          {listLoading && total === 0 ? (
+            'Loading…'
+          ) : total === 0 ? (
+            '0 items'
+          ) : (
+            <>
+              Showing{' '}
+              <span className="font-semibold text-foreground">
+                {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)}
+              </span>{' '}
+              of <span className="font-semibold text-foreground">{total}</span>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Dense item grid */}
-      <div className="rounded-md border overflow-hidden bg-card">
-        <div className="overflow-auto max-h-[calc(100vh-28rem)]">
+      {listError && (
+        <div className="shrink-0 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span className="flex-1">{listError}</span>
+          <Button type="button" variant="outline" size="sm" className="h-7" onClick={refreshList}>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {/* Dense item grid — fills leftover height; rows scroll; pager stays visible */}
+      <div className="min-h-0 flex-1 flex flex-col rounded-md border overflow-hidden bg-card relative">
+        {listLoading && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/50">
+            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+          </div>
+        )}
+        <div className="min-h-0 flex-1 overflow-auto">
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/60 hover:bg-muted/60">
@@ -598,16 +707,18 @@ export default function Products() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.length === 0 ? (
+              {pageItems.length === 0 && !listLoading ? (
                 <TableRow>
                   <TableCell colSpan={10} className="h-24 text-center text-muted-foreground text-sm">
-                    {products.length === 0
-                      ? 'No items in master. Fill the form above and press Save.'
-                      : 'No items match your search.'}
+                    {listError
+                      ? 'Could not load items.'
+                      : searchTerm.trim() || categoryFilter !== 'all'
+                        ? 'No items match your search.'
+                        : 'No items in master. Fill the form above and press Save.'}
                   </TableCell>
                 </TableRow>
               ) : (
-                filtered.map((product) => {
+                pageItems.map((product) => {
                   const low =
                     product.stock <= (product.reorderLevel ?? 5) && product.stock > 0;
                   const out = product.stock === 0;
@@ -683,6 +794,38 @@ export default function Products() {
             </TableBody>
           </Table>
         </div>
+
+        {total > 0 && (
+          <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+            <span className="text-xs text-muted-foreground">
+              Page {page + 1} of {totalPages}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listLoading || page <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+              >
+                <ChevronLeft className="h-4 w-4 mr-0.5" />
+                Prev
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listLoading || page >= totalPages - 1}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+                <ChevronRight className="h-4 w-4 ml-0.5" />
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       <HotkeyBar hint="Item Master">

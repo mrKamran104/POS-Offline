@@ -225,7 +225,7 @@ export default function Suppliers() {
   }, [confirmDelete, form, selectedId, saving]);
 
   return (
-    <PageShell className="flex flex-col gap-2 !p-2 md:!p-3 !pb-0 min-h-0">
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Supplier Definition"
         icon={Truck}
@@ -263,7 +263,7 @@ export default function Suppliers() {
         }
       />
 
-      <div className="rounded-md border bg-card">
+      <div className="shrink-0 rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase text-muted-foreground">
           {selectedId ? `Editing: ${selected?.name}` : 'New Supplier Entry'}
           {selectedId && (
@@ -299,7 +299,7 @@ export default function Suppliers() {
         </div>
       </div>
 
-      <div className="relative">
+      <div className="relative shrink-0">
         <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={searchTerm}
