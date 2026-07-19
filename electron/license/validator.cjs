@@ -6,6 +6,7 @@ const PUBLIC_KEY_PATH = path.join(__dirname, 'public.pem');
 const CLOCK_TOLERANCE_MS = 5 * 60 * 1000;
 /** Warn in UI this many days before online validation is required (no post-expiry grace). */
 const VALIDATION_WARNING_DAYS = 7;
+const EXPECTED_TYP = 'payilo-license-v2';
 
 async function verifyToken(token) {
   if (!fs.existsSync(PUBLIC_KEY_PATH)) {
@@ -37,6 +38,11 @@ function checkClockRollback(stored) {
   return null;
 }
 
+function tokenEpochOf(payload) {
+  const n = Number(payload?.tokenEpoch ?? payload?.token_epoch);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 async function evaluateLicense(_userDataDir, deviceInfo, stored) {
   if (!stored?.token) {
     return {
@@ -48,11 +54,42 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
     };
   }
 
+  if (stored.revoked) {
+    return {
+      status: 'invalid',
+      valid: false,
+      locked: true,
+      requiresOnline: true,
+      message: stored.revokeReason || 'License was revoked. Contact support.',
+    };
+  }
+
   const clockIssue = checkClockRollback(stored);
   if (clockIssue) return clockIssue;
 
   try {
     const payload = await verifyToken(stored.token);
+
+    if (payload.typ && payload.typ !== EXPECTED_TYP) {
+      return {
+        status: 'invalid',
+        valid: false,
+        locked: true,
+        message: 'Unsupported license token type.',
+      };
+    }
+
+    const epoch = tokenEpochOf(payload);
+    const minEpoch = Number(stored.minTokenEpoch || 0);
+    if (epoch != null && minEpoch > 0 && epoch < minEpoch) {
+      return {
+        status: 'invalid',
+        valid: false,
+        locked: true,
+        requiresOnline: true,
+        message: 'License was revoked. Contact support or re-validate online.',
+      };
+    }
 
     if (payload.deviceId && payload.deviceId !== deviceInfo.deviceId) {
       return {
@@ -111,6 +148,7 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
         nextValidationAt,
         daysRemaining,
         activatedAt: stored.activatedAt,
+        tokenEpoch: epoch ?? stored.tokenEpoch,
       };
     }
 
@@ -128,6 +166,7 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
       maxDevices: payload.maxDevices ?? stored.maxDevices,
       customerName: payload.customerName || payload.accountName || stored.customerName,
       deviceId: payload.deviceId,
+      tokenEpoch: epoch ?? stored.tokenEpoch,
     };
   } catch (err) {
     return {
@@ -144,5 +183,7 @@ module.exports = {
   verifyToken,
   evaluateLicense,
   checkClockRollback,
+  tokenEpochOf,
   VALIDATION_WARNING_DAYS,
+  EXPECTED_TYP,
 };

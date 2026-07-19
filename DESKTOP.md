@@ -72,6 +72,8 @@ Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged / `electron:dev` on
 
 **Phase 2 enforcement:** Electron writes a signed `license-gate.json` into the user data folder. The local desktop backend rejects `/api/*` (except `/api/health` and `/api/app/info`) with HTTP 402 until the gate is valid. Backup/restore and opening the data folder are also blocked while locked. Web/`npm run dev` backend is unchanged (`IS_DESKTOP` not set).
 
+**Phase 3:** JWTs carry `tokenEpoch` (bumped on admin block/renew). Background validate revokes locally if the server reports blocked. Release builds require a custom `LICENSE_APP_PEPPER` (`npm run license:assert-release-env`).
+
 ---
 
 ## Build installers

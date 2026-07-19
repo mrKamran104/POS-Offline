@@ -44,6 +44,7 @@ export interface LicenseStatus {
   nextValidationAt?: string;
   daysRemaining?: number;
   activatedAt?: string;
+  tokenEpoch?: number;
   /** @deprecated v1 fields — kept for backward compat in display helpers */
   startsAt?: string;
   expiresAt?: string;

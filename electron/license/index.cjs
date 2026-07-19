@@ -4,7 +4,7 @@ const { URL } = require('url');
 const config = require('./config.cjs');
 const { getOrCreateDeviceId } = require('./fingerprint.cjs');
 const { loadLicense, saveLicense } = require('./storage.cjs');
-const { verifyToken, evaluateLicense } = require('./validator.cjs');
+const { verifyToken, evaluateLicense, tokenEpochOf } = require('./validator.cjs');
 const { writeGateStatus } = require('./gateStatus.cjs');
 
 const OPPORTUNISTIC_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -40,7 +40,9 @@ function httpRequest(url, options, body) {
             const json = raw ? JSON.parse(raw) : {};
             if (res.statusCode >= 400) {
               const err = new Error(json.error || `HTTP ${res.statusCode}`);
-              err.code = json.requiresRenewal ? 'REQUIRES_RENEWAL' : undefined;
+              err.status = res.statusCode;
+              if (json.requiresRenewal) err.code = 'REQUIRES_RENEWAL';
+              else if (/blocked/i.test(String(json.error || ''))) err.code = 'LICENSE_BLOCKED';
               reject(err);
             } else {
               resolve(json);
@@ -74,6 +76,55 @@ function publishGate(userDataDir, status) {
     console.error('[license] failed to write gate status:', err.message || err);
   }
   return status;
+}
+
+function persistVerifiedToken(userDataDir, deviceInfo, base, response, payload) {
+  const epoch = tokenEpochOf(payload) ?? 1;
+  const prevMin = Number(base.minTokenEpoch || 0);
+  saveLicense(userDataDir, deviceInfo.fingerprintHash, {
+    ...base,
+    token: response.token,
+    licenseKey: base.licenseKey,
+    deviceId: deviceInfo.deviceId,
+    customerName: base.customerName || response.license?.customerName || null,
+    planName: response.planName || response.license?.planName || base.planName || null,
+    maxDevices: response.maxDevices ?? response.license?.maxDevices ?? base.maxDevices ?? null,
+    activatedAt: base.activatedAt || new Date().toISOString(),
+    lastTrustedTime: new Date().toISOString(),
+    nextValidationAt: response.nextValidationAt,
+    tokenEpoch: epoch,
+    minTokenEpoch: Math.max(prevMin, epoch),
+    revoked: false,
+    revokeReason: null,
+  });
+}
+
+async function revokeLocalLicense(userDataDir, reason) {
+  const deviceInfo = getOrCreateDeviceId(userDataDir);
+  const stored = loadLicense(userDataDir, deviceInfo.fingerprintHash);
+  if (!stored) {
+    return publishGate(userDataDir, {
+      status: 'invalid',
+      valid: false,
+      locked: true,
+      message: reason,
+    });
+  }
+
+  const epoch = Number(stored.tokenEpoch || 1);
+  saveLicense(userDataDir, deviceInfo.fingerprintHash, {
+    ...stored,
+    revoked: true,
+    revokeReason: reason,
+    minTokenEpoch: Math.max(Number(stored.minTokenEpoch || 0), epoch + 1),
+  });
+
+  const status = await evaluateLicense(
+    userDataDir,
+    deviceInfo,
+    loadLicense(userDataDir, deviceInfo.fingerprintHash)
+  );
+  return publishGate(userDataDir, status);
 }
 
 async function getLicenseStatus(userDataDir) {
@@ -125,19 +176,14 @@ async function activateLicense(userDataDir, licenseKey, deviceLabel) {
     fingerprintMeta: deviceInfo.fingerprintMeta,
   });
 
-  await verifyToken(response.token);
-
-  saveLicense(userDataDir, deviceInfo.fingerprintHash, {
-    token: response.token,
-    licenseKey: trimmed,
-    deviceId: deviceInfo.deviceId,
-    customerName: response.license?.customerName || null,
-    planName: response.license?.planName || response.planName || null,
-    maxDevices: response.maxDevices ?? response.license?.maxDevices ?? null,
-    activatedAt: new Date().toISOString(),
-    lastTrustedTime: new Date().toISOString(),
-    nextValidationAt: response.nextValidationAt,
-  });
+  const payload = await verifyToken(response.token);
+  persistVerifiedToken(
+    userDataDir,
+    deviceInfo,
+    { licenseKey: trimmed },
+    response,
+    payload
+  );
 
   const status = await evaluateLicense(
     userDataDir,
@@ -166,17 +212,8 @@ async function validateLicenseOnline(userDataDir) {
     throw new Error('License server returned no token');
   }
 
-  await verifyToken(response.token);
-
-  saveLicense(userDataDir, deviceInfo.fingerprintHash, {
-    ...stored,
-    token: response.token,
-    customerName: stored.customerName || response.license?.customerName || null,
-    planName: response.planName || stored.planName || null,
-    maxDevices: response.maxDevices ?? stored.maxDevices ?? null,
-    lastTrustedTime: new Date().toISOString(),
-    nextValidationAt: response.nextValidationAt,
-  });
+  const payload = await verifyToken(response.token);
+  persistVerifiedToken(userDataDir, deviceInfo, stored, response, payload);
 
   const status = await evaluateLicense(
     userDataDir,
@@ -188,8 +225,8 @@ async function validateLicenseOnline(userDataDir) {
 
 /**
  * If the local license is still within its offline window and the network is up,
- * refresh the token in the background. Failures (offline / server errors) are ignored
- * so the app keeps running until nextValidationAt.
+ * refresh the token in the background. Network failures are ignored.
+ * Server "blocked" responses revoke the local license immediately.
  */
 async function tryOpportunisticValidate(userDataDir) {
   if (config.skipLicenseCheck) return null;
@@ -200,7 +237,17 @@ async function tryOpportunisticValidate(userDataDir) {
       return null;
     }
     return await validateLicenseOnline(userDataDir);
-  } catch {
+  } catch (err) {
+    if (err?.code === 'LICENSE_BLOCKED' || (err?.status === 403 && /blocked/i.test(err.message || ''))) {
+      try {
+        await revokeLocalLicense(
+          userDataDir,
+          err.message || 'License blocked by administrator.'
+        );
+      } catch {
+        /* ignore */
+      }
+    }
     return null;
   }
 }
@@ -246,6 +293,7 @@ module.exports = {
   tryOpportunisticValidate,
   startOpportunisticValidation,
   stopOpportunisticValidation,
+  revokeLocalLicense,
   getDeviceInfo,
   isLicenseUnlocked,
   config,

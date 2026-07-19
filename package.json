@@ -20,10 +20,11 @@
     "electron:rebuild-native": "node scripts/rebuild-backend-native.cjs",
     "license:copy-public-key": "node scripts/copy-license-public-key.cjs",
     "license:assert-no-skip": "node scripts/assert-no-license-skip.cjs",
+    "license:assert-release-env": "node scripts/assert-release-license-env.cjs",
     "icons:prepare": "node scripts/prepare-icons.mjs",
     "electron:publish": "node scripts/build-and-publish.mjs",
-    "electron:build": "npm run license:assert-no-skip && npm run icons:prepare && npm run build && npm run license:copy-public-key && npm run electron:rebuild-native && electron-builder",
-    "electron:build:dir": "npm run license:assert-no-skip && npm run icons:prepare && npm run build && npm run license:copy-public-key && npm run electron:rebuild-native && electron-builder --dir",
+    "electron:build": "npm run license:assert-release-env && npm run icons:prepare && npm run build && npm run license:copy-public-key && npm run electron:rebuild-native && electron-builder",
+    "electron:build:dir": "npm run license:assert-release-env && npm run icons:prepare && npm run build && npm run license:copy-public-key && npm run electron:rebuild-native && electron-builder --dir",
     "postinstall": "electron-builder install-app-deps"
   },
   "dependencies": {
