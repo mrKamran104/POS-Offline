@@ -374,7 +374,8 @@ app.put('/api/users/:id/permissions', attachUser, requireAdmin, (req, res) => {
     const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
     res.json(formatUser(updated));
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    const status = error?.statusCode === 400 ? 400 : 500;
+    res.status(status).json({ error: error.message });
   }
 });
 

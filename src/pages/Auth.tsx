@@ -78,7 +78,7 @@ function LoginWindow({
           <p className="text-lg font-bold tracking-tight text-primary leading-snug">
             {BRAND.name}
           </p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground leading-snug">{BRAND.tagline}</p>
+          <p className="mt-0.5 pb-0.5 text-[11px] text-muted-foreground leading-snug">{BRAND.tagline}</p>
         </div>
       </div>
 
@@ -130,7 +130,8 @@ export default function Auth() {
         const data = await api.adminExists();
         if (!cancelled) setAdminExists(data.adminExists);
       } catch {
-        if (!cancelled) setAdminExists(true);
+        // Don't hide first-time setup if the API is temporarily unavailable.
+        if (!cancelled) setAdminExists(false);
       }
     };
 

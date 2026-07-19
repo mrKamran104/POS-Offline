@@ -23,7 +23,7 @@
     "license:assert-release-env": "node scripts/assert-release-license-env.cjs",
     "icons:prepare": "node scripts/prepare-icons.mjs",
     "electron:publish": "node scripts/build-and-publish.mjs",
-    "electron:restore-node-native": "npm rebuild better-sqlite3 --prefix backend",
+    "electron:restore-node-native": "node scripts/restore-node-native.cjs",
     "electron:build": "npm run license:assert-release-env && npm run icons:prepare && npm run build && npm run license:copy-public-key && npm run electron:rebuild-native && electron-builder && npm run electron:restore-node-native",
     "electron:build:dir": "npm run license:assert-release-env && npm run icons:prepare && npm run build && npm run license:copy-public-key && npm run electron:rebuild-native && electron-builder --dir && npm run electron:restore-node-native",
     "postinstall": "electron-builder install-app-deps"

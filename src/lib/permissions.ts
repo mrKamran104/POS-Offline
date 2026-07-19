@@ -298,13 +298,34 @@ const DEFAULT_ROUTE_PRIORITY: PageId[] = [
   'returns',
   'products',
   'purchases',
+  'purchaseReturns',
   'suppliers',
+  'payables',
+  'stockAdjust',
+  'stockReport',
+  'purchaseReport',
+  'itemProfit',
+  'agingReport',
+  'expenses',
+  'labels',
+  'quotations',
+  'priceList',
   'credit',
   'dayClose',
   'analytics',
+  'templates',
+  'settings',
+  'users',
   'profile',
   'about',
 ];
+
+/** Prefer `/` over `/pos` for the POS page. */
+const PAGE_ROUTES: Partial<Record<PageId, string>> = Object.fromEntries(
+  Object.entries(ROUTE_PAGES)
+    .filter(([route]) => route !== '/pos')
+    .map(([route, page]) => [page, route])
+);
 
 export function getDefaultRoute(
   role: AppRole | null | undefined,
@@ -313,12 +334,14 @@ export function getDefaultRoute(
   if (role === 'admin') return '/';
   const { pages } = resolvePermissions(role, custom);
   for (const page of DEFAULT_ROUTE_PRIORITY) {
-    if (pages.includes(page)) {
-      const route = Object.entries(ROUTE_PAGES).find(([, p]) => p === page)?.[0];
-      if (route) return route;
+    if (pages.includes(page) && PAGE_ROUTES[page]) {
+      return PAGE_ROUTES[page]!;
     }
   }
-  return '/profile';
+  for (const page of pages) {
+    if (PAGE_ROUTES[page]) return PAGE_ROUTES[page]!;
+  }
+  return '/auth';
 }
 
 export function getPageForPath(pathname: string): PageId | undefined {

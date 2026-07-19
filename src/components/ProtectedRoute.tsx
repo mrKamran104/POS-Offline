@@ -1,4 +1,4 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { canAccessPage, getDefaultRoute, type PageId } from '@/lib/permissions';
 import { Loader2 } from 'lucide-react';
@@ -11,6 +11,11 @@ interface ProtectedRouteProps {
   fallback?: string;
 }
 
+function samePath(a: string, b: string) {
+  const normalize = (p: string) => (p === '/pos' ? '/' : p.replace(/\/+$/, '') || '/');
+  return normalize(a) === normalize(b);
+}
+
 export function ProtectedRoute({
   children,
   requireAdmin = false,
@@ -18,6 +23,7 @@ export function ProtectedRoute({
   fallback,
 }: ProtectedRouteProps) {
   const { user, role, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -34,10 +40,17 @@ export function ProtectedRoute({
   const redirectTo = fallback ?? getDefaultRoute(role, user.permissions);
 
   if (requireAdmin && role !== 'admin') {
+    if (samePath(redirectTo, location.pathname) || redirectTo === '/auth') {
+      return <Navigate to="/auth" replace />;
+    }
     return <Navigate to={redirectTo} replace />;
   }
 
   if (page && !canAccessPage(role, page, user.permissions)) {
+    // Avoid redirect loops when the fallback page is also inaccessible.
+    if (samePath(redirectTo, location.pathname) || redirectTo === '/auth') {
+      return <Navigate to="/auth" replace />;
+    }
     return <Navigate to={redirectTo} replace />;
   }
 

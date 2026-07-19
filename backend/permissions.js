@@ -222,5 +222,12 @@ export function sanitizePermissionsPayload(pages, actions) {
   const safeActions = Array.isArray(actions)
     ? actions.filter((a) => ALL_ACTIONS.includes(a))
     : [];
+
+  if (!safePages.includes('pos') && !safePages.includes('profile')) {
+    const err = new Error('Cashier must have at least POS or Profile access.');
+    err.statusCode = 400;
+    throw err;
+  }
+
   return { pages: safePages, actions: safeActions };
 }

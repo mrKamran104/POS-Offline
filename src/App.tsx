@@ -1,4 +1,4 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -47,152 +47,190 @@ const isDesktop = isDesktopApp();
 
 function PageFallback() {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background">
-      <Loader2 className="w-8 h-8 animate-spin text-primary" />
+    <div className="flex min-h-[50vh] flex-1 items-center justify-center bg-background">
+      <Loader2 className="h-8 w-8 animate-spin text-primary" />
     </div>
+  );
+}
+
+function FullPageFallback() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background">
+      <Loader2 className="h-8 w-8 animate-spin text-primary" />
+    </div>
+  );
+}
+
+/** Keep Layout mounted; only page content suspends. */
+function AppPage({ children }: { children: ReactNode }) {
+  return (
+    <Layout>
+      <Suspense fallback={<PageFallback />}>{children}</Suspense>
+    </Layout>
   );
 }
 
 function AppRoutes() {
   return (
-    <Suspense fallback={<PageFallback />}>
-      <Routes>
-        <Route path="/auth" element={<Auth />} />
-        {isDesktop && <Route path="/license" element={<LicenseActivate />} />}
-        <Route path="/" element={
-          <ProtectedRoute page="pos">
-            <Layout><POS /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/products" element={
-          <ProtectedRoute page="products">
-            <Layout><Products /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/customers" element={
-          <ProtectedRoute page="customers">
-            <Layout><Customers /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/suppliers" element={
-          <ProtectedRoute page="suppliers">
-            <Layout><Suppliers /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/purchases" element={
-          <ProtectedRoute page="purchases">
-            <Layout><Purchases /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/purchase-returns" element={
-          <ProtectedRoute page="purchaseReturns">
-            <Layout><PurchaseReturns /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/payables" element={
-          <ProtectedRoute page="payables">
-            <Layout><Payables /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/stock-adjust" element={
-          <ProtectedRoute page="stockAdjust">
-            <Layout><StockAdjust /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/stock-report" element={
-          <ProtectedRoute page="stockReport">
-            <Layout><StockReport /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/purchase-report" element={
-          <ProtectedRoute page="purchaseReport">
-            <Layout><PurchaseReport /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/item-profit" element={
-          <ProtectedRoute page="itemProfit">
-            <Layout><ItemProfit /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/aging" element={
-          <ProtectedRoute page="agingReport">
-            <Layout><AgingReport /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/expenses" element={
-          <ProtectedRoute page="expenses">
-            <Layout><Expenses /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/labels" element={
-          <ProtectedRoute page="labels">
-            <Layout><Labels /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/quotations" element={
-          <ProtectedRoute page="quotations">
-            <Layout><Quotations /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/price-list" element={
-          <ProtectedRoute page="priceList">
-            <Layout><PriceList /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/credit" element={
-          <ProtectedRoute page="credit">
-            <Layout><Credit /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/day-close" element={
-          <ProtectedRoute page="dayClose">
-            <Layout><DayClosePage /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/pos" element={<Navigate to="/" replace />} />
-        <Route path="/invoices" element={
-          <ProtectedRoute page="invoices">
-            <Layout><Invoices /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/returns" element={
-          <ProtectedRoute page="returns">
-            <Layout><Returns /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/analytics" element={
-          <ProtectedRoute page="analytics">
-            <Layout><Analytics /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/profile" element={
-          <ProtectedRoute page="profile">
-            <Layout><Profile /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/about" element={
-          <ProtectedRoute page="about">
-            <Layout><About /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/users" element={
-          <ProtectedRoute page="users">
-            <Layout><Users /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/settings" element={
-          <ProtectedRoute page="settings">
-            <Layout><SettingsPage /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/templates" element={
-          <ProtectedRoute page="templates">
-            <Layout><Templates /></Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="*" element={<NotFound />} />
-      </Routes>
-    </Suspense>
+    <Routes>
+      <Route
+        path="/auth"
+        element={
+          <Suspense fallback={<FullPageFallback />}>
+            <Auth />
+          </Suspense>
+        }
+      />
+      {isDesktop && (
+        <Route
+          path="/license"
+          element={
+            <Suspense fallback={<FullPageFallback />}>
+              <LicenseActivate />
+            </Suspense>
+          }
+        />
+      )}
+      <Route path="/" element={
+        <ProtectedRoute page="pos">
+          <AppPage><POS /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/products" element={
+        <ProtectedRoute page="products">
+          <AppPage><Products /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/customers" element={
+        <ProtectedRoute page="customers">
+          <AppPage><Customers /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/suppliers" element={
+        <ProtectedRoute page="suppliers">
+          <AppPage><Suppliers /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/purchases" element={
+        <ProtectedRoute page="purchases">
+          <AppPage><Purchases /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/purchase-returns" element={
+        <ProtectedRoute page="purchaseReturns">
+          <AppPage><PurchaseReturns /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/payables" element={
+        <ProtectedRoute page="payables">
+          <AppPage><Payables /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/stock-adjust" element={
+        <ProtectedRoute page="stockAdjust">
+          <AppPage><StockAdjust /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/stock-report" element={
+        <ProtectedRoute page="stockReport">
+          <AppPage><StockReport /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/purchase-report" element={
+        <ProtectedRoute page="purchaseReport">
+          <AppPage><PurchaseReport /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/item-profit" element={
+        <ProtectedRoute page="itemProfit">
+          <AppPage><ItemProfit /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/aging" element={
+        <ProtectedRoute page="agingReport">
+          <AppPage><AgingReport /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/expenses" element={
+        <ProtectedRoute page="expenses">
+          <AppPage><Expenses /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/labels" element={
+        <ProtectedRoute page="labels">
+          <AppPage><Labels /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/quotations" element={
+        <ProtectedRoute page="quotations">
+          <AppPage><Quotations /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/price-list" element={
+        <ProtectedRoute page="priceList">
+          <AppPage><PriceList /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/credit" element={
+        <ProtectedRoute page="credit">
+          <AppPage><Credit /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/day-close" element={
+        <ProtectedRoute page="dayClose">
+          <AppPage><DayClosePage /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/pos" element={<Navigate to="/" replace />} />
+      <Route path="/invoices" element={
+        <ProtectedRoute page="invoices">
+          <AppPage><Invoices /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/returns" element={
+        <ProtectedRoute page="returns">
+          <AppPage><Returns /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/analytics" element={
+        <ProtectedRoute page="analytics">
+          <AppPage><Analytics /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/profile" element={
+        <ProtectedRoute page="profile">
+          <AppPage><Profile /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/about" element={
+        <ProtectedRoute page="about">
+          <AppPage><About /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/users" element={
+        <ProtectedRoute page="users">
+          <AppPage><Users /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/settings" element={
+        <ProtectedRoute page="settings">
+          <AppPage><SettingsPage /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/templates" element={
+        <ProtectedRoute page="templates">
+          <AppPage><Templates /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route
+        path="*"
+        element={
+          <Suspense fallback={<FullPageFallback />}>
+            <NotFound />
+          </Suspense>
+        }
+      />
+    </Routes>
   );
 }
 
