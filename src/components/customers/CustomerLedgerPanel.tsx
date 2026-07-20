@@ -1,0 +1,369 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '@/lib/api';
+import { usePermissions } from '@/hooks/usePermissions';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Loader2, Banknote, Printer, Trash2, Phone, User } from 'lucide-react';
+import { useToast } from '@/hooks/use-toast';
+import { SectionPanel } from '@/components/SectionPanel';
+import { useShopLocale } from '@/hooks/useShopLocale';
+import { usePrintAssets } from '@/hooks/usePrintAssets';
+import { printSimpleA4Table } from '@/lib/print';
+import type { CreditLedger, CreditPaymentMethod } from '@/types/pos';
+import { getErrorMessage } from '@/lib/errors';
+
+type CustomerLedgerPanelProps = {
+  customerId: string;
+  customerName?: string;
+  onBack?: () => void;
+  onBalanceChange?: (balance: number) => void;
+};
+
+/** Collect payments + account statement for one customer (Credit Ledger embed). */
+export function CustomerLedgerPanel({
+  customerId,
+  customerName,
+  onBalanceChange,
+}: CustomerLedgerPanelProps) {
+  const { can } = usePermissions();
+  const { formatMoney, formatDate } = useShopLocale();
+  const { settings } = usePrintAssets();
+  const { toast } = useToast();
+
+  const [ledger, setLedger] = useState<CreditLedger | null>(null);
+  const [ledgerLoading, setLedgerLoading] = useState(true);
+  const [payAmount, setPayAmount] = useState('');
+  const [payMethod, setPayMethod] = useState<CreditPaymentMethod>('cash');
+  const [payNotes, setPayNotes] = useState('');
+  const [paying, setPaying] = useState(false);
+  const [deletePaymentId, setDeletePaymentId] = useState<string | null>(null);
+
+  const loadLedger = useCallback(async () => {
+    setLedgerLoading(true);
+    try {
+      const data = (await api.getCreditLedger(customerId)) as CreditLedger;
+      setLedger(data);
+      onBalanceChange?.(data.balance);
+    } catch (error: unknown) {
+      toast({
+        title: 'Failed to load ledger',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+      setLedger(null);
+    } finally {
+      setLedgerLoading(false);
+    }
+  }, [customerId, onBalanceChange, toast]);
+
+  useEffect(() => {
+    setPayAmount('');
+    setPayNotes('');
+    setPayMethod('cash');
+    void loadLedger();
+  }, [loadLedger]);
+
+  const handlePrintStatement = () => {
+    if (!ledger) return;
+    printSimpleA4Table({
+      title: 'Credit Statement',
+      subtitle: `${ledger.customerName}${ledger.phone ? ` · ${ledger.phone}` : ''} · Balance ${formatMoney(ledger.balance)}`,
+      shopName: settings?.companyName || 'Payilo POS',
+      columns: [
+        { key: 'date', label: 'Date' },
+        { key: 'ref', label: 'Ref' },
+        { key: 'particulars', label: 'Particulars' },
+        { key: 'debit', label: 'Debit', align: 'right' },
+        { key: 'credit', label: 'Credit', align: 'right' },
+        { key: 'balance', label: 'Balance', align: 'right' },
+      ],
+      rows: ledger.entries.map((e) => ({
+        date: formatDate(e.createdAt, 'short'),
+        ref: e.ref,
+        particulars: e.description,
+        debit: e.debit > 0 ? formatMoney(e.debit) : '—',
+        credit: e.credit > 0 ? formatMoney(e.credit) : '—',
+        balance: formatMoney(e.balance),
+      })),
+      footerNote: `Closing balance ${formatMoney(ledger.balance)}`,
+    });
+  };
+
+  const handleCollect = async () => {
+    if (!can('credit.pay')) return;
+    const amount = parseFloat(payAmount);
+    if (!amount || amount <= 0) {
+      toast({ title: 'Enter a valid amount', variant: 'destructive' });
+      return;
+    }
+    setPaying(true);
+    try {
+      await api.createCreditPayment({
+        customerId,
+        amount,
+        method: payMethod,
+        notes: payNotes.trim() || undefined,
+      });
+      toast({ title: 'Payment collected' });
+      setPayAmount('');
+      setPayNotes('');
+      await loadLedger();
+    } catch (error: unknown) {
+      toast({
+        title: 'Collection failed',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  const handleDeletePayment = async () => {
+    if (!deletePaymentId || !can('credit.deletePayment')) return;
+    try {
+      await api.deleteCreditPayment(deletePaymentId);
+      toast({ title: 'Payment deleted' });
+      await loadLedger();
+    } catch (error: unknown) {
+      toast({
+        title: 'Delete failed',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    } finally {
+      setDeletePaymentId(null);
+    }
+  };
+
+  const displayName = ledger?.customerName || customerName || 'Customer';
+  const displayPhone = ledger?.phone || '';
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+      {/* Profile strip */}
+      <div className="shrink-0 rounded-md border bg-card px-3 py-2.5 flex flex-wrap items-center gap-3 justify-between">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+            <User className="h-4 w-4 text-muted-foreground" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-semibold truncate">{displayName}</p>
+            {displayPhone ? (
+              <p className="text-xs text-muted-foreground font-mono flex items-center gap-1">
+                <Phone className="h-3 w-3" />
+                {displayPhone}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge variant="secondary" className="h-8 px-3 font-semibold tabular-nums">
+            Due {ledger ? formatMoney(ledger.balance) : '—'}
+          </Badge>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8"
+            disabled={!ledger}
+            onClick={handlePrintStatement}
+          >
+            <Printer className="h-3.5 w-3.5 mr-1" />
+            Print statement
+          </Button>
+        </div>
+      </div>
+
+      {ledger && can('credit.pay') && ledger.balance > 0 ? (
+        <SectionPanel
+          tone="money"
+          title={`Collect · ${ledger.customerName}`}
+          icon={Banknote}
+          headerRight={
+            <Badge variant="outline" className="normal-case font-semibold tabular-nums">
+              Due {formatMoney(ledger.balance)}
+            </Badge>
+          }
+          bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-2"
+        >
+          <div className="flex flex-col gap-1">
+            <Label className="text-xs font-semibold">Collect amount</Label>
+            <Input
+              type="number"
+              min={0}
+              step="0.01"
+              value={payAmount}
+              onChange={(e) => setPayAmount(e.target.value)}
+              placeholder={String(ledger.balance)}
+              className="h-9"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label className="text-xs font-semibold">Method</Label>
+            <Select value={payMethod} onValueChange={(v) => setPayMethod(v as CreditPaymentMethod)}>
+              <SelectTrigger className="h-9">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="cash">Cash</SelectItem>
+                <SelectItem value="card">Card</SelectItem>
+                <SelectItem value="bank">Bank</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
+            <Label className="text-xs font-semibold">Notes</Label>
+            <Input
+              value={payNotes}
+              onChange={(e) => setPayNotes(e.target.value)}
+              className="h-9"
+              placeholder="Optional"
+            />
+          </div>
+          <div className="flex items-end">
+            <Button
+              type="button"
+              className="h-9 w-full font-bold"
+              disabled={paying}
+              onClick={() => void handleCollect()}
+            >
+              {paying ? (
+                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+              ) : (
+                <Banknote className="h-3.5 w-3.5 mr-1" />
+              )}
+              Collect
+            </Button>
+          </div>
+          <div className="col-span-2 md:col-span-4">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 text-xs"
+              onClick={() => setPayAmount(String(ledger.balance))}
+            >
+              Fill full balance ({formatMoney(ledger.balance)})
+            </Button>
+          </div>
+        </SectionPanel>
+      ) : null}
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+        <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
+          Account statement
+        </div>
+        <div className="app-h-scroll min-h-0 flex-1">
+          {ledgerLoading ? (
+            <div className="flex h-24 items-center justify-center">
+              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+            </div>
+          ) : !ledger ? (
+            <p className="text-center text-sm text-muted-foreground py-12">
+              Could not load this customer&apos;s ledger.
+            </p>
+          ) : ledger.entries.length === 0 ? (
+            <p className="text-center text-sm text-muted-foreground py-12">No ledger entries.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="h-8 text-xs">Date</TableHead>
+                  <TableHead className="h-8 text-xs">Ref</TableHead>
+                  <TableHead className="h-8 text-xs hidden sm:table-cell">Particulars</TableHead>
+                  <TableHead className="h-8 text-right text-xs">Debit</TableHead>
+                  <TableHead className="h-8 text-right text-xs">Credit</TableHead>
+                  <TableHead className="h-8 text-right text-xs">Balance</TableHead>
+                  <TableHead className="h-8 w-10" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {ledger.entries.map((e) => (
+                  <TableRow key={e.id} className="text-sm">
+                    <TableCell className="py-1.5 text-xs text-muted-foreground whitespace-nowrap">
+                      {formatDate(e.createdAt, 'short')}
+                    </TableCell>
+                    <TableCell className="py-1.5 font-mono text-xs">{e.ref}</TableCell>
+                    <TableCell className="py-1.5 hidden sm:table-cell text-muted-foreground text-xs">
+                      {e.description}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-right tabular-nums">
+                      {e.debit > 0 ? formatMoney(e.debit) : '—'}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-right tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {e.credit > 0 ? formatMoney(e.credit) : '—'}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                      {formatMoney(e.balance)}
+                    </TableCell>
+                    <TableCell className="py-1.5">
+                      {e.type === 'payment' && e.paymentId && can('credit.deletePayment') && (
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 text-destructive"
+                          onClick={() => setDeletePaymentId(e.paymentId!)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </div>
+      </div>
+
+      <AlertDialog open={!!deletePaymentId} onOpenChange={(o) => !o && setDeletePaymentId(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete credit payment?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will increase the customer&apos;s outstanding balance again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => void handleDeletePayment()}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

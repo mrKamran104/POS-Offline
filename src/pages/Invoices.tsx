@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
@@ -46,11 +46,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
+  RotateCcw,
+  ArrowLeft,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { SaleReturnsPanel } from '@/components/sales/SaleReturnsPanel';
 import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/list';
 import { Invoice } from '@/types/pos';
 import { cn } from '@/lib/utils';
@@ -62,11 +65,23 @@ const PAGE_SIZE = 50;
 
 export default function Invoices() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { deleteInvoice } = usePOS();
-  const { can, canViewProfit } = usePermissions();
+  const { can, canViewProfit, canAccessPage } = usePermissions();
   const { settings, logoUrl } = usePrintAssets();
   const { formatMoney, formatDate, dateKey, todayKey, subDaysFromKey, nowParts } = useShopLocale();
   const { toast } = useToast();
+
+  const showRegister = canAccessPage('invoices');
+  const showReturns = canAccessPage('returns');
+
+  const urlWantsReturn =
+    searchParams.get('return') === '1' || searchParams.get('tab') === 'returns';
+
+  const [returnMode, setReturnMode] = useState(
+    () => (urlWantsReturn && showReturns) || (!showRegister && showReturns)
+  );
+  const [returnInvoice, setReturnInvoice] = useState<Invoice | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [datePreset, setDatePreset] = useState<DatePreset>('all');
@@ -91,6 +106,118 @@ export default function Invoices() {
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const requestIdRef = useRef(0);
+  const returnInvoiceIdRef = useRef<string | null>(null);
+
+  const clearReturnQuery = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('return');
+    next.delete('invoice');
+    next.delete('tab');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const setReturnQuery = useCallback(
+    (invoiceId?: string | null) => {
+      const next = new URLSearchParams(searchParams);
+      next.set('return', '1');
+      next.delete('tab');
+      if (invoiceId) next.set('invoice', invoiceId);
+      else next.delete('invoice');
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const startReturn = useCallback(
+    (inv: Invoice) => {
+      setReturnInvoice(inv);
+      returnInvoiceIdRef.current = inv.id;
+      setReturnMode(true);
+      setReturnQuery(inv.id);
+    },
+    [setReturnQuery]
+  );
+
+  const startReturnsHistory = useCallback(() => {
+    setReturnInvoice(null);
+    returnInvoiceIdRef.current = null;
+    setReturnMode(true);
+    setReturnQuery(null);
+  }, [setReturnQuery]);
+
+  const backToRegister = useCallback(() => {
+    setReturnMode(false);
+    setReturnInvoice(null);
+    returnInvoiceIdRef.current = null;
+    clearReturnQuery();
+  }, [clearReturnQuery]);
+
+  // Sync return mode from URL / permission-only returns access
+  useEffect(() => {
+    if (!showReturns) {
+      if (returnMode) {
+        setReturnMode(false);
+        setReturnInvoice(null);
+        returnInvoiceIdRef.current = null;
+      }
+      return;
+    }
+
+    if (!showRegister) {
+      setReturnMode(true);
+    }
+
+    const wantReturn = searchParams.get('return') === '1' || searchParams.get('tab') === 'returns';
+    if (!wantReturn) return;
+
+    setReturnMode(true);
+
+    const invoiceId = searchParams.get('invoice');
+    if (!invoiceId) {
+      if (returnInvoiceIdRef.current !== null) {
+        setReturnInvoice(null);
+        returnInvoiceIdRef.current = null;
+      }
+      return;
+    }
+
+    if (returnInvoiceIdRef.current === invoiceId) {
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      const local =
+        (selectedInvoice?.id === invoiceId ? selectedInvoice : null) ||
+        pageItems.find((i) => i.id === invoiceId) ||
+        null;
+      if (local) {
+        if (!cancelled) {
+          setReturnInvoice(local);
+          returnInvoiceIdRef.current = local.id;
+        }
+        return;
+      }
+      try {
+        const items = (await api.getInvoices()) as Invoice[];
+        const found = items.find((i) => i.id === invoiceId) || null;
+        if (!cancelled) {
+          setReturnInvoice(found);
+          returnInvoiceIdRef.current = found?.id ?? null;
+        }
+      } catch {
+        if (!cancelled) {
+          setReturnInvoice(null);
+          returnInvoiceIdRef.current = null;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, showRegister, showReturns]);
 
   const dateRange = useMemo(() => {
     const today = todayKey();
@@ -150,12 +277,13 @@ export default function Invoices() {
   );
 
   useEffect(() => {
+    if (returnMode || !showRegister) return;
     const delay = searchTerm.trim() ? 250 : 0;
     const handle = window.setTimeout(() => {
       void loadPage(page, searchTerm, dateRange.from, dateRange.to);
     }, delay);
     return () => window.clearTimeout(handle);
-  }, [page, searchTerm, dateRange.from, dateRange.to, loadPage]);
+  }, [returnMode, showRegister, page, searchTerm, dateRange.from, dateRange.to, loadPage]);
 
   const selected =
     selectedInvoice ||
@@ -253,6 +381,35 @@ export default function Invoices() {
     }
   };
 
+  if (returnMode && showReturns) {
+    return (
+      <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
+        <PageTitleBar
+          title="Sale Return"
+          icon={RotateCcw}
+          subtitle="Return against invoice · Stock restore · F9 to process"
+          actions={
+            <>
+              {showRegister && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8"
+                  onClick={backToRegister}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5 mr-1" />
+                  Back to Register
+                </Button>
+              )}
+            </>
+          }
+        />
+        <SaleReturnsPanel initialInvoice={returnInvoice} onBack={backToRegister} />
+      </PageShell>
+    );
+  }
+
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
@@ -261,36 +418,54 @@ export default function Invoices() {
         subtitle="Select a bill for print / delete · Double-click for receipt"
         actions={
           <>
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/pos')}>
-            <ShoppingCart className="h-3.5 w-3.5 mr-1" />
-            New Sale
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-8"
-            onClick={handleRefresh}
-            disabled={refreshing}
-          >
-            <RefreshCw className={cn('h-3.5 w-3.5 mr-1', refreshing && 'animate-spin')} />
-            Refresh
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-8"
-            onClick={() => void handleExportCsv()}
-            disabled={exporting || total === 0 || listLoading}
-          >
-            {exporting ? (
-              <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-            ) : (
-              <Download className="h-3.5 w-3.5 mr-1" />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={() => navigate('/pos')}
+            >
+              <ShoppingCart className="h-3.5 w-3.5 mr-1" />
+              New Sale
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={handleRefresh}
+              disabled={refreshing}
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5 mr-1', refreshing && 'animate-spin')} />
+              Refresh
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={() => void handleExportCsv()}
+              disabled={exporting || total === 0 || listLoading}
+            >
+              {exporting ? (
+                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5 mr-1" />
+              )}
+              {exporting ? 'Exporting…' : 'Export CSV'}
+            </Button>
+            {showReturns && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8 text-muted-foreground"
+                onClick={startReturnsHistory}
+              >
+                <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                Returns history
+              </Button>
             )}
-            {exporting ? 'Exporting…' : 'Export CSV'}
-          </Button>
           </>
         }
       />
@@ -316,7 +491,9 @@ export default function Invoices() {
             </div>
           </div>
           <div className="space-y-1">
-            <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Period</Label>
+            <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+              Period
+            </Label>
             <Select
               value={datePreset}
               onValueChange={(v) => {
@@ -344,7 +521,9 @@ export default function Invoices() {
           {datePreset === 'custom' && (
             <>
               <div className="space-y-1">
-                <Label className="text-[11px] font-semibold uppercase text-muted-foreground">From</Label>
+                <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+                  From
+                </Label>
                 <Input
                   type="date"
                   value={fromDate}
@@ -356,7 +535,9 @@ export default function Invoices() {
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-[11px] font-semibold uppercase text-muted-foreground">To</Label>
+                <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+                  To
+                </Label>
                 <Input
                   type="date"
                   value={toDate}
@@ -380,7 +561,9 @@ export default function Invoices() {
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Net Sales</p>
-          <p className="text-lg font-bold tabular-nums text-primary">{formatMoney(summary.sales)}</p>
+          <p className="text-lg font-bold tabular-nums text-primary">
+            {formatMoney(summary.sales)}
+          </p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Discount</p>
@@ -529,7 +712,9 @@ export default function Invoices() {
             <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-muted-foreground">
               <Eye className="h-8 w-8 opacity-40" />
               <p className="text-sm font-medium">Select an invoice</p>
-              <p className="text-xs text-center">Click a row to view bill detail. Double-click to print receipt.</p>
+              <p className="text-xs text-center">
+                Click a row to view bill detail. Double-click to print receipt.
+              </p>
             </div>
           ) : (
             <>
@@ -570,9 +755,13 @@ export default function Invoices() {
                   <TableBody>
                     {selected.items.map((item, idx) => (
                       <TableRow key={`${item.productId}-${idx}`} className="text-sm">
-                        <TableCell className="py-1 text-xs text-muted-foreground">{idx + 1}</TableCell>
+                        <TableCell className="py-1 text-xs text-muted-foreground">
+                          {idx + 1}
+                        </TableCell>
                         <TableCell className="py-1 font-medium">{item.productName}</TableCell>
-                        <TableCell className="py-1 text-center tabular-nums">{item.quantity}</TableCell>
+                        <TableCell className="py-1 text-center tabular-nums">
+                          {item.quantity}
+                        </TableCell>
                         <TableCell className="py-1 text-right tabular-nums">
                           {formatMoney(item.sellingPrice)}
                         </TableCell>
@@ -588,7 +777,9 @@ export default function Invoices() {
               <div className="border-t bg-muted/30 p-3 space-y-1.5 text-sm">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Subtotal</span>
-                  <span className="tabular-nums font-medium">{formatMoney(selected.subtotal)}</span>
+                  <span className="tabular-nums font-medium">
+                    {formatMoney(selected.subtotal)}
+                  </span>
                 </div>
                 {selected.discount > 0 && (
                   <div className="flex justify-between text-destructive">
@@ -598,7 +789,9 @@ export default function Invoices() {
                 )}
                 <div className="flex justify-between border-t pt-1.5 font-bold">
                   <span>Net Total</span>
-                  <span className="text-primary tabular-nums">{formatMoney(selected.total)}</span>
+                  <span className="text-primary tabular-nums">
+                    {formatMoney(selected.total)}
+                  </span>
                 </div>
                 {canViewProfit && (
                   <div className="flex justify-between text-xs text-muted-foreground">
@@ -609,7 +802,9 @@ export default function Invoices() {
                   </div>
                 )}
                 {selected.notes && (
-                  <p className="text-[11px] text-muted-foreground pt-1 border-t">{selected.notes}</p>
+                  <p className="text-[11px] text-muted-foreground pt-1 border-t">
+                    {selected.notes}
+                  </p>
                 )}
                 <div className="flex flex-wrap gap-1.5 pt-2">
                   <Button
@@ -629,6 +824,17 @@ export default function Invoices() {
                     <FileText className="h-3.5 w-3.5 mr-1" />
                     A4
                   </Button>
+                  {can('returns.create') && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() => startReturn(selected)}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                      Return
+                    </Button>
+                  )}
                   {can('invoices.delete') && (
                     <Button
                       size="sm"
@@ -660,12 +866,16 @@ export default function Invoices() {
               Delete Invoice
             </DialogTitle>
             <DialogDescription>
-              Delete invoice <strong>{deleteDialog?.invoiceNumber}</strong>? Stock will be restored
-              to item master. This cannot be undone.
+              Delete invoice <strong>{deleteDialog?.invoiceNumber}</strong>? Stock will be
+              restored to item master. This cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteDialog(null)} disabled={deleting}>
+            <Button
+              variant="outline"
+              onClick={() => setDeleteDialog(null)}
+              disabled={deleting}
+            >
               Cancel
             </Button>
             <Button variant="destructive" onClick={handleDelete} disabled={deleting}>

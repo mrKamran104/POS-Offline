@@ -61,17 +61,22 @@ function purchaseItemToProduct(item: PurchaseItem): Product {
   };
 }
 
-/** Purchase returns editor — used as Purchases → Returns tab. */
-export function PurchaseReturnsPanel({
-  onActionsChange,
-}: {
-  /** Lift Save into parent PageTitleBar for consistent hub chrome. */
+type PurchaseReturnsPanelProps = {
+  /** Pre-load purchase from Purchases bill detail (or URL deep link). */
+  initialPurchase?: Purchase | null;
+  /** Lift Save into parent PageTitleBar. */
   onActionsChange?: (actions: {
     canSave: boolean;
     saving: boolean;
     onSave: () => void;
   } | null) => void;
-} = {}) {
+};
+
+/** Purchase returns editor — embedded from Purchases bill detail / Returns history. */
+export function PurchaseReturnsPanel({
+  initialPurchase = null,
+  onActionsChange,
+}: PurchaseReturnsPanelProps) {
   useEnsurePOSData('suppliers', 'purchases');
   const { suppliers, purchases, mergeProducts, patchProductStock } = usePOS();
   const { can } = usePermissions();
@@ -92,6 +97,7 @@ export function PurchaseReturnsPanel({
   const [apiMatches, setApiMatches] = useState<Product[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(false);
   const requestIdRef = useRef(0);
+  const seededPurchaseIdRef = useRef<string | null>(null);
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
@@ -112,7 +118,52 @@ export function PurchaseReturnsPanel({
     void loadHistory();
   }, [loadHistory]);
 
-  const selectedPurchase: Purchase | undefined = purchases.find((p) => p.id === purchaseId);
+  const applyPurchase = useCallback((p: Purchase | null) => {
+    if (!p) {
+      setPurchaseId('');
+      setSupplierId('');
+      setWalkInName('');
+      setLines([]);
+      setNotes('');
+      setSearchTerm('');
+      return;
+    }
+    setPurchaseId(p.id);
+    setSupplierId(p.supplierId || '');
+    setWalkInName('');
+    setNotes('');
+    setSearchTerm('');
+    setLines(
+      p.items.map((item) => ({
+        key: newKey(),
+        productId: item.productId,
+        productName: item.productName,
+        sku: item.sku,
+        quantity: 1,
+        tradePrice: item.tradePrice,
+        total: item.tradePrice,
+        currentStock: 0,
+      }))
+    );
+  }, []);
+
+  // Pre-load purchase from Purchases bill detail (or URL deep link).
+  useEffect(() => {
+    if (initialPurchase) {
+      if (seededPurchaseIdRef.current === initialPurchase.id) return;
+      seededPurchaseIdRef.current = initialPurchase.id;
+      applyPurchase(initialPurchase);
+      return;
+    }
+    if (seededPurchaseIdRef.current !== null) {
+      seededPurchaseIdRef.current = null;
+      applyPurchase(null);
+    }
+  }, [initialPurchase, applyPurchase]);
+
+  const selectedPurchase: Purchase | undefined =
+    purchases.find((p) => p.id === purchaseId) ||
+    (initialPurchase?.id === purchaseId ? initialPurchase : undefined);
   const supplierName =
     selectedPurchase?.supplierName ||
     suppliers.find((s) => s.id === supplierId)?.name ||
@@ -210,27 +261,16 @@ export function PurchaseReturnsPanel({
   };
 
   const onPickPurchase = (id: string) => {
-    setPurchaseId(id);
+    seededPurchaseIdRef.current = id || null;
     if (!id) {
-      setLines([]);
+      applyPurchase(null);
       return;
     }
-    const p = purchases.find((x) => x.id === id);
+    const p =
+      purchases.find((x) => x.id === id) ||
+      (initialPurchase?.id === id ? initialPurchase : undefined);
     if (!p) return;
-    setSupplierId(p.supplierId || '');
-    setWalkInName('');
-    setLines(
-      p.items.map((item) => ({
-        key: newKey(),
-        productId: item.productId,
-        productName: item.productName,
-        sku: item.sku,
-        quantity: 1,
-        tradePrice: item.tradePrice,
-        total: item.tradePrice,
-        currentStock: 0,
-      }))
-    );
+    applyPurchase(p);
   };
 
   const handleSave = async () => {
@@ -371,7 +411,13 @@ export function PurchaseReturnsPanel({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="__none__">Manual / no bill</SelectItem>
-                {purchases.slice(0, 80).map((p) => (
+                {(
+                  initialPurchase && !purchases.some((p) => p.id === initialPurchase.id)
+                    ? [initialPurchase, ...purchases]
+                    : purchases
+                )
+                  .slice(0, 80)
+                  .map((p) => (
                   <SelectItem key={p.id} value={p.id}>
                     {p.purchaseNumber} · {p.supplierName}
                   </SelectItem>

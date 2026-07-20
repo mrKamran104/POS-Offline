@@ -223,7 +223,7 @@ export default function SettingsPage() {
       <PageTitleBar
         title="Settings"
         icon={Settings}
-        subtitle="Locale · sales · inventory alerts"
+        subtitle="Admin setup · locale · sales · inventory alerts"
         notice={
           isDirty ? (
             <p className="text-[11px] text-amber-700 dark:text-amber-400">

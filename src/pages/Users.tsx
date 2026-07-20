@@ -271,7 +271,7 @@ export default function Users() {
       <PageTitleBar
         title="Shop Accounts"
         icon={Shield}
-        subtitle="Admin + up to 5 cashiers · page / action access"
+        subtitle="Admin setup · cashiers & page / action access"
         actions={
           canAddCashier ? (
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

@@ -45,13 +45,13 @@ import {
   Minus,
   Plus,
   PackagePlus,
-  PackageMinus,
+  RotateCcw,
+  ArrowLeft,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
-import { HubTabBar } from '@/components/HubTabBar';
 import { PurchaseReturnsPanel } from '@/components/purchases/PurchaseReturnsPanel';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
@@ -98,35 +98,108 @@ export default function Purchases() {
   const showStockIn = canAccessPage('purchases');
   const showReturns = canAccessPage('purchaseReturns');
 
-  const parseTab = (raw: string | null): 'stock-in' | 'returns' => {
-    if (raw === 'returns' && showReturns) return 'returns';
-    if ((raw === 'stock-in' || !raw) && showStockIn) return 'stock-in';
-    if (showStockIn) return 'stock-in';
-    return 'returns';
-  };
+  const urlWantsReturn =
+    searchParams.get('return') === '1' || searchParams.get('tab') === 'returns';
 
-  const [activeTab, setActiveTab] = useState<'stock-in' | 'returns'>(() =>
-    parseTab(searchParams.get('tab'))
+  const [returnMode, setReturnMode] = useState(
+    () => (urlWantsReturn && showReturns) || (!showStockIn && showReturns)
   );
-
-  useEffect(() => {
-    setActiveTab(parseTab(searchParams.get('tab')));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, showStockIn, showReturns]);
-
-  const setTab = (id: 'stock-in' | 'returns') => {
-    setActiveTab(id);
-    const next = new URLSearchParams(searchParams);
-    if (id === 'stock-in') next.delete('tab');
-    else next.set('tab', id);
-    setSearchParams(next, { replace: true });
-  };
+  const [returnPurchase, setReturnPurchase] = useState<Purchase | null>(null);
+  const returnPurchaseIdRef = useRef<string | null>(null);
 
   const [returnsActions, setReturnsActions] = useState<{
     canSave: boolean;
     saving: boolean;
     onSave: () => void;
   } | null>(null);
+
+  const clearReturnQuery = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('return');
+    next.delete('purchase');
+    next.delete('tab');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const setReturnQuery = useCallback(
+    (purchaseId?: string | null) => {
+      const next = new URLSearchParams(searchParams);
+      next.set('return', '1');
+      next.delete('tab');
+      if (purchaseId) next.set('purchase', purchaseId);
+      else next.delete('purchase');
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const startReturn = useCallback(
+    (p: Purchase) => {
+      setReturnPurchase(p);
+      returnPurchaseIdRef.current = p.id;
+      setReturnMode(true);
+      setReturnQuery(p.id);
+    },
+    [setReturnQuery]
+  );
+
+  const startReturnsHistory = useCallback(() => {
+    setReturnPurchase(null);
+    returnPurchaseIdRef.current = null;
+    setReturnMode(true);
+    setReturnQuery(null);
+  }, [setReturnQuery]);
+
+  const backToPurchases = useCallback(() => {
+    setReturnMode(false);
+    setReturnPurchase(null);
+    returnPurchaseIdRef.current = null;
+    clearReturnQuery();
+  }, [clearReturnQuery]);
+
+  // Sync return mode from URL / permission-only returns access
+  useEffect(() => {
+    if (!showReturns) {
+      if (returnMode) {
+        setReturnMode(false);
+        setReturnPurchase(null);
+        returnPurchaseIdRef.current = null;
+      }
+      return;
+    }
+
+    if (!showStockIn) {
+      setReturnMode(true);
+    }
+
+    const wantReturn = searchParams.get('return') === '1' || searchParams.get('tab') === 'returns';
+    if (!wantReturn) return;
+
+    setReturnMode(true);
+
+    const purchaseId = searchParams.get('purchase');
+    if (!purchaseId) {
+      if (returnPurchaseIdRef.current !== null) {
+        setReturnPurchase(null);
+        returnPurchaseIdRef.current = null;
+      }
+      return;
+    }
+
+    if (returnPurchaseIdRef.current === purchaseId) {
+      return;
+    }
+
+    const local = purchases.find((p) => p.id === purchaseId) || null;
+    if (local) {
+      setReturnPurchase(local);
+      returnPurchaseIdRef.current = local.id;
+    } else {
+      setReturnPurchase(null);
+      returnPurchaseIdRef.current = null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, showStockIn, showReturns, purchases]);
 
   const [supplierId, setSupplierId] = useState<string>('');
   const [walkInName, setWalkInName] = useState('');
@@ -401,7 +474,7 @@ export default function Purchases() {
   };
 
   useEffect(() => {
-    if (activeTab !== 'stock-in') return;
+    if (returnMode) return;
     const onKey = (e: KeyboardEvent) => {
       if (deleteTarget) return;
       if (e.key === 'F2') {
@@ -421,109 +494,110 @@ export default function Purchases() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, deleteTarget, lines, saving, supplierId]);
+  }, [returnMode, deleteTarget, lines, saving, supplierId]);
 
-  const tabMeta =
-    activeTab === 'returns'
-      ? {
-          subtitle: 'Return stock to supplier · Reduce on-hand',
-          icon: PackageMinus,
-        }
-      : {
-          subtitle: 'Buy stock · Update trade price · Batch / expiry',
-          icon: PackagePlus,
-        };
-
-  const hubTabs = useMemo(() => {
-    const tabs: { id: string; label: string; icon: typeof PackagePlus; hint: string }[] = [];
-    if (showStockIn) {
-      tabs.push({
-        id: 'stock-in',
-        label: 'Stock In',
-        icon: PackagePlus,
-        hint: 'Receive supplier goods · trade price & batch update stock',
-      });
-    }
-    if (showReturns) {
-      tabs.push({
-        id: 'returns',
-        label: 'Returns',
-        icon: PackageMinus,
-        hint: 'Send stock back to supplier · history on the right (wide screens)',
-      });
-    }
-    return tabs;
-  }, [showStockIn, showReturns]);
+  if (returnMode && showReturns) {
+    return (
+      <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
+        <PageTitleBar
+          title="Purchase Return"
+          icon={RotateCcw}
+          subtitle="Return stock to supplier · Reduce on-hand · F9 to save"
+          actions={
+            <>
+              {showStockIn && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8"
+                  onClick={backToPurchases}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5 mr-1" />
+                  Back to Purchases
+                </Button>
+              )}
+              {returnsActions && can('purchaseReturns.create') && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 font-bold"
+                  disabled={returnsActions.saving || !returnsActions.canSave}
+                  onClick={returnsActions.onSave}
+                >
+                  {returnsActions.saving ? (
+                    <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5 mr-1" />
+                  )}
+                  Save Return
+                </Button>
+              )}
+            </>
+          }
+        />
+        <PurchaseReturnsPanel
+          initialPurchase={returnPurchase}
+          onActionsChange={setReturnsActions}
+        />
+      </PageShell>
+    );
+  }
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Purchases"
-        icon={tabMeta.icon}
-        subtitle={tabMeta.subtitle}
+        icon={PackagePlus}
+        subtitle="Buy stock · Update trade price · Batch / expiry"
         actions={
-          activeTab === 'stock-in' ? (
-            <>
-              {can('purchases.create') && (
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-8 font-bold"
-                  disabled={saving || lines.length === 0}
-                  onClick={() => void handleSave()}
-                >
-                  {saving ? (
-                    <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5 mr-1" />
-                  )}
-                  Save Purchase
-                </Button>
-              )}
-              <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleNew}>
-                <Eraser className="h-3.5 w-3.5 mr-1" />
-                Clear
-              </Button>
+          <>
+            {can('purchases.create') && (
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
-                className="h-8"
-                onClick={() => navigate('/suppliers')}
+                className="h-8 font-bold"
+                disabled={saving || lines.length === 0}
+                onClick={() => void handleSave()}
               >
-                <Users className="h-3.5 w-3.5 mr-1" />
-                Suppliers
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5 mr-1" />
+                )}
+                Save Purchase
               </Button>
-            </>
-          ) : returnsActions && can('purchaseReturns.create') ? (
+            )}
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleNew}>
+              <Eraser className="h-3.5 w-3.5 mr-1" />
+              Clear
+            </Button>
             <Button
               type="button"
               size="sm"
-              className="h-8 font-bold"
-              disabled={returnsActions.saving || !returnsActions.canSave}
-              onClick={returnsActions.onSave}
+              variant="outline"
+              className="h-8"
+              onClick={() => navigate('/suppliers')}
             >
-              {returnsActions.saving ? (
-                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-              ) : (
-                <Save className="h-3.5 w-3.5 mr-1" />
-              )}
-              Save Return
+              <Users className="h-3.5 w-3.5 mr-1" />
+              Suppliers
             </Button>
-          ) : null
+            {showReturns && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8 text-muted-foreground"
+                onClick={startReturnsHistory}
+              >
+                <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                Returns history
+              </Button>
+            )}
+          </>
         }
       />
 
-      <HubTabBar
-        tabs={hubTabs}
-        value={activeTab}
-        onChange={(id) => setTab(id as 'stock-in' | 'returns')}
-      />
-
-      {activeTab === 'returns' ? (
-        <PurchaseReturnsPanel onActionsChange={setReturnsActions} />
-      ) : (
-        <>
       <SectionPanel
         tone="inbound"
         title="Purchase Entry"
@@ -947,6 +1021,30 @@ export default function Purchases() {
                 {selectedPurchase.notes && (
                   <p className="mt-2 text-xs text-muted-foreground">{selectedPurchase.notes}</p>
                 )}
+                <div className="flex flex-wrap gap-1.5 pt-2">
+                  {can('purchaseReturns.create') && showReturns && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() => startReturn(selectedPurchase)}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                      Return
+                    </Button>
+                  )}
+                  {can('purchases.delete') && (
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      className="h-8"
+                      onClick={() => setDeleteTarget(selectedPurchase)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 mr-1" />
+                      Delete
+                    </Button>
+                  )}
+                </div>
               </>
             ) : (
               <p className="text-muted-foreground text-center py-10 text-sm">
@@ -963,8 +1061,6 @@ export default function Purchases() {
         <Hotkey keys="F9" label="Save Purchase" />
         <Hotkey keys="Enter" label="Add Item" />
       </HotkeyBar>
-        </>
-      )}
 
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
         <AlertDialogContent>

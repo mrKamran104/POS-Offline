@@ -12,17 +12,14 @@ import {
   Menu,
   Info,
   Settings,
-  RotateCcw,
   Truck,
   PackagePlus,
-  Wallet,
   CalendarCheck,
   HandCoins,
   SlidersHorizontal,
   Boxes,
   ClipboardList,
   TrendingUp,
-  Hourglass,
   Receipt,
   FilePenLine,
   ScrollText,
@@ -72,8 +69,6 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { name: 'POS', href: '/', icon: ShoppingCart, page: 'pos' },
       { name: 'Sale Register', href: '/invoices', icon: FileText, page: 'invoices' },
-      { name: 'Sale Return', href: '/returns', icon: RotateCcw, page: 'returns' },
-      { name: 'Credit Ledger', href: '/credit', icon: Wallet, page: 'credit' },
       { name: 'Day Close', href: '/day-close', icon: CalendarCheck, page: 'dayClose' },
     ],
   },
@@ -99,7 +94,6 @@ const NAV_GROUPS: NavGroup[] = [
       { name: 'Purchase Report', href: '/purchase-report', icon: ClipboardList, page: 'purchaseReport' },
       { name: 'Profit / Loss', href: '/profit-loss', icon: CircleDollarSign, page: 'profitLoss' },
       { name: 'Item Profit', href: '/item-profit', icon: TrendingUp, page: 'itemProfit' },
-      { name: 'Customer Aging', href: '/aging', icon: Hourglass, page: 'agingReport' },
       { name: 'Audit Trail', href: '/audit-report', icon: ScrollText, page: 'auditReport' },
     ],
   },
@@ -108,14 +102,11 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'System',
     items: [
       { name: 'Cash Book / Expense', href: '/expenses', icon: Receipt, page: 'expenses' },
+      { name: 'Shop Accounts', href: '/users', icon: Shield, page: 'users' },
+      { name: 'Settings', href: '/settings', icon: Settings, page: 'settings' },
       { name: 'About', href: '/about', icon: Info, page: 'about' },
     ],
   },
-];
-
-const ADMIN_NAV: NavItem[] = [
-  { name: 'Shop Accounts', href: '/users', icon: Shield, page: 'users' },
-  { name: 'Settings', href: '/settings', icon: Settings, page: 'settings' },
 ];
 
 function navClass(active: boolean, collapsed: boolean) {
@@ -170,7 +161,6 @@ function MenuDotToggle({
 
 type NavContentProps = {
   groups: NavGroup[];
-  adminSectionNav: NavItem[];
   pathname: string;
   collapsed?: boolean;
   onNavigate?: () => void;
@@ -183,7 +173,6 @@ type NavContentProps = {
 /** Stable component (not nested in Layout) so route changes don't remount and reset scroll */
 function NavContent({
   groups,
-  adminSectionNav,
   pathname,
   collapsed = false,
   onNavigate,
@@ -254,48 +243,6 @@ function NavContent({
             </div>
           </div>
         ))}
-
-        {adminSectionNav.length > 0 && (
-          <div>
-            {!collapsed ? (
-              <p className="px-2 mb-1 text-[10px] font-bold uppercase tracking-wider text-primary/60">
-                Admin
-              </p>
-            ) : (
-              <div className="mx-2 mb-1 border-t border-sidebar-border/80" />
-            )}
-            <div className="space-y-0.5">
-              {adminSectionNav.map((item) => {
-                const Icon = item.icon;
-                const isActive = pathname === item.href;
-                const link = (
-                  <Link
-                    to={item.href}
-                    onClick={onNavigate}
-                    className={navClass(isActive, collapsed)}
-                  >
-                    {isActive && !collapsed && (
-                      <span className="absolute left-0 top-1 bottom-1 w-0.5 rounded-r bg-primary-foreground/90" />
-                    )}
-                    <Icon className="w-4 h-4 shrink-0 opacity-90" />
-                    {!collapsed && <span className="truncate">{item.name}</span>}
-                  </Link>
-                );
-                if (!collapsed) {
-                  return <div key={item.name}>{link}</div>;
-                }
-                return (
-                  <Tooltip key={item.name}>
-                    <TooltipTrigger asChild>{link}</TooltipTrigger>
-                    <TooltipContent side="right" className="text-xs">
-                      {item.name}
-                    </TooltipContent>
-                  </Tooltip>
-                );
-              })}
-            </div>
-          </div>
-        )}
       </nav>
 
       {user && (
@@ -436,13 +383,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
           if (item.page === 'purchases') {
             return canAccessPage('purchases') || canAccessPage('purchaseReturns');
           }
+          if (item.page === 'invoices') {
+            return canAccessPage('invoices') || canAccessPage('returns');
+          }
+          if (item.page === 'customers') {
+            return (
+              canAccessPage('customers') ||
+              canAccessPage('credit') ||
+              canAccessPage('agingReport')
+            );
+          }
+          if (item.page === 'settings') {
+            return canAccessPage('settings') || canAccessPage('templates');
+          }
           return canAccessPage(item.page);
         }),
       })).filter((g) => g.items.length > 0),
     [canAccessPage, enableDayClose]
   );
-
-  const adminSectionNav = ADMIN_NAV.filter((item) => canAccessPage(item.page));
 
   const handleLogout = async () => {
     await signOut();
@@ -453,7 +411,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const navProps = {
     groups,
-    adminSectionNav,
     pathname: location.pathname,
     user,
     role,
