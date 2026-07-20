@@ -35,6 +35,7 @@ import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { ListLoadingOverlay, ListEmptyRow } from '@/components/list';
 import type { Expense } from '@/types/pos';
@@ -172,12 +173,12 @@ export default function Expenses() {
         }
       />
 
-      <div className="shrink-0 rounded-md border bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase text-muted-foreground flex items-center gap-2">
-          <Receipt className="h-3.5 w-3.5" />
-          New Expense
-        </div>
-        <div className="p-3 grid grid-cols-2 md:grid-cols-5 gap-2.5">
+      <SectionPanel
+        tone="expense"
+        title="New Expense"
+        icon={Receipt}
+        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-5 gap-2.5"
+      >
           <div className="flex flex-col gap-1">
             <Label className="text-xs font-semibold">Category</Label>
             <Select value={category} onValueChange={setCategory}>
@@ -236,8 +237,7 @@ export default function Expenses() {
               className="h-9"
             />
           </div>
-        </div>
-      </div>
+      </SectionPanel>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">

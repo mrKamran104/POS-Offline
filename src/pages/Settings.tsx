@@ -219,9 +219,9 @@ export default function SettingsPage() {
     taxPreviewRate > 0 ? Math.round(((1000 * taxPreviewRate) / 100) * 100) / 100 : 0;
 
   return (
-    <PageShell fillViewport>
+    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Shop Settings"
+        title="Settings"
         icon={Settings}
         subtitle="Locale · sales · inventory alerts"
         notice={
@@ -233,10 +233,10 @@ export default function SettingsPage() {
         }
         actions={
           <>
-            <Button type="button" size="sm" variant="outline" className="h-8" asChild>
+            <Button type="button" variant="outline" size="sm" className="h-8" asChild>
               <Link to="/templates">
                 <LayoutTemplate className="mr-1.5 h-3.5 w-3.5" />
-                Print templates
+                Invoice Setup
               </Link>
             </Button>
             <Button

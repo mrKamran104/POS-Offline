@@ -30,6 +30,7 @@ import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Supplier } from '@/types/pos';
 import { cn } from '@/lib/utils';
@@ -264,16 +265,19 @@ export default function Suppliers() {
         }
       />
 
-      <div className="shrink-0 rounded-md border bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase text-muted-foreground">
-          {selectedId ? `Editing: ${selected?.name}` : 'New Supplier Entry'}
-          {selectedId && (
+      <SectionPanel
+        tone={selectedId ? 'edit' : 'inbound'}
+        title={selectedId ? `Editing: ${selected?.name}` : 'New Supplier Entry'}
+        icon={Truck}
+        headerRight={
+          selectedId ? (
             <Badge variant="secondary" className="ml-2 normal-case font-normal">
               Edit Mode
             </Badge>
-          )}
-        </div>
-        <div className="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5">
+          ) : null
+        }
+        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5"
+      >
           <Field label="Supplier Name *" className="col-span-2">
             <Input ref={nameRef} value={form.name} onChange={(e) => setField('name', e.target.value)} className="h-9" />
           </Field>
@@ -297,8 +301,7 @@ export default function Suppliers() {
               placeholder="Optional"
             />
           </Field>
-        </div>
-      </div>
+      </SectionPanel>
 
       <div className="relative shrink-0">
         <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />

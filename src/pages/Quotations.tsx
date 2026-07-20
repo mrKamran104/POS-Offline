@@ -39,6 +39,7 @@ import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { computeBillTax } from '@/lib/tax';
@@ -308,16 +309,18 @@ export default function Quotations() {
         }
       />
 
-      <div className="shrink-0 rounded-md border bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase text-muted-foreground flex items-center gap-2">
-          <FileText className="h-3.5 w-3.5" />
-          Build Quote
-          {lines.length > 0 && (
+      <SectionPanel
+        tone="inbound"
+        title="Build Quote"
+        icon={FileText}
+        headerRight={
+          lines.length > 0 ? (
             <Badge variant="secondary" className="normal-case font-normal">
               {lines.length} lines · {formatMoney(total)}
             </Badge>
-          )}
-        </div>
+          ) : null
+        }
+      >
         <div className="p-3 grid grid-cols-2 md:grid-cols-4 gap-2.5">
           <div className="flex flex-col gap-1">
             <Label className="text-xs font-semibold">Customer</Label>
@@ -466,7 +469,7 @@ export default function Quotations() {
             </div>
           </div>
         )}
-      </div>
+      </SectionPanel>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">

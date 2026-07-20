@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { api } from '@/lib/api';
@@ -45,11 +45,15 @@ import {
   Minus,
   Plus,
   PackagePlus,
+  PackageMinus,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { HubTabBar } from '@/components/HubTabBar';
+import { PurchaseReturnsPanel } from '@/components/purchases/PurchaseReturnsPanel';
+import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Product, Purchase, PurchaseItem } from '@/types/pos';
 import { cn } from '@/lib/utils';
@@ -86,9 +90,43 @@ export default function Purchases() {
   const navigate = useNavigate();
   useEnsurePOSData('suppliers', 'purchases');
   const { suppliers, purchases, addPurchase, deletePurchase, mergeProducts } = usePOS();
-  const { can } = usePermissions();
+  const { can, canAccessPage } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const showStockIn = canAccessPage('purchases');
+  const showReturns = canAccessPage('purchaseReturns');
+
+  const parseTab = (raw: string | null): 'stock-in' | 'returns' => {
+    if (raw === 'returns' && showReturns) return 'returns';
+    if ((raw === 'stock-in' || !raw) && showStockIn) return 'stock-in';
+    if (showStockIn) return 'stock-in';
+    return 'returns';
+  };
+
+  const [activeTab, setActiveTab] = useState<'stock-in' | 'returns'>(() =>
+    parseTab(searchParams.get('tab'))
+  );
+
+  useEffect(() => {
+    setActiveTab(parseTab(searchParams.get('tab')));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, showStockIn, showReturns]);
+
+  const setTab = (id: 'stock-in' | 'returns') => {
+    setActiveTab(id);
+    const next = new URLSearchParams(searchParams);
+    if (id === 'stock-in') next.delete('tab');
+    else next.set('tab', id);
+    setSearchParams(next, { replace: true });
+  };
+
+  const [returnsActions, setReturnsActions] = useState<{
+    canSave: boolean;
+    saving: boolean;
+    onSave: () => void;
+  } | null>(null);
 
   const [supplierId, setSupplierId] = useState<string>('');
   const [walkInName, setWalkInName] = useState('');
@@ -363,6 +401,7 @@ export default function Purchases() {
   };
 
   useEffect(() => {
+    if (activeTab !== 'stock-in') return;
     const onKey = (e: KeyboardEvent) => {
       if (deleteTarget) return;
       if (e.key === 'F2') {
@@ -382,51 +421,122 @@ export default function Purchases() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, lines, saving, supplierId]);
+  }, [activeTab, deleteTarget, lines, saving, supplierId]);
+
+  const tabMeta =
+    activeTab === 'returns'
+      ? {
+          subtitle: 'Return stock to supplier · Reduce on-hand',
+          icon: PackageMinus,
+        }
+      : {
+          subtitle: 'Buy stock · Update trade price · Batch / expiry',
+          icon: PackagePlus,
+        };
+
+  const hubTabs = useMemo(() => {
+    const tabs: { id: string; label: string; icon: typeof PackagePlus; hint: string }[] = [];
+    if (showStockIn) {
+      tabs.push({
+        id: 'stock-in',
+        label: 'Stock In',
+        icon: PackagePlus,
+        hint: 'Receive supplier goods · trade price & batch update stock',
+      });
+    }
+    if (showReturns) {
+      tabs.push({
+        id: 'returns',
+        label: 'Returns',
+        icon: PackageMinus,
+        hint: 'Send stock back to supplier · history on the right (wide screens)',
+      });
+    }
+    return tabs;
+  }, [showStockIn, showReturns]);
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Purchase / Stock In"
-        icon={PackagePlus}
-        subtitle="Buy stock · Update trade price · Batch / expiry"
+        title="Purchases"
+        icon={tabMeta.icon}
+        subtitle={tabMeta.subtitle}
         actions={
-          <>
-          {can('purchases.create') && (
+          activeTab === 'stock-in' ? (
+            <>
+              {can('purchases.create') && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 font-bold"
+                  disabled={saving || lines.length === 0}
+                  onClick={() => void handleSave()}
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5 mr-1" />
+                  )}
+                  Save Purchase
+                </Button>
+              )}
+              <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleNew}>
+                <Eraser className="h-3.5 w-3.5 mr-1" />
+                Clear
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8"
+                onClick={() => navigate('/suppliers')}
+              >
+                <Users className="h-3.5 w-3.5 mr-1" />
+                Suppliers
+              </Button>
+            </>
+          ) : returnsActions && can('purchaseReturns.create') ? (
             <Button
               type="button"
               size="sm"
               className="h-8 font-bold"
-              disabled={saving || lines.length === 0}
-              onClick={() => void handleSave()}
+              disabled={returnsActions.saving || !returnsActions.canSave}
+              onClick={returnsActions.onSave}
             >
-              {saving ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
-              Save Purchase
+              {returnsActions.saving ? (
+                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+              ) : (
+                <Save className="h-3.5 w-3.5 mr-1" />
+              )}
+              Save Return
             </Button>
-          )}
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleNew}>
-            <Eraser className="h-3.5 w-3.5 mr-1" />
-            Clear
-          </Button>
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/suppliers')}>
-            <Users className="h-3.5 w-3.5 mr-1" />
-            Suppliers
-          </Button>
-          </>
+          ) : null
         }
       />
 
-      <div className="shrink-0 rounded-md border bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase text-muted-foreground flex items-center gap-2">
-          <Truck className="h-3.5 w-3.5" />
-          Purchase Entry
-          {lines.length > 0 && (
+      <HubTabBar
+        tabs={hubTabs}
+        value={activeTab}
+        onChange={(id) => setTab(id as 'stock-in' | 'returns')}
+      />
+
+      {activeTab === 'returns' ? (
+        <PurchaseReturnsPanel onActionsChange={setReturnsActions} />
+      ) : (
+        <>
+      <SectionPanel
+        tone="inbound"
+        title="Purchase Entry"
+        icon={Truck}
+        headerRight={
+          lines.length > 0 ? (
             <Badge variant="secondary" className="ml-1 normal-case font-normal">
               {lines.length} line{lines.length === 1 ? '' : 's'}
             </Badge>
-          )}
-        </div>
-        <div className="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5">
+          ) : null
+        }
+        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5"
+      >
           <Field label="Supplier" className="col-span-2 md:col-span-1">
             <Select
               value={supplierId || '__walkin__'}
@@ -542,8 +652,7 @@ export default function Purchases() {
               placeholder="Invoice # from supplier, notes…"
             />
           </Field>
-        </div>
-      </div>
+      </SectionPanel>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
         <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex justify-between">
@@ -854,6 +963,8 @@ export default function Purchases() {
         <Hotkey keys="F9" label="Save Purchase" />
         <Hotkey keys="Enter" label="Add Item" />
       </HotkeyBar>
+        </>
+      )}
 
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
         <AlertDialogContent>

@@ -35,6 +35,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
+import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { printDayCloseReport } from '@/lib/print';
@@ -351,18 +352,22 @@ export default function DayClosePage() {
             />
           </div>
 
-          <div className="shrink-0 rounded-md border bg-card">
-            <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex items-center gap-2">
-              <Banknote className="h-3.5 w-3.5" />
-              Cash drawer
-              {isClosed && summary?.closed && (
-                <span className="normal-case font-normal text-muted-foreground">
-                  · Closed by {summary.closed.closedBy || '—'} ·{' '}
-                  {formatDate(summary.closed.closedAt, 'short')}
-                </span>
-              )}
-            </div>
-            <div className="p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          <SectionPanel
+            tone="money"
+            title={
+              <>
+                Cash drawer
+                {isClosed && summary?.closed && (
+                  <span className="normal-case font-normal text-muted-foreground">
+                    · Closed by {summary.closed.closedBy || '—'} ·{' '}
+                    {formatDate(summary.closed.closedAt, 'short')}
+                  </span>
+                )}
+              </>
+            }
+            icon={Banknote}
+            bodyClassName="p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3"
+          >
               <div className="flex flex-col gap-1">
                 <Label className="text-xs font-semibold">Opening cash</Label>
                 <Input
@@ -456,9 +461,7 @@ export default function DayClosePage() {
                   disabled={isClosed}
                 />
               </div>
-            </div>
-
-          </div>
+          </SectionPanel>
 
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
             <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">

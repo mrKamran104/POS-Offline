@@ -45,6 +45,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
+import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { printSimpleA4Table } from '@/lib/print';
@@ -352,22 +353,18 @@ export default function Credit() {
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden">
-          <div className="shrink-0 rounded-md border bg-card">
-            <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
-              {ledger ? (
-                <>
-                  Ledger · {ledger.customerName}
-                  <Badge variant="outline" className="ml-2 normal-case font-semibold tabular-nums">
-                    Due {formatMoney(ledger.balance)}
-                  </Badge>
-                </>
-              ) : (
-                'Select a customer'
-              )}
-            </div>
-
-            {ledger && can('credit.pay') && ledger.balance > 0 && (
-              <div className="p-3 grid grid-cols-2 md:grid-cols-4 gap-2 border-b">
+          {ledger && can('credit.pay') && ledger.balance > 0 ? (
+            <SectionPanel
+              tone="money"
+              title={`Collect · ${ledger.customerName}`}
+              icon={Banknote}
+              headerRight={
+                <Badge variant="outline" className="normal-case font-semibold tabular-nums">
+                  Due {formatMoney(ledger.balance)}
+                </Badge>
+              }
+              bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-2"
+            >
                 <div className="flex flex-col gap-1">
                   <Label className="text-xs font-semibold">Collect amount</Label>
                   <Input
@@ -428,9 +425,23 @@ export default function Credit() {
                     Fill full balance ({formatMoney(ledger.balance)})
                   </Button>
                 </div>
+            </SectionPanel>
+          ) : (
+            <div className="shrink-0 rounded-md border bg-card">
+              <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
+                {ledger ? (
+                  <>
+                    Ledger · {ledger.customerName}
+                    <Badge variant="outline" className="ml-2 normal-case font-semibold tabular-nums">
+                      Due {formatMoney(ledger.balance)}
+                    </Badge>
+                  </>
+                ) : (
+                  'Select a customer'
+                )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
             <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">

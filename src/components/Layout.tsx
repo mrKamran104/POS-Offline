@@ -13,12 +13,10 @@ import {
   Info,
   Settings,
   RotateCcw,
-  LayoutTemplate,
   Truck,
   PackagePlus,
   Wallet,
   CalendarCheck,
-  PackageMinus,
   HandCoins,
   SlidersHorizontal,
   Boxes,
@@ -85,8 +83,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { name: 'Customer Master', href: '/customers', icon: Users, page: 'customers' },
       { name: 'Supplier Master', href: '/suppliers', icon: Truck, page: 'suppliers' },
-      { name: 'Purchase / Stock In', href: '/purchases', icon: PackagePlus, page: 'purchases' },
-      { name: 'Purchase Return', href: '/purchase-returns', icon: PackageMinus, page: 'purchaseReturns' },
+      { name: 'Purchases', href: '/purchases', icon: PackagePlus, page: 'purchases' },
       { name: 'Supplier Payments', href: '/payables', icon: HandCoins, page: 'payables' },
       { name: 'Stock Adjustment', href: '/stock-adjust', icon: SlidersHorizontal, page: 'stockAdjust' },
       { name: 'Item Master', href: '/products', icon: Package, page: 'products' },
@@ -118,7 +115,6 @@ const NAV_GROUPS: NavGroup[] = [
 
 const ADMIN_NAV: NavItem[] = [
   { name: 'Shop Accounts', href: '/users', icon: Shield, page: 'users' },
-  { name: 'Templates', href: '/templates', icon: LayoutTemplate, page: 'templates' },
   { name: 'Settings', href: '/settings', icon: Settings, page: 'settings' },
 ];
 
@@ -436,6 +432,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
               canAccessPage('priceList') ||
               canAccessPage('labels')
             );
+          }
+          if (item.page === 'purchases') {
+            return canAccessPage('purchases') || canAccessPage('purchaseReturns');
           }
           return canAccessPage(item.page);
         }),

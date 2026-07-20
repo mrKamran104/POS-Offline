@@ -19,7 +19,6 @@ const Products = lazy(() => import("./pages/Products"));
 const Customers = lazy(() => import("./pages/Customers"));
 const Suppliers = lazy(() => import("./pages/Suppliers"));
 const Purchases = lazy(() => import("./pages/Purchases"));
-const PurchaseReturns = lazy(() => import("./pages/PurchaseReturns"));
 const Payables = lazy(() => import("./pages/Payables"));
 const StockAdjust = lazy(() => import("./pages/StockAdjust"));
 const StockReport = lazy(() => import("./pages/StockReport"));
@@ -121,15 +120,11 @@ function AppRoutes() {
         </ProtectedRoute>
       } />
       <Route path="/purchases" element={
-        <ProtectedRoute page="purchases">
+        <ProtectedRoute page={['purchases', 'purchaseReturns']}>
           <AppPage><Purchases /></AppPage>
         </ProtectedRoute>
       } />
-      <Route path="/purchase-returns" element={
-        <ProtectedRoute page="purchaseReturns">
-          <AppPage><PurchaseReturns /></AppPage>
-        </ProtectedRoute>
-      } />
+      <Route path="/purchase-returns" element={<Navigate to="/purchases?tab=returns" replace />} />
       <Route path="/payables" element={
         <ProtectedRoute page="payables">
           <AppPage><Payables /></AppPage>

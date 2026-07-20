@@ -43,6 +43,7 @@ import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Customer } from '@/types/pos';
 import { cn } from '@/lib/utils';
@@ -357,16 +358,20 @@ export default function Customers() {
       />
 
       {/* Entry form */}
-      <div className="shrink-0 rounded-md border bg-card shadow-sm">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          {selectedId ? `Editing: ${selected?.name || ''}` : 'New Customer Entry'}
-          {selectedId && (
+      <SectionPanel
+        tone={selectedId ? 'edit' : 'inbound'}
+        title={selectedId ? `Editing: ${selected?.name || ''}` : 'New Customer Entry'}
+        icon={Users}
+        className="shadow-sm"
+        headerRight={
+          selectedId ? (
             <Badge variant="secondary" className="ml-2 normal-case font-normal">
               Edit Mode
             </Badge>
-          )}
-        </div>
-        <div className="p-3">
+          ) : null
+        }
+        bodyClassName="p-3"
+      >
           <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5">
             <Field label="Customer Name *" className="col-span-2">
               <Input
@@ -404,8 +409,7 @@ export default function Customers() {
               />
             </Field>
           </div>
-        </div>
-      </div>
+      </SectionPanel>
 
       {/* Summary + search */}
       <div className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-4">

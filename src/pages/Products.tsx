@@ -5,8 +5,10 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { HubTabBar } from '@/components/HubTabBar';
 import { PriceListPanel } from '@/components/products/PriceListPanel';
 import { LabelsPanel } from '@/components/products/LabelsPanel';
+import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Product } from '@/types/pos';
 import { api } from '@/lib/api';
@@ -494,44 +496,42 @@ export default function Products() {
       />
 
       {(showMaster || showRates || showLabels) && (
-        <div className="flex shrink-0 flex-wrap gap-1 border-b pb-1">
-          {showMaster && (
-            <Button
-              type="button"
-              size="sm"
-              variant={activeTab === 'items' ? 'default' : 'outline'}
-              className="h-7 text-xs"
-              onClick={() => setTab('items')}
-            >
-              <Package className="h-3.5 w-3.5 mr-1" />
-              Master
-            </Button>
-          )}
-          {showRates && (
-            <Button
-              type="button"
-              size="sm"
-              variant={activeTab === 'rates' ? 'default' : 'outline'}
-              className="h-7 text-xs"
-              onClick={() => setTab('rates')}
-            >
-              <ListOrdered className="h-3.5 w-3.5 mr-1" />
-              Price List
-            </Button>
-          )}
-          {showLabels && (
-            <Button
-              type="button"
-              size="sm"
-              variant={activeTab === 'labels' ? 'default' : 'outline'}
-              className="h-7 text-xs"
-              onClick={() => setTab('labels')}
-            >
-              <Tags className="h-3.5 w-3.5 mr-1" />
-              Labels
-            </Button>
-          )}
-        </div>
+        <HubTabBar
+          tabs={[
+            ...(showMaster
+              ? [
+                  {
+                    id: 'items',
+                    label: 'Master',
+                    icon: Package,
+                    hint: 'Create / edit items · stock, expiry, trade & retail',
+                  },
+                ]
+              : []),
+            ...(showRates
+              ? [
+                  {
+                    id: 'rates',
+                    label: 'Price List',
+                    icon: ListOrdered,
+                    hint: 'Bulk update cost, selling and wholesale rates',
+                  },
+                ]
+              : []),
+            ...(showLabels
+              ? [
+                  {
+                    id: 'labels',
+                    label: 'Labels',
+                    icon: Tags,
+                    hint: 'Select items and print thermal barcode labels',
+                  },
+                ]
+              : []),
+          ]}
+          value={activeTab}
+          onChange={(id) => setTab(id as 'items' | 'rates' | 'labels')}
+        />
       )}
 
       {activeTab === 'rates' ? (
@@ -541,16 +541,20 @@ export default function Products() {
       ) : (
         <>
       {/* Entry form panel */}
-      <div className="shrink-0 rounded-md border bg-card shadow-sm">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          {selectedId ? `Editing: ${selected?.name || ''}` : 'New Item Entry'}
-          {selectedId && (
+      <SectionPanel
+        tone={selectedId ? 'edit' : 'inbound'}
+        title={selectedId ? `Editing: ${selected?.name || ''}` : 'New Item Entry'}
+        icon={Package}
+        className="shadow-sm"
+        headerRight={
+          selectedId ? (
             <Badge variant="secondary" className="ml-2 normal-case font-normal">
               Edit Mode
             </Badge>
-          )}
-        </div>
-        <div className="p-3 space-y-3">
+          ) : null
+        }
+        bodyClassName="p-3 space-y-3"
+      >
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-x-3 gap-y-2.5">
             <Field label="Item Name *" className="col-span-2">
               <Input
@@ -730,8 +734,7 @@ export default function Products() {
               </div>
             )}
           </div>
-        </div>
-      </div>
+      </SectionPanel>
 
       {/* List toolbar */}
       <div className="shrink-0 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">

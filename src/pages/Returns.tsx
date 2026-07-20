@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
+import { sectionPanelClass, sectionHeaderClass, sectionIconClass } from '@/components/SectionPanel';
 
 interface ReturnCartItem extends ReturnItem {
   maxQuantity: number;
@@ -492,12 +493,23 @@ export default function Returns() {
         </div>
 
         {/* Return bill */}
-        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
-          <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
-            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+        <div
+          className={cn(
+            'flex min-h-0 min-w-0 flex-col overflow-hidden',
+            sectionPanelClass('return')
+          )}
+        >
+          <div
+            className={cn(
+              'flex shrink-0 items-center justify-between gap-2',
+              sectionHeaderClass('return')
+            )}
+          >
+            <span className="flex items-center gap-2">
+              <RotateCcw className={cn('h-3.5 w-3.5 shrink-0', sectionIconClass('return'))} aria-hidden />
               Return Bill
             </span>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground normal-case font-normal">
               Lines <b className="text-foreground">{returnCart.length}</b> · Qty{' '}
               <b className="text-foreground">{itemsCount}</b>
             </span>

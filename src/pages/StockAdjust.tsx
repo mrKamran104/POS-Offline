@@ -36,6 +36,7 @@ import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import type { Product, StockAdjustment } from '@/types/pos';
 
@@ -203,12 +204,12 @@ export default function StockAdjust() {
         }
       />
 
-      <div className="shrink-0 rounded-md border bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase text-muted-foreground flex items-center gap-2">
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          Adjust Entry
-        </div>
-        <div className="p-3 grid grid-cols-2 md:grid-cols-4 gap-2.5">
+      <SectionPanel
+        tone="adjust"
+        title="Adjust Entry"
+        icon={SlidersHorizontal}
+        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-2.5"
+      >
           <div className="flex flex-col gap-1 col-span-2 relative">
             <Label className="text-xs font-semibold">Product</Label>
             <div className="relative">
@@ -280,8 +281,7 @@ export default function StockAdjust() {
             <Label className="text-xs font-semibold">Notes</Label>
             <Input value={notes} onChange={(e) => setNotes(e.target.value)} className="h-9" placeholder="Optional" />
           </div>
-        </div>
-      </div>
+      </SectionPanel>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
