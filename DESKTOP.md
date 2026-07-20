@@ -70,7 +70,7 @@ Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged / `electron:dev` on
 
 **Offline license behavior:** After activation, POS works offline until `nextValidationAt`. A warning appears in the last 7 days. After expiry there is **no grace** — the app locks until online validation. When the internet is available, the app may refresh the license in the background without interrupting use.
 
-**Phase 2 enforcement:** Electron writes a signed `license-gate.json` into the user data folder. The local desktop backend rejects `/api/*` (except `/api/health` and `/api/app/info`) with HTTP 402 until the gate is valid. Backup/restore and opening the data folder are also blocked while locked. Web/`npm run dev` backend is unchanged (`IS_DESKTOP` not set).
+**Phase 2 enforcement:** Electron writes a signed `license-gate.json` into the user data folder. The local desktop backend rejects `/api/*` (except `/api/health` and `/api/app/info`) with HTTP 402 until the gate is valid. Opening the data folder is also blocked while locked. Web/`npm run dev` backend is unchanged (`IS_DESKTOP` not set).
 
 **Phase 3:** JWTs carry `tokenEpoch` (bumped on admin block/renew). Background validate revokes locally if the server reports blocked. Release builds require a custom `LICENSE_APP_PEPPER` (`npm run license:assert-release-env`).
 

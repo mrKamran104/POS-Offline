@@ -27,11 +27,11 @@ export function InvoiceDetailModal({
 
   if (!invoice) return null;
 
-  const runPrint = (kind: 'a4' | 'thermal') => {
+  const runPrint = async (kind: 'a4' | 'thermal') => {
     const ok =
       kind === 'a4'
         ? printA4Invoice(invoice, settings, logoUrl)
-        : printThermalReceipt(invoice, settings, logoUrl);
+        : await printThermalReceipt(invoice, settings, logoUrl);
     if (!ok) {
       toast({
         title: 'Print blocked',
@@ -127,6 +127,12 @@ export function InvoiceDetailModal({
                   <Badge variant="destructive" className="font-medium">
                     -{formatMoney(invoice.discount)}
                   </Badge>
+                </div>
+              )}
+              {(Number(invoice.tax) || 0) > 0 && (
+                <div className="flex justify-between py-1 border-b border-border/70">
+                  <span className="text-muted-foreground text-xs">Tax / VAT</span>
+                  <span className="font-medium tabular-nums">{formatMoney(invoice.tax || 0)}</span>
                 </div>
               )}
               <div className="flex justify-between py-2 text-base font-bold border-t">

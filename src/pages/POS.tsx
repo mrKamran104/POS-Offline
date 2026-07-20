@@ -3,9 +3,13 @@ import { usePOS } from '@/contexts/POSContext';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { printThermalReceipt } from '@/lib/print';
+import { computeBillTax } from '@/lib/tax';
+import { expiryWarnMessage } from '@/lib/expiry';
+import { mergePrintTemplate } from '@/lib/print/types';
 import { HeldBillsDialog } from '@/components/pos/HeldBillsDialog';
 import { PosCustomerDialog } from '@/components/pos/PosCustomerDialog';
 import { VirtualProductLookup } from '@/components/pos/VirtualProductLookup';
+import { InventoryAlertMenu } from '@/components/pos/InventoryAlertMenu';
 import { SyncStatusBadge } from '@/components/SyncStatusBadge';
 import {
   drainLegacyLocalHeldBills,
@@ -13,11 +17,22 @@ import {
   type CartLine,
   type HeldBill,
 } from '@/lib/posHeldBills';
+import { saveLastInvoice, loadLastInvoice } from '@/lib/lastBill';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   Popover,
   PopoverContent,
@@ -55,13 +70,16 @@ import {
   ChevronDown,
   Phone,
   Loader2,
+  Copy,
+  RotateCcw,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { api } from '@/lib/api';
-import { Customer, Invoice, Product } from '@/types/pos';
+import { Customer, Invoice, Product, type PaymentMethod } from '@/types/pos';
+import { buildSingleTenderAmounts, PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 
@@ -129,6 +147,7 @@ export default function POS() {
   const [highlightProductId, setHighlightProductId] = useState<string | null>(null);
   const [remarks, setRemarks] = useState('');
   const [amountReceived, setAmountReceived] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [printReceipt, setPrintReceipt] = useState(true);
   const [checkingOut, setCheckingOut] = useState(false);
   const [heldOpen, setHeldOpen] = useState(false);
@@ -137,6 +156,8 @@ export default function POS() {
   const [nowTick, setNowTick] = useState(() => Date.now());
   /** Abuzar-style: Shift+V temporary invoice margin (not always on screen) */
   const [marginOpen, setMarginOpen] = useState(false);
+  const [confirmPayOpen, setConfirmPayOpen] = useState(false);
+  const [lastInvoice, setLastInvoice] = useState<Invoice | null>(() => loadLastInvoice());
   /** Skip first priceMode effect so cart is not rewritten on mount */
   const priceModeReady = useRef(false);
   const [categories, setCategories] = useState<string[]>(['all']);
@@ -348,6 +369,16 @@ export default function POS() {
         return;
       }
 
+      const warnDays = mergePrintTemplate(settings?.templateConfig).expiryWarnDays;
+      const expiryMsg = expiryWarnMessage(product.name, product.expiryDate, warnDays);
+      if (expiryMsg) {
+        toast({
+          title: 'Expiry / FEFO',
+          description: expiryMsg,
+          variant: 'destructive',
+        });
+      }
+
       const addQty = Math.max(1, Math.floor(qty));
       const unitPrice = getUnitPrice(product, priceMode);
 
@@ -384,6 +415,7 @@ export default function POS() {
           {
             productId: product.id,
             productName: product.name,
+            sku: product.sku,
             quantity: addQty,
             costPrice: product.costPrice,
             sellingPrice: unitPrice,
@@ -399,7 +431,7 @@ export default function POS() {
       setHighlightProductId(productId);
       window.setTimeout(() => setHighlightProductId(null), 600);
     },
-    [products, lookupProducts, priceMode, toast, mergeProducts]
+    [products, lookupProducts, priceMode, toast, mergeProducts, settings]
   );
 
   const handleScanAdd = () => {
@@ -486,6 +518,7 @@ export default function POS() {
     setHoldLabel('');
     setRemarks('');
     setAmountReceived('');
+    setPaymentMethod('cash');
     searchRef.current?.focus();
   };
 
@@ -567,11 +600,20 @@ export default function POS() {
 
   const discountValue = Math.max(0, parseFloat(discount) || 0);
   const subtotal = cart.reduce((sum, item) => sum + item.total, 0);
-  const total = Math.max(0, subtotal - discountValue);
+  const taxTpl = mergePrintTemplate(settings?.templateConfig);
+  const billTax = computeBillTax({
+    subtotal,
+    discount: discountValue,
+    taxEnabled: taxTpl.taxEnabled,
+    taxRatePercent: taxTpl.taxRatePercent,
+  });
+  const taxAmount = billTax.tax;
+  const total = billTax.total;
   const totalCost = cart.reduce((sum, item) => sum + item.costPrice * item.quantity, 0);
-  const profit = total - totalCost;
-  const profitPct = total > 0 ? (profit / total) * 100 : 0;
+  const profit = billTax.taxable - totalCost;
+  const profitPct = billTax.taxable > 0 ? (profit / billTax.taxable) * 100 : 0;
   const totalQty = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const taxLabel = taxTpl.taxLabel || 'VAT';
 
   const openMarginPeek = () => {
     if (!canViewProfit) {
@@ -590,12 +632,19 @@ export default function POS() {
   };
 
   const receivedValue = Math.max(0, parseFloat(amountReceived) || 0);
-  const changeDue = Math.round((receivedValue - total) * 100) / 100;
+  const changeDue =
+    paymentMethod === 'cash' ? Math.round((receivedValue - total) * 100) / 100 : 0;
 
   // Keep tendered amount in sync with net total (Abuzar-style exact by default)
   useEffect(() => {
     setAmountReceived(total > 0 ? String(total) : '');
   }, [total]);
+
+  useEffect(() => {
+    if (paymentMethod !== 'cash' && total > 0) {
+      setAmountReceived(String(total));
+    }
+  }, [paymentMethod, total]);
 
   const saveBill = async () => {
     if (checkingOut) return;
@@ -607,7 +656,15 @@ export default function POS() {
       toast({ title: 'Discount cannot exceed subtotal', variant: 'destructive' });
       return;
     }
-    if (receivedValue + 0.001 < total) {
+    if (paymentMethod === 'credit' && selectedCustomer === 'walk-in') {
+      toast({
+        title: 'Select a customer',
+        description: 'Credit sales need a customer on the bill.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (paymentMethod === 'cash' && receivedValue + 0.001 < total) {
       toast({
         title: 'Amount received is short',
         description: `Need at least ${formatMoney(total)}`,
@@ -625,7 +682,7 @@ export default function POS() {
     setCheckingOut(true);
     try {
       const netTotal = total;
-      const netProfit = netTotal - totalCost;
+      const netProfit = profit;
       const change = Math.max(0, changeDue);
       const noteParts = [
         priceMode === 'wholesale' ? 'Wholesale' : 'Retail',
@@ -637,6 +694,7 @@ export default function POS() {
       const salesmanName = salesman.trim() || undefined;
       const invoiceItems = toInvoiceItems(cart);
       const notes = noteParts.join(' · ');
+      const tender = buildSingleTenderAmounts(paymentMethod, netTotal, receivedValue);
 
       const { invoiceNumber, id } = await addInvoice({
         customerId: selectedCustomer !== 'walk-in' ? selectedCustomer : undefined,
@@ -644,12 +702,10 @@ export default function POS() {
         items: invoiceItems,
         subtotal,
         discount: discountValue,
+        tax: taxAmount,
         total: netTotal,
         profit: netProfit,
-        paymentMethod: 'cash',
-        cashAmount: receivedValue,
-        cardAmount: 0,
-        creditAmount: 0,
+        ...tender,
         salesman: salesmanName,
         notes,
       });
@@ -662,21 +718,21 @@ export default function POS() {
         items: invoiceItems,
         subtotal,
         discount: discountValue,
+        tax: taxAmount,
         total: netTotal,
         profit: netProfit,
-        paymentMethod: 'cash',
-        cashAmount: receivedValue,
-        cardAmount: 0,
-        creditAmount: 0,
+        ...tender,
         salesman: salesmanName,
         createdAt: new Date().toISOString(),
         notes,
       };
 
+      saveLastInvoice(invoiceForPrint);
+      setLastInvoice(invoiceForPrint);
       clearBill();
 
       if (printReceipt) {
-        const printed = printThermalReceipt(invoiceForPrint, settings, logoUrl);
+        const printed = await printThermalReceipt(invoiceForPrint, settings, logoUrl);
         if (!printed) {
           toast({
             title: 'Print blocked',
@@ -699,6 +755,85 @@ export default function POS() {
     } finally {
       setCheckingOut(false);
     }
+  };
+
+  const requestSaveBill = () => {
+    if (checkingOut) return;
+    if (cart.length === 0) {
+      toast({ title: 'Bill is empty', variant: 'destructive' });
+      return;
+    }
+    if (paymentMethod !== 'cash') {
+      setConfirmPayOpen(true);
+      return;
+    }
+    void saveBill();
+  };
+
+  const handleReprintLast = async () => {
+    const inv = lastInvoice || loadLastInvoice();
+    if (!inv) {
+      toast({ title: 'No last bill to reprint', variant: 'destructive' });
+      return;
+    }
+    setLastInvoice(inv);
+    const ok = await printThermalReceipt(inv, settings, logoUrl);
+    if (!ok) {
+      toast({
+        title: 'Print blocked',
+        description: 'Allow pop-ups for this app, then try again.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    toast({ title: `Reprinted ${inv.invoiceNumber}` });
+  };
+
+  const handleDuplicateLast = () => {
+    const inv = lastInvoice || loadLastInvoice();
+    if (!inv?.items?.length) {
+      toast({ title: 'No last bill to duplicate', variant: 'destructive' });
+      return;
+    }
+    if (cart.length > 0) {
+      toast({
+        title: 'Clear or save current bill first',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setLastInvoice(inv);
+    const lines: CartLine[] = inv.items.map((item) => ({
+      ...item,
+      rateLocked: true,
+    }));
+    setCart(lines);
+    if (inv.customerId) {
+      setSelectedCustomer(inv.customerId);
+      const found = customers.find((c) => c.id === inv.customerId) || null;
+      setPickedCustomer(found);
+      setGuestName('');
+      setGuestPhone('');
+    } else {
+      setSelectedCustomer('walk-in');
+      setPickedCustomer(null);
+      if (inv.customerName && inv.customerName !== 'Walk-in Customer') {
+        setGuestName(inv.customerName);
+      } else {
+        setGuestName('');
+      }
+      setGuestPhone('');
+    }
+    setDiscount(inv.discount > 0 ? String(inv.discount) : '');
+    setSalesman(inv.salesman || '');
+    setRemarks('');
+    setPaymentMethod('cash');
+    setAmountReceived('');
+    toast({
+      title: `Duplicated ${inv.invoiceNumber}`,
+      description: 'Review items, then save as a new sale',
+    });
+    searchRef.current?.focus();
   };
 
   const handleHoldBill = async () => {
@@ -899,7 +1034,17 @@ export default function POS() {
       }
       if (e.key === 'F9') {
         e.preventDefault();
-        void saveBill();
+        requestSaveBill();
+        return;
+      }
+      if (e.key === 'F10') {
+        e.preventDefault();
+        void handleReprintLast();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
+        e.preventDefault();
+        handleDuplicateLast();
         return;
       }
       if (e.key === 'Delete' && !inInput && activeLineId) {
@@ -915,6 +1060,7 @@ export default function POS() {
     customerDialog,
     customerOpen,
     marginOpen,
+    confirmPayOpen,
     activeLineId,
     cart,
     discountValue,
@@ -926,6 +1072,8 @@ export default function POS() {
     remarks,
     checkingOut,
     holdLabel,
+    lastInvoice,
+    paymentMethod,
   ]);
 
   const shopTime = new Date(nowTick).toLocaleString(undefined, {
@@ -963,6 +1111,11 @@ export default function POS() {
         actions={
           <>
           <SyncStatusBadge />
+          <InventoryAlertMenu
+            products={products}
+            lowStockThreshold={taxTpl.lowStockThreshold}
+            expiryWarnDays={taxTpl.expiryWarnDays}
+          />
           <div className="mr-0 flex items-center gap-0.5 rounded border p-0.5 sm:mr-1">
             <Button
               type="button"
@@ -984,6 +1137,30 @@ export default function POS() {
               <span className="hidden sm:inline">Wholesale</span>
             </Button>
           </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8 px-2 sm:px-3"
+            disabled={!lastInvoice}
+            title={lastInvoice ? `Reprint ${lastInvoice.invoiceNumber}` : 'No last bill'}
+            onClick={() => void handleReprintLast()}
+          >
+            <RotateCcw className="h-3.5 w-3.5 sm:mr-1" />
+            <span className="hidden sm:inline">Reprint</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8 px-2 sm:px-3"
+            disabled={!lastInvoice}
+            title="Copy last bill lines into a new sale"
+            onClick={handleDuplicateLast}
+          >
+            <Copy className="h-3.5 w-3.5 sm:mr-1" />
+            <span className="hidden sm:inline">Duplicate</span>
+          </Button>
           <Button type="button" size="sm" variant="outline" className="h-8 px-2 sm:px-3" onClick={clearBill}>
             <Eraser className="h-3.5 w-3.5 sm:mr-1" />
             <span className="hidden sm:inline">Clear Bill</span>
@@ -1422,6 +1599,23 @@ export default function POS() {
           </div>
 
           <div className="border-t bg-muted/30 p-3 space-y-2">
+            <div className="space-y-1">
+              <Label className="text-[10px] uppercase text-muted-foreground">Payment</Label>
+              <div className="flex flex-wrap gap-1">
+                {PAYMENT_METHOD_OPTIONS.map((opt) => (
+                  <Button
+                    key={opt.id}
+                    type="button"
+                    size="sm"
+                    variant={paymentMethod === opt.id ? 'default' : 'outline'}
+                    className="h-7 px-2 text-xs"
+                    onClick={() => setPaymentMethod(opt.id)}
+                  >
+                    {opt.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <div className="rounded border bg-background px-2 py-1.5">
                 <p className="text-[10px] uppercase text-muted-foreground">Subtotal</p>
@@ -1443,45 +1637,64 @@ export default function POS() {
                   <p className="text-sm font-semibold tabular-nums">{formatMoney(discountValue)}</p>
                 )}
               </div>
-              <div className="rounded border bg-background px-2 py-1.5">
-                <p className="text-[10px] uppercase text-muted-foreground">Received ({currency})</p>
-                <Input
-                  ref={receivedRef}
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={amountReceived}
-                  onChange={(e) => setAmountReceived(e.target.value)}
-                  className="h-7 border-0 p-0 text-sm font-semibold shadow-none focus-visible:ring-0 tabular-nums"
-                  placeholder="0"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void saveBill();
-                    }
-                  }}
-                />
-              </div>
-              <div
-                className={cn(
-                  'rounded border px-2 py-1.5',
-                  changeDue >= 0
-                    ? 'border-emerald-500/30 bg-emerald-500/10'
-                    : 'border-destructive/30 bg-destructive/10'
-                )}
-              >
-                <p className="text-[10px] uppercase text-muted-foreground">
-                  {changeDue >= 0 ? 'Change' : 'Short'}
-                </p>
-                <p
-                  className={cn(
-                    'text-sm font-bold tabular-nums',
-                    changeDue >= 0 ? 'text-emerald-700' : 'text-destructive'
-                  )}
-                >
-                  {formatMoney(Math.abs(changeDue))}
-                </p>
-              </div>
+              {taxAmount > 0 && (
+                <div className="rounded border bg-background px-2 py-1.5">
+                  <p className="text-[10px] uppercase text-muted-foreground">
+                    {taxLabel} ({taxTpl.taxRatePercent}%)
+                  </p>
+                  <p className="text-sm font-semibold tabular-nums">{formatMoney(taxAmount)}</p>
+                </div>
+              )}
+              {paymentMethod === 'cash' ? (
+                <>
+                  <div className="rounded border bg-background px-2 py-1.5">
+                    <p className="text-[10px] uppercase text-muted-foreground">Received ({currency})</p>
+                    <Input
+                      ref={receivedRef}
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={amountReceived}
+                      onChange={(e) => setAmountReceived(e.target.value)}
+                      className="h-7 border-0 p-0 text-sm font-semibold shadow-none focus-visible:ring-0 tabular-nums"
+                      placeholder="0"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void requestSaveBill();
+                        }
+                      }}
+                    />
+                  </div>
+                  <div
+                    className={cn(
+                      'rounded border px-2 py-1.5',
+                      changeDue >= 0
+                        ? 'border-emerald-500/30 bg-emerald-500/10'
+                        : 'border-destructive/30 bg-destructive/10'
+                    )}
+                  >
+                    <p className="text-[10px] uppercase text-muted-foreground">
+                      {changeDue >= 0 ? 'Change' : 'Short'}
+                    </p>
+                    <p
+                      className={cn(
+                        'text-sm font-bold tabular-nums',
+                        changeDue >= 0 ? 'text-emerald-700' : 'text-destructive'
+                      )}
+                    >
+                      {formatMoney(Math.abs(changeDue))}
+                    </p>
+                  </div>
+                </>
+              ) : (
+                <div className="rounded border bg-background px-2 py-1.5 col-span-2">
+                  <p className="text-[10px] uppercase text-muted-foreground">
+                    {PAYMENT_METHOD_OPTIONS.find((o) => o.id === paymentMethod)?.label || 'Paid'}
+                  </p>
+                  <p className="text-sm font-bold tabular-nums">{formatMoney(total)}</p>
+                </div>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -1515,7 +1728,7 @@ export default function POS() {
                 size="lg"
                 className="h-11 w-full text-base font-bold sm:w-auto sm:min-w-[200px]"
                 disabled={cart.length === 0 || checkingOut}
-                onClick={() => void saveBill()}
+                onClick={() => requestSaveBill()}
               >
                 <Printer className="mr-2 h-4 w-4" />
                 {checkingOut ? 'Saving…' : 'Save Bill (F9)'}
@@ -1574,6 +1787,8 @@ export default function POS() {
         <Hotkey keys="F7" label="Customer" />
         <Hotkey keys="F8" label="Clear" />
         <Hotkey keys="F9" label="Save Bill" />
+        <Hotkey keys="F10" label="Reprint" />
+        <Hotkey keys="Ctrl+D" label="Duplicate" />
         {canViewProfit && <Hotkey keys="Shift+V" label="Margin" />}
         <Hotkey keys="Del" label="Remove Line" />
       </HotkeyBar>
@@ -1593,6 +1808,14 @@ export default function POS() {
               <span className="text-muted-foreground">Discount</span>
               <span className="font-semibold tabular-nums">{formatMoney(discountValue)}</span>
             </div>
+            {taxAmount > 0 && (
+              <div className="flex justify-between gap-4">
+                <span className="text-muted-foreground">
+                  {taxLabel} ({taxTpl.taxRatePercent}%)
+                </span>
+                <span className="font-semibold tabular-nums">{formatMoney(taxAmount)}</span>
+              </div>
+            )}
             <div className="flex justify-between gap-4 border-t pt-2">
               <span className="text-muted-foreground">Net Total</span>
               <span className="font-bold tabular-nums">{formatMoney(total)}</span>
@@ -1658,6 +1881,31 @@ export default function POS() {
         onUseOnce={customerDialog === 'create' ? applyGuestOnBill : undefined}
         onSave={handleCustomerSave}
       />
+
+      <AlertDialog open={confirmPayOpen} onOpenChange={setConfirmPayOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirm {paymentMethod} sale?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Charge {formatMoney(total)} via{' '}
+              {PAYMENT_METHOD_OPTIONS.find((o) => o.id === paymentMethod)?.label || paymentMethod}
+              {customerName ? ` · ${customerName}` : ''}. This saves a new invoice.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={checkingOut}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={checkingOut}
+              onClick={() => {
+                setConfirmPayOpen(false);
+                void saveBill();
+              }}
+            >
+              {checkingOut ? 'Saving…' : 'Confirm & save'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </PageShell>
   );
 }

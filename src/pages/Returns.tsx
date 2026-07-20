@@ -29,6 +29,7 @@ import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { Invoice, InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { proportionalReturnTax } from '@/lib/tax';
 import {
   RotateCcw,
   Search,
@@ -160,6 +161,10 @@ export default function Returns() {
 
   const refundTotal = returnCart.reduce((sum, c) => sum + c.total, 0);
   const itemsCount = returnCart.reduce((sum, c) => sum + c.quantity, 0);
+  const returnTaxEstimate = selectedInvoice
+    ? proportionalReturnTax(selectedInvoice, refundTotal)
+    : 0;
+  const refundWithTaxHint = refundTotal + returnTaxEstimate;
 
   const resetForm = () => {
     setSelectedInvoice(null);
@@ -597,6 +602,12 @@ export default function Returns() {
                 <p className="text-2xl font-black tabular-nums text-orange-600 leading-none">
                   {formatMoney(refundTotal)}
                 </p>
+                {returnTaxEstimate > 0 && (
+                  <p className="text-[10px] text-muted-foreground mt-1">
+                    Est. tax share {formatMoney(returnTaxEstimate)} · with tax ≈{' '}
+                    {formatMoney(refundWithTaxHint)} (items stored pre-tax)
+                  </p>
+                )}
               </div>
               {canCreate && (
                 <Button
@@ -730,6 +741,18 @@ export default function Returns() {
                   <p className="text-lg font-black text-orange-600 tabular-nums">
                     {formatMoney(selectedReturn.total)}
                   </p>
+                  {selectedInvoice?.id === selectedReturn.invoiceId &&
+                    (Number(selectedInvoice.tax) || 0) > 0 && (
+                      <p className="text-[10px] text-muted-foreground">
+                        Est. tax share{' '}
+                        {formatMoney(
+                          proportionalReturnTax(
+                            selectedInvoice,
+                            selectedReturn.subtotal || selectedReturn.total
+                          )
+                        )}
+                      </p>
+                    )}
                 </div>
               </div>
               <div className="app-h-scroll min-h-0 flex-1">

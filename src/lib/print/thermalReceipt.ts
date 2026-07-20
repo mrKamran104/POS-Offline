@@ -1,5 +1,6 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
+import { isTaxInvoice } from '@/lib/tax';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
@@ -75,6 +76,10 @@ export function renderThermalReceiptHtml(
   const tpl = mergePrintTemplate(settings.templateConfig);
   const sym = tpl.currencySymbol;
   const w = tpl.thermal.paperWidth;
+  const taxAmt = Number(invoice.tax) || 0;
+  const taxDoc = isTaxInvoice(taxAmt, tpl.taxEnabled && taxAmt > 0);
+  const docLabel = taxDoc ? 'TAX INVOICE' : tpl.thermal.receiptLabel;
+  const taxLabel = tpl.taxLabel || 'VAT';
 
   const lines: string[] = [];
 
@@ -88,7 +93,7 @@ export function renderThermalReceiptHtml(
     lines.push(`<div class="center tagline">${escapeHtml(tpl.thermal.headerLine)}</div>`);
   }
 
-  lines.push(`<div class="center label">${escapeHtml(tpl.thermal.receiptLabel)}</div>`);
+  lines.push(`<div class="center label">${escapeHtml(docLabel)}</div>`);
 
   if (tpl.thermal.showAddress && settings.address) {
     lines.push(`<div class="center contact">${multilineHtml(settings.address)}</div>`);
@@ -139,6 +144,12 @@ export function renderThermalReceiptHtml(
   if (invoice.discount > 0) {
     lines.push(`<div class="row"><span>Discount</span><span>-${formatMoney(invoice.discount, sym)}</span></div>`);
   }
+  if (taxAmt > 0) {
+    const rateHint = tpl.taxRatePercent > 0 ? ` (${tpl.taxRatePercent}%)` : '';
+    lines.push(
+      `<div class="row"><span>${escapeHtml(taxLabel)}${rateHint}</span><span>${formatMoney(taxAmt, sym)}</span></div>`
+    );
+  }
 
   lines.push('<div class="divider-bold"></div>');
   lines.push(`<div class="total-row"><span>TOTAL</span><span>${formatMoney(invoice.total, sym)}</span></div>`);
@@ -159,19 +170,43 @@ export function renderThermalReceiptHtml(
   }
 
   return wrapPrintDocument(
-    `Receipt ${invoice.invoiceNumber}`,
+    `${docLabel} ${invoice.invoiceNumber}`,
     lines.join('\n'),
     thermalCss(w)
   );
 }
 
-export function printThermalReceipt(
+export async function printThermalReceipt(
   invoice: Invoice,
   settings: InvoiceSettings,
   logoUrl?: string | null
-): boolean {
-  return openPrintDocument(
-    renderThermalReceiptHtml(invoice, settings, logoUrl),
-    `Receipt ${invoice.invoiceNumber}`
-  );
+): Promise<boolean> {
+  const html = renderThermalReceiptHtml(invoice, settings, logoUrl);
+  const tpl = mergePrintTemplate(settings.templateConfig);
+  const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+  const useSilent = Boolean(api?.printHtmlSilent) && tpl.thermal.silentPrint !== false;
+
+  let ok = false;
+  if (useSilent && api?.printHtmlSilent) {
+    const result = await api.printHtmlSilent({
+      html,
+      deviceName: tpl.thermal.printerName || undefined,
+      silent: true,
+    });
+    ok = Boolean(result?.ok);
+    if (!ok) {
+      ok = openPrintDocument(html, `Receipt ${invoice.invoiceNumber}`);
+    }
+  } else {
+    ok = openPrintDocument(html, `Receipt ${invoice.invoiceNumber}`);
+  }
+
+  if (ok && tpl.thermal.openCashDrawer && api?.openCashDrawer) {
+    const printer = tpl.thermal.printerName?.trim();
+    if (printer) {
+      void api.openCashDrawer(printer).catch(() => undefined);
+    }
+  }
+
+  return ok;
 }

@@ -3,7 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 /** Bump when adding a new migration below */
-export const CURRENT_SCHEMA_VERSION = 17;
+export const CURRENT_SCHEMA_VERSION = 18;
 
 function getSchemaVersion(db) {
   const table = db
@@ -509,6 +509,23 @@ function migrationV17(db) {
   `);
 }
 
+function migrationV18(db) {
+  const cols = db.prepare('PRAGMA table_info(invoices)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('bank_amount')) {
+    db.exec(`ALTER TABLE invoices ADD COLUMN bank_amount REAL DEFAULT 0`);
+  }
+  if (!names.has('cheque_amount')) {
+    db.exec(`ALTER TABLE invoices ADD COLUMN cheque_amount REAL DEFAULT 0`);
+  }
+  if (!names.has('jazzcash_amount')) {
+    db.exec(`ALTER TABLE invoices ADD COLUMN jazzcash_amount REAL DEFAULT 0`);
+  }
+  if (!names.has('easypaisa_amount')) {
+    db.exec(`ALTER TABLE invoices ADD COLUMN easypaisa_amount REAL DEFAULT 0`);
+  }
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -527,6 +544,7 @@ const MIGRATIONS = {
   15: migrationV15,
   16: migrationV16,
   17: migrationV17,
+  18: migrationV18,
 };
 
 /**

@@ -22,7 +22,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Loader2, Eye, RefreshCw, ClipboardList } from 'lucide-react';
+import { Loader2, Eye, RefreshCw, ClipboardList, Download } from 'lucide-react';
+import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
@@ -274,6 +275,59 @@ export default function PurchaseReport() {
             >
               <Eye className="h-3.5 w-3.5 mr-1" />
               Preview
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              disabled={!canPreview}
+              onClick={() => {
+                if (tab === 'purchases' && data) {
+                  const n = downloadCsv(
+                    `purchases-${from}_to_${to}.csv`,
+                    [
+                      { key: 'purchaseNumber', label: 'Purchase #' },
+                      { key: 'date', label: 'Date' },
+                      { key: 'supplier', label: 'Supplier' },
+                      { key: 'items', label: 'Lines' },
+                      { key: 'total', label: 'Total' },
+                    ],
+                    data.rows.map((r) => ({
+                      purchaseNumber: r.purchaseNumber,
+                      date: r.createdAt || '',
+                      supplier: r.supplierName || '',
+                      items: r.items?.length ?? 0,
+                      total: r.total,
+                    }))
+                  );
+                  toast({ title: 'CSV exported', description: `${n} purchase(s)` });
+                  return;
+                }
+                if (tab === 'returns' && returnsData) {
+                  const n = downloadCsv(
+                    `purchase-returns-${from}_to_${to}.csv`,
+                    [
+                      { key: 'returnNumber', label: 'Return #' },
+                      { key: 'date', label: 'Date' },
+                      { key: 'supplier', label: 'Supplier' },
+                      { key: 'items', label: 'Lines' },
+                      { key: 'total', label: 'Total' },
+                    ],
+                    returnsData.rows.map((r) => ({
+                      returnNumber: r.returnNumber,
+                      date: r.createdAt || '',
+                      supplier: r.supplierName || '',
+                      items: r.items?.length ?? 0,
+                      total: r.total,
+                    }))
+                  );
+                  toast({ title: 'CSV exported', description: `${n} return(s)` });
+                }
+              }}
+            >
+              <Download className="h-3.5 w-3.5 mr-1" />
+              Export CSV
             </Button>
           </>
         }

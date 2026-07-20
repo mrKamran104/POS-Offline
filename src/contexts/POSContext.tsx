@@ -11,6 +11,8 @@ import React, {
 import { Product, Customer, Invoice, ProductReturn, Supplier, Purchase, PurchaseItem } from '@/types/pos';
 import { api } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
+import { useToast } from '@/hooks/use-toast';
+import { createAfterDemoMutex } from '@/lib/demoCleared';
 
 export type SyncStatus = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -74,6 +76,7 @@ const POSContext = createContext<POSContextType | undefined>(undefined);
 
 export function POSProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  const { toast } = useToast();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -215,6 +218,18 @@ export function POSProvider({ children }: { children: ReactNode }) {
     }
   }, [user, refreshData]);
 
+  useEffect(() => {
+    const onCatalogChanged = () => {
+      if (!user) return;
+      void ensureLoaded(
+        ['products', 'customers', 'suppliers', 'invoices', 'returns', 'purchases'],
+        true
+      );
+    };
+    window.addEventListener('pos-catalog-changed', onCatalogChanged);
+    return () => window.removeEventListener('pos-catalog-changed', onCatalogChanged);
+  }, [user, ensureLoaded]);
+
   const mergeProducts = useCallback((items: Product[]) => {
     if (!items.length) return;
     setProducts((prev) => {
@@ -245,24 +260,28 @@ export function POSProvider({ children }: { children: ReactNode }) {
     setSyncStatus('saving');
     setSyncMessage('Saving product…');
     try {
-      const created = (await api.createProduct({
-        name: product.name,
-        sku: product.sku,
-        barcode: product.barcode,
-        barcodeAlt: product.barcodeAlt,
-        unit: product.unit,
-        company: product.company,
-        costPrice: product.costPrice,
-        sellingPrice: product.sellingPrice,
-        wholesalePrice: product.wholesalePrice,
-        stock: product.stock,
-        reorderLevel: product.reorderLevel,
-        maxStock: product.maxStock,
-        category: product.category,
-        description: product.description,
-        batchNo: product.batchNo,
-        expiryDate: product.expiryDate ?? null,
-      })) as Product;
+      const created = await createAfterDemoMutex(
+        () =>
+          api.createProduct({
+            name: product.name,
+            sku: product.sku,
+            barcode: product.barcode,
+            barcodeAlt: product.barcodeAlt,
+            unit: product.unit,
+            company: product.company,
+            costPrice: product.costPrice,
+            sellingPrice: product.sellingPrice,
+            wholesalePrice: product.wholesalePrice,
+            stock: product.stock,
+            reorderLevel: product.reorderLevel,
+            maxStock: product.maxStock,
+            category: product.category,
+            description: product.description,
+            batchNo: product.batchNo,
+            expiryDate: product.expiryDate ?? null,
+          }) as Promise<Product>,
+        toast
+      );
       mergeProducts([created]);
       flashSaved('Product saved');
     } catch (e) {
@@ -309,12 +328,16 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const addCustomer = async (
     customer: Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>
   ): Promise<Customer> => {
-    const created = (await api.createCustomer({
-      name: customer.name,
-      email: customer.email,
-      phone: customer.phone,
-      address: customer.address,
-    })) as Customer;
+    const created = await createAfterDemoMutex(
+      () =>
+        api.createCustomer({
+          name: customer.name,
+          email: customer.email,
+          phone: customer.phone,
+          address: customer.address,
+        }) as Promise<Customer>,
+      toast
+    );
     setCustomers((prev) => {
       const others = prev.filter((c) => c.id !== created.id);
       return [created, ...others];
@@ -343,14 +366,18 @@ export function POSProvider({ children }: { children: ReactNode }) {
   };
 
   const addSupplier = async (supplier: Omit<Supplier, 'id' | 'createdAt' | 'updatedAt'>) => {
-    await api.createSupplier({
-      name: supplier.name,
-      phone: supplier.phone,
-      email: supplier.email,
-      address: supplier.address,
-      company: supplier.company,
-      notes: supplier.notes,
-    });
+    await createAfterDemoMutex(
+      () =>
+        api.createSupplier({
+          name: supplier.name,
+          phone: supplier.phone,
+          email: supplier.email,
+          address: supplier.address,
+          company: supplier.company,
+          notes: supplier.notes,
+        }),
+      toast
+    );
     await fetchSuppliers();
   };
 
@@ -391,12 +418,17 @@ export function POSProvider({ children }: { children: ReactNode }) {
         items: invoice.items,
         subtotal: invoice.subtotal,
         discount: invoice.discount,
+        tax: invoice.tax ?? 0,
         total: invoice.total,
         profit: invoice.profit,
         paymentMethod: invoice.paymentMethod,
         cashAmount: invoice.cashAmount,
         cardAmount: invoice.cardAmount,
         creditAmount: invoice.creditAmount,
+        bankAmount: invoice.bankAmount,
+        chequeAmount: invoice.chequeAmount,
+        jazzcashAmount: invoice.jazzcashAmount,
+        easypaisaAmount: invoice.easypaisaAmount,
         salesman: invoice.salesman,
         notes: invoice.notes,
       });

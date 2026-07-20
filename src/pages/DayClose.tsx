@@ -318,6 +318,37 @@ export default function DayClosePage() {
               hint={`${summary?.expensesCount || 0} entries`}
               className="border-l-2 border-l-emerald-600"
             />
+            <Stat
+              label="Cash sales"
+              value={formatMoney(summary?.byPayment?.cash || 0)}
+            />
+            <Stat
+              label="Card / Bank / Wallet"
+              value={formatMoney(
+                (summary?.byPayment?.card || 0) +
+                  (summary?.byPayment?.bank || 0) +
+                  (summary?.byPayment?.cheque || 0) +
+                  (summary?.byPayment?.jazzcash || 0) +
+                  (summary?.byPayment?.easypaisa || 0)
+              )}
+              hint={[
+                (summary?.byPayment?.card || 0) > 0 ? `Card ${formatMoney(summary!.byPayment.card)}` : null,
+                (summary?.byPayment?.bank || 0) > 0 ? `Bank ${formatMoney(summary!.byPayment.bank)}` : null,
+                (summary?.byPayment?.cheque || 0) > 0 ? `Cheque ${formatMoney(summary!.byPayment.cheque)}` : null,
+                (summary?.byPayment?.jazzcash || 0) > 0
+                  ? `JazzCash ${formatMoney(summary!.byPayment.jazzcash)}`
+                  : null,
+                (summary?.byPayment?.easypaisa || 0) > 0
+                  ? `EasyPaisa ${formatMoney(summary!.byPayment.easypaisa)}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'Non-cash tenders'}
+            />
+            <Stat
+              label="Credit sales"
+              value={formatMoney(summary?.byPayment?.credit || 0)}
+            />
           </div>
 
           <div className="shrink-0 rounded-md border bg-card">
@@ -331,7 +362,7 @@ export default function DayClosePage() {
                 </span>
               )}
             </div>
-            <div className="p-3 grid grid-cols-2 md:grid-cols-5 gap-3">
+            <div className="p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
               <div className="flex flex-col gap-1">
                 <Label className="text-xs font-semibold">Opening cash</Label>
                 <Input
@@ -352,8 +383,17 @@ export default function DayClosePage() {
                   className="h-9 bg-muted/40"
                 />
                 <p className="text-[10px] text-muted-foreground">
-                  Cash sales + collections − returns − expenses (expenses are deducted)
+                  Cash sales + collections − returns − cash expenses
                 </p>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs font-semibold">Expected in drawer</Label>
+                <Input
+                  value={formatMoney(expectedCash)}
+                  readOnly
+                  className="h-9 bg-muted/40 font-semibold tabular-nums"
+                />
+                <p className="text-[10px] text-muted-foreground">Opening + estimated movement</p>
               </div>
               <div className="flex flex-col gap-1">
                 <Label className="text-xs font-semibold">Closing cash (counted)</Label>
@@ -372,12 +412,20 @@ export default function DayClosePage() {
                     className="text-[10px] text-primary text-left hover:underline"
                     onClick={syncClosingFromEstimate}
                   >
-                    Use estimate
+                    Use expected
                   </button>
                 )}
               </div>
               <div className="flex flex-col gap-1">
-                <Label className="text-xs font-semibold">Difference</Label>
+                <Label className="text-xs font-semibold">
+                  {cashDifference == null
+                    ? 'Variance'
+                    : cashDifference === 0
+                      ? 'Balanced'
+                      : cashDifference > 0
+                        ? 'Over'
+                        : 'Short'}
+                </Label>
                 <Input
                   readOnly
                   value={
@@ -396,11 +444,9 @@ export default function DayClosePage() {
                           : 'bg-destructive/10 text-destructive'
                   )}
                 />
-                <p className="text-[10px] text-muted-foreground">
-                  Closing − (opening + estimated cash)
-                </p>
+                <p className="text-[10px] text-muted-foreground">Counted − expected</p>
               </div>
-              <div className="flex flex-col gap-1 col-span-2 md:col-span-5">
+              <div className="flex flex-col gap-1 col-span-2 md:col-span-3 lg:col-span-6">
                 <Label className="text-xs font-semibold">Close notes</Label>
                 <Input
                   value={isClosed ? summary?.closed?.notes || '' : notes}
@@ -425,6 +471,7 @@ export default function DayClosePage() {
                     <TableHead className="h-8 text-xs">Date</TableHead>
                     <TableHead className="h-8 text-right text-xs">Sales</TableHead>
                     <TableHead className="h-8 text-right text-xs hidden sm:table-cell">Cash close</TableHead>
+                    <TableHead className="h-8 text-right text-xs hidden md:table-cell">Variance</TableHead>
                     <TableHead className="h-8 text-xs hidden md:table-cell">By</TableHead>
                     <TableHead className="h-8 text-xs">Closed at</TableHead>
                     <TableHead className="h-8 w-10" />
@@ -432,13 +479,20 @@ export default function DayClosePage() {
                 </TableHeader>
                 <TableBody>
                   {history.length === 0 ? (
-                    <ListEmptyRow colSpan={6} message="No days closed yet." />
+                    <ListEmptyRow colSpan={7} message="No days closed yet." />
                   ) : (
                     history.map((row) => {
-                      const sales =
-                        typeof (row.summary as DayCloseSummary)?.salesTotal === 'number'
-                          ? (row.summary as DayCloseSummary).salesTotal
-                          : 0;
+                      const snap = row.summary as DayCloseSummary;
+                      const sales = typeof snap?.salesTotal === 'number' ? snap.salesTotal : 0;
+                      const est = typeof snap?.estimatedCash === 'number' ? snap.estimatedCash : 0;
+                      const expected = (row.openingCash || 0) + est;
+                      const variance = row.closingCash - expected;
+                      const varianceLabel =
+                        Math.abs(variance) < 0.005
+                          ? 'Balanced'
+                          : variance > 0
+                            ? `Over ${formatMoney(variance)}`
+                            : `Short ${formatMoney(Math.abs(variance))}`;
                       return (
                         <TableRow
                           key={row.id}
@@ -454,6 +508,18 @@ export default function DayClosePage() {
                           </TableCell>
                           <TableCell className="py-1.5 text-right tabular-nums hidden sm:table-cell">
                             {formatMoney(row.closingCash)}
+                          </TableCell>
+                          <TableCell
+                            className={cn(
+                              'py-1.5 text-right text-xs tabular-nums hidden md:table-cell',
+                              Math.abs(variance) < 0.005
+                                ? 'text-muted-foreground'
+                                : variance > 0
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-destructive'
+                            )}
+                          >
+                            {varianceLabel}
                           </TableCell>
                           <TableCell className="py-1.5 text-xs text-muted-foreground hidden md:table-cell">
                             {row.closedBy || '—'}
@@ -493,10 +559,60 @@ export default function DayClosePage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Close business day {date}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Snapshot sales {formatMoney(summary?.salesTotal || 0)} · estimated cash{' '}
-              {formatMoney(summary?.estimatedCash || 0)}. Choose Close & Print for the daily sheet, or
-              Close only to skip printing. You can reopen later if permitted.
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>
+                  Snapshot sales {formatMoney(summary?.salesTotal || 0)} · estimated cash movement{' '}
+                  {formatMoney(summary?.estimatedCash || 0)}.
+                </p>
+                <div className="rounded-md border bg-muted/40 px-3 py-2 text-foreground space-y-1">
+                  <div className="flex justify-between gap-2">
+                    <span>Opening</span>
+                    <span className="tabular-nums font-medium">{formatMoney(openingNum)}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span>Expected in drawer</span>
+                    <span className="tabular-nums font-medium">{formatMoney(expectedCash)}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span>Counted closing</span>
+                    <span className="tabular-nums font-medium">
+                      {Number.isFinite(closingNum) ? formatMoney(closingNum) : '—'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2 border-t pt-1">
+                    <span>
+                      {cashDifference == null
+                        ? 'Variance'
+                        : cashDifference === 0
+                          ? 'Balanced'
+                          : cashDifference > 0
+                            ? 'Over'
+                            : 'Short'}
+                    </span>
+                    <span
+                      className={cn(
+                        'tabular-nums font-semibold',
+                        cashDifference == null
+                          ? ''
+                          : cashDifference === 0
+                            ? ''
+                            : cashDifference > 0
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-destructive'
+                      )}
+                    >
+                      {cashDifference == null
+                        ? '—'
+                        : `${cashDifference >= 0 ? '+' : ''}${formatMoney(cashDifference)}`}
+                    </span>
+                  </div>
+                </div>
+                <p>
+                  Choose Close &amp; Print for the daily sheet, or Close only to skip printing. You can
+                  reopen later if permitted.
+                </p>
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="sm:space-x-2">

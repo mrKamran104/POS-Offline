@@ -22,6 +22,15 @@ import { createAuthMiddleware } from './middleware/auth.js';
 import { createLicenseMiddleware } from './middleware/license.js';
 import { registerAbuzarRoutes } from './abuzarRoutes.js';
 import { writeAudit } from './audit.js';
+import {
+  clearDemoCatalog,
+  refuseLiveCreateIfDemoLoaded,
+  getDemoStatus,
+  isDemoCustomerPayload,
+  isDemoProductPayload,
+  isDemoSupplierPayload,
+  seedDemoCatalog,
+} from './demoSeed.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,7 +40,9 @@ const PORT = process.env.PORT || 3001;
 /** Loopback only — desktop POS backend must not listen on LAN. */
 const HOST = process.env.HOST || '127.0.0.1';
 const APP_VERSION = process.env.APP_VERSION || '1.0.0';
-const MAX_USERS = 2;
+/** 1 admin + up to 5 cashiers */
+const MAX_USERS = 6;
+const MAX_CASHIERS = 5;
 
 // Middleware
 app.use(cors());
@@ -199,7 +210,9 @@ app.post('/api/auth/register', (req, res) => {
 
     const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get();
     if (userCount.count >= MAX_USERS) {
-      return res.status(400).json({ error: 'Maximum 2 users allowed (1 admin + 1 cashier)' });
+      return res.status(400).json({
+        error: `Maximum ${MAX_USERS} users allowed (1 admin + ${MAX_CASHIERS} cashiers)`,
+      });
     }
 
     if (role === 'admin') {
@@ -215,8 +228,10 @@ app.post('/api/auth/register', (req, res) => {
         return res.status(400).json({ error: 'Create admin account first' });
       }
       const cashierCount = db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'cashier'").get();
-      if (cashierCount.count > 0) {
-        return res.status(400).json({ error: 'Cashier account already exists' });
+      if (cashierCount.count >= MAX_CASHIERS) {
+        return res.status(400).json({
+          error: `Maximum ${MAX_CASHIERS} cashier accounts allowed`,
+        });
       }
     }
 
@@ -245,6 +260,159 @@ app.post('/api/auth/register', (req, res) => {
       token: session.token,
       expiresAt: session.expiresAt,
     });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * First-run setup: create admin + shop profile + optional demo catalog.
+ * Only when no admin exists yet.
+ */
+app.post('/api/auth/setup', (req, res) => {
+  try {
+    const adminCount = db.prepare("SELECT COUNT(*) as count FROM users WHERE role = 'admin'").get();
+    if (adminCount.count > 0) {
+      return res.status(400).json({ error: 'Setup already completed. Sign in instead.' });
+    }
+
+    const {
+      email,
+      password,
+      fullName,
+      companyName,
+      phone = '',
+      address = '',
+      currencySymbol = 'Rs',
+      timezone = 'Asia/Karachi',
+      loadDemo = true,
+    } = req.body || {};
+
+    if (!email || !password || !fullName) {
+      return res.status(400).json({ error: 'Name, email and password are required' });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    }
+    const shopName = String(companyName || '').trim();
+    if (!shopName) {
+      return res.status(400).json({ error: 'Shop name is required' });
+    }
+
+    const existingUser = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+    if (existingUser) {
+      return res.status(400).json({ error: 'User with this email already exists' });
+    }
+
+    const id = uuidv4();
+    const { hash: passwordHash, salt: passwordSalt } = hashPassword(password);
+
+    const apply = db.transaction(() => {
+      db.prepare(
+        'INSERT INTO users (id, email, password_hash, password_salt, full_name, role) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(id, email, passwordHash, passwordSalt, fullName, 'admin');
+
+      const settings = db.prepare('SELECT * FROM invoice_settings LIMIT 1').get();
+      let templateConfig = {};
+      if (settings?.template_config) {
+        try {
+          templateConfig = JSON.parse(settings.template_config);
+        } catch {
+          templateConfig = {};
+        }
+      }
+      templateConfig = {
+        ...templateConfig,
+        currencySymbol: String(currencySymbol || 'Rs').trim() || 'Rs',
+        timezone: String(timezone || 'Asia/Karachi').trim() || 'Asia/Karachi',
+      };
+      const templateJson = JSON.stringify(templateConfig);
+
+      if (settings) {
+        db.prepare(
+          `UPDATE invoice_settings SET company_name = ?, address = ?, phone = ?, footer_text = ?,
+           template_config = ?, updated_at = datetime('now') WHERE id = ?`
+        ).run(
+          shopName,
+          String(address || ''),
+          String(phone || ''),
+          'Thank you for your business!',
+          templateJson,
+          settings.id
+        );
+      }
+
+      let demo = null;
+      if (loadDemo) {
+        demo = seedDemoCatalog(db);
+      }
+      return demo;
+    });
+
+    const demo = apply();
+    const created = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    const session = createSession(id);
+    writeAudit(db, { user: created }, {
+      action: 'create',
+      entity: 'user',
+      entityId: id,
+      summary: `First-run setup: admin ${email}${loadDemo ? ' + demo catalog' : ''}`,
+    });
+
+    res.status(201).json({
+      user: formatUser(created),
+      token: session.token,
+      expiresAt: session.expiresAt,
+      demo,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/demo/status', attachUser, requireAdmin, (req, res) => {
+  try {
+    res.json(getDemoStatus(db));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/demo/seed', attachUser, requireAdmin, (req, res) => {
+  try {
+    const result = seedDemoCatalog(db);
+    if (result.refused) {
+      return res.status(400).json({
+        code: 'LIVE_DATA_BLOCKS_DEMO',
+        error: result.reason || 'Demo seed blocked',
+        ...result,
+      });
+    }
+    writeAudit(db, req, {
+      action: 'create',
+      entity: 'demo_catalog',
+      summary: result.alreadyLoaded ? 'Demo catalog already present' : 'Loaded demo catalog',
+      meta: result,
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/demo/clear', attachUser, requireAdmin, (req, res) => {
+  try {
+    const result = clearDemoCatalog(db);
+    if (!result.cleared && result.reason && result.reason !== 'No demo data loaded') {
+      return res.status(400).json({ error: result.reason, ...result });
+    }
+    writeAudit(db, req, {
+      action: 'delete',
+      entity: 'demo_catalog',
+      summary: result.cleared ? 'Cleared demo catalog' : result.reason || 'Clear demo',
+      meta: result,
+    });
+    res.json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -548,6 +716,14 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
       return res.status(400).json({ error: 'Item code already exists' });
     }
 
+    const demoBlock = refuseLiveCreateIfDemoLoaded(
+      db,
+      isDemoProductPayload({ name, sku, description })
+    );
+    if (demoBlock) {
+      return res.status(409).json(demoBlock);
+    }
+
     const id = uuidv4();
     db.prepare(
       `INSERT INTO products (
@@ -582,6 +758,7 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
       entityId: id,
       summary: `Created product ${name} (${sku})`,
     });
+
     res.status(201).json(mapProduct(product));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -718,6 +895,13 @@ app.post('/api/suppliers', attachUser, requireAction('suppliers.create'), (req, 
     if (!name?.trim() || !phone?.trim()) {
       return res.status(400).json({ error: 'Supplier name and phone are required' });
     }
+    const demoBlock = refuseLiveCreateIfDemoLoaded(
+      db,
+      isDemoSupplierPayload({ name, phone, notes })
+    );
+    if (demoBlock) {
+      return res.status(409).json(demoBlock);
+    }
     const id = uuidv4();
     db.prepare(
       `INSERT INTO suppliers (id, name, phone, email, address, company, notes)
@@ -737,6 +921,7 @@ app.post('/api/suppliers', attachUser, requireAction('suppliers.create'), (req, 
       entityId: id,
       summary: `Supplier created: ${name.trim()}`,
     });
+
     res.status(201).json(mapSupplier(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id)));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1074,6 +1259,10 @@ app.get('/api/customers', attachUser, (req, res) => {
 app.post('/api/customers', attachUser, requireAction('customers.create'), (req, res) => {
   try {
     const { name, email, phone, address } = req.body;
+    const demoBlock = refuseLiveCreateIfDemoLoaded(db, isDemoCustomerPayload({ name, phone }));
+    if (demoBlock) {
+      return res.status(409).json(demoBlock);
+    }
     const id = uuidv4();
 
     db.prepare('INSERT INTO customers (id, name, email, phone, address) VALUES (?, ?, ?, ?, ?)').run(id, name, email, phone, address);
@@ -1085,6 +1274,7 @@ app.post('/api/customers', attachUser, requireAction('customers.create'), (req, 
       entityId: id,
       summary: `Created customer ${name}`,
     });
+
     res.status(201).json({
       id: customer.id,
       name: customer.name,
@@ -1092,7 +1282,7 @@ app.post('/api/customers', attachUser, requireAction('customers.create'), (req, 
       phone: customer.phone,
       address: customer.address,
       createdAt: customer.created_at,
-      updatedAt: customer.updated_at
+      updatedAt: customer.updated_at,
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1156,31 +1346,48 @@ function mapInvoice(row, perms) {
     items: JSON.parse(row.items || '[]'),
     subtotal: row.subtotal,
     discount: row.discount,
+    tax: row.tax ?? 0,
     total: row.total,
     profit: row.profit,
     paymentMethod: row.payment_method || 'cash',
     cashAmount: row.cash_amount ?? 0,
     cardAmount: row.card_amount ?? 0,
     creditAmount: row.credit_amount ?? 0,
+    bankAmount: row.bank_amount ?? 0,
+    chequeAmount: row.cheque_amount ?? 0,
+    jazzcashAmount: row.jazzcash_amount ?? 0,
+    easypaisaAmount: row.easypaisa_amount ?? 0,
     salesman: row.salesman || undefined,
     createdAt: row.created_at,
     notes: row.notes
   }, perms);
 }
 
-/** Resolve cash/card/credit portions for an invoice row (legacy-safe). */
+/** Resolve payment portions for an invoice row (legacy-safe). */
 function invoicePaymentSplit(row) {
   const total = Number(row.total) || 0;
   let cash = Number(row.cash_amount) || 0;
   let card = Number(row.card_amount) || 0;
   let credit = Number(row.credit_amount) || 0;
-  if (cash + card + credit <= 0 && total > 0) {
+  let bank = Number(row.bank_amount) || 0;
+  let cheque = Number(row.cheque_amount) || 0;
+  let jazzcash = Number(row.jazzcash_amount) || 0;
+  let easypaisa = Number(row.easypaisa_amount) || 0;
+  const sum = cash + card + credit + bank + cheque + jazzcash + easypaisa;
+  if (sum <= 0 && total > 0) {
     const method = row.payment_method || 'cash';
     if (method === 'card') card = total;
     else if (method === 'credit') credit = total;
+    else if (method === 'bank') bank = total;
+    else if (method === 'cheque') cheque = total;
+    else if (method === 'jazzcash') jazzcash = total;
+    else if (method === 'easypaisa') easypaisa = total;
     else cash = total;
   }
-  return { cash, card, credit, total };
+  if ((row.payment_method || 'cash') === 'cash' && cash > total && total > 0) {
+    cash = total;
+  }
+  return { cash, card, credit, bank, cheque, jazzcash, easypaisa, total };
 }
 
 // Get invoices — optional q / from / to / limit / offset
@@ -1324,7 +1531,15 @@ app.get('/api/invoices/export', attachUser, (req, res) => {
       'discount',
       'total',
       ...(includeProfit ? ['profit'] : []),
+      'tax',
       'paymentMethod',
+      'cash',
+      'card',
+      'bank',
+      'cheque',
+      'jazzcash',
+      'easypaisa',
+      'credit',
       'salesman',
       'remarks',
     ];
@@ -1341,7 +1556,15 @@ app.get('/api/invoices/export', attachUser, (req, res) => {
       ];
       if (includeProfit) cells.push(escapeCsvCell(inv.profit));
       cells.push(
+        escapeCsvCell(inv.tax ?? 0),
         escapeCsvCell(inv.paymentMethod || ''),
+        escapeCsvCell(inv.cashAmount ?? 0),
+        escapeCsvCell(inv.cardAmount ?? 0),
+        escapeCsvCell(inv.bankAmount ?? 0),
+        escapeCsvCell(inv.chequeAmount ?? 0),
+        escapeCsvCell(inv.jazzcashAmount ?? 0),
+        escapeCsvCell(inv.easypaisaAmount ?? 0),
+        escapeCsvCell(inv.creditAmount ?? 0),
         escapeCsvCell(inv.salesman || ''),
         escapeCsvCell(inv.notes || '')
       );
@@ -1370,6 +1593,7 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
       items,
       subtotal,
       discount,
+      tax,
       total,
       profit,
       notes,
@@ -1377,6 +1601,10 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
       cashAmount,
       cardAmount,
       creditAmount,
+      bankAmount,
+      chequeAmount,
+      jazzcashAmount,
+      easypaisaAmount,
       salesman,
     } = req.body;
 
@@ -1386,26 +1614,53 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
 
     const countResult = db.prepare('SELECT COUNT(*) as count FROM invoices').get();
     const invoiceNumber = `INV-${String(countResult.count + 1).padStart(6, '0')}`;
-    const method = ['cash', 'card', 'credit', 'mixed'].includes(paymentMethod)
-      ? paymentMethod
-      : 'cash';
+    const allowedMethods = [
+      'cash',
+      'card',
+      'credit',
+      'bank',
+      'cheque',
+      'jazzcash',
+      'easypaisa',
+      'mixed',
+    ];
+    const method = allowedMethods.includes(paymentMethod) ? paymentMethod : 'cash';
 
     const billTotal = Number(total) || 0;
     let cash = Math.max(0, Number(cashAmount) || 0);
     let card = Math.max(0, Number(cardAmount) || 0);
     let credit = Math.max(0, Number(creditAmount) || 0);
+    let bank = Math.max(0, Number(bankAmount) || 0);
+    let cheque = Math.max(0, Number(chequeAmount) || 0);
+    let jazzcash = Math.max(0, Number(jazzcashAmount) || 0);
+    let easypaisa = Math.max(0, Number(easypaisaAmount) || 0);
 
-    if (cash + card + credit <= 0) {
+    if (cash + card + credit + bank + cheque + jazzcash + easypaisa <= 0) {
       if (method === 'card') card = billTotal;
       else if (method === 'credit') credit = billTotal;
+      else if (method === 'bank') bank = billTotal;
+      else if (method === 'cheque') cheque = billTotal;
+      else if (method === 'jazzcash') jazzcash = billTotal;
+      else if (method === 'easypaisa') easypaisa = billTotal;
       else if (method === 'mixed') cash = billTotal;
       else cash = billTotal;
     }
 
-    const splitSum = cash + card + credit;
-    if (Math.abs(splitSum - billTotal) > 0.02) {
+    const allocated =
+      (method === 'cash' ? Math.min(cash, billTotal) : cash) +
+      card +
+      credit +
+      bank +
+      cheque +
+      jazzcash +
+      easypaisa;
+    if (method === 'cash') {
+      if (cash + 0.001 < billTotal) {
+        return res.status(400).json({ error: 'Cash received is less than bill total' });
+      }
+    } else if (Math.abs(allocated - billTotal) > 0.02) {
       return res.status(400).json({
-        error: `Payment split (${splitSum.toFixed(2)}) must equal bill total (${billTotal.toFixed(2)})`,
+        error: `Payment split (${allocated.toFixed(2)}) must equal bill total (${billTotal.toFixed(2)})`,
       });
     }
 
@@ -1417,9 +1672,11 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
     db.prepare(
       `INSERT INTO invoices (
         id, invoice_number, customer_id, customer_name, items,
-        subtotal, discount, total, profit, payment_method,
-        cash_amount, card_amount, credit_amount, notes, salesman
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        subtotal, discount, tax, total, profit, payment_method,
+        cash_amount, card_amount, credit_amount,
+        bank_amount, cheque_amount, jazzcash_amount, easypaisa_amount,
+        notes, salesman
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       invoiceNumber,
@@ -1428,12 +1685,17 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
       JSON.stringify(items),
       subtotal,
       discount,
+      Math.max(0, Number(tax) || 0),
       total,
       profit,
       method,
       cash,
       card,
       credit,
+      bank,
+      cheque,
+      jazzcash,
+      easypaisa,
       notes || null,
       typeof salesman === 'string' ? salesman.trim() : ''
     );
@@ -2106,7 +2368,16 @@ function buildDaySummary(businessDate, timeZone = 'Asia/Karachi') {
     (e) => (e.expense_date || toDateKeyInTz(e.created_at, timeZone)) === businessDate
   );
 
-  const byPayment = { cash: 0, card: 0, credit: 0, mixed: 0 };
+  const byPayment = {
+    cash: 0,
+    card: 0,
+    credit: 0,
+    bank: 0,
+    cheque: 0,
+    jazzcash: 0,
+    easypaisa: 0,
+    mixed: 0,
+  };
   let salesTotal = 0;
   let profitTotal = 0;
   let mixedCount = 0;
@@ -2115,6 +2386,10 @@ function buildDaySummary(businessDate, timeZone = 'Asia/Karachi') {
     byPayment.cash += split.cash;
     byPayment.card += split.card;
     byPayment.credit += split.credit;
+    byPayment.bank += split.bank;
+    byPayment.cheque += split.cheque;
+    byPayment.jazzcash += split.jazzcash;
+    byPayment.easypaisa += split.easypaisa;
     if ((inv.payment_method || '') === 'mixed') {
       byPayment.mixed += inv.total || 0;
       mixedCount += 1;
@@ -2392,78 +2667,6 @@ app.get('/api/app/info', (req, res) => {
       isDesktop: process.env.IS_DESKTOP === '1',
       dataDir,
     });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-/** Create a consistent SQLite backup (admin). Streams .db file for download. */
-app.get('/api/backup', attachUser, requireAdmin, async (req, res) => {
-  const backupsDir = path.join(dataDir, 'backups');
-  let backupPath = null;
-  try {
-    fs.mkdirSync(backupsDir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const filename = `payilo-pos-backup-${stamp}.db`;
-    backupPath = path.join(backupsDir, filename);
-
-    try {
-      db.pragma('wal_checkpoint(TRUNCATE)');
-    } catch {
-      // non-fatal — backup API still works with WAL
-    }
-
-    await db.backup(backupPath);
-
-    const stat = fs.statSync(backupPath);
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.setHeader('Content-Length', String(stat.size));
-    res.setHeader('X-Backup-Filename', filename);
-    res.setHeader('X-Backup-Size', String(stat.size));
-
-    const stream = fs.createReadStream(backupPath);
-    stream.pipe(res);
-    stream.on('error', (err) => {
-      if (!res.headersSent) res.status(500).json({ error: err.message });
-      else res.destroy(err);
-    });
-  } catch (error) {
-    if (backupPath) {
-      try {
-        fs.unlinkSync(backupPath);
-      } catch {
-        // ignore
-      }
-    }
-    if (!res.headersSent) {
-      res.status(500).json({ error: error.message || 'Backup failed' });
-    }
-  }
-});
-
-/** List recent local backups stored under dataDir/backups (admin). */
-app.get('/api/backup/list', attachUser, requireAdmin, (req, res) => {
-  try {
-    const backupsDir = path.join(dataDir, 'backups');
-    if (!fs.existsSync(backupsDir)) {
-      return res.json([]);
-    }
-    const files = fs
-      .readdirSync(backupsDir)
-      .filter((name) => name.endsWith('.db'))
-      .map((name) => {
-        const full = path.join(backupsDir, name);
-        const stat = fs.statSync(full);
-        return {
-          filename: name,
-          size: stat.size,
-          createdAt: stat.mtime.toISOString(),
-        };
-      })
-      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-      .slice(0, 20);
-    res.json(files);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

@@ -187,68 +187,6 @@ function stopBackend() {
   });
 }
 
-function getDbPaths() {
-  const dataDir = getUserDataDir();
-  const dbFile = path.join(dataDir, 'pos.db');
-  return {
-    dataDir,
-    dbFile,
-    walFile: `${dbFile}-wal`,
-    shmFile: `${dbFile}-shm`,
-  };
-}
-
-function isSqliteFile(filePath) {
-  try {
-    const fd = fs.openSync(filePath, 'r');
-    const buf = Buffer.alloc(16);
-    fs.readSync(fd, buf, 0, 16, 0);
-    fs.closeSync(fd);
-    return buf.toString('utf8', 0, 15) === 'SQLite format 3';
-  } catch {
-    return false;
-  }
-}
-
-function httpGetBuffer(urlPath, headers = {}) {
-  return new Promise((resolve, reject) => {
-    const req = http.get(
-      {
-        hostname: '127.0.0.1',
-        port: BACKEND_PORT,
-        path: urlPath,
-        headers,
-      },
-      (res) => {
-        const chunks = [];
-        res.on('data', (c) => chunks.push(c));
-        res.on('end', () => {
-          const body = Buffer.concat(chunks);
-          if (res.statusCode && res.statusCode >= 400) {
-            let message = `HTTP ${res.statusCode}`;
-            try {
-              message = JSON.parse(body.toString()).error || message;
-            } catch {
-              // ignore
-            }
-            reject(new Error(message));
-            return;
-          }
-          const filename =
-            res.headers['x-backup-filename'] ||
-            `payilo-pos-backup-${new Date().toISOString().slice(0, 10)}.db`;
-          resolve({ buffer: body, filename: String(filename) });
-        });
-      }
-    );
-    req.on('error', reject);
-    req.setTimeout(120000, () => {
-      req.destroy();
-      reject(new Error('Backup request timed out'));
-    });
-  });
-}
-
 function getAppIconPath() {
   const candidates = [
     path.join(__dirname, '..', 'build', 'icon.png'),
@@ -423,112 +361,6 @@ ipcMain.handle('open-data-folder', async () => {
   return { ok: true };
 });
 
-ipcMain.handle('backup-database', async (_event, userId) => {
-  try {
-    await assertLicenseAllowsPrivilegedIpc();
-    if (!userId) {
-      return { ok: false, error: 'Not signed in' };
-    }
-    const { buffer, filename } = await httpGetBuffer('/api/backup', {
-      'X-User-Id': String(userId),
-    });
-
-    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-      title: 'Save Payilo POS Backup',
-      defaultPath: filename,
-      filters: [
-        { name: 'SQLite Database', extensions: ['db'] },
-        { name: 'All Files', extensions: ['*'] },
-      ],
-    });
-
-    if (canceled || !filePath) {
-      return { canceled: true };
-    }
-
-    fs.writeFileSync(filePath, buffer);
-    return { ok: true, path: filePath, filename: path.basename(filePath), size: buffer.length };
-  } catch (e) {
-    return { ok: false, error: e.message || String(e) };
-  }
-});
-
-ipcMain.handle('restore-database', async () => {
-  try {
-    await assertLicenseAllowsPrivilegedIpc();
-    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-      title: 'Restore Payilo POS Backup',
-      properties: ['openFile'],
-      filters: [
-        { name: 'SQLite Database', extensions: ['db'] },
-        { name: 'All Files', extensions: ['*'] },
-      ],
-    });
-
-    if (canceled || !filePaths?.length) {
-      return { canceled: true };
-    }
-
-    const source = filePaths[0];
-    if (!isSqliteFile(source)) {
-      return { ok: false, error: 'Selected file is not a valid SQLite database backup.' };
-    }
-
-    const confirm = await dialog.showMessageBox(mainWindow, {
-      type: 'warning',
-      buttons: ['Cancel', 'Restore & Restart'],
-      defaultId: 0,
-      cancelId: 0,
-      title: 'Restore database?',
-      message: 'Replace the current shop database with this backup?',
-      detail:
-        'All current products, sales, and settings will be replaced by the backup.\n\nA safety copy of the current database will be kept. The app will restart after restore.',
-    });
-
-    if (confirm.response !== 1) {
-      return { canceled: true };
-    }
-
-    const { dataDir, dbFile, walFile, shmFile } = getDbPaths();
-    await stopBackend();
-
-    // Brief pause so Windows releases file locks
-    await new Promise((r) => setTimeout(r, 400));
-
-    const safetyDir = path.join(dataDir, 'backups');
-    fs.mkdirSync(safetyDir, { recursive: true });
-    if (fs.existsSync(dbFile)) {
-      const safetyName = `pos-before-restore-${Date.now()}.db`;
-      fs.copyFileSync(dbFile, path.join(safetyDir, safetyName));
-    }
-
-    for (const extra of [walFile, shmFile]) {
-      try {
-        if (fs.existsSync(extra)) fs.unlinkSync(extra);
-      } catch {
-        // ignore
-      }
-    }
-
-    fs.copyFileSync(source, dbFile);
-
-    await startBackend();
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.reload();
-    }
-    return { ok: true };
-  } catch (e) {
-    try {
-      if (!backendProcess) {
-        await startBackend();
-      }
-    } catch {
-      // ignore secondary failure
-    }
-    return { ok: false, error: e.message || String(e) };
-  }
-});
-
 ipcMain.handle('get-license-status', async () => {
   return license.getLicenseStatus(getUserDataDir());
 });
@@ -543,6 +375,34 @@ ipcMain.handle('activate-license', async (_event, licenseKey, deviceLabel) => {
 
 ipcMain.handle('validate-license-online', async () => {
   return license.validateLicenseOnline(getUserDataDir());
+});
+
+const { printHtmlSilent, listPrinters } = require('./printSilent.cjs');
+const { openCashDrawer } = require('./rawPrint.cjs');
+
+ipcMain.handle('list-printers', async () => {
+  try {
+    return await listPrinters();
+  } catch (e) {
+    console.error('list-printers', e);
+    return [];
+  }
+});
+
+ipcMain.handle('print-html-silent', async (_event, opts) => {
+  try {
+    return await printHtmlSilent(opts || {});
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+});
+
+ipcMain.handle('open-cash-drawer', async (_event, printerName) => {
+  try {
+    return await openCashDrawer(printerName);
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
 });
 
 const gotLock = app.requestSingleInstanceLock();

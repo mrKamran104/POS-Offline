@@ -132,6 +132,15 @@ export default function Templates() {
   const [logoUrl, setLogoUrl] = useState('');
   const [templateForm, setTemplateForm] = useState<PrintTemplateConfig>(DEFAULT_PRINT_TEMPLATE);
   const [saving, setSaving] = useState(false);
+  const [printers, setPrinters] = useState<{ name: string; displayName: string; isDefault: boolean }[]>(
+    []
+  );
+  const isDesktop = Boolean(typeof window !== 'undefined' && window.electronAPI?.isDesktop);
+
+  useEffect(() => {
+    if (!isDesktop || !window.electronAPI?.listPrinters) return;
+    void window.electronAPI.listPrinters().then(setPrinters).catch(() => setPrinters([]));
+  }, [isDesktop]);
   const [activeTab, setActiveTab] = useState<TemplateTab>('thermal');
 
   useEffect(() => {
@@ -162,15 +171,27 @@ export default function Templates() {
     [settings, companyForm, templateForm]
   );
 
+  const previewInvoice = useMemo(() => {
+    if (!templateForm.taxEnabled || templateForm.taxRatePercent <= 0) return SAMPLE_INVOICE;
+    const taxable = SAMPLE_INVOICE.subtotal - SAMPLE_INVOICE.discount;
+    const tax = Math.round(((taxable * templateForm.taxRatePercent) / 100) * 100) / 100;
+    return {
+      ...SAMPLE_INVOICE,
+      tax,
+      total: taxable + tax,
+      cashAmount: taxable + tax,
+    };
+  }, [templateForm.taxEnabled, templateForm.taxRatePercent]);
+
   const previewLogo = logoUrl.trim() || null;
 
   const thermalHtml = useMemo(
-    () => renderThermalReceiptHtml(SAMPLE_INVOICE, previewSettings, previewLogo),
-    [previewSettings, previewLogo]
+    () => renderThermalReceiptHtml(previewInvoice, previewSettings, previewLogo),
+    [previewInvoice, previewSettings, previewLogo]
   );
   const a4Html = useMemo(
-    () => renderA4InvoiceHtml(SAMPLE_INVOICE, previewSettings, previewLogo),
-    [previewSettings, previewLogo]
+    () => renderA4InvoiceHtml(previewInvoice, previewSettings, previewLogo),
+    [previewInvoice, previewSettings, previewLogo]
   );
   const reportHtml = useMemo(
     () =>
@@ -223,6 +244,12 @@ export default function Templates() {
           ...templateForm,
           currencySymbol: mergePrintTemplate(settings.templateConfig).currencySymbol,
           timezone: mergePrintTemplate(settings.templateConfig).timezone,
+          lowStockThreshold: mergePrintTemplate(settings.templateConfig).lowStockThreshold,
+          enableDayClose: mergePrintTemplate(settings.templateConfig).enableDayClose,
+          taxEnabled: mergePrintTemplate(settings.templateConfig).taxEnabled,
+          taxRatePercent: mergePrintTemplate(settings.templateConfig).taxRatePercent,
+          taxLabel: mergePrintTemplate(settings.templateConfig).taxLabel,
+          expiryWarnDays: mergePrintTemplate(settings.templateConfig).expiryWarnDays,
         },
       });
       if (aboutSettings.id) {
@@ -236,12 +263,12 @@ export default function Templates() {
     }
   };
 
-  const handleTestPrint = () => {
+  const handleTestPrint = async () => {
     let ok = false;
     if (activeTab === 'thermal') {
-      ok = printThermalReceipt(SAMPLE_INVOICE, previewSettings, previewLogo);
+      ok = await printThermalReceipt(previewInvoice, previewSettings, previewLogo);
     } else if (activeTab === 'a4') {
-      ok = printA4Invoice(SAMPLE_INVOICE, previewSettings, previewLogo);
+      ok = printA4Invoice(previewInvoice, previewSettings, previewLogo);
     } else {
       ok = printA4Report(
         {
@@ -512,6 +539,48 @@ export default function Templates() {
                   onCheckedChange={(c) => updateThermal({ showPayment: c })}
                 />
               </div>
+              {isDesktop && (
+                <div className="mt-3 rounded border border-border overflow-hidden">
+                  <div className="bg-muted/50 px-2 py-1 text-[10px] font-bold uppercase text-muted-foreground">
+                    Direct print (desktop)
+                  </div>
+                  <div className="p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <Field label="Thermal printer" className="sm:col-span-2">
+                      <Select
+                        value={templateForm.thermal.printerName || '__default__'}
+                        onValueChange={(v) =>
+                          updateThermal({ printerName: v === '__default__' ? '' : v })
+                        }
+                      >
+                        <SelectTrigger className="h-9">
+                          <SelectValue placeholder="System default" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__default__">System default</SelectItem>
+                          {printers.map((p) => (
+                            <SelectItem key={p.name} value={p.name}>
+                              {p.displayName}
+                              {p.isDefault ? ' (default)' : ''}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <ToggleRow
+                      label="Silent print"
+                      hint="Skip Windows print dialog"
+                      checked={templateForm.thermal.silentPrint}
+                      onCheckedChange={(c) => updateThermal({ silentPrint: c })}
+                    />
+                    <ToggleRow
+                      label="Open cash drawer"
+                      hint="ESC/POS kick after print (needs printer name)"
+                      checked={templateForm.thermal.openCashDrawer}
+                      onCheckedChange={(c) => updateThermal({ openCashDrawer: c })}
+                    />
+                  </div>
+                </div>
+              )}
             </Panel>
           )}
 

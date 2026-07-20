@@ -64,7 +64,9 @@ async function fetchAPI(endpoint: string, options: RequestInit = {}) {
 
   if (response.status === 401) {
     const isAuthAttempt =
-      endpoint.startsWith('/auth/login') || endpoint.startsWith('/auth/register');
+      endpoint.startsWith('/auth/login') ||
+      endpoint.startsWith('/auth/register') ||
+      endpoint.startsWith('/auth/setup');
     if (!isAuthAttempt && getSessionToken()) {
       clearAuthStorage();
     }
@@ -75,7 +77,15 @@ async function fetchAPI(endpoint: string, options: RequestInit = {}) {
       typeof data === 'object' && data && 'error' in data
         ? String((data as { error?: unknown }).error || '')
         : '';
-    throw new ApiError(messageForHttpStatus(response.status, serverMessage), response.status);
+    const code =
+      typeof data === 'object' && data && 'code' in data
+        ? String((data as { code?: unknown }).code || '')
+        : undefined;
+    throw new ApiError(
+      messageForHttpStatus(response.status, serverMessage),
+      response.status,
+      code || undefined,
+    );
   }
 
   return data;
@@ -85,49 +95,6 @@ export const api = {
   // App info
   async getAppInfo() {
     return fetchAPI('/app/info');
-  },
-
-  /** Download a consistent SQLite backup (admin). Returns blob + suggested filename. */
-  async downloadBackup(): Promise<{ blob: Blob; filename: string }> {
-    let response: Response;
-    try {
-      response = await fetch(`${API_BASE_URL}/backup`, {
-        headers: {
-          ...getAuthHeaders(),
-        },
-      });
-    } catch {
-      throw new ApiError(
-        'Cannot reach the server. Make sure the backend is running and try again.',
-        0,
-        'NETWORK',
-      );
-    }
-
-    if (!response.ok) {
-      let message = 'Backup failed';
-      try {
-        const data = await response.json();
-        message = data.error || message;
-      } catch {
-        // ignore
-      }
-      if (response.status === 401 && getSessionToken()) {
-        clearAuthStorage();
-      }
-      throw new ApiError(messageForHttpStatus(response.status, message), response.status);
-    }
-
-    const headerName = response.headers.get('X-Backup-Filename');
-    const filename =
-      headerName ||
-      `payilo-pos-backup-${new Date().toISOString().slice(0, 10)}.db`;
-    const blob = await response.blob();
-    return { blob, filename };
-  },
-
-  async listBackups(): Promise<{ filename: string; size: number; createdAt: string }[]> {
-    return fetchAPI('/backup/list');
   },
 
   // Auth
@@ -147,6 +114,41 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ email, password, fullName, role }),
     });
+  },
+
+  async setup(payload: {
+    email: string;
+    password: string;
+    fullName: string;
+    companyName: string;
+    phone?: string;
+    address?: string;
+    currencySymbol?: string;
+    timezone?: string;
+    loadDemo?: boolean;
+  }) {
+    return fetchAPI('/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getDemoStatus() {
+    return fetchAPI('/demo/status') as Promise<{
+      loaded: boolean;
+      productCount: number;
+      customerCount: number;
+      supplierCount: number;
+      invoiceCount?: number;
+    }>;
+  },
+
+  async seedDemoCatalog() {
+    return fetchAPI('/demo/seed', { method: 'POST' });
+  },
+
+  async clearDemoCatalog() {
+    return fetchAPI('/demo/clear', { method: 'POST' });
   },
 
   async me() {
@@ -482,12 +484,17 @@ export const api = {
     items: any[];
     subtotal: number;
     discount: number;
+    tax?: number;
     total: number;
     profit: number;
     paymentMethod?: string;
     cashAmount?: number;
     cardAmount?: number;
     creditAmount?: number;
+    bankAmount?: number;
+    chequeAmount?: number;
+    jazzcashAmount?: number;
+    easypaisaAmount?: number;
     salesman?: string;
     notes?: string;
   }) {
@@ -673,10 +680,11 @@ export const api = {
   },
 
   // Reports
-  async getStockReport(filter: string = 'all', deadDays?: number) {
+  async getStockReport(filter: string = 'all', deadDays?: number, expiryDays?: number) {
     const q = new URLSearchParams();
     q.set('filter', filter);
     if (deadDays != null) q.set('deadDays', String(deadDays));
+    if (expiryDays != null) q.set('expiryDays', String(expiryDays));
     return fetchAPI(`/reports/stock?${q}`);
   },
   async getStockLedger(params: { productId: string; from?: string; to?: string }) {

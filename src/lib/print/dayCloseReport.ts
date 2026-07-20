@@ -48,11 +48,28 @@ export function printDayCloseReport(opts: {
     includeProfit = false,
   } = opts;
 
-  const pay = summary.byPayment || { cash: 0, card: 0, credit: 0, mixed: 0 };
+  const pay = summary.byPayment || {
+    cash: 0,
+    card: 0,
+    credit: 0,
+    bank: 0,
+    cheque: 0,
+    jazzcash: 0,
+    easypaisa: 0,
+    mixed: 0,
+  };
   const diffLabel =
     cashDifference == null
       ? '—'
       : `${cashDifference >= 0 ? '+' : ''}${money(cashDifference, currency)}`;
+  const varianceTitle =
+    cashDifference == null
+      ? 'Difference'
+      : cashDifference === 0
+        ? 'Balanced'
+        : cashDifference > 0
+          ? 'Over'
+          : 'Short';
 
   const body = `
     <div style="margin-bottom:14px">
@@ -76,6 +93,10 @@ export function printDayCloseReport(opts: {
         ${section('Payment mix (allocated)')}
         ${row('Cash', money(pay.cash || 0, currency))}
         ${row('Card', money(pay.card || 0, currency))}
+        ${row('Bank', money(pay.bank || 0, currency))}
+        ${row('Cheque', money(pay.cheque || 0, currency))}
+        ${row('JazzCash', money(pay.jazzcash || 0, currency))}
+        ${row('EasyPaisa', money(pay.easypaisa || 0, currency))}
         ${row('Credit', money(pay.credit || 0, currency))}
         ${(pay.mixed || 0) > 0 ? row('Mixed bills (gross)', money(pay.mixed || 0, currency)) : ''}
 
@@ -96,7 +117,7 @@ export function printDayCloseReport(opts: {
           closingCash == null || !Number.isFinite(closingCash) ? '—' : money(closingCash, currency),
           true
         )}
-        ${row('Difference', diffLabel, true)}
+        ${row(varianceTitle, diffLabel, true)}
       </tbody>
     </table>
 

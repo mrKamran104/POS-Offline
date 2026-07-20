@@ -57,6 +57,6 @@ export const SOFTWARE_FEATURES = [
   {
     title: 'Desktop operations',
     description:
-      'Windows desktop installation, print templates, database backup and restore, and licensed distribution.',
+      'Windows desktop installation, print templates, and licensed distribution.',
   },
 ] as const;

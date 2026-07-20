@@ -200,8 +200,8 @@ export default function Invoices() {
     }
   };
 
-  const handlePrintReceipt = (invoice: Invoice) => {
-    if (!printThermalReceipt(invoice, settings, logoUrl)) {
+  const handlePrintReceipt = async (invoice: Invoice) => {
+    if (!(await printThermalReceipt(invoice, settings, logoUrl))) {
       toast({
         title: 'Print blocked',
         description: 'Allow pop-ups for this app, then try again.',

@@ -1,19 +1,6 @@
 import { Invoice } from '@/types/pos';
+import { paymentMethodLabel } from '@/lib/paymentSplit';
 import { escapeHtml, formatMoney } from './utils';
-
-function paymentLabel(method?: string): string {
-  switch (method) {
-    case 'card':
-      return 'Card';
-    case 'credit':
-      return 'Credit';
-    case 'mixed':
-      return 'Mixed';
-    case 'cash':
-    default:
-      return 'Cash';
-  }
-}
 
 /** Rows for thermal / A4 payment section. */
 export function buildPaymentDetailRows(
@@ -22,28 +9,40 @@ export function buildPaymentDetailRows(
 ): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = [];
   const method = invoice.paymentMethod || 'cash';
-  rows.push({ label: 'Payment', value: paymentLabel(method) });
+  rows.push({ label: 'Payment', value: paymentMethodLabel(method) });
+
+  const pushIf = (label: string, amount?: number) => {
+    if ((amount ?? 0) > 0) {
+      rows.push({ label, value: formatMoney(amount!, currencySymbol) });
+    }
+  };
 
   if (method === 'mixed') {
-    if ((invoice.cashAmount ?? 0) > 0) {
-      rows.push({ label: 'Cash', value: formatMoney(invoice.cashAmount!, currencySymbol) });
-    }
-    if ((invoice.cardAmount ?? 0) > 0) {
-      rows.push({ label: 'Card', value: formatMoney(invoice.cardAmount!, currencySymbol) });
-    }
-    if ((invoice.creditAmount ?? 0) > 0) {
-      rows.push({ label: 'Credit', value: formatMoney(invoice.creditAmount!, currencySymbol) });
-    }
+    pushIf('Cash', invoice.cashAmount);
+    pushIf('Card', invoice.cardAmount);
+    pushIf('Bank', invoice.bankAmount);
+    pushIf('Cheque', invoice.chequeAmount);
+    pushIf('JazzCash', invoice.jazzcashAmount);
+    pushIf('EasyPaisa', invoice.easypaisaAmount);
+    pushIf('Credit', invoice.creditAmount);
   } else if (method === 'cash' && (invoice.cashAmount ?? 0) > invoice.total) {
     rows.push({ label: 'Cash tendered', value: formatMoney(invoice.cashAmount!, currencySymbol) });
     const change = (invoice.cashAmount ?? 0) - invoice.total;
     if (change > 0.001) {
       rows.push({ label: 'Change', value: formatMoney(change, currencySymbol) });
     }
-  } else if (method === 'credit' && (invoice.creditAmount ?? 0) > 0) {
-    rows.push({ label: 'On credit', value: formatMoney(invoice.creditAmount!, currencySymbol) });
-  } else if (method === 'card' && (invoice.cardAmount ?? 0) > 0) {
-    rows.push({ label: 'Card paid', value: formatMoney(invoice.cardAmount!, currencySymbol) });
+  } else if (method === 'credit') {
+    pushIf('On credit', invoice.creditAmount ?? invoice.total);
+  } else if (method === 'card') {
+    pushIf('Card paid', invoice.cardAmount ?? invoice.total);
+  } else if (method === 'bank') {
+    pushIf('Bank transfer', invoice.bankAmount ?? invoice.total);
+  } else if (method === 'cheque') {
+    pushIf('Cheque', invoice.chequeAmount ?? invoice.total);
+  } else if (method === 'jazzcash') {
+    pushIf('JazzCash', invoice.jazzcashAmount ?? invoice.total);
+  } else if (method === 'easypaisa') {
+    pushIf('EasyPaisa', invoice.easypaisaAmount ?? invoice.total);
   }
 
   return rows;

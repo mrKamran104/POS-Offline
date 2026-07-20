@@ -7,13 +7,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   downloadUpdate: () => ipcRenderer.invoke('download-update'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
-  backupDatabase: (userId) => ipcRenderer.invoke('backup-database', userId),
-  restoreDatabase: () => ipcRenderer.invoke('restore-database'),
   getLicenseStatus: () => ipcRenderer.invoke('get-license-status'),
   getDeviceInfo: () => ipcRenderer.invoke('get-device-info'),
   activateLicense: (licenseKey, deviceLabel) =>
     ipcRenderer.invoke('activate-license', licenseKey, deviceLabel),
   validateLicenseOnline: () => ipcRenderer.invoke('validate-license-online'),
+  listPrinters: () => ipcRenderer.invoke('list-printers'),
+  printHtmlSilent: (opts) => ipcRenderer.invoke('print-html-silent', opts),
+  openCashDrawer: (printerName) => ipcRenderer.invoke('open-cash-drawer', printerName),
   onUpdateStatus: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('update-status', handler);

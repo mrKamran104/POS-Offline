@@ -41,12 +41,13 @@ export function drainLegacyLocalHeldBills(): HeldBill[] {
 
 /** Strip POS-only fields before saving a final invoice. */
 export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
-  return lines.map(({ productId, productName, quantity, costPrice, sellingPrice, total }) => ({
+  return lines.map(({ productId, productName, quantity, costPrice, sellingPrice, total, sku }) => ({
     productId,
     productName,
     quantity,
     costPrice,
     sellingPrice,
     total,
+    ...(sku ? { sku } : {}),
   }));
 }

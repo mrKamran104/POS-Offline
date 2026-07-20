@@ -696,7 +696,23 @@ export function registerAbuzarRoutes(app, db, {
 
         const discount = q.discount || 0;
         const subtotal = q.subtotal || invoiceItems.reduce((s, i) => s + i.total, 0);
-        const total = q.total || Math.max(0, subtotal - discount);
+        const taxable = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
+
+        let taxEnabled = false;
+        let taxRate = 0;
+        try {
+          const invSettings = db.prepare('SELECT template_config FROM invoice_settings LIMIT 1').get();
+          const tpl = invSettings?.template_config ? JSON.parse(invSettings.template_config) : {};
+          taxEnabled = Boolean(tpl.taxEnabled);
+          taxRate = taxEnabled ? Math.max(0, Math.min(100, Number(tpl.taxRatePercent) || 0)) : 0;
+        } catch {
+          /* ignore bad template JSON */
+        }
+        const tax =
+          taxEnabled && taxRate > 0
+            ? Math.round(((taxable * taxRate) / 100) * 100) / 100
+            : 0;
+        const total = Math.round((taxable + tax) * 100) / 100;
         profit = Math.round((profit - discount) * 100) / 100;
 
         const tx = db.transaction(() => {
@@ -712,9 +728,10 @@ export function registerAbuzarRoutes(app, db, {
           }
           db.prepare(
             `INSERT INTO invoices (
-              id, invoice_number, customer_id, customer_name, items, subtotal, discount, total, profit,
-              payment_method, cash_amount, card_amount, credit_amount, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'cash', ?, 0, 0, ?)`
+              id, invoice_number, customer_id, customer_name, items, subtotal, discount, tax, total, profit,
+              payment_method, cash_amount, card_amount, credit_amount,
+              bank_amount, cheque_amount, jazzcash_amount, easypaisa_amount, notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cash', ?, 0, 0, 0, 0, 0, 0, ?)`
           ).run(
             invoiceId,
             invoiceNumber,
@@ -723,6 +740,7 @@ export function registerAbuzarRoutes(app, db, {
             JSON.stringify(invoiceItems),
             subtotal,
             discount,
+            tax,
             total,
             profit,
             total,
@@ -753,6 +771,7 @@ export function registerAbuzarRoutes(app, db, {
             items: JSON.parse(invoice.items || '[]'),
             subtotal: invoice.subtotal,
             discount: invoice.discount,
+            tax: invoice.tax ?? 0,
             total: invoice.total,
             profit: invoice.profit,
             paymentMethod: invoice.payment_method,
@@ -817,8 +836,16 @@ export function registerAbuzarRoutes(app, db, {
   app.get('/api/reports/stock', attachUser, requirePage('stockReport'), (req, res) => {
     try {
       const products = db.prepare('SELECT * FROM products ORDER BY name').all();
-      const filter = req.query.filter || 'all'; // all | low | out | dead
+      const filter = req.query.filter || 'all'; // all | low | out | dead | expired | expiring
       const deadDays = Math.max(1, Math.min(3650, Number(req.query.deadDays) || 90));
+      const expiryDays = Math.max(1, Math.min(3650, Number(req.query.expiryDays) || 30));
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const todayKey = today.toISOString().slice(0, 10);
+      const soonLimit = new Date(today);
+      soonLimit.setDate(soonLimit.getDate() + expiryDays);
+      const soonKey = soonLimit.toISOString().slice(0, 10);
+
       let soldRecently = new Set();
       if (filter === 'dead') {
         const since = new Date();
@@ -836,6 +863,10 @@ export function registerAbuzarRoutes(app, db, {
         const stock = p.stock || 0;
         const cost = p.cost_price || 0;
         const sell = p.selling_price || 0;
+        const expiryRaw = p.expiry_date ? String(p.expiry_date).slice(0, 10) : null;
+        const expired = Boolean(expiryRaw && expiryRaw < todayKey);
+        const expiring =
+          Boolean(expiryRaw) && !expired && expiryRaw <= soonKey && stock > 0;
         return {
           id: p.id,
           name: p.name,
@@ -851,11 +882,20 @@ export function registerAbuzarRoutes(app, db, {
           low: stock > 0 && stock <= (p.reorder_level || 5),
           out: stock <= 0,
           dead: filter === 'dead' ? stock > 0 && !soldRecently.has(p.id) : false,
+          expiryDate: expiryRaw,
+          expired,
+          expiring,
+          batchNo: p.batch_no || '',
         };
       });
       if (filter === 'low') rows = rows.filter((r) => r.low);
       if (filter === 'out') rows = rows.filter((r) => r.out);
       if (filter === 'dead') rows = rows.filter((r) => r.dead);
+      if (filter === 'expired') rows = rows.filter((r) => r.expired && r.stock > 0);
+      if (filter === 'expiring') {
+        rows = rows.filter((r) => r.expiring);
+        rows.sort((a, b) => String(a.expiryDate || '').localeCompare(String(b.expiryDate || '')));
+      }
       const totals = rows.reduce(
         (acc, r) => {
           acc.qty += r.stock;
@@ -865,7 +905,7 @@ export function registerAbuzarRoutes(app, db, {
         },
         { qty: 0, stockValue: 0, retailValue: 0 }
       );
-      res.json({ filter, deadDays, rows, totals, count: rows.length });
+      res.json({ filter, deadDays, expiryDays, rows, totals, count: rows.length });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }

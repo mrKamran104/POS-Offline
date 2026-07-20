@@ -14,8 +14,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Loader2, Eye, RefreshCw, CircleDollarSign } from 'lucide-react';
+import { Loader2, Eye, RefreshCw, CircleDollarSign, Download } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
@@ -177,6 +178,60 @@ export default function ProfitLoss() {
             <Button type="button" size="sm" variant="outline" className="h-8" onClick={handlePreview} disabled={!data}>
               <Eye className="h-3.5 w-3.5 mr-1" />
               Preview
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              disabled={!data || !s}
+              onClick={() => {
+                if (!data || !s) return;
+                const summaryRows = [
+                  { line: 'Gross sales', amount: s.grossSales },
+                  { line: 'Sale returns', amount: s.saleReturnsTotal },
+                  { line: 'Net sales', amount: s.netSales },
+                  { line: 'Purchases (stock-in)', amount: s.purchasesTotal },
+                  { line: 'Expenses', amount: s.expensesTotal },
+                  ...(showProfit
+                    ? [
+                        { line: 'Gross profit', amount: s.grossProfit ?? 0 },
+                        { line: 'Net profit', amount: s.netProfit ?? 0 },
+                        { line: 'Net after expenses', amount: s.netAfterExpenses ?? 0 },
+                      ]
+                    : []),
+                ];
+                const n = downloadCsv(
+                  `profit-loss-${from}_to_${to}.csv`,
+                  [
+                    { key: 'line', label: 'Line' },
+                    { key: 'amount', label: 'Amount' },
+                  ],
+                  summaryRows
+                );
+                downloadCsv(
+                  `profit-loss-expenses-${from}_to_${to}.csv`,
+                  [
+                    { key: 'date', label: 'Date' },
+                    { key: 'category', label: 'Category' },
+                    { key: 'description', label: 'Description' },
+                    { key: 'amount', label: 'Amount' },
+                  ],
+                  filteredExpenses.map((e) => ({
+                    date: e.date || '',
+                    category: e.category || '',
+                    description: e.description || '',
+                    amount: e.amount,
+                  }))
+                );
+                toast({
+                  title: 'CSV exported',
+                  description: `P&L summary (${n} lines) + expenses file`,
+                });
+              }}
+            >
+              <Download className="h-3.5 w-3.5 mr-1" />
+              Export CSV
             </Button>
           </>
         }

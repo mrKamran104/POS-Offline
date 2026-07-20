@@ -37,6 +37,7 @@ import {
   Users,
   ChevronLeft,
   ChevronRight,
+  Download,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
@@ -46,6 +47,7 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { Customer } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
+import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 
 type CustomerRow = Customer & {
@@ -298,6 +300,38 @@ export default function Customers() {
               Delete
             </Button>
           )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8"
+            disabled={!pageItems.length}
+            onClick={() => {
+              const n = downloadCsv(
+                `customers-${todayCsvStamp()}.csv`,
+                [
+                  { key: 'name', label: 'Name' },
+                  { key: 'phone', label: 'Phone' },
+                  { key: 'email', label: 'Email' },
+                  { key: 'address', label: 'Address' },
+                  { key: 'bills', label: 'Bills' },
+                  { key: 'spent', label: 'Spent' },
+                ],
+                pageItems.map((c) => ({
+                  name: c.name,
+                  phone: c.phone,
+                  email: c.email || '',
+                  address: c.address || '',
+                  bills: c.bills ?? 0,
+                  spent: c.spent ?? 0,
+                }))
+              );
+              toast({ title: 'CSV exported', description: `${n} customer(s)` });
+            }}
+          >
+            <Download className="h-3.5 w-3.5 mr-1" />
+            Export CSV
+          </Button>
           <Button
             type="button"
             size="sm"

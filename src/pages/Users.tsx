@@ -87,8 +87,10 @@ export default function Users() {
   const [draftActions, setDraftActions] = useState<ActionId[]>([]);
   const [savingAccess, setSavingAccess] = useState(false);
 
-  const hasCashier = users.some((u) => u.role === 'cashier');
-  const canAddCashier = users.length < 2 && !hasCashier;
+  const MAX_USERS = 6;
+  const MAX_CASHIERS = 5;
+  const cashierCount = users.filter((u) => u.role === 'cashier').length;
+  const canAddCashier = users.length < MAX_USERS && cashierCount < MAX_CASHIERS;
 
   const fetchUsers = async () => {
     setLoading(true);
@@ -126,7 +128,7 @@ export default function Users() {
   const summary = useMemo(() => {
     const admins = users.filter((u) => u.role === 'admin').length;
     const cashiers = users.filter((u) => u.role === 'cashier').length;
-    return { total: users.length, admins, cashiers, slots: 2 - users.length };
+    return { total: users.length, admins, cashiers, slots: MAX_USERS - users.length };
   }, [users]);
 
   if (!isAdmin) {
@@ -269,7 +271,7 @@ export default function Users() {
       <PageTitleBar
         title="Shop Accounts"
         icon={Shield}
-        subtitle="Admin & cashier · page / action access"
+        subtitle="Admin + up to 5 cashiers · page / action access"
         actions={
           canAddCashier ? (
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -328,7 +330,9 @@ export default function Users() {
             </Dialog>
           ) : (
             <Badge variant="secondary" className="font-normal">
-              {hasCashier ? 'Cashier slot filled' : 'Account limit (2)'}
+              {cashierCount >= MAX_CASHIERS
+                ? `Cashier limit (${MAX_CASHIERS})`
+                : `Account limit (${MAX_USERS})`}
             </Badge>
           )
         }
@@ -339,7 +343,7 @@ export default function Users() {
           <p className="text-[10px] uppercase text-muted-foreground">Accounts</p>
           <p className="text-lg font-bold tabular-nums">
             {summary.total}
-            <span className="text-xs font-normal text-muted-foreground"> / 2</span>
+            <span className="text-xs font-normal text-muted-foreground"> / {MAX_USERS}</span>
           </p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">

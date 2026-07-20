@@ -72,20 +72,14 @@ export interface ElectronAPI {
   downloadUpdate: () => Promise<{ status: string }>;
   installUpdate: () => Promise<{ status: string }>;
   openDataFolder: () => Promise<void | { ok?: boolean; error?: string }>;
-  backupDatabase: (userId: string) => Promise<{
-    ok?: boolean;
-    canceled?: boolean;
-    path?: string;
-    filename?: string;
-    size?: number;
-    error?: string;
-  }>;
-  restoreDatabase: () => Promise<{
-    ok?: boolean;
-    canceled?: boolean;
-    error?: string;
-  }>;
   onUpdateStatus: (callback: (data: UpdateStatusPayload) => void) => () => void;
+  listPrinters: () => Promise<{ name: string; displayName: string; isDefault: boolean }[]>;
+  printHtmlSilent: (opts: {
+    html: string;
+    deviceName?: string;
+    silent?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  openCashDrawer: (printerName: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 declare global {

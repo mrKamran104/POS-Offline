@@ -1,6 +1,7 @@
 import { Suspense, lazy, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
+import { DemoClearConfirmDialog } from "@/components/DemoClearConfirmDialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { Loader2 } from "lucide-react";
@@ -267,6 +268,7 @@ const App = () => (
           <TooltipProvider>
             <Toaster />
             <Sonner />
+            <DemoClearConfirmDialog />
             <BrowserRouter>
               <LicenseProvider>
                 {isDesktop ? (

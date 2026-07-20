@@ -83,13 +83,23 @@ export interface Purchase {
 export interface InvoiceItem {
   productId: string;
   productName: string;
+  /** Optional — helps demo clear / reports match DEMO- skus */
+  sku?: string;
   quantity: number;
   costPrice: number;
   sellingPrice: number;
   total: number;
 }
 
-export type PaymentMethod = 'cash' | 'card' | 'credit' | 'mixed';
+export type PaymentMethod =
+  | 'cash'
+  | 'card'
+  | 'credit'
+  | 'bank'
+  | 'cheque'
+  | 'jazzcash'
+  | 'easypaisa'
+  | 'mixed';
 
 export interface Invoice {
   id: string;
@@ -99,15 +109,21 @@ export interface Invoice {
   items: InvoiceItem[];
   subtotal: number;
   discount: number;
+  /** Exclusive tax/VAT amount (0 when tax off) */
+  tax?: number;
   total: number;
   profit: number;
   paymentMethod?: PaymentMethod;
-  /** Portion settled in cash (also used inside mixed) */
+  /** Portion settled in cash (also used inside mixed); may be tendered amount for pure cash */
   cashAmount?: number;
   /** Portion settled by card */
   cardAmount?: number;
   /** Portion put on customer credit */
   creditAmount?: number;
+  bankAmount?: number;
+  chequeAmount?: number;
+  jazzcashAmount?: number;
+  easypaisaAmount?: number;
   salesman?: string;
   createdAt: string;
   notes?: string;
@@ -196,8 +212,17 @@ export interface DayCloseSummary {
   invoiceCount: number;
   salesTotal: number;
   profitTotal: number;
-  /** Allocated cash/card/credit (mixed bills split into these). `mixed` = gross of mixed bills (info). */
-  byPayment: { cash: number; card: number; credit: number; mixed: number };
+  /** Allocated tenders. `mixed` = gross of mixed bills (info only). */
+  byPayment: {
+    cash: number;
+    card: number;
+    credit: number;
+    bank: number;
+    cheque: number;
+    jazzcash: number;
+    easypaisa: number;
+    mixed: number;
+  };
   mixedCount?: number;
   returnsCount: number;
   returnsTotal: number;

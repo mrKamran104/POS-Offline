@@ -40,6 +40,9 @@ import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { usePrintAssets } from '@/hooks/usePrintAssets';
+import { computeBillTax } from '@/lib/tax';
+import { mergePrintTemplate } from '@/lib/print/types';
 import type { Product, Quotation, QuotationItem } from '@/types/pos';
 
 type Line = QuotationItem & { key: string };
@@ -54,6 +57,7 @@ export default function Quotations() {
   const { customers, mergeProducts, refreshData } = usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
+  const { settings } = usePrintAssets();
   const { toast } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -95,7 +99,16 @@ export default function Quotations() {
     customers.find((c) => c.id === customerId)?.name || walkInName.trim() || 'Walk-in';
   const subtotal = useMemo(() => lines.reduce((s, l) => s + l.total, 0), [lines]);
   const discountNum = Math.max(0, parseFloat(discount) || 0);
-  const total = Math.max(0, subtotal - discountNum);
+  const taxTpl = mergePrintTemplate(settings?.templateConfig);
+  const billTax = computeBillTax({
+    subtotal,
+    discount: discountNum,
+    taxEnabled: taxTpl.taxEnabled,
+    taxRatePercent: taxTpl.taxRatePercent,
+  });
+  const taxAmount = billTax.tax;
+  const total = billTax.total;
+  const taxLabel = taxTpl.taxLabel || 'VAT';
 
   useEffect(() => {
     const term = searchTerm.trim();
@@ -425,6 +438,32 @@ export default function Quotations() {
                 ))}
               </TableBody>
             </Table>
+          </div>
+        )}
+        {lines.length > 0 && (
+          <div className="border-t px-3 py-2 flex flex-wrap justify-end gap-x-6 gap-y-1 text-sm">
+            <div className="flex gap-2">
+              <span className="text-muted-foreground">Subtotal</span>
+              <span className="font-semibold tabular-nums">{formatMoney(subtotal)}</span>
+            </div>
+            {discountNum > 0 && (
+              <div className="flex gap-2">
+                <span className="text-muted-foreground">Discount</span>
+                <span className="font-semibold tabular-nums">-{formatMoney(discountNum)}</span>
+              </div>
+            )}
+            {taxAmount > 0 && (
+              <div className="flex gap-2">
+                <span className="text-muted-foreground">
+                  {taxLabel} ({taxTpl.taxRatePercent}%)
+                </span>
+                <span className="font-semibold tabular-nums">{formatMoney(taxAmount)}</span>
+              </div>
+            )}
+            <div className="flex gap-2">
+              <span className="font-medium">Total</span>
+              <span className="font-bold tabular-nums">{formatMoney(total)}</span>
+            </div>
           </div>
         )}
       </div>

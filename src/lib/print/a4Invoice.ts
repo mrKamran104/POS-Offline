@@ -1,5 +1,6 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
+import { isTaxInvoice } from '@/lib/tax';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { A4_BASE_CSS } from './styles';
@@ -99,6 +100,10 @@ export function renderA4InvoiceHtml(
   const tpl = mergePrintTemplate(settings.templateConfig);
   const sym = tpl.currencySymbol;
   const a4 = tpl.a4;
+  const taxAmt = Number(invoice.tax) || 0;
+  const taxDoc = isTaxInvoice(taxAmt, tpl.taxEnabled && taxAmt > 0);
+  const docTitle = taxDoc ? 'TAX INVOICE' : a4.invoiceTitle || 'INVOICE';
+  const taxLabel = tpl.taxLabel || 'VAT';
 
   const contactBits: string[] = [];
   if (a4.showPhone && settings.phone) contactBits.push(`Tel: ${escapeHtml(settings.phone)}`);
@@ -116,7 +121,7 @@ export function renderA4InvoiceHtml(
           ${contactBits.length ? `<p>${contactBits.join(' · ')}</p>` : ''}
         </div>
         <div class="doc-side">
-          <div class="doc-title">${escapeHtml(a4.invoiceTitle)}</div>
+          <div class="doc-title">${escapeHtml(docTitle)}</div>
           <div class="doc-no">${escapeHtml(invoice.invoiceNumber)}</div>
         </div>
       </div>
@@ -183,6 +188,13 @@ export function renderA4InvoiceHtml(
               ? `<div class="totals-row"><span>Discount</span><span>-${formatMoney(invoice.discount, sym)}</span></div>`
               : ''
           }
+          ${
+            taxAmt > 0
+              ? `<div class="totals-row"><span>${escapeHtml(taxLabel)}${
+                  tpl.taxRatePercent > 0 ? ` (${tpl.taxRatePercent}%)` : ''
+                }</span><span>${formatMoney(taxAmt, sym)}</span></div>`
+              : ''
+          }
           <div class="totals-row grand"><span>Total</span><span>${formatMoney(invoice.total, sym)}</span></div>
         </div>
       </div>
@@ -191,7 +203,7 @@ export function renderA4InvoiceHtml(
     </div>
   `;
 
-  return wrapPrintDocument(`Invoice ${invoice.invoiceNumber}`, body, A4_INVOICE_CSS);
+  return wrapPrintDocument(`${docTitle} ${invoice.invoiceNumber}`, body, A4_INVOICE_CSS);
 }
 
 export function printA4Invoice(

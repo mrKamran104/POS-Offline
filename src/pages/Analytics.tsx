@@ -28,10 +28,11 @@ import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
-import { Eye, FileText, ShoppingCart, BarChart3, Loader2, Boxes } from 'lucide-react';
+import { Eye, FileText, ShoppingCart, BarChart3, Loader2, Boxes, Download } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { useToast } from '@/hooks/use-toast';
+import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 
 type DateRange = 'today' | 'week' | 'month' | 'custom';
 type TabId = 'trend' | 'products' | 'bills' | 'returns' | 'compare';
@@ -551,6 +552,119 @@ export default function Analytics() {
             <Button type="button" size="sm" className="h-8 font-bold" onClick={handlePreview} disabled={loading}>
               {loading ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Eye className="mr-1 h-3.5 w-3.5" />}
               Preview
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              disabled={loading}
+              onClick={() => {
+                if (activeTab === 'bills') {
+                  const n = downloadCsv(
+                    `sales-bills-${todayCsvStamp()}.csv`,
+                    [
+                      { key: 'invoiceNumber', label: 'Invoice #' },
+                      { key: 'date', label: 'Date' },
+                      { key: 'customer', label: 'Customer' },
+                      { key: 'total', label: 'Total' },
+                      { key: 'items', label: 'Lines' },
+                    ],
+                    periodBills.map((inv) => ({
+                      invoiceNumber: inv.invoiceNumber,
+                      date: inv.createdAt || '',
+                      customer: inv.customerName || '',
+                      total: inv.total,
+                      items: inv.itemCount,
+                    }))
+                  );
+                  toast({ title: 'CSV exported', description: `${n} bill(s)` });
+                  return;
+                }
+                if (activeTab === 'products') {
+                  const n = downloadCsv(
+                    `sales-products-${todayCsvStamp()}.csv`,
+                    [
+                      { key: 'name', label: 'Product' },
+                      { key: 'qty', label: 'Qty' },
+                      { key: 'revenue', label: 'Revenue' },
+                    ],
+                    topProducts.map((p) => ({
+                      name: p.name,
+                      qty: p.quantity,
+                      revenue: p.revenue,
+                    }))
+                  );
+                  toast({ title: 'CSV exported', description: `${n} product(s)` });
+                  return;
+                }
+                if (activeTab === 'returns' && saleReturns) {
+                  const n = downloadCsv(
+                    `sale-returns-${todayCsvStamp()}.csv`,
+                    [
+                      { key: 'returnNumber', label: 'Return #' },
+                      { key: 'invoiceNumber', label: 'Invoice #' },
+                      { key: 'customer', label: 'Customer' },
+                      { key: 'total', label: 'Total' },
+                    ],
+                    saleReturns.rows.map((r) => ({
+                      returnNumber: r.returnNumber,
+                      invoiceNumber: r.invoiceNumber || '',
+                      customer: r.customerName || '',
+                      total: r.total,
+                    }))
+                  );
+                  toast({ title: 'CSV exported', description: `${n} return(s)` });
+                  return;
+                }
+                if (activeTab === 'compare' && compare) {
+                  const n = downloadCsv(
+                    `sale-vs-purchase-${todayCsvStamp()}.csv`,
+                    [
+                      { key: 'day', label: 'Day' },
+                      { key: 'sales', label: 'Sales' },
+                      { key: 'saleReturns', label: 'Sale returns' },
+                      { key: 'purchases', label: 'Purchases' },
+                      { key: 'purchaseReturns', label: 'Purchase returns' },
+                      { key: 'netSales', label: 'Net sales' },
+                      { key: 'netPurchases', label: 'Net purchases' },
+                    ],
+                    compare.days.map((d) => ({
+                      day: d.day,
+                      sales: d.sales,
+                      saleReturns: d.saleReturns,
+                      purchases: d.purchases,
+                      purchaseReturns: d.purchaseReturns,
+                      netSales: d.netSales,
+                      netPurchases: d.netPurchases,
+                    }))
+                  );
+                  toast({ title: 'CSV exported', description: `${n} day(s)` });
+                  return;
+                }
+                // trend default
+                const n = downloadCsv(
+                  `sales-trend-${todayCsvStamp()}.csv`,
+                  [
+                    { key: 'day', label: 'Day' },
+                    { key: 'revenue', label: 'Revenue' },
+                    { key: 'transactions', label: 'Bills' },
+                    { key: 'returns', label: 'Returns' },
+                    ...(showProfit ? [{ key: 'profit', label: 'Profit' }] : []),
+                  ],
+                  salesTrendData.map((r) => ({
+                    day: r.date,
+                    revenue: r.revenue,
+                    transactions: r.transactions,
+                    returns: r.returns,
+                    profit: r.profit,
+                  }))
+                );
+                toast({ title: 'CSV exported', description: `${n} row(s)` });
+              }}
+            >
+              <Download className="mr-1 h-3.5 w-3.5" />
+              Export CSV
             </Button>
           </>
         }
