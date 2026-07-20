@@ -23,6 +23,9 @@ const Payables = lazy(() => import("./pages/Payables"));
 const StockAdjust = lazy(() => import("./pages/StockAdjust"));
 const StockReport = lazy(() => import("./pages/StockReport"));
 const PurchaseReport = lazy(() => import("./pages/PurchaseReport"));
+const SalePurchaseReport = lazy(() => import("./pages/SalePurchaseReport"));
+const ProfitLoss = lazy(() => import("./pages/ProfitLoss"));
+const AuditReport = lazy(() => import("./pages/AuditReport"));
 const ItemProfit = lazy(() => import("./pages/ItemProfit"));
 const AgingReport = lazy(() => import("./pages/AgingReport"));
 const Expenses = lazy(() => import("./pages/Expenses"));
@@ -146,6 +149,21 @@ function AppRoutes() {
       <Route path="/purchase-report" element={
         <ProtectedRoute page="purchaseReport">
           <AppPage><PurchaseReport /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/sale-purchase-report" element={
+        <ProtectedRoute page="analytics">
+          <AppPage><SalePurchaseReport /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/profit-loss" element={
+        <ProtectedRoute page="profitLoss">
+          <AppPage><ProfitLoss /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/audit-report" element={
+        <ProtectedRoute page="auditReport">
+          <AppPage><AuditReport /></AppPage>
         </ProtectedRoute>
       } />
       <Route path="/item-profit" element={

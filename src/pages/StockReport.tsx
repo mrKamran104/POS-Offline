@@ -1,9 +1,11 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Table,
   TableBody,
@@ -19,13 +21,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Loader2, Printer, RefreshCw, Package, Boxes } from 'lucide-react';
+import { Loader2, Eye, RefreshCw, Package, Boxes, BookOpen } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { printSimpleA4Table } from '@/lib/print';
+import { buildSimpleA4TableHtml } from '@/lib/print';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
+import { cn } from '@/lib/utils';
 
 type StockRow = {
   id: string;
@@ -41,28 +45,94 @@ type StockRow = {
   retailValue: number;
   low: boolean;
   out: boolean;
+  dead?: boolean;
 };
 
 type StockReportData = {
   filter: string;
+  deadDays?: number;
   rows: StockRow[];
   totals: { qty: number; stockValue: number; retailValue: number };
   count: number;
 };
 
+type LedgerMovement = {
+  at: string;
+  type: string;
+  ref: string;
+  qtyIn: number;
+  qtyOut: number;
+  note: string;
+  balance: number;
+};
+
+type LedgerData = {
+  product: { id: string; name: string; sku: string; stock: number };
+  from: string | null;
+  to: string | null;
+  rows: LedgerMovement[];
+  closingBalance: number;
+};
+
+type Mode = 'inventory' | 'ledger';
+
+const TYPE_LABELS: Record<string, string> = {
+  purchase: 'Purchase',
+  purchase_return: 'Purchase return',
+  sale: 'Sale',
+  sale_return: 'Sale return',
+  adjustment: 'Adjustment',
+};
+
+function todayKey() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function monthStart() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+}
+
+function stockStatus(r: StockRow, filter: string): string {
+  if (r.out) return 'Out';
+  if (r.low) return 'Low';
+  if (filter === 'dead' || r.dead) return 'Dead';
+  return 'OK';
+}
+
 export default function StockReport() {
   const { canViewCostPrice } = usePermissions();
-  const { formatMoney } = useShopLocale();
+  const { formatMoney, formatDate } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
+
+  const [mode, setMode] = useState<Mode>('inventory');
   const [filter, setFilter] = useState('all');
+  const [deadDays, setDeadDays] = useState(90);
+  const [inventorySearch, setInventorySearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
   const [data, setData] = useState<StockReportData | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
+  const [productCatalog, setProductCatalog] = useState<StockRow[]>([]);
+  const [productSearch, setProductSearch] = useState('');
+  const [selectedProductId, setSelectedProductId] = useState('');
+  const [ledgerFrom, setLedgerFrom] = useState(monthStart);
+  const [ledgerTo, setLedgerTo] = useState(todayKey);
+  const [ledger, setLedger] = useState<LedgerData | null>(null);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
+
+  const loadInventory = useCallback(async () => {
     setLoading(true);
     try {
-      setData(await api.getStockReport(filter));
+      const res = (await api.getStockReport(
+        filter,
+        filter === 'dead' ? deadDays : undefined
+      )) as StockReportData;
+      setData(res);
     } catch (error: unknown) {
       toast({
         title: 'Failed to load stock report',
@@ -72,173 +142,518 @@ export default function StockReport() {
     } finally {
       setLoading(false);
     }
-  }, [filter, toast]);
+  }, [filter, deadDays, toast]);
+
+  const loadProductCatalog = useCallback(async () => {
+    try {
+      const res = (await api.getStockReport('all')) as StockReportData;
+      setProductCatalog(res.rows || []);
+    } catch (error: unknown) {
+      toast({
+        title: 'Failed to load products',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    }
+  }, [toast]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (mode === 'inventory') void loadInventory();
+  }, [mode, loadInventory]);
 
-  const handlePrint = () => {
-    if (!data) return;
-    const cols = [
-      { key: 'name', label: 'Item' },
-      { key: 'sku', label: 'SKU' },
-      { key: 'stock', label: 'Qty', align: 'right' as const },
-      ...(canViewCostPrice
-        ? [
-            { key: 'costPrice', label: 'Cost', align: 'right' as const },
-            { key: 'stockValue', label: 'Stock value', align: 'right' as const },
-          ]
-        : []),
-      { key: 'sellingPrice', label: 'Retail', align: 'right' as const },
-      { key: 'status', label: 'Status' },
-    ];
-    printSimpleA4Table({
-      title: 'Stock Report',
-      subtitle: `Filter: ${filter} · ${data.count} items`,
-      shopName: settings?.companyName || 'Payilo POS',
-      columns: cols,
-      rows: data.rows.map((r) => ({
-        name: r.name,
-        sku: r.sku,
-        stock: r.stock,
-        costPrice: formatMoney(r.costPrice),
-        stockValue: formatMoney(r.stockValue),
-        sellingPrice: formatMoney(r.sellingPrice),
-        status: r.out ? 'Out' : r.low ? 'Low' : 'OK',
-      })),
-      footerNote: `Total qty ${data.totals.qty}${
-        canViewCostPrice ? ` · Stock value ${formatMoney(data.totals.stockValue)}` : ''
-      } · Retail ${formatMoney(data.totals.retailValue)}`,
+  useEffect(() => {
+    if (mode === 'ledger' && productCatalog.length === 0) void loadProductCatalog();
+  }, [mode, productCatalog.length, loadProductCatalog]);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of data?.rows || []) {
+      const c = (r.category || '').trim();
+      if (c) set.add(c);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [data]);
+
+  const filteredInventory = useMemo(() => {
+    const rows = data?.rows || [];
+    const q = inventorySearch.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (categoryFilter && (r.category || '') !== categoryFilter) return false;
+      if (!q) return true;
+      return (
+        r.name.toLowerCase().includes(q) ||
+        (r.sku || '').toLowerCase().includes(q) ||
+        (r.barcode || '').toLowerCase().includes(q) ||
+        (r.category || '').toLowerCase().includes(q)
+      );
     });
+  }, [data, inventorySearch, categoryFilter]);
+
+  const filteredProducts = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    if (!q) return productCatalog.slice(0, 50);
+    return productCatalog
+      .filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q) ||
+          (p.barcode || '').toLowerCase().includes(q)
+      )
+      .slice(0, 50);
+  }, [productCatalog, productSearch]);
+
+  const openLedgerForProduct = (productId: string) => {
+    setSelectedProductId(productId);
+    setMode('ledger');
   };
+
+  const loadLedger = useCallback(async () => {
+    if (!selectedProductId) {
+      setLedger(null);
+      return;
+    }
+    setLedgerLoading(true);
+    try {
+      const res = (await api.getStockLedger({
+        productId: selectedProductId,
+        from: ledgerFrom || undefined,
+        to: ledgerTo || undefined,
+      })) as LedgerData;
+      setLedger(res);
+    } catch (error: unknown) {
+      toast({
+        title: 'Failed to load stock ledger',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    } finally {
+      setLedgerLoading(false);
+    }
+  }, [selectedProductId, ledgerFrom, ledgerTo, toast]);
+
+  useEffect(() => {
+    if (mode === 'ledger') void loadLedger();
+  }, [mode, loadLedger]);
+
+  const handlePreview = () => {
+    if (mode === 'inventory') {
+      if (!data) return;
+      const cols = [
+        { key: 'name', label: 'Item' },
+        { key: 'sku', label: 'SKU' },
+        { key: 'stock', label: 'Qty', align: 'right' as const },
+        ...(canViewCostPrice
+          ? [
+              { key: 'costPrice', label: 'Cost', align: 'right' as const },
+              { key: 'stockValue', label: 'Stock value', align: 'right' as const },
+            ]
+          : []),
+        { key: 'sellingPrice', label: 'Retail', align: 'right' as const },
+        { key: 'status', label: 'Status' },
+      ];
+      setPreviewHtml(
+        buildSimpleA4TableHtml({
+          title: 'Stock Report',
+          subtitle: `Filter: ${filter}${filter === 'dead' ? ` (${deadDays}d)` : ''} · ${filteredInventory.length} items`,
+          shopName: settings?.companyName || 'Payilo POS',
+          columns: cols,
+          rows: filteredInventory.map((r) => ({
+            name: r.name,
+            sku: r.sku,
+            stock: r.stock,
+            costPrice: formatMoney(r.costPrice),
+            stockValue: formatMoney(r.stockValue),
+            sellingPrice: formatMoney(r.sellingPrice),
+            status: stockStatus(r, filter),
+          })),
+          footerNote: `Total qty ${data.totals.qty}${
+            canViewCostPrice ? ` · Stock value ${formatMoney(data.totals.stockValue)}` : ''
+          } · Retail ${formatMoney(data.totals.retailValue)}`,
+        })
+      );
+      setPreviewOpen(true);
+      return;
+    }
+
+    if (!ledger) return;
+    setPreviewHtml(
+      buildSimpleA4TableHtml({
+        title: 'Stock Ledger',
+        subtitle: `${ledger.product.name} (${ledger.product.sku || '—'}) · ${ledgerFrom || '…'} → ${ledgerTo || '…'}`,
+        shopName: settings?.companyName || 'Payilo POS',
+        columns: [
+          { key: 'at', label: 'Date' },
+          { key: 'type', label: 'Type' },
+          { key: 'ref', label: 'Ref' },
+          { key: 'qtyIn', label: 'In', align: 'right' },
+          { key: 'qtyOut', label: 'Out', align: 'right' },
+          { key: 'balance', label: 'Balance', align: 'right' },
+          { key: 'note', label: 'Note' },
+        ],
+        rows: ledger.rows.map((r) => ({
+          at: formatDate(r.at, 'short'),
+          type: TYPE_LABELS[r.type] || r.type,
+          ref: r.ref,
+          qtyIn: r.qtyIn || '',
+          qtyOut: r.qtyOut || '',
+          balance: r.balance,
+          note: r.note || '',
+        })),
+        footerNote: `Closing balance ${ledger.closingBalance} · On hand ${ledger.product.stock}`,
+      })
+    );
+    setPreviewOpen(true);
+  };
+
+  const canPreview = mode === 'inventory' ? !!data : !!ledger;
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Stock Report"
         icon={Boxes}
-        subtitle="On-hand · Low · Out of stock"
+        subtitle="Inventory · Ledger · Dead stock"
         actions={
           <>
-          <Select value={filter} onValueChange={setFilter}>
-            <SelectTrigger className="h-8 w-[140px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All items</SelectItem>
-              <SelectItem value="low">Low stock</SelectItem>
-              <SelectItem value="out">Out of stock</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void load()}>
-            <RefreshCw className="h-3.5 w-3.5 mr-1" />
-            Refresh
-          </Button>
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={handlePrint} disabled={!data}>
-            <Printer className="h-3.5 w-3.5 mr-1" />
-            Print
-          </Button>
+            <div className="flex rounded-md border overflow-hidden">
+              <Button
+                type="button"
+                size="sm"
+                variant={mode === 'inventory' ? 'default' : 'ghost'}
+                className="h-8 rounded-none"
+                onClick={() => setMode('inventory')}
+              >
+                <Package className="h-3.5 w-3.5 mr-1" />
+                Inventory
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={mode === 'ledger' ? 'default' : 'ghost'}
+                className="h-8 rounded-none"
+                onClick={() => setMode('ledger')}
+              >
+                <BookOpen className="h-3.5 w-3.5 mr-1" />
+                Ledger
+              </Button>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={() => void (mode === 'inventory' ? loadInventory() : loadLedger())}
+            >
+              <RefreshCw className="h-3.5 w-3.5 mr-1" />
+              Refresh
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={handlePreview}
+              disabled={!canPreview}
+            >
+              <Eye className="h-3.5 w-3.5 mr-1" />
+              Preview
+            </Button>
           </>
         }
       />
 
-      {data && (
-        <div className="flex flex-wrap gap-1.5 shrink-0">
-          <Badge variant="secondary" className="h-7 tabular-nums">
-            Items {data.count}
-          </Badge>
-          <Badge variant="outline" className="h-7 tabular-nums">
-            Qty {data.totals.qty}
-          </Badge>
-          {canViewCostPrice && (
-            <Badge variant="outline" className="h-7 tabular-nums">
-              Cost value {formatMoney(data.totals.stockValue)}
-            </Badge>
-          )}
-          <Badge variant="outline" className="h-7 tabular-nums">
-            Retail {formatMoney(data.totals.retailValue)}
-          </Badge>
-        </div>
-      )}
-
-      <div className="flex min-h-0 flex-1 flex-col rounded-md border overflow-hidden bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex items-center gap-1">
-          <Package className="h-3.5 w-3.5" />
-          Inventory
-        </div>
-        <div className="app-h-scroll min-h-0 flex-1">
-          {loading ? (
-            <div className="flex h-24 items-center justify-center">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      {mode === 'inventory' && (
+        <>
+          <div className="shrink-0 rounded-md border bg-card p-3 flex flex-wrap gap-2 items-end">
+            <div className="flex flex-col gap-1">
+              <Label className="text-xs font-semibold">Filter</Label>
+              <Select value={filter} onValueChange={setFilter}>
+                <SelectTrigger className="h-9 w-[160px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All items</SelectItem>
+                  <SelectItem value="low">Low stock</SelectItem>
+                  <SelectItem value="out">Out of stock</SelectItem>
+                  <SelectItem value="dead">Dead stock</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="h-8 text-xs">Item</TableHead>
-                  <TableHead className="h-8 text-xs">SKU</TableHead>
-                  <TableHead className="h-8 text-xs text-right">Qty</TableHead>
-                  {canViewCostPrice && (
-                    <>
-                      <TableHead className="h-8 text-xs text-right hidden md:table-cell">Cost</TableHead>
-                      <TableHead className="h-8 text-xs text-right">Stock val</TableHead>
-                    </>
-                  )}
-                  <TableHead className="h-8 text-xs text-right">Retail</TableHead>
-                  <TableHead className="h-8 text-xs">Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {!data?.rows.length ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
-                      No items for this filter.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  data.rows.map((r) => (
-                    <TableRow key={r.id} className="text-sm">
-                      <TableCell className="py-1.5">
-                        <div className="font-medium">{r.name}</div>
-                        <div className="text-[10px] text-muted-foreground">{r.category || '—'}</div>
-                      </TableCell>
-                      <TableCell className="py-1.5 font-mono text-xs">{r.sku}</TableCell>
-                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">{r.stock}</TableCell>
+            {filter === 'dead' && (
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs font-semibold">No sales (days)</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={3650}
+                  value={deadDays}
+                  onChange={(e) => setDeadDays(Math.max(1, Number(e.target.value) || 90))}
+                  className="h-9 w-[120px]"
+                />
+              </div>
+            )}
+            <div className="flex flex-col gap-1 min-w-[180px] flex-1">
+              <Label className="text-xs font-semibold">Search</Label>
+              <Input
+                value={inventorySearch}
+                onChange={(e) => setInventorySearch(e.target.value)}
+                placeholder="Name, SKU, barcode…"
+                className="h-9"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label className="text-xs font-semibold">Category</Label>
+              <Select
+                value={categoryFilter || '__all__'}
+                onValueChange={(v) => setCategoryFilter(v === '__all__' ? '' : v)}
+              >
+                <SelectTrigger className="h-9 w-[160px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">All categories</SelectItem>
+                  {categories.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {data && (
+            <div className="flex flex-wrap gap-1.5 shrink-0">
+              <Badge variant="secondary" className="h-7 tabular-nums">
+                Items {filteredInventory.length}
+                {filteredInventory.length !== data.count ? ` / ${data.count}` : ''}
+              </Badge>
+              <Badge variant="outline" className="h-7 tabular-nums">
+                Qty {data.totals.qty}
+              </Badge>
+              {canViewCostPrice && (
+                <Badge variant="outline" className="h-7 tabular-nums">
+                  Cost value {formatMoney(data.totals.stockValue)}
+                </Badge>
+              )}
+              <Badge variant="outline" className="h-7 tabular-nums">
+                Retail {formatMoney(data.totals.retailValue)}
+              </Badge>
+            </div>
+          )}
+
+          <div className="flex min-h-0 flex-1 flex-col rounded-md border overflow-hidden bg-card">
+            <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex items-center gap-1">
+              <Package className="h-3.5 w-3.5" />
+              Inventory
+            </div>
+            <div className="app-h-scroll min-h-0 flex-1">
+              {loading ? (
+                <div className="flex h-24 items-center justify-center">
+                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                      <TableHead className="h-8 text-xs">Item</TableHead>
+                      <TableHead className="h-8 text-xs">SKU</TableHead>
+                      <TableHead className="h-8 text-xs text-right">Qty</TableHead>
                       {canViewCostPrice && (
                         <>
-                          <TableCell className="py-1.5 text-right tabular-nums hidden md:table-cell">
-                            {formatMoney(r.costPrice)}
-                          </TableCell>
-                          <TableCell className="py-1.5 text-right tabular-nums">
-                            {formatMoney(r.stockValue)}
-                          </TableCell>
+                          <TableHead className="h-8 text-xs text-right hidden md:table-cell">Cost</TableHead>
+                          <TableHead className="h-8 text-xs text-right">Stock val</TableHead>
                         </>
                       )}
-                      <TableCell className="py-1.5 text-right tabular-nums">
-                        {formatMoney(r.sellingPrice)}
-                      </TableCell>
-                      <TableCell className="py-1.5">
-                        {r.out ? (
-                          <Badge variant="destructive" className="h-5 text-[10px]">
-                            Out
-                          </Badge>
-                        ) : r.low ? (
-                          <Badge variant="secondary" className="h-5 text-[10px]">
-                            Low
-                          </Badge>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">OK</span>
-                        )}
-                      </TableCell>
+                      <TableHead className="h-8 text-xs text-right">Retail</TableHead>
+                      <TableHead className="h-8 text-xs">Status</TableHead>
                     </TableRow>
-                  ))
+                  </TableHeader>
+                  <TableBody>
+                    {!filteredInventory.length ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
+                          No items for this filter.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      filteredInventory.map((r) => (
+                        <TableRow
+                          key={r.id}
+                          className="text-sm cursor-pointer hover:bg-muted/50"
+                          onClick={() => openLedgerForProduct(r.id)}
+                        >
+                          <TableCell className="py-1.5">
+                            <div className="font-medium">{r.name}</div>
+                            <div className="text-[10px] text-muted-foreground">{r.category || '—'}</div>
+                          </TableCell>
+                          <TableCell className="py-1.5 font-mono text-xs">{r.sku}</TableCell>
+                          <TableCell className="py-1.5 text-right font-semibold tabular-nums">{r.stock}</TableCell>
+                          {canViewCostPrice && (
+                            <>
+                              <TableCell className="py-1.5 text-right tabular-nums hidden md:table-cell">
+                                {formatMoney(r.costPrice)}
+                              </TableCell>
+                              <TableCell className="py-1.5 text-right tabular-nums">
+                                {formatMoney(r.stockValue)}
+                              </TableCell>
+                            </>
+                          )}
+                          <TableCell className="py-1.5 text-right tabular-nums">
+                            {formatMoney(r.sellingPrice)}
+                          </TableCell>
+                          <TableCell className="py-1.5 text-xs text-muted-foreground">
+                            {stockStatus(r, filter)}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {mode === 'ledger' && (
+        <>
+          <div className="shrink-0 rounded-md border bg-card p-3 grid grid-cols-2 md:grid-cols-4 gap-2">
+            <div className="flex flex-col gap-1 col-span-2">
+              <Label className="text-xs font-semibold">Search product</Label>
+              <Input
+                value={productSearch}
+                onChange={(e) => setProductSearch(e.target.value)}
+                placeholder="Name, SKU, barcode…"
+                className="h-9"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label className="text-xs font-semibold">From</Label>
+              <Input type="date" value={ledgerFrom} onChange={(e) => setLedgerFrom(e.target.value)} className="h-9" />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label className="text-xs font-semibold">To</Label>
+              <Input type="date" value={ledgerTo} onChange={(e) => setLedgerTo(e.target.value)} className="h-9" />
+            </div>
+          </div>
+
+          <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[280px_1fr]">
+            <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+              <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
+                Products
+              </div>
+              <div className="app-h-scroll min-h-0 flex-1">
+                {!filteredProducts.length ? (
+                  <p className="p-4 text-sm text-muted-foreground text-center">No products match.</p>
+                ) : (
+                  <ul className="divide-y">
+                    {filteredProducts.map((p) => (
+                      <li key={p.id}>
+                        <button
+                          type="button"
+                          className={cn(
+                            'w-full text-left px-3 py-2 text-sm hover:bg-muted/50 transition-colors',
+                            selectedProductId === p.id && 'bg-primary/10'
+                          )}
+                          onClick={() => setSelectedProductId(p.id)}
+                        >
+                          <div className="font-medium truncate">{p.name}</div>
+                          <div className="text-[10px] text-muted-foreground font-mono">
+                            {p.sku || '—'} · Qty {p.stock}
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
-              </TableBody>
-            </Table>
-          )}
-        </div>
-      </div>
+              </div>
+            </div>
+
+            <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+              <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex flex-wrap items-center gap-2">
+                <BookOpen className="h-3.5 w-3.5" />
+                Movements
+                {ledger && (
+                  <>
+                    <Badge variant="secondary" className="normal-case font-normal">
+                      {ledger.product.name}
+                    </Badge>
+                    <Badge variant="outline" className="normal-case font-normal tabular-nums">
+                      Closing {ledger.closingBalance}
+                    </Badge>
+                  </>
+                )}
+              </div>
+              <div className="app-h-scroll min-h-0 flex-1">
+                {ledgerLoading ? (
+                  <div className="flex h-24 items-center justify-center">
+                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                  </div>
+                ) : !selectedProductId ? (
+                  <p className="p-6 text-sm text-muted-foreground text-center">Select a product to view ledger.</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-muted/40 hover:bg-muted/40">
+                        <TableHead className="h-8 text-xs">Date</TableHead>
+                        <TableHead className="h-8 text-xs">Type</TableHead>
+                        <TableHead className="h-8 text-xs">Ref</TableHead>
+                        <TableHead className="h-8 text-xs text-right">In</TableHead>
+                        <TableHead className="h-8 text-xs text-right">Out</TableHead>
+                        <TableHead className="h-8 text-xs text-right">Bal</TableHead>
+                        <TableHead className="h-8 text-xs hidden md:table-cell">Note</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {!ledger?.rows.length ? (
+                        <TableRow>
+                          <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
+                            No movements in range.
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        ledger.rows.map((r, i) => (
+                          <TableRow key={`${r.at}-${r.ref}-${i}`} className="text-sm">
+                            <TableCell className="py-1.5 text-xs whitespace-nowrap">
+                              {formatDate(r.at, 'short')}
+                            </TableCell>
+                            <TableCell className="py-1.5">
+                              <Badge variant="outline" className="h-5 text-[10px]">
+                                {TYPE_LABELS[r.type] || r.type}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="py-1.5 font-mono text-xs">{r.ref}</TableCell>
+                            <TableCell className="py-1.5 text-right tabular-nums">
+                              {r.qtyIn || '—'}
+                            </TableCell>
+                            <TableCell className="py-1.5 text-right tabular-nums">
+                              {r.qtyOut || '—'}
+                            </TableCell>
+                            <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                              {r.balance}
+                            </TableCell>
+                            <TableCell className="py-1.5 text-xs text-muted-foreground truncate max-w-[140px] hidden md:table-cell">
+                              {r.note || '—'}
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      )}
+                    </TableBody>
+                  </Table>
+                )}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title={mode === 'inventory' ? 'Stock Report' : 'Stock Ledger'}
+        html={previewHtml}
+      />
     </PageShell>
   );
 }

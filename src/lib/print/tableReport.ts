@@ -7,24 +7,33 @@ export type SimpleReportColumn = {
   align?: 'left' | 'right' | 'center';
 };
 
-export function printSimpleA4Table(opts: {
+export type SimpleReportSection = {
+  title: string;
+  columns: SimpleReportColumn[];
+  rows: Record<string, string | number>[];
+};
+
+export type SimpleA4TableOpts = {
   title: string;
   subtitle?: string;
   shopName?: string;
   columns: SimpleReportColumn[];
   rows: Record<string, string | number>[];
+  sections?: SimpleReportSection[];
   footerNote?: string;
-}) {
-  const head = opts.columns
+};
+
+function renderTable(columns: SimpleReportColumn[], rows: Record<string, string | number>[]): string {
+  const head = columns
     .map(
       (c) =>
         `<th style="text-align:${c.align || 'left'};padding:6px 8px;border-bottom:1px solid #ccc;font-size:11px;text-transform:uppercase">${escapeHtml(c.label)}</th>`
     )
     .join('');
 
-  const body = opts.rows
+  const body = rows
     .map((row) => {
-      const cells = opts.columns
+      const cells = columns
         .map((c) => {
           const v = row[c.key];
           return `<td style="text-align:${c.align || 'left'};padding:5px 8px;border-bottom:1px solid #eee;font-size:12px">${escapeHtml(String(v ?? ''))}</td>`;
@@ -34,7 +43,25 @@ export function printSimpleA4Table(opts: {
     })
     .join('');
 
-  const html = wrapPrintDocument(
+  return `
+    <table style="width:100%;border-collapse:collapse">
+      <thead><tr>${head}</tr></thead>
+      <tbody>${body || `<tr><td colspan="${columns.length}" style="padding:12px;text-align:center;color:#888">No rows</td></tr>`}</tbody>
+    </table>`;
+}
+
+export function buildSimpleA4TableHtml(opts: SimpleA4TableOpts): string {
+  const extraSections = (opts.sections || [])
+    .map(
+      (sec) => `
+    <div style="margin-top:18px">
+      <div style="font-size:12px;font-weight:700;margin-bottom:6px">${escapeHtml(sec.title)}</div>
+      ${renderTable(sec.columns, sec.rows)}
+    </div>`
+    )
+    .join('');
+
+  return wrapPrintDocument(
     opts.title,
     `
     <div style="margin-bottom:12px">
@@ -42,16 +69,17 @@ export function printSimpleA4Table(opts: {
       <div style="font-size:14px;font-weight:600;margin-top:4px">${escapeHtml(opts.title)}</div>
       ${opts.subtitle ? `<div style="font-size:11px;color:#555;margin-top:2px">${escapeHtml(opts.subtitle)}</div>` : ''}
     </div>
-    <table style="width:100%;border-collapse:collapse">
-      <thead><tr>${head}</tr></thead>
-      <tbody>${body || `<tr><td colspan="${opts.columns.length}" style="padding:12px;text-align:center;color:#888">No rows</td></tr>`}</tbody>
-    </table>
+    ${renderTable(opts.columns, opts.rows)}
+    ${extraSections}
     ${opts.footerNote ? `<p style="margin-top:12px;font-size:10px;color:#666">${escapeHtml(opts.footerNote)}</p>` : ''}
     <p style="margin-top:8px;font-size:10px;color:#999">Printed ${new Date().toLocaleString()}</p>
   `,
     A4_BASE_CSS
   );
-  openPrintDocument(html, opts.title);
+}
+
+export function printSimpleA4Table(opts: SimpleA4TableOpts) {
+  openPrintDocument(buildSimpleA4TableHtml(opts), opts.title);
 }
 
 export function printThermalLabels(

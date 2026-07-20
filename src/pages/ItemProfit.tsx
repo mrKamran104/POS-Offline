@@ -1,5 +1,5 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
@@ -14,13 +14,21 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Loader2, Printer, RefreshCw, TrendingUp } from 'lucide-react';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Loader2, Eye, RefreshCw, TrendingUp } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { printSimpleA4Table } from '@/lib/print';
+import { buildSimpleA4TableHtml } from '@/lib/print';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 
 type ItemRow = {
   productId?: string;
@@ -49,6 +57,11 @@ function monthStart() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 }
 
+function marginPct(profit: number | undefined, revenue: number): string {
+  if (profit == null || !revenue) return '—';
+  return `${((profit / revenue) * 100).toFixed(1)}%`;
+}
+
 export default function ItemProfit() {
   const { canViewProfit } = usePermissions();
   const { formatMoney } = useShopLocale();
@@ -56,8 +69,11 @@ export default function ItemProfit() {
   const { toast } = useToast();
   const [from, setFrom] = useState(monthStart);
   const [to, setTo] = useState(todayKey);
+  const [categoryFilter, setCategoryFilter] = useState('');
   const [data, setData] = useState<ItemProfitData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -80,7 +96,33 @@ export default function ItemProfit() {
 
   const showProfit = !!(data?.showProfit && canViewProfit);
 
-  const handlePrint = () => {
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of data?.rows || []) {
+      const c = (r.category || '').trim();
+      if (c) set.add(c);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [data]);
+
+  const displayRows = useMemo(() => {
+    let rows = [...(data?.rows || [])];
+    if (categoryFilter) {
+      rows = rows.filter((r) => (r.category || '') === categoryFilter);
+    }
+    if (showProfit) {
+      rows.sort((a, b) => (b.profit ?? 0) - (a.profit ?? 0));
+    }
+    return rows;
+  }, [data, categoryFilter, showProfit]);
+
+  const filteredCategories = useMemo(() => {
+    const cats = data?.byCategory || [];
+    if (!categoryFilter) return cats;
+    return cats.filter((c) => c.category === categoryFilter);
+  }, [data, categoryFilter]);
+
+  const handlePreview = () => {
     if (!data) return;
     const columns = [
       { key: 'productName', label: 'Item' },
@@ -91,23 +133,51 @@ export default function ItemProfit() {
         ? [
             { key: 'cost', label: 'Cost', align: 'right' as const },
             { key: 'profit', label: 'Profit', align: 'right' as const },
+            { key: 'margin', label: 'Margin %', align: 'right' as const },
           ]
         : []),
     ];
-    printSimpleA4Table({
-      title: 'Item Profit Report',
-      subtitle: `${from} → ${to}`,
-      shopName: settings?.companyName || 'Payilo POS',
-      columns,
-      rows: data.rows.map((r) => ({
-        productName: r.productName,
-        category: r.category || '—',
-        qtySold: r.qtySold,
-        revenue: formatMoney(r.revenue),
-        cost: r.cost != null ? formatMoney(r.cost) : '—',
-        profit: r.profit != null ? formatMoney(r.profit) : '—',
-      })),
-    });
+    setPreviewHtml(
+      buildSimpleA4TableHtml({
+        title: 'Item Profit Report',
+        subtitle: `${from} → ${to}${categoryFilter ? ` · ${categoryFilter}` : ''}`,
+        shopName: settings?.companyName || 'Payilo POS',
+        columns,
+        rows: displayRows.map((r) => ({
+          productName: r.productName,
+          category: r.category || '—',
+          qtySold: r.qtySold,
+          revenue: formatMoney(r.revenue),
+          cost: r.cost != null ? formatMoney(r.cost) : '—',
+          profit: r.profit != null ? formatMoney(r.profit) : '—',
+          margin: marginPct(r.profit, r.revenue),
+        })),
+        sections: [
+          {
+            title: 'By Category',
+            columns: [
+              { key: 'category', label: 'Category' },
+              { key: 'qtySold', label: 'Qty', align: 'right' },
+              { key: 'revenue', label: 'Revenue', align: 'right' },
+              ...(showProfit
+                ? [
+                    { key: 'profit', label: 'Profit', align: 'right' as const },
+                    { key: 'margin', label: 'Margin %', align: 'right' as const },
+                  ]
+                : []),
+            ],
+            rows: filteredCategories.map((c) => ({
+              category: c.category,
+              qtySold: c.qtySold,
+              revenue: formatMoney(c.revenue),
+              profit: formatMoney(c.profit),
+              margin: marginPct(c.profit, c.revenue),
+            })),
+          },
+        ],
+      })
+    );
+    setPreviewOpen(true);
   };
 
   return (
@@ -122,9 +192,9 @@ export default function ItemProfit() {
             <RefreshCw className="h-3.5 w-3.5 mr-1" />
             Refresh
           </Button>
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={handlePrint} disabled={!data}>
-            <Printer className="h-3.5 w-3.5 mr-1" />
-            Print
+          <Button type="button" size="sm" variant="outline" className="h-8" onClick={handlePreview} disabled={!data}>
+            <Eye className="h-3.5 w-3.5 mr-1" />
+            Preview
           </Button>
           </>
         }
@@ -139,13 +209,32 @@ export default function ItemProfit() {
           <Label className="text-xs font-semibold">To</Label>
           <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-9" />
         </div>
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">Category</Label>
+          <Select
+            value={categoryFilter || '__all__'}
+            onValueChange={(v) => setCategoryFilter(v === '__all__' ? '' : v)}
+          >
+            <SelectTrigger className="h-9">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">All categories</SelectItem>
+              {categories.map((c) => (
+                <SelectItem key={c} value={c}>
+                  {c}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         {data && (
-          <div className="col-span-2 flex items-end gap-1.5 flex-wrap">
+          <div className="flex items-end gap-1.5 flex-wrap">
             <Badge variant="secondary" className="h-8 tabular-nums">
-              Items {data.rows.length}
+              Items {displayRows.length}
             </Badge>
             <Badge variant="outline" className="h-8 tabular-nums">
-              Revenue {formatMoney(data.rows.reduce((s, r) => s + r.revenue, 0))}
+              Revenue {formatMoney(displayRows.reduce((s, r) => s + r.revenue, 0))}
             </Badge>
           </div>
         )}
@@ -172,19 +261,20 @@ export default function ItemProfit() {
                       <>
                         <TableHead className="h-8 text-xs text-right hidden md:table-cell">Cost</TableHead>
                         <TableHead className="h-8 text-xs text-right">Profit</TableHead>
+                        <TableHead className="h-8 text-xs text-right">Margin %</TableHead>
                       </>
                     )}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {!data?.rows.length ? (
+                  {!displayRows.length ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={6} className="h-20 text-center text-sm text-muted-foreground">
                         No sales in range.
                       </TableCell>
                     </TableRow>
                   ) : (
-                    data.rows.map((r, i) => (
+                    displayRows.map((r, i) => (
                       <TableRow key={r.productId || `${r.productName}-${i}`} className="text-sm">
                         <TableCell className="py-1.5">
                           <div className="font-medium">{r.productName}</div>
@@ -199,6 +289,9 @@ export default function ItemProfit() {
                             </TableCell>
                             <TableCell className="py-1.5 text-right font-semibold tabular-nums">
                               {r.profit != null ? formatMoney(r.profit) : '—'}
+                            </TableCell>
+                            <TableCell className="py-1.5 text-right tabular-nums text-muted-foreground">
+                              {marginPct(r.profit, r.revenue)}
                             </TableCell>
                           </>
                         )}
@@ -226,14 +319,14 @@ export default function ItemProfit() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {!data?.byCategory.length ? (
+                {!filteredCategories.length ? (
                   <TableRow>
                     <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
                       —
                     </TableCell>
                   </TableRow>
                 ) : (
-                  data.byCategory.map((c) => (
+                  filteredCategories.map((c) => (
                     <TableRow key={c.category} className="text-sm">
                       <TableCell className="py-1.5 font-medium">{c.category}</TableCell>
                       <TableCell className="py-1.5 text-center tabular-nums">{c.qtySold}</TableCell>
@@ -251,6 +344,13 @@ export default function ItemProfit() {
           </div>
         </div>
       </div>
+
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title="Item Profit Report"
+        html={previewHtml}
+      />
     </PageShell>
   );
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
@@ -56,6 +56,7 @@ const AGING_BUCKETS = ['0-30', '31-60', '61-90', '90+'] as const;
 
 export default function Credit() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
   const { settings } = usePrintAssets();
@@ -122,6 +123,11 @@ export default function Credit() {
   useEffect(() => {
     void loadBalances();
   }, [loadBalances]);
+
+  useEffect(() => {
+    const customerId = searchParams.get('customerId');
+    if (customerId) setSelectedId(customerId);
+  }, [searchParams]);
 
   useEffect(() => {
     void loadAging();

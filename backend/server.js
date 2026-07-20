@@ -21,6 +21,7 @@ import {
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createLicenseMiddleware } from './middleware/license.js';
 import { registerAbuzarRoutes } from './abuzarRoutes.js';
+import { writeAudit } from './audit.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -169,6 +170,12 @@ app.post('/api/auth/login', (req, res) => {
     }
 
     const session = createSession(user.id);
+    writeAudit(db, { user }, {
+      action: 'login',
+      entity: 'session',
+      entityId: user.id,
+      summary: `Login ${user.email}`,
+    });
     res.json({
       user: formatUser(user),
       token: session.token,
@@ -227,6 +234,12 @@ app.post('/api/auth/register', (req, res) => {
 
     const created = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
     const session = createSession(id);
+    writeAudit(db, { user: created }, {
+      action: 'create',
+      entity: 'user',
+      entityId: id,
+      summary: `Created user ${email} (${role})`,
+    });
     res.status(201).json({
       user: formatUser(created),
       token: session.token,
@@ -345,6 +358,12 @@ app.put('/api/users/:id', attachUser, requireSelfOrAdmin(), (req, res) => {
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
     }
+    writeAudit(db, req, {
+      action: 'update',
+      entity: 'user',
+      entityId: id,
+      summary: `Updated user ${user.email}`,
+    });
     res.json(formatUser(user));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -557,6 +576,12 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
     );
 
     const product = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    writeAudit(db, req, {
+      action: 'create',
+      entity: 'product',
+      entityId: id,
+      summary: `Created product ${name} (${sku})`,
+    });
     res.status(201).json(mapProduct(product));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -628,6 +653,12 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
     );
 
     const product = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+    writeAudit(db, req, {
+      action: 'update',
+      entity: 'product',
+      entityId: id,
+      summary: `Updated product ${product.name} (${product.sku})`,
+    });
     res.json(mapProduct(product));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -637,7 +668,16 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
 // Delete product
 app.delete('/api/products/:id', attachUser, requireAction('products.delete'), (req, res) => {
   try {
+    const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id);
     db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
+    writeAudit(db, req, {
+      action: 'delete',
+      entity: 'product',
+      entityId: req.params.id,
+      summary: existing
+        ? `Deleted product ${existing.name} (${existing.sku})`
+        : `Deleted product ${req.params.id}`,
+    });
     res.json({ message: 'Product deleted successfully' });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -691,6 +731,12 @@ app.post('/api/suppliers', attachUser, requireAction('suppliers.create'), (req, 
       company?.trim() || '',
       notes?.trim() || null
     );
+    writeAudit(db, req, {
+      action: 'create',
+      entity: 'supplier',
+      entityId: id,
+      summary: `Supplier created: ${name.trim()}`,
+    });
     res.status(201).json(mapSupplier(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id)));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -715,6 +761,12 @@ app.put('/api/suppliers/:id', attachUser, requireAction('suppliers.edit'), (req,
        updated_at = datetime('now') WHERE id = ?`
     ).run(name, phone, email, address, company || '', notes, id);
 
+    writeAudit(db, req, {
+      action: 'update',
+      entity: 'supplier',
+      entityId: id,
+      summary: `Supplier updated: ${name}`,
+    });
     res.json(mapSupplier(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id)));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -723,7 +775,14 @@ app.put('/api/suppliers/:id', attachUser, requireAction('suppliers.edit'), (req,
 
 app.delete('/api/suppliers/:id', attachUser, requireAction('suppliers.delete'), (req, res) => {
   try {
+    const existing = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(req.params.id);
     db.prepare('DELETE FROM suppliers WHERE id = ?').run(req.params.id);
+    writeAudit(db, req, {
+      action: 'delete',
+      entity: 'supplier',
+      entityId: req.params.id,
+      summary: `Supplier deleted: ${existing?.name || req.params.id}`,
+    });
     res.json({ message: 'Supplier deleted successfully' });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -860,6 +919,12 @@ app.post('/api/purchases', attachUser, requireAction('purchases.create'), (req, 
 
     tx();
     const purchase = db.prepare('SELECT * FROM purchases WHERE id = ?').get(id);
+    writeAudit(db, req, {
+      action: 'create',
+      entity: 'purchase',
+      entityId: id,
+      summary: `Purchase ${purchaseNumber}`,
+    });
     res.status(201).json(mapPurchase(purchase));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -885,6 +950,12 @@ app.delete('/api/purchases/:id', attachUser, requireAction('purchases.delete'), 
       db.prepare('DELETE FROM purchases WHERE id = ?').run(id);
     });
     tx();
+    writeAudit(db, req, {
+      action: 'delete',
+      entity: 'purchase',
+      entityId: id,
+      summary: `Deleted purchase ${purchase.purchase_number}`,
+    });
     res.json({ message: 'Purchase deleted and stock reversed' });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1008,6 +1079,12 @@ app.post('/api/customers', attachUser, requireAction('customers.create'), (req, 
     db.prepare('INSERT INTO customers (id, name, email, phone, address) VALUES (?, ?, ?, ?, ?)').run(id, name, email, phone, address);
 
     const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+    writeAudit(db, req, {
+      action: 'create',
+      entity: 'customer',
+      entityId: id,
+      summary: `Created customer ${name}`,
+    });
     res.status(201).json({
       id: customer.id,
       name: customer.name,
@@ -1031,6 +1108,12 @@ app.put('/api/customers/:id', attachUser, requireAction('customers.edit'), (req,
     db.prepare("UPDATE customers SET name = ?, email = ?, phone = ?, address = ?, updated_at = datetime('now') WHERE id = ?").run(name, email, phone, address, id);
 
     const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+    writeAudit(db, req, {
+      action: 'update',
+      entity: 'customer',
+      entityId: id,
+      summary: `Updated customer ${customer?.name || id}`,
+    });
     res.json({
       id: customer.id,
       name: customer.name,
@@ -1048,7 +1131,14 @@ app.put('/api/customers/:id', attachUser, requireAction('customers.edit'), (req,
 // Delete customer
 app.delete('/api/customers/:id', attachUser, requireAction('customers.delete'), (req, res) => {
   try {
+    const existing = db.prepare('SELECT * FROM customers WHERE id = ?').get(req.params.id);
     db.prepare('DELETE FROM customers WHERE id = ?').run(req.params.id);
+    writeAudit(db, req, {
+      action: 'delete',
+      entity: 'customer',
+      entityId: req.params.id,
+      summary: existing ? `Deleted customer ${existing.name}` : `Deleted customer ${req.params.id}`,
+    });
     res.json({ message: 'Customer deleted successfully' });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1354,6 +1444,12 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
     }
 
     const invoice = db.prepare('SELECT * FROM invoices WHERE id = ?').get(id);
+    writeAudit(db, req, {
+      action: 'create',
+      entity: 'invoice',
+      entityId: id,
+      summary: `Sale ${invoiceNumber}`,
+    });
     res.status(201).json(mapInvoice(invoice, req.perms));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1365,7 +1461,7 @@ app.delete('/api/invoices/:id', attachUser, requireAction('invoices.delete'), (r
   try {
     const { id } = req.params;
 
-    const invoice = db.prepare('SELECT items FROM invoices WHERE id = ?').get(id);
+    const invoice = db.prepare('SELECT items, invoice_number FROM invoices WHERE id = ?').get(id);
     if (!invoice) {
       return res.status(404).json({ error: 'Invoice not found' });
     }
@@ -1390,6 +1486,12 @@ app.delete('/api/invoices/:id', attachUser, requireAction('invoices.delete'), (r
       .filter(Boolean)
       .map(mapProduct);
 
+    writeAudit(db, req, {
+      action: 'delete',
+      entity: 'invoice',
+      entityId: id,
+      summary: `Deleted sale ${invoice.invoice_number}`,
+    });
     res.json({ message: 'Invoice deleted successfully', products });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1537,6 +1639,12 @@ app.post('/api/returns', attachUser, requireAction('returns.create'), (req, res)
     }
 
     const row = db.prepare('SELECT * FROM returns WHERE id = ?').get(id);
+    writeAudit(db, req, {
+      action: 'create',
+      entity: 'return',
+      entityId: id,
+      summary: `Return ${returnNumber} for ${invoice.invoice_number}`,
+    });
     res.status(201).json(formatReturn(row));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1547,7 +1655,7 @@ app.post('/api/returns', attachUser, requireAction('returns.create'), (req, res)
 app.delete('/api/returns/:id', attachUser, requireAction('returns.delete'), (req, res) => {
   try {
     const { id } = req.params;
-    const row = db.prepare('SELECT items FROM returns WHERE id = ?').get(id);
+    const row = db.prepare('SELECT items, return_number FROM returns WHERE id = ?').get(id);
     if (!row) {
       return res.status(404).json({ error: 'Return not found' });
     }
@@ -1561,6 +1669,12 @@ app.delete('/api/returns/:id', attachUser, requireAction('returns.delete'), (req
     }
 
     db.prepare('DELETE FROM returns WHERE id = ?').run(id);
+    writeAudit(db, req, {
+      action: 'delete',
+      entity: 'return',
+      entityId: id,
+      summary: `Deleted return ${row.return_number}`,
+    });
     res.json({ message: 'Return deleted successfully' });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1623,6 +1737,12 @@ app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templa
         parsedTemplate = {};
       }
     }
+    writeAudit(db, req, {
+      action: 'update',
+      entity: 'invoice_settings',
+      entityId: id,
+      summary: 'Saved invoice settings',
+    });
     res.json({
       id: settings.id,
       companyName: settings.company_name,
@@ -1662,6 +1782,12 @@ app.put('/api/settings/about/:id', attachUser, requirePage('settings'), (req, re
     db.prepare("UPDATE about_settings SET logo_url = ?, company_description = ?, additional_info = ?, developer_footer_html = ?, updated_at = datetime('now') WHERE id = ?").run(logoUrl, companyDescription, additionalInfo, developerFooterHtml, id);
 
     const settings = db.prepare('SELECT * FROM about_settings WHERE id = ?').get(id);
+    writeAudit(db, req, {
+      action: 'update',
+      entity: 'about_settings',
+      entityId: id,
+      summary: 'Saved about settings',
+    });
     res.json({
       id: settings.id,
       logoUrl: settings.logo_url,
@@ -1908,6 +2034,12 @@ app.post('/api/credit/payments', attachUser, requireAction('credit.pay'), (req, 
        VALUES (?, ?, ?, ?, ?, ?, ?)`
     ).run(id, paymentNumber, customerId, customer.name, payAmount, payMethod, notes?.trim() || null);
 
+    writeAudit(db, req, {
+      action: 'create',
+      entity: 'credit_payment',
+      entityId: id,
+      summary: `Credit payment ${paymentNumber} for ${customer.name}`,
+    });
     res.status(201).json(mapCreditPayment(db.prepare('SELECT * FROM credit_payments WHERE id = ?').get(id)));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1919,6 +2051,12 @@ app.delete('/api/credit/payments/:id', attachUser, requireAction('credit.deleteP
     const existing = db.prepare('SELECT * FROM credit_payments WHERE id = ?').get(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Payment not found' });
     db.prepare('DELETE FROM credit_payments WHERE id = ?').run(req.params.id);
+    writeAudit(db, req, {
+      action: 'delete',
+      entity: 'credit_payment',
+      entityId: req.params.id,
+      summary: `Deleted credit payment ${existing.payment_number}`,
+    });
     res.json({ message: 'Credit payment deleted' });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -2085,6 +2223,12 @@ app.post('/api/day-closes', attachUser, requireAction('dayClose.close'), (req, r
        VALUES (?, ?, ?, ?, ?, ?, ?)`
     ).run(id, businessDate, JSON.stringify(summary), openingCash, closingCash, notes, closedBy);
 
+    writeAudit(db, req, {
+      action: 'create',
+      entity: 'day_close',
+      entityId: id,
+      summary: `Closed day ${businessDate}`,
+    });
     res.status(201).json(mapDayClose(db.prepare('SELECT * FROM day_closes WHERE id = ?').get(id)));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -2096,6 +2240,12 @@ app.delete('/api/day-closes/:id', attachUser, requireAction('dayClose.reopen'), 
     const existing = db.prepare('SELECT * FROM day_closes WHERE id = ?').get(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Day close not found' });
     db.prepare('DELETE FROM day_closes WHERE id = ?').run(req.params.id);
+    writeAudit(db, req, {
+      action: 'delete',
+      entity: 'day_close',
+      entityId: req.params.id,
+      summary: `Reopened day ${existing.business_date}`,
+    });
     res.json({ message: 'Day reopened' });
   } catch (error) {
     res.status(500).json({ error: error.message });

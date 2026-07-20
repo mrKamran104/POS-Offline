@@ -110,24 +110,38 @@ function productToForm(p: Product): FormState {
     reorderLevel: String(p.reorderLevel ?? 5),
     maxStock: String(p.maxStock ?? 0),
     batchNo: p.batchNo || '',
-    expiryDate: p.expiryDate ? p.expiryDate.slice(0, 10) : '',
+    expiryDate: toDateInputValue(p.expiryDate),
     description: p.description || '',
   };
 }
 
+/** YYYY-MM-DD for <input type="date"> — never use Date#toISOString (UTC shift). */
+function toDateInputValue(expiryDate?: string | null): string {
+  if (!expiryDate) return '';
+  const m = String(expiryDate).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : '';
+}
+
+/** Parse calendar date as local midnight (date-only strings are not UTC). */
+function parseExpiryLocal(expiryDate?: string | null): Date | null {
+  const key = toDateInputValue(expiryDate);
+  if (!key) return null;
+  const [y, m, d] = key.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
 function formatExpiry(expiryDate?: string | null) {
-  if (!expiryDate) return '—';
-  const d = new Date(expiryDate);
-  if (Number.isNaN(d.getTime())) return '—';
+  const d = parseExpiryLocal(expiryDate);
+  if (!d) return '—';
   return d.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 function isExpired(expiryDate?: string | null) {
-  if (!expiryDate) return false;
+  const expiry = parseExpiryLocal(expiryDate);
+  if (!expiry) return false;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const expiry = new Date(expiryDate);
-  if (Number.isNaN(expiry.getTime())) return false;
   expiry.setHours(0, 0, 0, 0);
   return expiry < today;
 }
@@ -290,7 +304,7 @@ export default function Products() {
       category: form.category.trim(),
       description: form.description.trim(),
       batchNo: form.batchNo.trim(),
-      expiryDate: form.expiryDate.trim() || null,
+      expiryDate: toDateInputValue(form.expiryDate) || null,
     };
   };
 
@@ -579,7 +593,7 @@ export default function Products() {
               <Input
                 type="date"
                 value={form.expiryDate}
-                onChange={(e) => setField('expiryDate', e.target.value)}
+                onChange={(e) => setField('expiryDate', toDateInputValue(e.target.value))}
                 className="h-9"
               />
             </Field>

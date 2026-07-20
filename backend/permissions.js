@@ -1,6 +1,6 @@
 /** @typedef {'admin' | 'cashier'} AppRole */
 
-/** @typedef {'pos'|'products'|'customers'|'suppliers'|'purchases'|'purchaseReturns'|'payables'|'stockAdjust'|'stockReport'|'purchaseReport'|'itemProfit'|'agingReport'|'expenses'|'labels'|'quotations'|'priceList'|'credit'|'dayClose'|'invoices'|'returns'|'analytics'|'about'|'profile'|'users'|'templates'|'settings'} PageId */
+/** @typedef {'pos'|'products'|'customers'|'suppliers'|'purchases'|'purchaseReturns'|'payables'|'stockAdjust'|'stockReport'|'purchaseReport'|'itemProfit'|'agingReport'|'salePurchaseReport'|'profitLoss'|'auditReport'|'expenses'|'labels'|'quotations'|'priceList'|'credit'|'dayClose'|'invoices'|'returns'|'analytics'|'about'|'profile'|'users'|'templates'|'settings'} PageId */
 
 /** @typedef {'products.create'|'products.edit'|'products.delete'|'customers.create'|'customers.edit'|'customers.delete'|'suppliers.create'|'suppliers.edit'|'suppliers.delete'|'purchases.create'|'purchases.delete'|'purchaseReturns.create'|'purchaseReturns.delete'|'payables.pay'|'payables.deletePayment'|'stockAdjust.create'|'stockAdjust.delete'|'expenses.create'|'expenses.delete'|'quotations.create'|'quotations.edit'|'quotations.delete'|'quotations.convert'|'priceList.update'|'credit.pay'|'credit.deletePayment'|'dayClose.close'|'dayClose.reopen'|'invoices.delete'|'returns.create'|'returns.delete'|'view.profit'|'view.costPrice'|'discount.apply'} ActionId */
 
@@ -17,6 +17,9 @@ export const ALL_PAGES = [
   'purchaseReport',
   'itemProfit',
   'agingReport',
+  'salePurchaseReport',
+  'profitLoss',
+  'auditReport',
   'expenses',
   'labels',
   'quotations',

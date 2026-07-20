@@ -29,6 +29,8 @@ import {
   Tag,
   FilePenLine,
   ListOrdered,
+  ScrollText,
+  CircleDollarSign,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -101,8 +103,10 @@ const NAV_GROUPS: NavGroup[] = [
       { name: 'Sales Report', href: '/analytics', icon: BarChart3, page: 'analytics' },
       { name: 'Stock Report', href: '/stock-report', icon: Boxes, page: 'stockReport' },
       { name: 'Purchase Report', href: '/purchase-report', icon: ClipboardList, page: 'purchaseReport' },
+      { name: 'Profit / Loss', href: '/profit-loss', icon: CircleDollarSign, page: 'profitLoss' },
       { name: 'Item Profit', href: '/item-profit', icon: TrendingUp, page: 'itemProfit' },
       { name: 'Customer Aging', href: '/aging', icon: Hourglass, page: 'agingReport' },
+      { name: 'Audit Trail', href: '/audit-report', icon: ScrollText, page: 'auditReport' },
     ],
   },
   {

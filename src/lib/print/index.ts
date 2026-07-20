@@ -1,7 +1,14 @@
 export { printThermalReceipt, renderThermalReceiptHtml } from './thermalReceipt';
 export { printA4Invoice, renderA4InvoiceHtml } from './a4Invoice';
 export { printA4Report, renderA4ReportHtml } from './a4Report';
-export { printSimpleA4Table, printThermalLabels } from './tableReport';
+export {
+  printSimpleA4Table,
+  buildSimpleA4TableHtml,
+  printThermalLabels,
+  type SimpleA4TableOpts,
+  type SimpleReportColumn,
+  type SimpleReportSection,
+} from './tableReport';
 export { printDayCloseReport } from './dayCloseReport';
 export {
   DEFAULT_PRINT_TEMPLATE,

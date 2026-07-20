@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
+/** CSS px at 96dpi ≈ A4 width (210mm) */
 const A4_WIDTH_PX = 794;
-const A4_HEIGHT_PX = 1123;
 
 type PrintPreviewVariant = 'thermal' | 'a4';
 
@@ -13,38 +13,45 @@ interface PrintPreviewFrameProps {
   className?: string;
 }
 
+/**
+ * Live HTML preview.
+ * A4: scale to fit container WIDTH only, then scroll vertically
+ * (height-fitting made long reports unreadable).
+ */
 export function PrintPreviewFrame({ html, variant, paperWidth = '80mm', className }: PrintPreviewFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const a4ContainerRef = useRef<HTMLDivElement>(null);
-  const [contentHeight, setContentHeight] = useState(variant === 'thermal' ? 480 : A4_HEIGHT_PX);
-  const [a4Scale, setA4Scale] = useState(0.7);
+  const [contentHeight, setContentHeight] = useState(600);
+  const [a4Scale, setA4Scale] = useState(0.85);
 
   const syncHeight = useCallback(() => {
     const doc = iframeRef.current?.contentDocument;
     if (!doc?.body) return;
     const measured = Math.ceil(
-      Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight, doc.body.offsetHeight) + 4
+      Math.max(
+        doc.body.scrollHeight,
+        doc.documentElement.scrollHeight,
+        doc.body.offsetHeight,
+        doc.documentElement.offsetHeight
+      ) + 8
     );
-    const next = variant === 'a4' ? Math.max(measured, A4_HEIGHT_PX) : measured;
-    if (next > 0) setContentHeight(next);
-  }, [variant]);
+    if (measured > 0) setContentHeight(measured);
+  }, []);
 
-  const fitA4ToContainer = useCallback(() => {
+  const fitA4Width = useCallback(() => {
     const el = a4ContainerRef.current;
-    if (!el || contentHeight <= 0) return;
-    const pad = 12;
+    if (!el) return;
+    const pad = 16;
     const availW = el.clientWidth - pad * 2;
-    const availH = el.clientHeight - pad * 2;
-    if (availW <= 0 || availH <= 0) return;
-    const scaleW = availW / A4_WIDTH_PX;
-    const scaleH = availH / contentHeight;
-    setA4Scale(Math.min(scaleW, scaleH, 1));
-  }, [contentHeight]);
+    if (availW <= 0) return;
+    // Fit width; never upscale past 1
+    setA4Scale(Math.min(availW / A4_WIDTH_PX, 1));
+  }, []);
 
   useEffect(() => {
     syncHeight();
-    const t1 = window.setTimeout(syncHeight, 50);
-    const t2 = window.setTimeout(syncHeight, 250);
+    const t1 = window.setTimeout(syncHeight, 60);
+    const t2 = window.setTimeout(syncHeight, 280);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
@@ -53,17 +60,22 @@ export function PrintPreviewFrame({ html, variant, paperWidth = '80mm', classNam
 
   useEffect(() => {
     if (variant !== 'a4') return;
-    fitA4ToContainer();
+    fitA4Width();
     const el = a4ContainerRef.current;
     if (!el) return;
-    const observer = new ResizeObserver(fitA4ToContainer);
+    const observer = new ResizeObserver(() => fitA4Width());
     observer.observe(el);
     return () => observer.disconnect();
-  }, [variant, fitA4ToContainer, html]);
+  }, [variant, fitA4Width, html]);
 
   if (variant === 'thermal') {
     return (
-      <div className={cn('flex h-full min-h-[200px] items-start justify-center overflow-hidden rounded-lg bg-zinc-100 p-4', className)}>
+      <div
+        className={cn(
+          'flex h-full min-h-[200px] items-start justify-center overflow-auto rounded-md bg-muted/40 p-4',
+          className
+        )}
+      >
         <iframe
           ref={iframeRef}
           title="Thermal receipt preview"
@@ -76,7 +88,6 @@ export function PrintPreviewFrame({ html, variant, paperWidth = '80mm', classNam
             height: `${contentHeight}px`,
             border: 'none',
             display: 'block',
-            maxHeight: '100%',
           }}
         />
       </div>
@@ -89,13 +100,16 @@ export function PrintPreviewFrame({ html, variant, paperWidth = '80mm', classNam
   return (
     <div
       ref={a4ContainerRef}
-      className={cn('flex h-full min-h-[240px] w-full items-center justify-center overflow-hidden rounded-lg bg-zinc-100 p-3', className)}
+      className={cn(
+        'h-full min-h-0 w-full overflow-auto rounded-md bg-muted/40 p-3',
+        className
+      )}
     >
       <div
+        className="mx-auto"
         style={{
           width: `${scaledWidth}px`,
           height: `${scaledHeight}px`,
-          flexShrink: 0,
         }}
       >
         <iframe
@@ -104,9 +118,9 @@ export function PrintPreviewFrame({ html, variant, paperWidth = '80mm', classNam
           srcDoc={html}
           onLoad={() => {
             syncHeight();
-            fitA4ToContainer();
+            window.requestAnimationFrame(fitA4Width);
           }}
-          className="rounded-sm bg-white shadow-md"
+          className="bg-white shadow-md"
           style={{
             width: `${A4_WIDTH_PX}px`,
             height: `${contentHeight}px`,

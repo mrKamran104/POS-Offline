@@ -1,4 +1,4 @@
-/** Minimal shared A4 print styles */
+/** Minimal shared A4 print / preview styles */
 export const A4_PAGE_MARGIN = '12mm';
 
 export const A4_BASE_CSS = `
@@ -17,17 +17,23 @@ export const A4_BASE_CSS = `
   }
   .page {
     width: 100%;
-    min-height: 297mm;
     box-sizing: border-box;
   }
   @media screen {
-    .page {
-      padding: ${A4_PAGE_MARGIN} 14mm;
+    /* Page margins visible in on-screen preview */
+    body {
+      padding: ${A4_PAGE_MARGIN} 14mm ${A4_PAGE_MARGIN} 14mm;
     }
   }
   @media print {
-    body { width: auto; max-width: none; min-height: auto; }
-    .page { padding: 0; min-height: auto; }
+    body {
+      width: auto;
+      max-width: none;
+      min-height: auto;
+      padding: 0 !important;
+      margin: 0;
+    }
+    .page { min-height: auto; }
     @page { size: A4; margin: ${A4_PAGE_MARGIN}; }
     thead { display: table-header-group; }
     tr { page-break-inside: avoid; }

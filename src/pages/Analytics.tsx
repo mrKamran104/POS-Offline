@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -23,34 +23,18 @@ import {
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePermissions } from '@/hooks/usePermissions';
-import { printA4Report, SalesReportData } from '@/lib/print';
+import { renderA4ReportHtml, SalesReportData, buildSimpleA4TableHtml } from '@/lib/print';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
-import {
-  TrendingUp,
-  TrendingDown,
-  Printer,
-  FileText,
-  ShoppingCart,
-  BarChart3,
-  Loader2,
-} from 'lucide-react';
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Legend,
-} from 'recharts';
+import { Eye, FileText, ShoppingCart, BarChart3, Loader2, Boxes } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { useToast } from '@/hooks/use-toast';
 
 type DateRange = 'today' | 'week' | 'month' | 'custom';
+type TabId = 'trend' | 'products' | 'bills' | 'returns' | 'compare';
 
 interface AnalyticsMetrics {
   grossRevenue: number;
@@ -81,14 +65,6 @@ interface AnalyticsTopProduct {
   revenue: number;
 }
 
-interface AnalyticsLowStockItem {
-  id: string;
-  name: string;
-  sku: string;
-  stock: number;
-  reorderLevel?: number;
-}
-
 interface AnalyticsBillItem {
   productId: string;
   productName: string;
@@ -113,9 +89,62 @@ interface AnalyticsSummaryResponse {
   metrics: AnalyticsMetrics;
   trend: AnalyticsTrendRow[];
   topProducts: AnalyticsTopProduct[];
-  lowStock: AnalyticsLowStockItem[];
   bills: AnalyticsBill[];
 }
+
+interface SaleReturnItem {
+  productName?: string;
+  quantity?: number;
+  total?: number;
+  sellingPrice?: number;
+}
+
+interface SaleReturnRow {
+  id: string;
+  returnNumber: string;
+  invoiceNumber: string;
+  customerName: string;
+  itemCount: number;
+  items: SaleReturnItem[];
+  total: number;
+  notes: string;
+  createdAt: string;
+}
+
+interface SaleReturnsData {
+  from: string | null;
+  to: string | null;
+  rows: SaleReturnRow[];
+  totals: { count: number; total: number; qty: number };
+}
+
+type CompareDay = {
+  day: string;
+  sales: number;
+  saleReturns: number;
+  purchases: number;
+  purchaseReturns: number;
+  netSales: number;
+  netPurchases: number;
+};
+
+type CompareData = {
+  from: string | null;
+  to: string | null;
+  summary: {
+    salesTotal: number;
+    saleReturnsTotal: number;
+    netSales: number;
+    salesCount: number;
+    saleReturnsCount: number;
+    purchasesTotal: number;
+    purchaseReturnsTotal: number;
+    netPurchases: number;
+    purchasesCount: number;
+    purchaseReturnsCount: number;
+  };
+  days: CompareDay[];
+};
 
 const EMPTY_METRICS: AnalyticsMetrics = {
   grossRevenue: 0,
@@ -131,30 +160,58 @@ const EMPTY_METRICS: AnalyticsMetrics = {
   revenueChange: 0,
 };
 
+const TABS: { id: TabId; label: string }[] = [
+  { id: 'trend', label: 'Day-wise' },
+  { id: 'products', label: 'Top Items' },
+  { id: 'bills', label: 'Bill List' },
+  { id: 'returns', label: 'Sale Returns' },
+  { id: 'compare', label: 'Sale vs Purchase' },
+];
+
+function parseTab(raw: string | null): TabId {
+  if (raw === 'products' || raw === 'bills' || raw === 'returns' || raw === 'compare' || raw === 'trend') {
+    return raw;
+  }
+  return 'trend';
+}
+
 export default function Analytics() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { settings, logoUrl } = usePrintAssets();
   const { canViewProfit } = usePermissions();
   const { toast } = useToast();
-  const {
-    formatMoney,
-    formatDate,
-    nowParts,
-    todayKey,
-    subDaysFromKey,
-    timezone,
-  } = useShopLocale();
+  const { formatMoney, formatDate, nowParts, todayKey, subDaysFromKey, timezone } = useShopLocale();
 
   const [dateRange, setDateRange] = useState<DateRange>('month');
   const [customStart, setCustomStart] = useState(() => subDaysFromKey(todayKey(), 30));
   const [customEnd, setCustomEnd] = useState(() => todayKey());
-  const [activeTab, setActiveTab] = useState<'trend' | 'products' | 'stock' | 'bills'>('trend');
+  const [activeTab, setActiveTab] = useState<TabId>(() => parseTab(searchParams.get('tab')));
   const [data, setData] = useState<AnalyticsSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [saleReturns, setSaleReturns] = useState<SaleReturnsData | null>(null);
+  const [returnsLoading, setReturnsLoading] = useState(false);
+  const [compare, setCompare] = useState<CompareData | null>(null);
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [selectedBillId, setSelectedBillId] = useState<string | null>(null);
+  const [selectedReturnId, setSelectedReturnId] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
+  const [previewTitle, setPreviewTitle] = useState('Sales Report');
 
-  // Same period semantics as before: 'today' = single day, 'week' = trailing 7 days,
-  // 'month' = full calendar month, 'custom' = user-picked range. Prev period mirrors
-  // the previous window of equal length immediately before the current one.
+  useEffect(() => {
+    const t = parseTab(searchParams.get('tab'));
+    setActiveTab(t);
+  }, [searchParams]);
+
+  const setTab = (id: TabId) => {
+    setActiveTab(id);
+    const next = new URLSearchParams(searchParams);
+    if (id === 'trend') next.delete('tab');
+    else next.set('tab', id);
+    setSearchParams(next, { replace: true });
+  };
+
   const range = useMemo(() => {
     const today = todayKey();
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -182,7 +239,6 @@ export default function Analytics() {
       return { from: customStart, to: customEnd, prevFrom, prevTo };
     }
 
-    // month
     const { year, month } = nowParts();
     const monthStart = `${year}-${pad(month)}-01`;
     const nextMonth = month === 12 ? 1 : month + 1;
@@ -198,16 +254,16 @@ export default function Analytics() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setSelectedBillId(null);
     api
       .getAnalyticsSummary(range)
       .then((res: AnalyticsSummaryResponse) => {
-        if (cancelled) return;
-        setData(res);
+        if (!cancelled) setData(res);
       })
       .catch((error: unknown) => {
-        if (cancelled) return;
-        const message = getErrorMessage(error, 'Failed to load analytics');
-        toast({ title: message, variant: 'destructive' });
+        if (!cancelled) {
+          toast({ title: getErrorMessage(error, 'Failed to load analytics'), variant: 'destructive' });
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -218,13 +274,66 @@ export default function Analytics() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range.from, range.to, range.prevFrom, range.prevTo]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setReturnsLoading(true);
+    setSelectedReturnId(null);
+    api
+      .getSaleReturnsReport({ from: range.from, to: range.to })
+      .then((res: SaleReturnsData) => {
+        if (!cancelled) setSaleReturns(res);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          toast({
+            title: 'Failed to load sale returns',
+            description: getErrorMessage(error),
+            variant: 'destructive',
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setReturnsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range.from, range.to]);
+
+  useEffect(() => {
+    if (activeTab !== 'compare') return;
+    let cancelled = false;
+    setCompareLoading(true);
+    api
+      .getSalePurchaseReport({ from: range.from, to: range.to })
+      .then((res: CompareData) => {
+        if (!cancelled) setCompare(res);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          toast({
+            title: 'Failed to load sale vs purchase',
+            description: getErrorMessage(error),
+            variant: 'destructive',
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCompareLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, range.from, range.to]);
+
   const showProfit = canViewProfit && (data ? data.showProfit : true);
-
   const metrics = data?.metrics ?? EMPTY_METRICS;
-
   const salesTrendData = useMemo(
     () =>
       (data?.trend ?? []).map((row) => ({
+        dateKey: row.key,
         date: formatDate(row.key, 'date'),
         revenue: row.revenue,
         profit: row.profit,
@@ -233,10 +342,10 @@ export default function Analytics() {
       })),
     [data, formatDate]
   );
-
   const topProducts = data?.topProducts ?? [];
-  const lowStockProducts = data?.lowStock ?? [];
   const periodBills = data?.bills ?? [];
+  const selectedBill = periodBills.find((b) => b.id === selectedBillId) || null;
+  const selectedReturn = saleReturns?.rows.find((r) => r.id === selectedReturnId) || null;
 
   const periodLabel = useMemo(() => {
     const today = todayKey();
@@ -255,7 +364,94 @@ export default function Analytics() {
     }).format(new Date(Date.UTC(year, month - 1, 1, 12, 0, 0)));
   }, [dateRange, customStart, customEnd, formatDate, todayKey, subDaysFromKey, nowParts, timezone]);
 
-  const handlePrintReport = () => {
+  const handlePreview = () => {
+    if (activeTab === 'returns' && saleReturns) {
+      setPreviewTitle('Sale Returns Report');
+      setPreviewHtml(
+        buildSimpleA4TableHtml({
+          title: 'Sale Returns Report',
+          subtitle: `${periodLabel} · ${saleReturns.totals.count} returns · ${formatMoney(saleReturns.totals.total)}`,
+          shopName: settings?.companyName || 'Payilo POS',
+          columns: [
+            { key: 'returnNumber', label: 'Return #' },
+            { key: 'invoiceNumber', label: 'Invoice #' },
+            { key: 'customerName', label: 'Customer' },
+            { key: 'itemCount', label: 'Lines', align: 'right' },
+            { key: 'total', label: 'Total', align: 'right' },
+            { key: 'createdAt', label: 'Date' },
+          ],
+          rows: saleReturns.rows.map((r) => ({
+            returnNumber: r.returnNumber,
+            invoiceNumber: r.invoiceNumber || '—',
+            customerName: r.customerName || '—',
+            itemCount: r.itemCount,
+            total: formatMoney(r.total),
+            createdAt: formatDate(r.createdAt, 'short'),
+          })),
+          sections:
+            selectedReturn && selectedReturn.items?.length
+              ? [
+                  {
+                    title: `Lines · ${selectedReturn.returnNumber}`,
+                    columns: [
+                      { key: 'name', label: 'Item' },
+                      { key: 'qty', label: 'Qty', align: 'right' },
+                      { key: 'total', label: 'Total', align: 'right' },
+                    ],
+                    rows: selectedReturn.items.map((it) => ({
+                      name: it.productName || '—',
+                      qty: it.quantity ?? 0,
+                      total: formatMoney(it.total ?? 0),
+                    })),
+                  },
+                ]
+              : undefined,
+          footerNote: `Qty returned ${saleReturns.totals.qty}`,
+        })
+      );
+      setPreviewOpen(true);
+      return;
+    }
+
+    if (activeTab === 'compare' && compare) {
+      setPreviewTitle('Sale vs Purchase');
+      setPreviewHtml(
+        buildSimpleA4TableHtml({
+          title: 'Sale vs Purchase',
+          subtitle: `${periodLabel} · Net sales ${formatMoney(compare.summary.netSales)} · Net purchases ${formatMoney(compare.summary.netPurchases)}`,
+          shopName: settings?.companyName || 'Payilo POS',
+          columns: [
+            { key: 'day', label: 'Date' },
+            { key: 'sales', label: 'Sales', align: 'right' },
+            { key: 'saleReturns', label: 'Sale ret.', align: 'right' },
+            { key: 'netSales', label: 'Net sales', align: 'right' },
+            { key: 'purchases', label: 'Purchases', align: 'right' },
+            { key: 'purchaseReturns', label: 'Pur. ret.', align: 'right' },
+            { key: 'netPurchases', label: 'Net purch.', align: 'right' },
+          ],
+          rows: compare.days.map((d) => ({
+            day: formatDate(d.day, 'date'),
+            sales: formatMoney(d.sales),
+            saleReturns: formatMoney(d.saleReturns),
+            netSales: formatMoney(d.netSales),
+            purchases: formatMoney(d.purchases),
+            purchaseReturns: formatMoney(d.purchaseReturns),
+            netPurchases: formatMoney(d.netPurchases),
+          })),
+        })
+      );
+      setPreviewOpen(true);
+      return;
+    }
+
+    if (!settings) {
+      toast({
+        title: 'Templates not ready',
+        description: 'Shop print settings are still loading. Try again in a moment.',
+        variant: 'destructive',
+      });
+      return;
+    }
     const report: SalesReportData = {
       periodLabel,
       generatedAt: formatDate(new Date(), 'long'),
@@ -275,208 +471,133 @@ export default function Analytics() {
       })),
       topProducts: topProducts.slice(0, 10),
     };
-    if (!printA4Report(report, settings, logoUrl)) {
-      toast({
-        title: 'Print blocked',
-        description: 'Allow pop-ups for this app, then try again.',
-        variant: 'destructive',
-      });
-      return;
-    }
-    toast({ title: 'Sales report opened for print' });
+    setPreviewTitle('Sales Report');
+    setPreviewHtml(renderA4ReportHtml(report, settings, logoUrl));
+    setPreviewOpen(true);
   };
 
   const MetricBox = ({
     label,
     value,
     hint,
-    accent,
   }: {
     label: string;
     value: string;
     hint?: React.ReactNode;
-    accent?: string;
   }) => (
-    <div className="rounded border bg-muted/30 px-3 py-2 min-w-0">
-      <p className="text-[10px] uppercase text-muted-foreground font-semibold tracking-wide">{label}</p>
-      <p className={cn('text-lg font-bold tabular-nums truncate', accent)}>{value}</p>
-      {hint && <div className="text-[11px] text-muted-foreground mt-0.5">{hint}</div>}
+    <div className="min-w-0 rounded border bg-muted/30 px-3 py-2">
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="truncate text-lg font-bold tabular-nums">{value}</p>
+      {hint ? <div className="mt-0.5 text-[11px] text-muted-foreground">{hint}</div> : null}
     </div>
   );
 
   return (
-    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
+    <PageShell fillViewport className="flex min-h-0 flex-col gap-2">
       <PageTitleBar
         title="Sales Report"
         icon={BarChart3}
         subtitle={loading ? `Period: ${periodLabel} · Loading…` : `Period: ${periodLabel}`}
         actions={
           <>
-          <div className="space-y-1">
-            <Label className="text-[10px] uppercase text-muted-foreground">Period</Label>
-            <Select value={dateRange} onValueChange={(v) => setDateRange(v as DateRange)}>
-              <SelectTrigger className="h-8 w-[140px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="today">Today</SelectItem>
-                <SelectItem value="week">Last 7 Days</SelectItem>
-                <SelectItem value="month">This Month</SelectItem>
-                <SelectItem value="custom">Custom Range</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          {dateRange === 'custom' && (
-            <>
-              <div className="space-y-1">
-                <Label className="text-[10px] uppercase text-muted-foreground">From</Label>
-                <Input
-                  type="date"
-                  value={customStart}
-                  onChange={(e) => setCustomStart(e.target.value)}
-                  className="h-8 w-[140px]"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-[10px] uppercase text-muted-foreground">To</Label>
-                <Input
-                  type="date"
-                  value={customEnd}
-                  onChange={(e) => setCustomEnd(e.target.value)}
-                  className="h-8 w-[140px]"
-                />
-              </div>
-            </>
-          )}
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/invoices')}>
-            <FileText className="h-3.5 w-3.5 mr-1" />
-            Sale Register
-          </Button>
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/pos')}>
-            <ShoppingCart className="h-3.5 w-3.5 mr-1" />
-            New Sale
-          </Button>
-          <Button type="button" size="sm" className="h-8 font-bold" onClick={handlePrintReport} disabled={loading}>
-            {loading ? (
-              <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-            ) : (
-              <Printer className="h-3.5 w-3.5 mr-1" />
+            <div className="space-y-1">
+              <Label className="text-[10px] uppercase text-muted-foreground">Period</Label>
+              <Select value={dateRange} onValueChange={(v) => setDateRange(v as DateRange)}>
+                <SelectTrigger className="h-8 w-[140px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="today">Today</SelectItem>
+                  <SelectItem value="week">Last 7 Days</SelectItem>
+                  <SelectItem value="month">This Month</SelectItem>
+                  <SelectItem value="custom">Custom Range</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {dateRange === 'custom' && (
+              <>
+                <div className="space-y-1">
+                  <Label className="text-[10px] uppercase text-muted-foreground">From</Label>
+                  <Input
+                    type="date"
+                    value={customStart}
+                    onChange={(e) => setCustomStart(e.target.value)}
+                    className="h-8 w-[140px]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] uppercase text-muted-foreground">To</Label>
+                  <Input
+                    type="date"
+                    value={customEnd}
+                    onChange={(e) => setCustomEnd(e.target.value)}
+                    className="h-8 w-[140px]"
+                  />
+                </div>
+              </>
             )}
-            Print Report
-          </Button>
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/stock-report')}>
+              <Boxes className="mr-1 h-3.5 w-3.5" />
+              Stock Report
+            </Button>
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/invoices')}>
+              <FileText className="mr-1 h-3.5 w-3.5" />
+              Sale Register
+            </Button>
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/pos')}>
+              <ShoppingCart className="mr-1 h-3.5 w-3.5" />
+              New Sale
+            </Button>
+            <Button type="button" size="sm" className="h-8 font-bold" onClick={handlePreview} disabled={loading}>
+              {loading ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Eye className="mr-1 h-3.5 w-3.5" />}
+              Preview
+            </Button>
           </>
         }
       />
 
-      {/* KPI strip — report style */}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6 shrink-0">
-        <MetricBox
-          label="Gross Sales"
-          value={formatMoney(metrics.grossRevenue)}
-          hint={`${metrics.totalTransactions} bills`}
-        />
-        <MetricBox
-          label="Returns / Refund"
-          value={formatMoney(metrics.totalRefunds)}
-          accent="text-orange-600"
-          hint={`${metrics.totalReturns} return(s)`}
-        />
+      <div className="grid shrink-0 grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
+        <MetricBox label="Gross Sales" value={formatMoney(metrics.grossRevenue)} hint={`${metrics.totalTransactions} bills`} />
+        <MetricBox label="Returns" value={formatMoney(metrics.totalRefunds)} hint={`${metrics.totalReturns} return(s)`} />
         <MetricBox
           label="Net Sales"
           value={formatMoney(metrics.totalRevenue)}
-          accent="text-primary"
-          hint={
-            <span className="inline-flex items-center gap-1">
-              {metrics.revenueChange >= 0 ? (
-                <TrendingUp className="h-3 w-3 text-emerald-500" />
-              ) : (
-                <TrendingDown className="h-3 w-3 text-destructive" />
-              )}
-              <span className={metrics.revenueChange >= 0 ? 'text-emerald-600' : 'text-destructive'}>
-                {metrics.revenueChange.toFixed(1)}%
-              </span>
-              vs prev
-            </span>
-          }
+          hint={`${metrics.revenueChange >= 0 ? '+' : ''}${metrics.revenueChange.toFixed(1)}% vs prev`}
         />
         {showProfit ? (
           <MetricBox
             label="Gross Profit"
             value={formatMoney(metrics.totalProfit)}
-            accent="text-emerald-600"
             hint={`${metrics.profitMargin.toFixed(1)}% GP`}
           />
         ) : (
-          <MetricBox label="Avg Bill" value={formatMoney(metrics.avgTransactionValue)} />
+          <MetricBox label="Net Items Sold" value={String(metrics.itemsSold - metrics.itemsReturned)} />
         )}
         <MetricBox
-          label="Net Items Sold"
-          value={String(metrics.itemsSold - metrics.itemsReturned)}
-          hint={`${metrics.itemsReturned} returned`}
-        />
-        <MetricBox
-          label="Avg Bill Value"
+          label="Avg Bill"
           value={formatMoney(metrics.avgTransactionValue)}
-          hint="per invoice"
+          hint={showProfit ? `${metrics.itemsSold - metrics.itemsReturned} net items` : 'per invoice'}
         />
       </div>
 
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-1 border-b pb-1 shrink-0">
-        {(
-          [
-            ['trend', 'Day-wise Trend'],
-            ['products', 'Top Items'],
-            ['stock', 'Stock Alert'],
-            ['bills', 'Bill List'],
-          ] as const
-        ).map(([id, label]) => (
+      <div className="flex shrink-0 flex-wrap gap-1 border-b pb-1">
+        {TABS.map((t) => (
           <Button
-            key={id}
+            key={t.id}
             type="button"
             size="sm"
-            variant={activeTab === id ? 'default' : 'outline'}
+            variant={activeTab === t.id ? 'default' : 'outline'}
             className="h-7 text-xs"
-            onClick={() => setActiveTab(id)}
+            onClick={() => setTab(t.id)}
           >
-            {label}
+            {t.label}
           </Button>
         ))}
       </div>
 
-      {/* Tab panels */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="app-h-scroll min-h-0 flex-1">
         {activeTab === 'trend' && (
-          <div className="p-2 space-y-2">
-            <div className="h-[220px] w-full border rounded bg-background">
-              {salesTrendData.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={salesTrendData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-                    <XAxis dataKey="date" fontSize={11} />
-                    <YAxis fontSize={11} width={48} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: 'hsl(var(--card))',
-                        border: '1px solid hsl(var(--border))',
-                        borderRadius: '6px',
-                        fontSize: 12,
-                      }}
-                    />
-                    <Legend />
-                    <Line type="monotone" dataKey="revenue" name="Net Sales" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
-                    {showProfit && (
-                      <Line type="monotone" dataKey="profit" name="GP" stroke="#10b981" strokeWidth={2} dot={false} />
-                    )}
-                  </LineChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
-                  {loading ? 'Loading sales data…' : 'No sales data for selected period'}
-                </div>
-              )}
-            </div>
+          <div className="app-h-scroll min-h-0 flex-1">
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -496,19 +617,15 @@ export default function Analytics() {
                   </TableRow>
                 ) : (
                   [...salesTrendData].reverse().map((row) => (
-                    <TableRow key={row.date} className="text-sm">
+                    <TableRow key={row.dateKey} className="text-sm">
                       <TableCell className="py-1.5 font-medium">{row.date}</TableCell>
                       <TableCell className="py-1.5 text-right tabular-nums">{row.transactions}</TableCell>
-                      <TableCell className="py-1.5 text-right tabular-nums text-orange-600">
-                        {row.returns}
-                      </TableCell>
+                      <TableCell className="py-1.5 text-right tabular-nums">{row.returns}</TableCell>
                       <TableCell className="py-1.5 text-right font-semibold tabular-nums">
                         {formatMoney(row.revenue)}
                       </TableCell>
                       {showProfit && (
-                        <TableCell className="py-1.5 text-right tabular-nums text-emerald-600">
-                          {formatMoney(row.profit)}
-                        </TableCell>
+                        <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(row.profit)}</TableCell>
                       )}
                     </TableRow>
                   ))
@@ -519,133 +636,301 @@ export default function Analytics() {
         )}
 
         {activeTab === 'products' && (
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="h-8 w-10 text-xs">#</TableHead>
-                <TableHead className="h-8 text-xs">Item Name</TableHead>
-                <TableHead className="h-8 text-right text-xs">Qty Sold</TableHead>
-                <TableHead className="h-8 text-right text-xs">Sales Amount</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {topProducts.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
-                    {loading ? 'Loading…' : 'No item sales in this period'}
-                  </TableCell>
+          <div className="app-h-scroll min-h-0 flex-1">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="h-8 w-10 text-xs">#</TableHead>
+                  <TableHead className="h-8 text-xs">Item Name</TableHead>
+                  <TableHead className="h-8 text-right text-xs">Qty Sold</TableHead>
+                  <TableHead className="h-8 text-right text-xs">Sales Amount</TableHead>
                 </TableRow>
-              ) : (
-                topProducts.map((product, index) => (
-                  <TableRow key={product.productId || product.name} className="text-sm">
-                    <TableCell className="py-1.5 text-xs text-muted-foreground">{index + 1}</TableCell>
-                    <TableCell className="py-1.5 font-medium">{product.name}</TableCell>
-                    <TableCell className="py-1.5 text-right tabular-nums font-semibold">
-                      {product.quantity}
-                    </TableCell>
-                    <TableCell className="py-1.5 text-right tabular-nums">
-                      {formatMoney(product.revenue)}
+              </TableHeader>
+              <TableBody>
+                {topProducts.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
+                      {loading ? 'Loading…' : 'No item sales in this period'}
                     </TableCell>
                   </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        )}
-
-        {activeTab === 'stock' && (
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="h-8 text-xs">Item Code</TableHead>
-                <TableHead className="h-8 text-xs">Item Name</TableHead>
-                <TableHead className="h-8 text-right text-xs">Qty on Hand</TableHead>
-                <TableHead className="h-8 text-xs">Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {lowStockProducts.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
-                    {loading ? 'Loading…' : 'All items are above reorder level'}
-                  </TableCell>
-                </TableRow>
-              ) : (
-                lowStockProducts.map((product) => (
-                  <TableRow key={product.id} className="text-sm">
-                    <TableCell className="py-1.5 font-mono text-xs">{product.sku}</TableCell>
-                    <TableCell className="py-1.5 font-medium">{product.name}</TableCell>
-                    <TableCell
-                      className={cn(
-                        'py-1.5 text-right tabular-nums font-bold',
-                        product.stock === 0 ? 'text-destructive' : 'text-amber-600'
-                      )}
-                    >
-                      {product.stock}
-                    </TableCell>
-                    <TableCell className="py-1.5">
-                      <Badge
-                        variant={product.stock === 0 ? 'destructive' : 'outline'}
-                        className={cn(
-                          'text-[10px]',
-                          product.stock > 0 && 'border-amber-500 text-amber-700'
-                        )}
-                      >
-                        {product.stock === 0 ? 'Out of Stock' : 'Low Stock'}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
+                ) : (
+                  topProducts.map((product, index) => (
+                    <TableRow key={product.productId || product.name} className="text-sm">
+                      <TableCell className="py-1.5 text-xs text-muted-foreground">{index + 1}</TableCell>
+                      <TableCell className="py-1.5 font-medium">{product.name}</TableCell>
+                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">{product.quantity}</TableCell>
+                      <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(product.revenue)}</TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+            <p className="border-t px-3 py-2 text-[11px] text-muted-foreground">
+              For cost &amp; margin by item see{' '}
+              <Link to="/item-profit" className="underline underline-offset-2">
+                Item Profit
+              </Link>
+              .
+            </p>
+          </div>
         )}
 
         {activeTab === 'bills' && (
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="h-8 text-xs">Invoice #</TableHead>
-                <TableHead className="h-8 text-xs">Date / Time</TableHead>
-                <TableHead className="h-8 text-xs">Customer</TableHead>
-                <TableHead className="h-8 text-center text-xs">Items</TableHead>
-                <TableHead className="h-8 text-right text-xs">Net Total</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {periodBills.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
-                    {loading ? 'Loading…' : 'No bills in selected period'}
-                  </TableCell>
-                </TableRow>
-              ) : (
-                periodBills.map((inv) => (
-                  <TableRow key={inv.id} className="text-sm">
-                    <TableCell className="py-1.5 font-mono text-xs font-semibold">
-                      {inv.invoiceNumber}
-                    </TableCell>
-                    <TableCell className="py-1.5 text-xs text-muted-foreground whitespace-nowrap">
-                      {formatDate(inv.createdAt, 'datetime')}
-                    </TableCell>
-                    <TableCell className="py-1.5 truncate max-w-[140px]">{inv.customerName}</TableCell>
-                    <TableCell className="py-1.5 text-center tabular-nums">{inv.itemCount}</TableCell>
-                    <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                      {formatMoney(inv.total)}
-                    </TableCell>
+          <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden lg:grid-cols-[1.4fr_1fr]">
+            <div className="app-h-scroll min-h-0 flex-1 border-b lg:border-b-0 lg:border-r">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableHead className="h-8 text-xs">Invoice #</TableHead>
+                    <TableHead className="h-8 text-xs">Date / Time</TableHead>
+                    <TableHead className="h-8 text-xs">Customer</TableHead>
+                    <TableHead className="h-8 text-center text-xs">Items</TableHead>
+                    <TableHead className="h-8 text-right text-xs">Net Total</TableHead>
                   </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
+                </TableHeader>
+                <TableBody>
+                  {periodBills.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
+                        {loading ? 'Loading…' : 'No bills in selected period'}
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    periodBills.map((inv) => (
+                      <TableRow
+                        key={inv.id}
+                        className={cn('cursor-pointer text-sm', selectedBillId === inv.id && 'bg-muted/50')}
+                        onClick={() => setSelectedBillId(inv.id)}
+                      >
+                        <TableCell className="py-1.5 font-mono text-xs font-semibold">{inv.invoiceNumber}</TableCell>
+                        <TableCell className="whitespace-nowrap py-1.5 text-xs text-muted-foreground">
+                          {formatDate(inv.createdAt, 'datetime')}
+                        </TableCell>
+                        <TableCell className="max-w-[140px] truncate py-1.5">{inv.customerName}</TableCell>
+                        <TableCell className="py-1.5 text-center tabular-nums">{inv.itemCount}</TableCell>
+                        <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                          {formatMoney(inv.total)}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+            <div className="flex min-h-0 flex-col overflow-hidden">
+              <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
+                Line Items{selectedBill ? ` · ${selectedBill.invoiceNumber}` : ''}
+              </div>
+              <div className="app-h-scroll min-h-0 flex-1">
+                {!selectedBill ? (
+                  <p className="p-6 text-center text-sm text-muted-foreground">Select a bill to view lines.</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-muted/40 hover:bg-muted/40">
+                        <TableHead className="h-8 text-xs">Item</TableHead>
+                        <TableHead className="h-8 text-center text-xs">Qty</TableHead>
+                        <TableHead className="h-8 text-right text-xs">Total</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(selectedBill.items || []).map((it, i) => (
+                        <TableRow key={`${it.productId}-${i}`} className="text-sm">
+                          <TableCell className="py-1.5 font-medium">{it.productName || '—'}</TableCell>
+                          <TableCell className="py-1.5 text-center tabular-nums">{it.quantity}</TableCell>
+                          <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(it.total)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </div>
+            </div>
+          </div>
         )}
-        </div>
+
+        {activeTab === 'returns' && (
+          <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[1.4fr_1fr]">
+            <div className="flex min-h-0 flex-col border-b lg:border-b-0 lg:border-r">
+              <div className="flex shrink-0 flex-wrap gap-1.5 border-b px-2 py-1.5">
+                <Badge variant="secondary" className="h-7 tabular-nums">
+                  Returns {saleReturns?.totals.count ?? 0}
+                </Badge>
+                <Badge variant="outline" className="h-7 tabular-nums">
+                  Total {formatMoney(saleReturns?.totals.total ?? 0)}
+                </Badge>
+                <Badge variant="outline" className="h-7 tabular-nums">
+                  Qty {saleReturns?.totals.qty ?? 0}
+                </Badge>
+              </div>
+              <div className="app-h-scroll min-h-0 flex-1">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                      <TableHead className="h-8 text-xs">Return #</TableHead>
+                      <TableHead className="h-8 text-xs">Invoice #</TableHead>
+                      <TableHead className="h-8 text-xs">Customer</TableHead>
+                      <TableHead className="h-8 text-center text-xs">Lines</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Total</TableHead>
+                      <TableHead className="hidden h-8 text-xs sm:table-cell">Date</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {returnsLoading ? (
+                      <TableRow>
+                        <TableCell colSpan={6} className="h-20 text-center text-sm text-muted-foreground">
+                          Loading…
+                        </TableCell>
+                      </TableRow>
+                    ) : !saleReturns?.rows.length ? (
+                      <TableRow>
+                        <TableCell colSpan={6} className="h-20 text-center text-sm text-muted-foreground">
+                          No sale returns in selected period
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      saleReturns.rows.map((r) => (
+                        <TableRow
+                          key={r.id}
+                          className={cn('cursor-pointer text-sm', selectedReturnId === r.id && 'bg-muted/50')}
+                          onClick={() => setSelectedReturnId(r.id)}
+                        >
+                          <TableCell className="py-1.5 font-mono text-xs font-semibold">{r.returnNumber}</TableCell>
+                          <TableCell className="py-1.5 font-mono text-xs">{r.invoiceNumber || '—'}</TableCell>
+                          <TableCell className="max-w-[140px] truncate py-1.5">{r.customerName || '—'}</TableCell>
+                          <TableCell className="py-1.5 text-center tabular-nums">{r.itemCount}</TableCell>
+                          <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                            {formatMoney(r.total)}
+                          </TableCell>
+                          <TableCell className="hidden py-1.5 text-xs text-muted-foreground sm:table-cell">
+                            {formatDate(r.createdAt, 'short')}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </div>
+            <div className="flex min-h-0 flex-col overflow-hidden">
+              <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
+                Line Items{selectedReturn ? ` · ${selectedReturn.returnNumber}` : ''}
+              </div>
+              <div className="app-h-scroll min-h-0 flex-1">
+                {!selectedReturn ? (
+                  <p className="p-6 text-center text-sm text-muted-foreground">Select a return to view lines.</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-muted/40 hover:bg-muted/40">
+                        <TableHead className="h-8 text-xs">Item</TableHead>
+                        <TableHead className="h-8 text-center text-xs">Qty</TableHead>
+                        <TableHead className="h-8 text-right text-xs">Total</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(selectedReturn.items || []).map((it, i) => (
+                        <TableRow key={`${it.productName}-${i}`} className="text-sm">
+                          <TableCell className="py-1.5 font-medium">{it.productName || '—'}</TableCell>
+                          <TableCell className="py-1.5 text-center tabular-nums">{it.quantity ?? 0}</TableCell>
+                          <TableCell className="py-1.5 text-right tabular-nums">
+                            {formatMoney(it.total ?? 0)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'compare' && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {compare?.summary && (
+              <div className="grid shrink-0 grid-cols-2 gap-2 border-b p-2 md:grid-cols-4">
+                <div className="rounded border bg-muted/30 px-2 py-1.5">
+                  <p className="text-[10px] font-bold uppercase text-muted-foreground">Net Sales</p>
+                  <p className="text-sm font-bold tabular-nums">{formatMoney(compare.summary.netSales)}</p>
+                </div>
+                <div className="rounded border bg-muted/30 px-2 py-1.5">
+                  <p className="text-[10px] font-bold uppercase text-muted-foreground">Gross Sales</p>
+                  <p className="text-sm font-bold tabular-nums">{formatMoney(compare.summary.salesTotal)}</p>
+                </div>
+                <div className="rounded border bg-muted/30 px-2 py-1.5">
+                  <p className="text-[10px] font-bold uppercase text-muted-foreground">Net Purchases</p>
+                  <p className="text-sm font-bold tabular-nums">{formatMoney(compare.summary.netPurchases)}</p>
+                </div>
+                <div className="rounded border bg-muted/30 px-2 py-1.5">
+                  <p className="text-[10px] font-bold uppercase text-muted-foreground">Gross Purchases</p>
+                  <p className="text-sm font-bold tabular-nums">{formatMoney(compare.summary.purchasesTotal)}</p>
+                </div>
+              </div>
+            )}
+            <div className="app-h-scroll min-h-0 flex-1">
+              {compareLoading ? (
+                <div className="flex h-24 items-center justify-center">
+                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                      <TableHead className="h-8 text-xs">Date</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Sales</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Sale ret.</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Net sales</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Purchases</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Pur. ret.</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Net purch.</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {!compare?.days.length ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
+                          No activity in range.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      [...compare.days].reverse().map((d) => (
+                        <TableRow key={d.day} className="text-sm">
+                          <TableCell className="py-1.5 font-medium">{formatDate(d.day, 'date')}</TableCell>
+                          <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(d.sales)}</TableCell>
+                          <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(d.saleReturns)}</TableCell>
+                          <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                            {formatMoney(d.netSales)}
+                          </TableCell>
+                          <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(d.purchases)}</TableCell>
+                          <TableCell className="py-1.5 text-right tabular-nums">
+                            {formatMoney(d.purchaseReturns)}
+                          </TableCell>
+                          <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                            {formatMoney(d.netPurchases)}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       <HotkeyBar hint={`Live from Sale Register · ${todayKey()}`}>
         <Hotkey keys="Period" label="filter report" />
-        <Hotkey keys="Print Report" label="A4 summary" />
+        <Hotkey keys="Preview" label="A4 preview" />
       </HotkeyBar>
+
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title={previewTitle}
+        html={previewHtml}
+      />
     </PageShell>
   );
 }

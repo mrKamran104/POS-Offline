@@ -2,6 +2,8 @@
  * Abuzar-style modules: purchase returns, payables, stock adjust,
  * expenses, quotations, price list, and computed reports.
  */
+import { writeAudit } from './audit.js';
+
 export function registerAbuzarRoutes(app, db, {
   attachUser,
   requireAdmin,
@@ -180,6 +182,12 @@ export function registerAbuzarRoutes(app, db, {
         }
       });
       tx();
+      writeAudit(db, req, {
+        action: 'create',
+        entity: 'purchase_return',
+        entityId: id,
+        summary: `Purchase return ${returnNumber}`,
+      });
       res.status(201).json(mapPurchaseReturn(db.prepare('SELECT * FROM purchase_returns WHERE id = ?').get(id)));
     } catch (error) {
       res.status(400).json({ error: error.message });
@@ -206,6 +214,12 @@ export function registerAbuzarRoutes(app, db, {
           db.prepare('DELETE FROM purchase_returns WHERE id = ?').run(req.params.id);
         });
         tx();
+        writeAudit(db, req, {
+          action: 'delete',
+          entity: 'purchase_return',
+          entityId: req.params.id,
+          summary: `Deleted purchase return ${row.return_number}`,
+        });
         res.json({ message: 'Purchase return deleted and stock restored' });
       } catch (error) {
         res.status(500).json({ error: error.message });
@@ -366,6 +380,12 @@ export function registerAbuzarRoutes(app, db, {
         `INSERT INTO supplier_payments (id, payment_number, supplier_id, supplier_name, amount, method, notes)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
       ).run(id, paymentNumber, supplier.id, supplier.name, amt, method || 'cash', notes || null);
+      writeAudit(db, req, {
+        action: 'create',
+        entity: 'supplier_payment',
+        entityId: id,
+        summary: `Supplier payment ${paymentNumber} to ${supplier.name}`,
+      });
       res.status(201).json(mapSupplierPayment(db.prepare('SELECT * FROM supplier_payments WHERE id = ?').get(id)));
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -381,6 +401,12 @@ export function registerAbuzarRoutes(app, db, {
         const row = db.prepare('SELECT * FROM supplier_payments WHERE id = ?').get(req.params.id);
         if (!row) return res.status(404).json({ error: 'Payment not found' });
         db.prepare('DELETE FROM supplier_payments WHERE id = ?').run(req.params.id);
+        writeAudit(db, req, {
+          action: 'delete',
+          entity: 'supplier_payment',
+          entityId: req.params.id,
+          summary: `Deleted supplier payment ${row.payment_number}`,
+        });
         res.json({ message: 'Supplier payment deleted' });
       } catch (error) {
         res.status(500).json({ error: error.message });
@@ -431,6 +457,12 @@ export function registerAbuzarRoutes(app, db, {
         ).run(nextStock, product.id);
       });
       tx();
+      writeAudit(db, req, {
+        action: 'create',
+        entity: 'stock_adjustment',
+        entityId: id,
+        summary: `Stock adjust ${adjustmentNumber}: ${product.name} ${delta > 0 ? '+' : ''}${delta}`,
+      });
       res.status(201).json(mapStockAdjustment(db.prepare('SELECT * FROM stock_adjustments WHERE id = ?').get(id)));
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -453,6 +485,12 @@ export function registerAbuzarRoutes(app, db, {
           db.prepare('DELETE FROM stock_adjustments WHERE id = ?').run(req.params.id);
         });
         tx();
+        writeAudit(db, req, {
+          action: 'delete',
+          entity: 'stock_adjustment',
+          entityId: req.params.id,
+          summary: `Deleted stock adjust ${row.adjustment_number}`,
+        });
         res.json({ message: 'Adjustment deleted and stock reversed' });
       } catch (error) {
         res.status(500).json({ error: error.message });
@@ -495,6 +533,12 @@ export function registerAbuzarRoutes(app, db, {
         date,
         notes || null
       );
+      writeAudit(db, req, {
+        action: 'create',
+        entity: 'expense',
+        entityId: id,
+        summary: `Expense ${expenseNumber}: ${category || 'misc'} ${amt}`,
+      });
       res.status(201).json(mapExpense(db.prepare('SELECT * FROM expenses WHERE id = ?').get(id)));
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -506,6 +550,12 @@ export function registerAbuzarRoutes(app, db, {
       const row = db.prepare('SELECT * FROM expenses WHERE id = ?').get(req.params.id);
       if (!row) return res.status(404).json({ error: 'Expense not found' });
       db.prepare('DELETE FROM expenses WHERE id = ?').run(req.params.id);
+      writeAudit(db, req, {
+        action: 'delete',
+        entity: 'expense',
+        entityId: req.params.id,
+        summary: `Deleted expense ${row.expense_number}`,
+      });
       res.json({ message: 'Expense deleted' });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -545,6 +595,12 @@ export function registerAbuzarRoutes(app, db, {
         total || 0,
         notes || null
       );
+      writeAudit(db, req, {
+        action: 'create',
+        entity: 'quotation',
+        entityId: id,
+        summary: `Quotation ${quotationNumber}`,
+      });
       res.status(201).json(mapQuotation(db.prepare('SELECT * FROM quotations WHERE id = ?').get(id)));
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -574,6 +630,12 @@ export function registerAbuzarRoutes(app, db, {
         notes ?? existing.notes,
         req.params.id
       );
+      writeAudit(db, req, {
+        action: 'update',
+        entity: 'quotation',
+        entityId: req.params.id,
+        summary: `Updated quotation ${existing.quotation_number}`,
+      });
       res.json(mapQuotation(db.prepare('SELECT * FROM quotations WHERE id = ?').get(req.params.id)));
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -585,6 +647,12 @@ export function registerAbuzarRoutes(app, db, {
       const existing = db.prepare('SELECT * FROM quotations WHERE id = ?').get(req.params.id);
       if (!existing) return res.status(404).json({ error: 'Quotation not found' });
       db.prepare('DELETE FROM quotations WHERE id = ?').run(req.params.id);
+      writeAudit(db, req, {
+        action: 'delete',
+        entity: 'quotation',
+        entityId: req.params.id,
+        summary: `Deleted quotation ${existing.quotation_number}`,
+      });
       res.json({ message: 'Quotation deleted' });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -668,6 +736,13 @@ export function registerAbuzarRoutes(app, db, {
         tx();
 
         const invoice = db.prepare('SELECT * FROM invoices WHERE id = ?').get(invoiceId);
+        writeAudit(db, req, {
+          action: 'convert',
+          entity: 'quotation',
+          entityId: q.id,
+          summary: `Converted quotation ${q.quotation_number} to ${invoiceNumber}`,
+          meta: { invoiceId },
+        });
         res.status(201).json({
           quotation: mapQuotation(db.prepare('SELECT * FROM quotations WHERE id = ?').get(q.id)),
           invoice: {
@@ -725,6 +800,13 @@ export function registerAbuzarRoutes(app, db, {
         return changed;
       });
       const changed = tx();
+      writeAudit(db, req, {
+        action: 'update',
+        entity: 'price_list',
+        entityId: null,
+        summary: `Updated price list (${changed} item(s))`,
+        meta: { changed },
+      });
       res.json({ message: `Updated ${changed} item(s)`, changed });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -735,7 +817,21 @@ export function registerAbuzarRoutes(app, db, {
   app.get('/api/reports/stock', attachUser, requirePage('stockReport'), (req, res) => {
     try {
       const products = db.prepare('SELECT * FROM products ORDER BY name').all();
-      const filter = req.query.filter || 'all'; // all | low | out
+      const filter = req.query.filter || 'all'; // all | low | out | dead
+      const deadDays = Math.max(1, Math.min(3650, Number(req.query.deadDays) || 90));
+      let soldRecently = new Set();
+      if (filter === 'dead') {
+        const since = new Date();
+        since.setDate(since.getDate() - deadDays);
+        const sinceKey = since.toISOString().slice(0, 10);
+        const invoices = db.prepare('SELECT items, created_at FROM invoices').all();
+        for (const inv of invoices) {
+          if (String(inv.created_at).slice(0, 10) < sinceKey) continue;
+          for (const item of JSON.parse(inv.items || '[]')) {
+            if (item.productId) soldRecently.add(item.productId);
+          }
+        }
+      }
       let rows = products.map((p) => {
         const stock = p.stock || 0;
         const cost = p.cost_price || 0;
@@ -754,10 +850,12 @@ export function registerAbuzarRoutes(app, db, {
           retailValue: stock * sell,
           low: stock > 0 && stock <= (p.reorder_level || 5),
           out: stock <= 0,
+          dead: filter === 'dead' ? stock > 0 && !soldRecently.has(p.id) : false,
         };
       });
       if (filter === 'low') rows = rows.filter((r) => r.low);
       if (filter === 'out') rows = rows.filter((r) => r.out);
+      if (filter === 'dead') rows = rows.filter((r) => r.dead);
       const totals = rows.reduce(
         (acc, r) => {
           acc.qty += r.stock;
@@ -767,7 +865,130 @@ export function registerAbuzarRoutes(app, db, {
         },
         { qty: 0, stockValue: 0, retailValue: 0 }
       );
-      res.json({ filter, rows, totals, count: rows.length });
+      res.json({ filter, deadDays, rows, totals, count: rows.length });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/reports/stock-ledger', attachUser, requirePage('stockReport'), (req, res) => {
+    try {
+      const productId = req.query.productId;
+      if (!productId) return res.status(400).json({ error: 'productId required' });
+      const product = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+      if (!product) return res.status(404).json({ error: 'Product not found' });
+      const from = req.query.from || null;
+      const to = req.query.to || null;
+      const movements = [];
+
+      for (const p of db.prepare('SELECT * FROM purchases').all()) {
+        const day = String(p.created_at).slice(0, 10);
+        if (from && day < from) continue;
+        if (to && day > to) continue;
+        for (const item of JSON.parse(p.items || '[]')) {
+          if (item.productId !== productId) continue;
+          const qty = Number(item.quantity) || 0;
+          if (!qty) continue;
+          movements.push({
+            at: p.created_at,
+            type: 'purchase',
+            ref: p.purchase_number,
+            qtyIn: qty,
+            qtyOut: 0,
+            note: p.supplier_name || '',
+          });
+        }
+      }
+      for (const r of db.prepare('SELECT * FROM purchase_returns').all()) {
+        const day = String(r.created_at).slice(0, 10);
+        if (from && day < from) continue;
+        if (to && day > to) continue;
+        for (const item of JSON.parse(r.items || '[]')) {
+          if (item.productId !== productId) continue;
+          const qty = Number(item.quantity) || 0;
+          if (!qty) continue;
+          movements.push({
+            at: r.created_at,
+            type: 'purchase_return',
+            ref: r.return_number,
+            qtyIn: 0,
+            qtyOut: qty,
+            note: r.supplier_name || '',
+          });
+        }
+      }
+      for (const inv of db.prepare('SELECT * FROM invoices').all()) {
+        const day = String(inv.created_at).slice(0, 10);
+        if (from && day < from) continue;
+        if (to && day > to) continue;
+        for (const item of JSON.parse(inv.items || '[]')) {
+          if (item.productId !== productId) continue;
+          const qty = Number(item.quantity) || 0;
+          if (!qty) continue;
+          movements.push({
+            at: inv.created_at,
+            type: 'sale',
+            ref: inv.invoice_number,
+            qtyIn: 0,
+            qtyOut: qty,
+            note: inv.customer_name || '',
+          });
+        }
+      }
+      for (const r of db.prepare('SELECT * FROM returns').all()) {
+        const day = String(r.created_at).slice(0, 10);
+        if (from && day < from) continue;
+        if (to && day > to) continue;
+        for (const item of JSON.parse(r.items || '[]')) {
+          if (item.productId !== productId) continue;
+          const qty = Number(item.quantity) || 0;
+          if (!qty) continue;
+          movements.push({
+            at: r.created_at,
+            type: 'sale_return',
+            ref: r.return_number,
+            qtyIn: qty,
+            qtyOut: 0,
+            note: r.customer_name || '',
+          });
+        }
+      }
+      for (const a of db.prepare('SELECT * FROM stock_adjustments').all()) {
+        if (a.product_id !== productId) continue;
+        const day = String(a.created_at).slice(0, 10);
+        if (from && day < from) continue;
+        if (to && day > to) continue;
+        const delta = Number(a.quantity_delta) || 0;
+        if (!delta) continue;
+        movements.push({
+          at: a.created_at,
+          type: 'adjustment',
+          ref: a.reason || 'adjust',
+          qtyIn: delta > 0 ? delta : 0,
+          qtyOut: delta < 0 ? Math.abs(delta) : 0,
+          note: a.notes || '',
+        });
+      }
+
+      movements.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      let balance = 0;
+      const rows = movements.map((m) => {
+        balance += m.qtyIn - m.qtyOut;
+        return { ...m, balance };
+      });
+
+      res.json({
+        product: {
+          id: product.id,
+          name: product.name,
+          sku: product.sku || '',
+          stock: product.stock || 0,
+        },
+        from,
+        to,
+        rows,
+        closingBalance: balance,
+      });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -783,17 +1004,21 @@ export function registerAbuzarRoutes(app, db, {
       if (from) purchases = purchases.filter((p) => String(p.created_at).slice(0, 10) >= from);
       if (to) purchases = purchases.filter((p) => String(p.created_at).slice(0, 10) <= to);
 
-      const rows = purchases.map((p) => ({
-        id: p.id,
-        purchaseNumber: p.purchase_number,
-        supplierId: p.supplier_id || undefined,
-        supplierName: p.supplier_name,
-        itemCount: JSON.parse(p.items || '[]').length,
-        subtotal: p.subtotal || 0,
-        discount: p.discount || 0,
-        total: p.total || 0,
-        createdAt: p.created_at,
-      }));
+      const rows = purchases.map((p) => {
+        const items = JSON.parse(p.items || '[]');
+        return {
+          id: p.id,
+          purchaseNumber: p.purchase_number,
+          supplierId: p.supplier_id || undefined,
+          supplierName: p.supplier_name,
+          itemCount: items.length,
+          items,
+          subtotal: p.subtotal || 0,
+          discount: p.discount || 0,
+          total: p.total || 0,
+          createdAt: p.created_at,
+        };
+      });
       const bySupplier = {};
       for (const r of rows) {
         const key = r.supplierName || 'Unknown';
@@ -806,6 +1031,301 @@ export function registerAbuzarRoutes(app, db, {
         total: rows.reduce((s, r) => s + r.total, 0),
       };
       res.json({ from, to, rows, bySupplier: Object.values(bySupplier), totals });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/reports/purchase-returns', attachUser, requirePage('purchaseReport'), (req, res) => {
+    try {
+      const from = req.query.from || null;
+      const to = req.query.to || null;
+      const supplierId = req.query.supplierId || null;
+      let rowsDb = db.prepare('SELECT * FROM purchase_returns ORDER BY created_at DESC').all();
+      if (supplierId) rowsDb = rowsDb.filter((r) => r.supplier_id === supplierId);
+      if (from) rowsDb = rowsDb.filter((r) => String(r.created_at).slice(0, 10) >= from);
+      if (to) rowsDb = rowsDb.filter((r) => String(r.created_at).slice(0, 10) <= to);
+      const rows = rowsDb.map((r) => {
+        const items = JSON.parse(r.items || '[]');
+        return {
+          id: r.id,
+          returnNumber: r.return_number,
+          purchaseNumber: r.purchase_number || '',
+          supplierName: r.supplier_name || '',
+          itemCount: items.length,
+          items,
+          total: r.total || 0,
+          notes: r.notes || '',
+          createdAt: r.created_at,
+        };
+      });
+      const bySupplier = {};
+      for (const r of rows) {
+        const key = r.supplierName || 'Unknown';
+        if (!bySupplier[key]) bySupplier[key] = { supplierName: key, count: 0, total: 0 };
+        bySupplier[key].count += 1;
+        bySupplier[key].total += r.total;
+      }
+      res.json({
+        from,
+        to,
+        rows,
+        bySupplier: Object.values(bySupplier),
+        totals: { count: rows.length, total: rows.reduce((s, r) => s + r.total, 0) },
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/reports/sale-returns', attachUser, requirePage('analytics'), (req, res) => {
+    try {
+      const from = req.query.from || null;
+      const to = req.query.to || null;
+      let rowsDb = db.prepare('SELECT * FROM returns ORDER BY created_at DESC').all();
+      if (from) rowsDb = rowsDb.filter((r) => String(r.created_at).slice(0, 10) >= from);
+      if (to) rowsDb = rowsDb.filter((r) => String(r.created_at).slice(0, 10) <= to);
+      const rows = rowsDb.map((r) => {
+        const items = JSON.parse(r.items || '[]');
+        return {
+          id: r.id,
+          returnNumber: r.return_number,
+          invoiceNumber: r.invoice_number || '',
+          customerName: r.customer_name || '',
+          itemCount: items.length,
+          items,
+          total: r.total || 0,
+          notes: r.notes || '',
+          createdAt: r.created_at,
+        };
+      });
+      res.json({
+        from,
+        to,
+        rows,
+        totals: {
+          count: rows.length,
+          total: rows.reduce((s, r) => s + r.total, 0),
+          qty: rows.reduce(
+            (s, r) => s + r.items.reduce((q, i) => q + (Number(i.quantity) || 0), 0),
+            0
+          ),
+        },
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/reports/sale-purchase', attachUser, requirePage('analytics'), (req, res) => {
+    try {
+      const from = req.query.from || null;
+      const to = req.query.to || null;
+      const inRange = (at) => {
+        const day = String(at).slice(0, 10);
+        if (from && day < from) return false;
+        if (to && day > to) return false;
+        return true;
+      };
+      const invoices = db.prepare('SELECT * FROM invoices').all().filter((i) => inRange(i.created_at));
+      const saleReturns = db.prepare('SELECT * FROM returns').all().filter((r) => inRange(r.created_at));
+      const purchases = db.prepare('SELECT * FROM purchases').all().filter((p) => inRange(p.created_at));
+      const purchaseReturns = db
+        .prepare('SELECT * FROM purchase_returns')
+        .all()
+        .filter((r) => inRange(r.created_at));
+
+      const salesTotal = invoices.reduce((s, i) => s + (i.total || 0), 0);
+      const saleReturnsTotal = saleReturns.reduce((s, r) => s + (r.total || 0), 0);
+      const purchasesTotal = purchases.reduce((s, p) => s + (p.total || 0), 0);
+      const purchaseReturnsTotal = purchaseReturns.reduce((s, r) => s + (r.total || 0), 0);
+
+      const byDay = {};
+      const bump = (day, key, amount) => {
+        if (!byDay[day]) {
+          byDay[day] = { day, sales: 0, saleReturns: 0, purchases: 0, purchaseReturns: 0 };
+        }
+        byDay[day][key] += amount;
+      };
+      for (const i of invoices) bump(String(i.created_at).slice(0, 10), 'sales', i.total || 0);
+      for (const r of saleReturns) bump(String(r.created_at).slice(0, 10), 'saleReturns', r.total || 0);
+      for (const p of purchases) bump(String(p.created_at).slice(0, 10), 'purchases', p.total || 0);
+      for (const r of purchaseReturns) {
+        bump(String(r.created_at).slice(0, 10), 'purchaseReturns', r.total || 0);
+      }
+
+      const days = Object.values(byDay)
+        .map((d) => ({
+          ...d,
+          netSales: d.sales - d.saleReturns,
+          netPurchases: d.purchases - d.purchaseReturns,
+        }))
+        .sort((a, b) => a.day.localeCompare(b.day));
+
+      res.json({
+        from,
+        to,
+        summary: {
+          salesTotal,
+          saleReturnsTotal,
+          netSales: salesTotal - saleReturnsTotal,
+          salesCount: invoices.length,
+          saleReturnsCount: saleReturns.length,
+          purchasesTotal,
+          purchaseReturnsTotal,
+          netPurchases: purchasesTotal - purchaseReturnsTotal,
+          purchasesCount: purchases.length,
+          purchaseReturnsCount: purchaseReturns.length,
+        },
+        days,
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/reports/profit-loss', attachUser, requirePage('profitLoss'), (req, res) => {
+    try {
+      const showProfit = canPerformAction(req.perms, 'view.profit');
+      const from = req.query.from || null;
+      const to = req.query.to || null;
+      const inRange = (at) => {
+        const day = String(at).slice(0, 10);
+        if (from && day < from) return false;
+        if (to && day > to) return false;
+        return true;
+      };
+      const invoices = db.prepare('SELECT * FROM invoices').all().filter((i) => inRange(i.created_at));
+      const saleReturns = db.prepare('SELECT * FROM returns').all().filter((r) => inRange(r.created_at));
+      const purchases = db.prepare('SELECT * FROM purchases').all().filter((p) => inRange(p.created_at));
+      const expenses = db.prepare('SELECT * FROM expenses').all().filter((e) => {
+        const day = String(e.expense_date || e.created_at).slice(0, 10);
+        if (from && day < from) return false;
+        if (to && day > to) return false;
+        return true;
+      });
+
+      const grossSales = invoices.reduce((s, i) => s + (i.total || 0), 0);
+      const saleReturnsTotal = saleReturns.reduce((s, r) => s + (r.total || 0), 0);
+      const netSales = grossSales - saleReturnsTotal;
+      const grossProfit = invoices.reduce((s, i) => s + (i.profit || 0), 0);
+      const profitReversed = saleReturns.reduce((s, r) => s + (r.profit_reversed || 0), 0);
+      const netProfit = grossProfit - profitReversed;
+      const expensesTotal = expenses.reduce((s, e) => s + (e.amount || 0), 0);
+      const purchasesTotal = purchases.reduce((s, p) => s + (p.total || 0), 0);
+
+      const byCategory = {};
+      for (const e of expenses) {
+        const key = e.category || 'Other';
+        byCategory[key] = (byCategory[key] || 0) + (e.amount || 0);
+      }
+
+      res.json({
+        from,
+        to,
+        showProfit,
+        summary: {
+          grossSales,
+          saleReturnsTotal,
+          netSales,
+          grossProfit: showProfit ? grossProfit : null,
+          netProfit: showProfit ? netProfit : null,
+          expensesTotal,
+          purchasesTotal,
+          netAfterExpenses: showProfit ? netProfit - expensesTotal : null,
+          invoiceCount: invoices.length,
+          returnCount: saleReturns.length,
+          expenseCount: expenses.length,
+        },
+        expensesByCategory: Object.entries(byCategory)
+          .map(([category, total]) => ({ category, total }))
+          .sort((a, b) => b.total - a.total),
+        expenseRows: expenses.map((e) => ({
+          id: e.id,
+          date: e.expense_date || e.created_at,
+          category: e.category || '',
+          description: e.description || '',
+          amount: e.amount || 0,
+          method: e.method || '',
+        })),
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/reports/audit', attachUser, requirePage('auditReport'), (req, res) => {
+    try {
+      if (req.user?.role !== 'admin' && !canPerformAction(req.perms, 'view.profit')) {
+        // page gate already applied; keep open for custom roles with page access
+      }
+      const from = req.query.from || null;
+      const to = req.query.to || null;
+      const entity = req.query.entity || null;
+      const action = req.query.action || null;
+      const userId = req.query.userId || null;
+      const q = String(req.query.q || '')
+        .trim()
+        .toLowerCase();
+      const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
+
+      let sql = 'SELECT * FROM audit_log WHERE 1=1';
+      const params = [];
+      if (from) {
+        sql += ' AND substr(created_at, 1, 10) >= ?';
+        params.push(from);
+      }
+      if (to) {
+        sql += ' AND substr(created_at, 1, 10) <= ?';
+        params.push(to);
+      }
+      if (entity) {
+        sql += ' AND entity = ?';
+        params.push(entity);
+      }
+      if (action) {
+        sql += ' AND action = ?';
+        params.push(action);
+      }
+      if (userId) {
+        sql += ' AND user_id = ?';
+        params.push(userId);
+      }
+      sql += ' ORDER BY created_at DESC LIMIT ?';
+      params.push(limit);
+
+      let rows = db.prepare(sql).all(...params);
+      if (q) {
+        rows = rows.filter(
+          (r) =>
+            String(r.summary || '')
+              .toLowerCase()
+              .includes(q) ||
+            String(r.user_name || '')
+              .toLowerCase()
+              .includes(q) ||
+            String(r.entity_id || '')
+              .toLowerCase()
+              .includes(q)
+        );
+      }
+
+      res.json({
+        from,
+        to,
+        rows: rows.map((r) => ({
+          id: r.id,
+          createdAt: r.created_at,
+          userId: r.user_id,
+          userName: r.user_name || '',
+          action: r.action,
+          entity: r.entity,
+          entityId: r.entity_id,
+          summary: r.summary,
+          meta: r.meta ? JSON.parse(r.meta) : null,
+        })),
+        count: rows.length,
+      });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }

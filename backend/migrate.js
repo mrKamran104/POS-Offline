@@ -3,7 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 /** Bump when adding a new migration below */
-export const CURRENT_SCHEMA_VERSION = 16;
+export const CURRENT_SCHEMA_VERSION = 17;
 
 function getSchemaVersion(db) {
   const table = db
@@ -490,6 +490,25 @@ function migrationV16(db) {
   `);
 }
 
+function migrationV17(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id TEXT PRIMARY KEY,
+      created_at TEXT NOT NULL,
+      user_id TEXT,
+      user_name TEXT,
+      action TEXT NOT NULL,
+      entity TEXT NOT NULL,
+      entity_id TEXT,
+      summary TEXT NOT NULL,
+      meta TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity, entity_id);
+    CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_log(user_id);
+  `);
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -507,6 +526,7 @@ const MIGRATIONS = {
   14: migrationV14,
   15: migrationV15,
   16: migrationV16,
+  17: migrationV17,
 };
 
 /**

@@ -13,6 +13,9 @@ export type PageId =
   | 'purchaseReport'
   | 'itemProfit'
   | 'agingReport'
+  | 'salePurchaseReport'
+  | 'profitLoss'
+  | 'auditReport'
   | 'expenses'
   | 'labels'
   | 'quotations'
@@ -82,6 +85,9 @@ export const ALL_PAGES: PageId[] = [
   'purchaseReport',
   'itemProfit',
   'agingReport',
+  'salePurchaseReport',
+  'profitLoss',
+  'auditReport',
   'expenses',
   'labels',
   'quotations',
@@ -168,6 +174,9 @@ export const PERMISSION_SECTIONS: {
       { id: 'purchaseReport', label: 'Purchase Report', hint: 'Purchases by date/supplier' },
       { id: 'itemProfit', label: 'Item Profit Report', hint: 'Profit by item / category' },
       { id: 'agingReport', label: 'Customer Aging', hint: 'Credit due aging' },
+      { id: 'salePurchaseReport', label: 'Sale & Purchase', hint: 'Combined sales vs purchases' },
+      { id: 'profitLoss', label: 'Profit / Loss', hint: 'Period P&L summary' },
+      { id: 'auditReport', label: 'Audit Trail', hint: 'User actions log' },
       { id: 'expenses', label: 'Cash Book / Expense', hint: 'Shop expenses' },
       { id: 'labels', label: 'Barcode Labels', hint: 'Print item labels' },
       { id: 'quotations', label: 'Quotation', hint: 'Estimate → convert to sale' },
@@ -241,6 +250,9 @@ export const ROUTE_PAGES: Record<string, PageId> = {
   '/purchase-report': 'purchaseReport',
   '/item-profit': 'itemProfit',
   '/aging': 'agingReport',
+  '/sale-purchase-report': 'salePurchaseReport',
+  '/profit-loss': 'profitLoss',
+  '/audit-report': 'auditReport',
   '/expenses': 'expenses',
   '/labels': 'labels',
   '/quotations': 'quotations',
@@ -306,6 +318,9 @@ const DEFAULT_ROUTE_PRIORITY: PageId[] = [
   'purchaseReport',
   'itemProfit',
   'agingReport',
+  'salePurchaseReport',
+  'profitLoss',
+  'auditReport',
   'expenses',
   'labels',
   'quotations',

@@ -1,8 +1,11 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Table,
   TableBody,
@@ -11,13 +14,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Loader2, Printer, RefreshCw, Hourglass } from 'lucide-react';
+import { Loader2, Eye, RefreshCw, Hourglass } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { printSimpleA4Table } from '@/lib/print';
+import { buildSimpleA4TableHtml } from '@/lib/print';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 
 type AgingRow = {
   customerId: string;
@@ -38,11 +42,16 @@ type AgingData = {
 const BUCKET_KEYS = ['0-30', '31-60', '61-90', '90+'] as const;
 
 export default function AgingReport() {
+  const navigate = useNavigate();
   const { formatMoney, formatDate } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
   const [data, setData] = useState<AgingData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [minBalance, setMinBalance] = useState('');
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -63,28 +72,45 @@ export default function AgingReport() {
     void load();
   }, [load]);
 
-  const handlePrint = () => {
-    if (!data) return;
-    printSimpleA4Table({
-      title: 'Receivables Aging',
-      subtitle: `Total outstanding ${formatMoney(data.totalBalance)}`,
-      shopName: settings?.companyName || 'Payilo POS',
-      columns: [
-        { key: 'customerName', label: 'Customer' },
-        { key: 'phone', label: 'Phone' },
-        { key: 'balance', label: 'Balance', align: 'right' },
-        { key: 'daysOutstanding', label: 'Days', align: 'right' },
-        { key: 'bucket', label: 'Bucket' },
-      ],
-      rows: data.rows.map((r) => ({
-        customerName: r.customerName,
-        phone: r.phone,
-        balance: formatMoney(r.balance),
-        daysOutstanding: r.daysOutstanding,
-        bucket: r.bucket,
-      })),
-      footerNote: BUCKET_KEYS.map((k) => `${k}: ${formatMoney(data.buckets[k] || 0)}`).join(' · '),
+  const filteredRows = useMemo(() => {
+    const rows = data?.rows || [];
+    const q = search.trim().toLowerCase();
+    const min = minBalance.trim() === '' ? null : Number(minBalance);
+    return rows.filter((r) => {
+      if (min != null && !Number.isNaN(min) && r.balance < min) return false;
+      if (!q) return true;
+      return (
+        (r.customerName || '').toLowerCase().includes(q) ||
+        (r.phone || '').toLowerCase().includes(q)
+      );
     });
+  }, [data, search, minBalance]);
+
+  const handlePreview = () => {
+    if (!data) return;
+    setPreviewHtml(
+      buildSimpleA4TableHtml({
+        title: 'Receivables Aging',
+        subtitle: `Total outstanding ${formatMoney(data.totalBalance)} · Showing ${filteredRows.length}`,
+        shopName: settings?.companyName || 'Payilo POS',
+        columns: [
+          { key: 'customerName', label: 'Customer' },
+          { key: 'phone', label: 'Phone' },
+          { key: 'balance', label: 'Balance', align: 'right' },
+          { key: 'daysOutstanding', label: 'Days', align: 'right' },
+          { key: 'bucket', label: 'Bucket' },
+        ],
+        rows: filteredRows.map((r) => ({
+          customerName: r.customerName,
+          phone: r.phone,
+          balance: formatMoney(r.balance),
+          daysOutstanding: r.daysOutstanding,
+          bucket: r.bucket,
+        })),
+        footerNote: BUCKET_KEYS.map((k) => `${k}: ${formatMoney(data.buckets[k] || 0)}`).join(' · '),
+      })
+    );
+    setPreviewOpen(true);
   };
 
   return (
@@ -99,13 +125,36 @@ export default function AgingReport() {
             <RefreshCw className="h-3.5 w-3.5 mr-1" />
             Refresh
           </Button>
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={handlePrint} disabled={!data}>
-            <Printer className="h-3.5 w-3.5 mr-1" />
-            Print
+          <Button type="button" size="sm" variant="outline" className="h-8" onClick={handlePreview} disabled={!data}>
+            <Eye className="h-3.5 w-3.5 mr-1" />
+            Preview
           </Button>
           </>
         }
       />
+
+      <div className="shrink-0 rounded-md border bg-card p-3 grid grid-cols-2 md:grid-cols-4 gap-2">
+        <div className="flex flex-col gap-1 col-span-2">
+          <Label className="text-xs font-semibold">Search</Label>
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Name or phone…"
+            className="h-9"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">Min balance</Label>
+          <Input
+            type="number"
+            min={0}
+            value={minBalance}
+            onChange={(e) => setMinBalance(e.target.value)}
+            placeholder="Optional"
+            className="h-9"
+          />
+        </div>
+      </div>
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-2 shrink-0">
         {BUCKET_KEYS.map((k) => (
@@ -116,8 +165,8 @@ export default function AgingReport() {
             </p>
           </div>
         ))}
-        <div className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2">
-          <p className="text-[10px] uppercase font-bold text-primary">Total</p>
+        <div className="rounded-md border bg-card px-3 py-2">
+          <p className="text-[10px] uppercase font-bold text-muted-foreground">Total</p>
           <p className="text-sm font-bold tabular-nums">{formatMoney(data?.totalBalance || 0)}</p>
         </div>
       </div>
@@ -127,7 +176,7 @@ export default function AgingReport() {
           Debtors
           {data && (
             <Badge variant="secondary" className="normal-case font-normal">
-              {data.rows.length}
+              {filteredRows.length}
             </Badge>
           )}
         </div>
@@ -149,29 +198,26 @@ export default function AgingReport() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {!data?.rows.length ? (
+                {!filteredRows.length ? (
                   <TableRow>
                     <TableCell colSpan={6} className="h-20 text-center text-sm text-muted-foreground">
                       No outstanding credit balances.
                     </TableCell>
                   </TableRow>
                 ) : (
-                  data.rows.map((r) => (
-                    <TableRow key={r.customerId} className="text-sm">
+                  filteredRows.map((r) => (
+                    <TableRow
+                      key={r.customerId}
+                      className="text-sm cursor-pointer hover:bg-muted/50"
+                      onClick={() => navigate(`/credit?customerId=${encodeURIComponent(r.customerId)}`)}
+                    >
                       <TableCell className="py-1.5 font-medium">{r.customerName}</TableCell>
                       <TableCell className="py-1.5 font-mono text-xs hidden sm:table-cell">{r.phone}</TableCell>
                       <TableCell className="py-1.5 text-right font-bold tabular-nums">
                         {formatMoney(r.balance)}
                       </TableCell>
                       <TableCell className="py-1.5 text-right tabular-nums">{r.daysOutstanding}</TableCell>
-                      <TableCell className="py-1.5">
-                        <Badge
-                          variant={r.bucket === '90+' ? 'destructive' : 'secondary'}
-                          className="h-5 text-[10px]"
-                        >
-                          {r.bucket}
-                        </Badge>
-                      </TableCell>
+                      <TableCell className="py-1.5 text-xs text-muted-foreground">{r.bucket}</TableCell>
                       <TableCell className="py-1.5 text-xs text-muted-foreground hidden md:table-cell">
                         {r.oldestCreditAt ? formatDate(r.oldestCreditAt, 'short') : '—'}
                       </TableCell>
@@ -183,6 +229,13 @@ export default function AgingReport() {
           )}
         </div>
       </div>
+
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title="Receivables Aging"
+        html={previewHtml}
+      />
     </PageShell>
   );
 }
