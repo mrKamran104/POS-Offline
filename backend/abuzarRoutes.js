@@ -1615,6 +1615,7 @@ export function registerAbuzarRoutes(app, db, {
           invoiceNumber: inv.invoice_number,
           createdAt: inv.created_at,
           customerName: inv.customer_name,
+          salesman: inv.salesman || undefined,
           total: Number(inv.total) || 0,
           itemCount: items.length,
           items: items.map((it) => ({

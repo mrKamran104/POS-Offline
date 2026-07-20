@@ -379,6 +379,17 @@ export default function StockReport() {
               size="sm"
               variant="outline"
               className="h-8"
+              onClick={handlePreview}
+              disabled={!canPreview}
+            >
+              <Eye className="h-3.5 w-3.5 mr-1" />
+              Preview
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
               disabled={mode === 'inventory' ? !filteredInventory.length : !ledger?.rows?.length}
               onClick={() => {
                 if (mode === 'inventory') {
@@ -439,17 +450,6 @@ export default function StockReport() {
             >
               <Download className="h-3.5 w-3.5 mr-1" />
               Export CSV
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-8"
-              onClick={handlePreview}
-              disabled={!canPreview}
-            >
-              <Eye className="h-3.5 w-3.5 mr-1" />
-              Preview
             </Button>
           </>
         }

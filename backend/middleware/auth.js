@@ -47,6 +47,7 @@ export function createAuthMiddleware(db) {
 
     req.user = user;
     req.sessionToken = token;
+    req.session = session;
     req.perms = resolvePermissions(user.role, user.permissions);
     next();
   }

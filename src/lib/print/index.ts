@@ -9,7 +9,7 @@ export {
   type SimpleReportColumn,
   type SimpleReportSection,
 } from './tableReport';
-export { printDayCloseReport } from './dayCloseReport';
+export { printDayCloseReport, buildDayCloseReportHtml } from './dayCloseReport';
 export {
   DEFAULT_PRINT_TEMPLATE,
   mergePrintTemplate,

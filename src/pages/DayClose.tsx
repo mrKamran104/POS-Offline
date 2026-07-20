@@ -30,7 +30,7 @@ import {
   Lock,
   Unlock,
   Banknote,
-  Printer,
+  Eye,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
@@ -38,7 +38,8 @@ import { PageTitleBar } from '@/components/PageTitleBar';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { printDayCloseReport } from '@/lib/print';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
+import { buildDayCloseReportHtml } from '@/lib/print';
 import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
 import type { DayClose, DayCloseSummary } from '@/types/pos';
 import { cn } from '@/lib/utils';
@@ -80,6 +81,9 @@ export default function DayClosePage() {
   const [closingCash, setClosingCash] = useState('');
   const [notes, setNotes] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
+  const [previewTitle, setPreviewTitle] = useState('Daily Sheet');
   const [closing, setClosing] = useState(false);
   const [reopenTarget, setReopenTarget] = useState<DayClose | null>(null);
 
@@ -132,9 +136,15 @@ export default function DayClosePage() {
   const expectedCash = openingNum + estimatedCash;
   const cashDifference = Number.isFinite(closingNum) ? closingNum - expectedCash : null;
 
+  const openDailySheetPreview = (opts: Parameters<typeof buildDayCloseReportHtml>[0]) => {
+    setPreviewTitle(`Daily Sheet ${opts.businessDate}`);
+    setPreviewHtml(buildDayCloseReportHtml(opts));
+    setPreviewOpen(true);
+  };
+
   const handlePrintDailySheet = () => {
     if (!summary) return;
-    printDayCloseReport({
+    openDailySheetPreview({
       businessDate: date,
       shopName: settings?.companyName || 'Payilo POS',
       currency,
@@ -169,14 +179,16 @@ export default function DayClosePage() {
       await load();
       toast({
         title: 'Day closed',
-        description: printAfter ? `Business date ${date} · printing daily sheet` : `Business date ${date}`,
+        description: printAfter
+          ? `Business date ${date} · open daily sheet preview`
+          : `Business date ${date}`,
       });
       if (printAfter && snap) {
         const est = snap.estimatedCash || 0;
         const expected = openSnap + est;
         const diff =
           closeSnap == null || !Number.isFinite(closeSnap) ? null : closeSnap - expected;
-        printDayCloseReport({
+        openDailySheetPreview({
           businessDate: date,
           shopName: settings?.companyName || 'Payilo POS',
           currency,
@@ -258,8 +270,8 @@ export default function DayClosePage() {
             disabled={!summary}
             onClick={handlePrintDailySheet}
           >
-            <Printer className="h-3.5 w-3.5 mr-1" />
-            Print Daily Sheet
+            <Eye className="h-3.5 w-3.5 mr-1" />
+            Preview
           </Button>
           {can('dayClose.close') && !isClosed && (
             <Button
@@ -270,7 +282,7 @@ export default function DayClosePage() {
               onClick={() => setConfirmClose(true)}
             >
               <Lock className="h-3.5 w-3.5 mr-1" />
-              Close & Print
+              Close & Preview
             </Button>
           )}
           {isClosed && (
@@ -612,7 +624,7 @@ export default function DayClosePage() {
                   </div>
                 </div>
                 <p>
-                  Choose Close &amp; Print for the daily sheet, or Close only to skip printing. You can
+                  Choose Close &amp; Preview to review the daily sheet, or Close only to skip. You can
                   reopen later if permitted.
                 </p>
               </div>
@@ -628,7 +640,7 @@ export default function DayClosePage() {
               {closing ? 'Closing…' : 'Close only'}
             </AlertDialogAction>
             <AlertDialogAction onClick={() => void handleClose(true)} disabled={closing}>
-              {closing ? 'Closing…' : 'Close & Print'}
+              {closing ? 'Closing…' : 'Close & Preview'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -649,6 +661,12 @@ export default function DayClosePage() {
         </AlertDialogContent>
       </AlertDialog>
 
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title={previewTitle}
+        html={previewHtml}
+      />
     </PageShell>
   );
 }

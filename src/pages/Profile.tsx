@@ -6,9 +6,10 @@ import { Label } from '@/components/ui/label';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { Save, Key, Loader2, User } from 'lucide-react';
+import { Save, Key, Loader2, User, Clock, LogIn } from 'lucide-react';
 import { PageShell, PageScroll } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
+import { useSessionClock } from '@/hooks/useSessionClock';
 import { cn } from '@/lib/utils';
 
 function Panel({
@@ -49,7 +50,8 @@ function Field({
 }
 
 export default function Profile() {
-  const { user, role, updateProfile, changePassword } = useAuth();
+  const { user, role, loginAt, updateProfile, changePassword } = useAuth();
+  const session = useSessionClock(loginAt);
   const { toast } = useToast();
 
   const [profileLoading, setProfileLoading] = useState(false);
@@ -77,12 +79,19 @@ export default function Profile() {
     e.preventDefault();
     if (!user) return;
 
+    const fullName = profile.fullName.trim();
+    if (!fullName) {
+      toast({ title: 'Full name is required', variant: 'destructive' });
+      return;
+    }
+
     setProfileLoading(true);
-    const { error } = await updateProfile({ fullName: profile.fullName });
+    const { error } = await updateProfile({ fullName });
 
     if (error) {
       toast({ title: error.message, variant: 'destructive' });
     } else {
+      setProfile((prev) => ({ ...prev, fullName }));
       toast({ title: 'Profile updated successfully' });
     }
     setProfileLoading(false);
@@ -129,6 +138,33 @@ export default function Profile() {
         subtitle="Account details & password — Payilo POS"
       />
 
+      {session && (
+        <div className="shrink-0 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-primary/20 bg-border/60">
+          <div className="flex items-center gap-2.5 bg-card px-3 py-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <LogIn className="h-3.5 w-3.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Login Time
+              </p>
+              <p className="truncate text-sm font-semibold tabular-nums">{session.loginDateLabel}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2.5 bg-card px-3 py-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <Clock className="h-3.5 w-3.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Session Time
+              </p>
+              <p className="truncate text-sm font-semibold tabular-nums">{session.elapsed}</p>
+            </div>
+          </div>
+        </div>
+      )}
+
       <PageScroll>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
           <Panel title="Profile information">
@@ -153,13 +189,16 @@ export default function Profile() {
                 </div>
               </div>
 
-              <Field label="Full name">
+              <Field label="Full name *" hint="Required — shown on bills and audit trail">
                 <Input
                   id="fullName"
                   value={profile.fullName}
                   onChange={(e) => setProfile((prev) => ({ ...prev, fullName: e.target.value }))}
                   placeholder="Enter your full name"
                   className="h-8 text-sm"
+                  required
+                  minLength={1}
+                  autoComplete="name"
                 />
               </Field>
 
@@ -168,7 +207,12 @@ export default function Profile() {
               </Field>
 
               <div className="flex justify-end pt-1">
-                <Button type="submit" size="sm" className="h-8" disabled={profileLoading}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  className="h-8"
+                  disabled={profileLoading || !profile.fullName.trim()}
+                >
                   {profileLoading ? (
                     <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
                   ) : (

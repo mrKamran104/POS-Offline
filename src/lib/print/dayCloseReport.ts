@@ -17,8 +17,7 @@ function section(title: string) {
   return `<tr><td colspan="2" style="padding:10px 8px 4px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#555;border-bottom:1px solid #ccc">${escapeHtml(title)}</td></tr>`;
 }
 
-/** One-click daily sheet / Z-report for Day Close. */
-export function printDayCloseReport(opts: {
+export type DayCloseReportOpts = {
   businessDate: string;
   shopName?: string;
   /** Currency symbol for amounts (e.g. Rs) */
@@ -32,7 +31,10 @@ export function printDayCloseReport(opts: {
   notes?: string;
   closedBy?: string;
   includeProfit?: boolean;
-}) {
+};
+
+/** Build A4 HTML for Day Close daily sheet (preview or print). */
+export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
   const {
     businessDate,
     shopName = 'Payilo POS',
@@ -131,6 +133,10 @@ export function printDayCloseReport(opts: {
     </p>
   `;
 
-  const html = wrapPrintDocument(`Daily Sheet ${businessDate}`, body, A4_BASE_CSS);
-  openPrintDocument(html, `Daily Sheet ${businessDate}`);
+  return wrapPrintDocument(`Daily Sheet ${businessDate}`, body, A4_BASE_CSS);
+}
+
+/** Print daily sheet / Z-report for Day Close. Prefer preview via buildDayCloseReportHtml in UI. */
+export function printDayCloseReport(opts: DayCloseReportOpts) {
+  openPrintDocument(buildDayCloseReportHtml(opts), `Daily Sheet ${opts.businessDate}`);
 }

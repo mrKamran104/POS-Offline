@@ -15,6 +15,8 @@ interface User {
 interface AuthContextType {
   user: User | null;
   role: AppRole | null;
+  /** Session start time from server (SQLite datetime / ISO). */
+  loginAt: string | null;
   isAdmin: boolean;
   isCashier: boolean;
   loading: boolean;
@@ -54,7 +56,12 @@ function mapApiUser(data: Record<string, unknown>): User {
   };
 }
 
-function readStoredAuth(): { user: User; token: string } | null {
+function readLoginAt(raw: Record<string, unknown>): string | null {
+  const v = raw.loginAt;
+  return typeof v === 'string' && v.trim() ? v.trim() : null;
+}
+
+function readStoredAuth(): { user: User; token: string; loginAt: string | null } | null {
   try {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
     if (!raw) return null;
@@ -65,20 +72,28 @@ function readStoredAuth(): { user: User; token: string } | null {
       localStorage.removeItem(AUTH_STORAGE_KEY);
       return null;
     }
-    return { user: normalizeStoredUser(parsed), token };
+    return {
+      user: normalizeStoredUser(parsed),
+      token,
+      loginAt: readLoginAt(parsed),
+    };
   } catch {
     localStorage.removeItem(AUTH_STORAGE_KEY);
     return null;
   }
 }
 
-function persistAuth(nextUser: User, token: string) {
-  localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ ...nextUser, token }));
+function persistAuth(nextUser: User, token: string, loginAt: string | null) {
+  localStorage.setItem(
+    AUTH_STORAGE_KEY,
+    JSON.stringify({ ...nextUser, token, loginAt: loginAt || undefined })
+  );
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [role, setRole] = useState<AppRole | null>(null);
+  const [loginAt, setLoginAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -94,18 +109,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Optimistic UI from storage, then validate token with server
       setUser(stored.user);
       setRole(stored.user.role);
+      setLoginAt(stored.loginAt);
 
       try {
         const data = await api.me();
         if (cancelled) return;
         const fresh = mapApiUser(data.user);
+        const nextLoginAt =
+          (typeof data.loginAt === 'string' && data.loginAt) || stored.loginAt || null;
         setUser(fresh);
         setRole(fresh.role);
-        persistAuth(fresh, stored.token);
+        setLoginAt(nextLoginAt);
+        persistAuth(fresh, stored.token, nextLoginAt);
       } catch {
         if (cancelled) return;
         setUser(null);
         setRole(null);
+        setLoginAt(null);
         localStorage.removeItem(AUTH_STORAGE_KEY);
       } finally {
         if (!cancelled) setLoading(false);
@@ -117,6 +137,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onInvalid = () => {
       setUser(null);
       setRole(null);
+      setLoginAt(null);
     };
     window.addEventListener('pos-auth-invalid', onInvalid);
     return () => {
@@ -125,10 +146,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const persistUser = (nextUser: User, token: string) => {
+  const persistUser = (nextUser: User, token: string, nextLoginAt: string | null) => {
     setUser(nextUser);
     setRole(nextUser.role);
-    persistAuth(nextUser, token);
+    setLoginAt(nextLoginAt);
+    persistAuth(nextUser, token, nextLoginAt);
   };
 
   const signIn = async (email: string, password: string) => {
@@ -138,7 +160,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: new Error('Login response missing session token') };
       }
       const newUser = mapApiUser(data.user);
-      persistUser(newUser, String(data.token));
+      const nextLoginAt =
+        (typeof data.loginAt === 'string' && data.loginAt) || new Date().toISOString();
+      persistUser(newUser, String(data.token), nextLoginAt);
       return { error: null };
     } catch (error) {
       return { error: new Error(getErrorMessage(error, 'Login failed')) };
@@ -152,7 +176,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: new Error('Register response missing session token') };
       }
       const newUser = mapApiUser({ ...data.user, fullName, avatarUrl: null });
-      persistUser(newUser, String(data.token));
+      const nextLoginAt =
+        (typeof data.loginAt === 'string' && data.loginAt) || new Date().toISOString();
+      persistUser(newUser, String(data.token), nextLoginAt);
       return { error: null };
     } catch (error) {
       return { error: new Error(getErrorMessage(error, 'Registration failed')) };
@@ -163,6 +189,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void api.logout();
     setUser(null);
     setRole(null);
+    setLoginAt(null);
     localStorage.removeItem(AUTH_STORAGE_KEY);
   };
 
@@ -174,11 +201,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const data = await api.updateUser(user.id, updates);
       const updatedUser = mapApiUser({ ...user, ...data });
-      const token = readStoredAuth()?.token;
-      if (!token) {
+      const stored = readStoredAuth();
+      if (!stored?.token) {
         return { error: new Error('Session missing — please sign in again') };
       }
-      persistUser(updatedUser, token);
+      persistUser(updatedUser, stored.token, stored.loginAt ?? loginAt);
       return { error: null };
     } catch (error) {
       return { error: new Error(getErrorMessage(error, 'Failed to update profile')) };
@@ -203,6 +230,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         role,
+        loginAt,
         isAdmin: role === 'admin',
         isCashier: role === 'cashier',
         loading,

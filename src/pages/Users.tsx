@@ -87,8 +87,8 @@ export default function Users() {
   const [draftActions, setDraftActions] = useState<ActionId[]>([]);
   const [savingAccess, setSavingAccess] = useState(false);
 
-  const MAX_USERS = 6;
-  const MAX_CASHIERS = 5;
+  const MAX_USERS = 5;
+  const MAX_CASHIERS = 4;
   const cashierCount = users.filter((u) => u.role === 'cashier').length;
   const canAddCashier = users.length < MAX_USERS && cashierCount < MAX_CASHIERS;
 

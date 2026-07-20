@@ -1,8 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
@@ -28,7 +27,7 @@ import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
-import { Eye, FileText, ShoppingCart, BarChart3, Loader2, Boxes, Download } from 'lucide-react';
+import { Eye, BarChart3, Loader2, Download, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { useToast } from '@/hooks/use-toast';
@@ -78,6 +77,7 @@ interface AnalyticsBill {
   invoiceNumber: string;
   createdAt: string;
   customerName: string;
+  salesman?: string;
   total: number;
   itemCount: number;
   items: AnalyticsBillItem[];
@@ -177,7 +177,6 @@ function parseTab(raw: string | null): TabId {
 }
 
 export default function Analytics() {
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { settings, logoUrl } = usePrintAssets();
   const { canViewProfit } = usePermissions();
@@ -199,6 +198,7 @@ export default function Analytics() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewTitle, setPreviewTitle] = useState('Sales Report');
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     const t = parseTab(searchParams.get('tab'));
@@ -273,7 +273,7 @@ export default function Analytics() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range.from, range.to, range.prevFrom, range.prevTo]);
+  }, [range.from, range.to, range.prevFrom, range.prevTo, refreshKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -300,7 +300,7 @@ export default function Analytics() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range.from, range.to]);
+  }, [range.from, range.to, refreshKey]);
 
   useEffect(() => {
     if (activeTab !== 'compare') return;
@@ -327,7 +327,7 @@ export default function Analytics() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, range.from, range.to]);
+  }, [activeTab, range.from, range.to, refreshKey]);
 
   const showProfit = canViewProfit && (data ? data.showProfit : true);
   const metrics = data?.metrics ?? EMPTY_METRICS;
@@ -501,55 +501,54 @@ export default function Analytics() {
         subtitle={loading ? `Period: ${periodLabel} · Loading…` : `Period: ${periodLabel}`}
         actions={
           <>
-            <div className="space-y-1">
-              <Label className="text-[10px] uppercase text-muted-foreground">Period</Label>
-              <Select value={dateRange} onValueChange={(v) => setDateRange(v as DateRange)}>
-                <SelectTrigger className="h-8 w-[140px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="today">Today</SelectItem>
-                  <SelectItem value="week">Last 7 Days</SelectItem>
-                  <SelectItem value="month">This Month</SelectItem>
-                  <SelectItem value="custom">Custom Range</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+            <Select value={dateRange} onValueChange={(v) => setDateRange(v as DateRange)}>
+              <SelectTrigger className="h-8 w-[140px]" aria-label="Period">
+                <SelectValue placeholder="Period" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="today">Today</SelectItem>
+                <SelectItem value="week">Last 7 Days</SelectItem>
+                <SelectItem value="month">This Month</SelectItem>
+                <SelectItem value="custom">Custom Range</SelectItem>
+              </SelectContent>
+            </Select>
             {dateRange === 'custom' && (
               <>
-                <div className="space-y-1">
-                  <Label className="text-[10px] uppercase text-muted-foreground">From</Label>
-                  <Input
-                    type="date"
-                    value={customStart}
-                    onChange={(e) => setCustomStart(e.target.value)}
-                    className="h-8 w-[140px]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-[10px] uppercase text-muted-foreground">To</Label>
-                  <Input
-                    type="date"
-                    value={customEnd}
-                    onChange={(e) => setCustomEnd(e.target.value)}
-                    className="h-8 w-[140px]"
-                  />
-                </div>
+                <Input
+                  type="date"
+                  value={customStart}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  className="h-8 w-[140px]"
+                  aria-label="From"
+                />
+                <Input
+                  type="date"
+                  value={customEnd}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  className="h-8 w-[140px]"
+                  aria-label="To"
+                />
               </>
             )}
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/stock-report')}>
-              <Boxes className="mr-1 h-3.5 w-3.5" />
-              Stock Report
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              disabled={loading}
+              onClick={() => setRefreshKey((k) => k + 1)}
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5 mr-1', loading && 'animate-spin')} />
+              Refresh
             </Button>
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/invoices')}>
-              <FileText className="mr-1 h-3.5 w-3.5" />
-              Sale Register
-            </Button>
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/pos')}>
-              <ShoppingCart className="mr-1 h-3.5 w-3.5" />
-              New Sale
-            </Button>
-            <Button type="button" size="sm" className="h-8 font-bold" onClick={handlePreview} disabled={loading}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={handlePreview}
+              disabled={loading}
+            >
               {loading ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Eye className="mr-1 h-3.5 w-3.5" />}
               Preview
             </Button>
@@ -833,7 +832,12 @@ export default function Analytics() {
             </div>
             <div className="flex min-h-0 flex-col overflow-hidden">
               <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
-                Line Items{selectedBill ? ` · ${selectedBill.invoiceNumber}` : ''}
+                Line Items
+                {selectedBill
+                  ? ` · ${selectedBill.invoiceNumber}${
+                      selectedBill.salesman?.trim() ? ` · ${selectedBill.salesman.trim()}` : ''
+                    }`
+                  : ''}
               </div>
               <div className="app-h-scroll min-h-0 flex-1">
                 {!selectedBill ? (

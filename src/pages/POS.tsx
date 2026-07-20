@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { printThermalReceipt } from '@/lib/print';
@@ -113,6 +114,9 @@ export default function POS() {
     loading: posLoading,
     mergeProducts,
   } = usePOS();
+  const { user } = useAuth();
+  /** Stamped on invoice from signed-in user (not shown on POS — sidebar already shows who is logged in). */
+  const salesmanName = (user?.fullName || user?.email || '').trim();
   const { settings, logoUrl } = usePrintAssets();
   const { formatMoney, currency, timezone, todayKey, enableDayClose } = useShopLocale();
   const { toast } = useToast();
@@ -141,7 +145,6 @@ export default function POS() {
   const [qtyToAdd, setQtyToAdd] = useState('1');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [priceMode, setPriceMode] = useState<PriceMode>('retail');
-  const [salesman, setSalesman] = useState('');
   const [holdLabel, setHoldLabel] = useState('');
   const [activeLineId, setActiveLineId] = useState<string | null>(null);
   const [highlightProductId, setHighlightProductId] = useState<string | null>(null);
@@ -514,7 +517,6 @@ export default function POS() {
     setQtyToAdd('1');
     setActiveLineId(null);
     setPriceMode('retail');
-    setSalesman('');
     setHoldLabel('');
     setRemarks('');
     setAmountReceived('');
@@ -691,7 +693,7 @@ export default function POS() {
         remarks.trim() || null,
       ].filter(Boolean);
 
-      const salesmanName = salesman.trim() || undefined;
+      const invoiceSalesman = salesmanName || undefined;
       const invoiceItems = toInvoiceItems(cart);
       const notes = noteParts.join(' · ');
       const tender = buildSingleTenderAmounts(paymentMethod, netTotal, receivedValue);
@@ -706,7 +708,7 @@ export default function POS() {
         total: netTotal,
         profit: netProfit,
         ...tender,
-        salesman: salesmanName,
+        salesman: invoiceSalesman,
         notes,
       });
 
@@ -722,7 +724,7 @@ export default function POS() {
         total: netTotal,
         profit: netProfit,
         ...tender,
-        salesman: salesmanName,
+        salesman: invoiceSalesman,
         createdAt: new Date().toISOString(),
         notes,
       };
@@ -825,7 +827,6 @@ export default function POS() {
       setGuestPhone('');
     }
     setDiscount(inv.discount > 0 ? String(inv.discount) : '');
-    setSalesman(inv.salesman || '');
     setRemarks('');
     setPaymentMethod('cash');
     setAmountReceived('');
@@ -852,7 +853,7 @@ export default function POS() {
         priceMode,
         subtotal,
         label: label || undefined,
-        salesman: salesman.trim() || undefined,
+        salesman: salesmanName || undefined,
       });
       await refreshHeldBills();
       toast({ title: 'Bill held', description: `${cart.length} items parked. Use F6 to recall.` });
@@ -916,7 +917,6 @@ export default function POS() {
       }
       setDiscount(bill.discount > 0 ? String(bill.discount) : '');
       setPriceMode(bill.priceMode);
-      setSalesman(bill.salesman || '');
       setHoldLabel(bill.label || '');
       await refreshHeldBills();
       setHeldOpen(false);
@@ -1190,7 +1190,7 @@ export default function POS() {
       />
 
       {/* Scan + customer row */}
-      <div className="grid shrink-0 grid-cols-1 gap-2 lg:grid-cols-[1.2fr_90px_minmax(220px,1.1fr)_110px_110px_100px]">
+      <div className="grid shrink-0 grid-cols-1 gap-2 lg:grid-cols-[1.2fr_90px_minmax(220px,1.1fr)_110px_100px]">
         <div className="space-y-1">
           <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
             Item Code / Barcode / Name
@@ -1433,15 +1433,6 @@ export default function POS() {
               </div>
             </PopoverContent>
           </Popover>
-        </div>
-        <div className="space-y-1">
-          <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Salesman</Label>
-          <Input
-            value={salesman}
-            onChange={(e) => setSalesman(e.target.value)}
-            placeholder="Name"
-            className="h-10"
-          />
         </div>
         <div className="space-y-1">
           <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Hold label</Label>

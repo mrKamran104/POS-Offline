@@ -40,9 +40,9 @@ const PORT = process.env.PORT || 3001;
 /** Loopback only — desktop POS backend must not listen on LAN. */
 const HOST = process.env.HOST || '127.0.0.1';
 const APP_VERSION = process.env.APP_VERSION || '1.0.0';
-/** 1 admin + up to 5 cashiers */
-const MAX_USERS = 6;
-const MAX_CASHIERS = 5;
+/** 1 admin + up to 4 cashiers */
+const MAX_USERS = 5;
+const MAX_CASHIERS = 4;
 
 // Middleware
 app.use(cors());
@@ -129,7 +129,8 @@ function createSession(userId) {
   db.prepare(
     `INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)`
   ).run(token, userId, expiresAt);
-  return { token, expiresAt };
+  const row = db.prepare('SELECT created_at FROM sessions WHERE id = ?').get(token);
+  return { token, expiresAt, createdAt: row?.created_at || new Date().toISOString() };
 }
 
 function revokeUserSessions(userId, exceptToken = null) {
@@ -191,6 +192,7 @@ app.post('/api/auth/login', (req, res) => {
       user: formatUser(user),
       token: session.token,
       expiresAt: session.expiresAt,
+      loginAt: session.createdAt,
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -259,6 +261,7 @@ app.post('/api/auth/register', (req, res) => {
       user: formatUser(created),
       token: session.token,
       expiresAt: session.expiresAt,
+      loginAt: session.createdAt,
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -363,6 +366,7 @@ app.post('/api/auth/setup', (req, res) => {
       user: formatUser(created),
       token: session.token,
       expiresAt: session.expiresAt,
+      loginAt: session.createdAt,
       demo,
     });
   } catch (error) {
@@ -421,7 +425,11 @@ app.post('/api/demo/clear', attachUser, requireAdmin, (req, res) => {
 // Current session user
 app.get('/api/auth/me', attachUser, (req, res) => {
   try {
-    res.json({ user: formatUser(req.user) });
+    res.json({
+      user: formatUser(req.user),
+      loginAt: req.session?.created_at || null,
+      expiresAt: req.session?.expires_at || null,
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -509,7 +517,11 @@ app.put('/api/users/:id', attachUser, requireSelfOrAdmin(), (req, res) => {
     const { fullName, avatarUrl, role: rawRole } = req.body;
 
     if (fullName !== undefined) {
-      db.prepare("UPDATE users SET full_name = ?, updated_at = datetime('now') WHERE id = ?").run(fullName, id);
+      const name = String(fullName || '').trim();
+      if (!name) {
+        return res.status(400).json({ error: 'Full name is required' });
+      }
+      db.prepare("UPDATE users SET full_name = ?, updated_at = datetime('now') WHERE id = ?").run(name, id);
     }
     if (avatarUrl !== undefined) {
       db.prepare("UPDATE users SET avatar_url = ?, updated_at = datetime('now') WHERE id = ?").run(avatarUrl, id);

@@ -5,6 +5,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { printThermalReceipt, printA4Invoice } from '@/lib/print';
+import { formatPaymentSplitLabel } from '@/lib/paymentSplit';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -727,18 +728,18 @@ export default function Invoices() {
                   <p className="text-[10px] uppercase text-muted-foreground">Date</p>
                   <p className="font-medium text-xs">{formatDate(selected.createdAt, 'long')}</p>
                 </div>
-                <div>
-                  <p className="text-[10px] uppercase text-muted-foreground">Net Total</p>
-                  <p className="text-lg font-black text-primary tabular-nums">
-                    {formatMoney(selected.total)}
-                  </p>
-                </div>
-                {selected.notes && (
-                  <div className="text-right">
-                    <p className="text-[10px] uppercase text-muted-foreground">Remarks</p>
-                    <p className="font-medium text-xs line-clamp-2">{selected.notes}</p>
+                {selected.salesman?.trim() && (
+                  <div>
+                    <p className="text-[10px] uppercase text-muted-foreground">Salesman</p>
+                    <p className="font-medium truncate">{selected.salesman.trim()}</p>
                   </div>
                 )}
+                <div className={selected.salesman?.trim() ? 'text-right' : undefined}>
+                  <p className="text-[10px] uppercase text-muted-foreground">Payment</p>
+                  <p className="font-medium text-xs truncate">
+                    {formatPaymentSplitLabel(selected, formatMoney)}
+                  </p>
+                </div>
               </div>
 
               <div className="app-h-scroll min-h-0 flex-1">
@@ -785,6 +786,14 @@ export default function Invoices() {
                   <div className="flex justify-between text-destructive">
                     <span>Discount</span>
                     <span className="tabular-nums">-{formatMoney(selected.discount)}</span>
+                  </div>
+                )}
+                {(Number(selected.tax) || 0) > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Tax / VAT</span>
+                    <span className="tabular-nums font-medium">
+                      {formatMoney(selected.tax || 0)}
+                    </span>
                   </div>
                 )}
                 <div className="flex justify-between border-t pt-1.5 font-bold">

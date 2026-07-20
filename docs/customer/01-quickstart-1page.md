@@ -21,7 +21,7 @@
 | 3 | Optional: load **demo items** (practice), or skip |
 
 Login with the admin account you just created.  
-Add cashiers later under **Users** (max 5 cashiers).
+Add cashiers later under **Shop Accounts** (max 4 cashiers + 1 admin).
 
 ---
 

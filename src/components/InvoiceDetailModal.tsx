@@ -2,8 +2,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Invoice, InvoiceSettings } from '@/types/pos';
-import { Printer, X, Package, Calendar, User, Receipt, FileText } from 'lucide-react';
+import { Printer, X, Package, Calendar, User, Receipt, FileText, UserRound } from 'lucide-react';
 import { printA4Invoice, printThermalReceipt } from '@/lib/print';
+import { formatPaymentSplitLabel } from '@/lib/paymentSplit';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useToast } from '@/hooks/use-toast';
 
@@ -66,6 +67,21 @@ export function InvoiceDetailModal({
                 Customer
               </div>
               <p className="font-semibold text-sm">{invoice.customerName}</p>
+            </div>
+            {invoice.salesman?.trim() && (
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <UserRound className="w-3.5 h-3.5" />
+                  Salesman
+                </div>
+                <p className="font-semibold text-sm">{invoice.salesman.trim()}</p>
+              </div>
+            )}
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                Payment
+              </div>
+              <p className="text-sm font-medium">{formatPaymentSplitLabel(invoice, formatMoney)}</p>
             </div>
             <div className="space-y-0.5 sm:col-span-2">
               <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">

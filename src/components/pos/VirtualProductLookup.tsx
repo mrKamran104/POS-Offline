@@ -44,7 +44,7 @@ export function VirtualProductLookup({
 
   return (
     <div ref={parentRef} className="min-h-0 flex-1 overflow-auto">
-      <div className="sticky top-0 z-10 grid grid-cols-[88px_1fr_56px_72px] gap-1 border-b bg-muted/40 px-2 py-1.5 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+      <div className="sticky top-0 z-20 grid grid-cols-[88px_1fr_56px_72px] gap-1 border-b bg-muted px-2 py-1.5 text-[10px] font-bold uppercase tracking-wide text-muted-foreground shadow-sm">
         <span>Code</span>
         <span>Name</span>
         <span className="text-right">Stock</span>

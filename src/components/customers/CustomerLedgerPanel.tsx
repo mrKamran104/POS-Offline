@@ -30,12 +30,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Loader2, Banknote, Printer, Trash2, Phone, User } from 'lucide-react';
+import { Loader2, Banknote, Eye, Trash2, Phone, User } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { SectionPanel } from '@/components/SectionPanel';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { printSimpleA4Table } from '@/lib/print';
+import { buildSimpleA4TableHtml } from '@/lib/print';
 import type { CreditLedger, CreditPaymentMethod } from '@/types/pos';
 import { getErrorMessage } from '@/lib/errors';
 
@@ -64,6 +65,8 @@ export function CustomerLedgerPanel({
   const [payNotes, setPayNotes] = useState('');
   const [paying, setPaying] = useState(false);
   const [deletePaymentId, setDeletePaymentId] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
 
   const loadLedger = useCallback(async () => {
     setLedgerLoading(true);
@@ -90,30 +93,33 @@ export function CustomerLedgerPanel({
     void loadLedger();
   }, [loadLedger]);
 
-  const handlePrintStatement = () => {
+  const handlePreviewStatement = () => {
     if (!ledger) return;
-    printSimpleA4Table({
-      title: 'Credit Statement',
-      subtitle: `${ledger.customerName}${ledger.phone ? ` · ${ledger.phone}` : ''} · Balance ${formatMoney(ledger.balance)}`,
-      shopName: settings?.companyName || 'Payilo POS',
-      columns: [
-        { key: 'date', label: 'Date' },
-        { key: 'ref', label: 'Ref' },
-        { key: 'particulars', label: 'Particulars' },
-        { key: 'debit', label: 'Debit', align: 'right' },
-        { key: 'credit', label: 'Credit', align: 'right' },
-        { key: 'balance', label: 'Balance', align: 'right' },
-      ],
-      rows: ledger.entries.map((e) => ({
-        date: formatDate(e.createdAt, 'short'),
-        ref: e.ref,
-        particulars: e.description,
-        debit: e.debit > 0 ? formatMoney(e.debit) : '—',
-        credit: e.credit > 0 ? formatMoney(e.credit) : '—',
-        balance: formatMoney(e.balance),
-      })),
-      footerNote: `Closing balance ${formatMoney(ledger.balance)}`,
-    });
+    setPreviewHtml(
+      buildSimpleA4TableHtml({
+        title: 'Credit Statement',
+        subtitle: `${ledger.customerName}${ledger.phone ? ` · ${ledger.phone}` : ''} · Balance ${formatMoney(ledger.balance)}`,
+        shopName: settings?.companyName || 'Payilo POS',
+        columns: [
+          { key: 'date', label: 'Date' },
+          { key: 'ref', label: 'Ref' },
+          { key: 'particulars', label: 'Particulars' },
+          { key: 'debit', label: 'Debit', align: 'right' },
+          { key: 'credit', label: 'Credit', align: 'right' },
+          { key: 'balance', label: 'Balance', align: 'right' },
+        ],
+        rows: ledger.entries.map((e) => ({
+          date: formatDate(e.createdAt, 'short'),
+          ref: e.ref,
+          particulars: e.description,
+          debit: e.debit > 0 ? formatMoney(e.debit) : '—',
+          credit: e.credit > 0 ? formatMoney(e.credit) : '—',
+          balance: formatMoney(e.balance),
+        })),
+        footerNote: `Closing balance ${formatMoney(ledger.balance)}`,
+      })
+    );
+    setPreviewOpen(true);
   };
 
   const handleCollect = async () => {
@@ -194,10 +200,10 @@ export function CustomerLedgerPanel({
             variant="outline"
             className="h-8"
             disabled={!ledger}
-            onClick={handlePrintStatement}
+            onClick={handlePreviewStatement}
           >
-            <Printer className="h-3.5 w-3.5 mr-1" />
-            Print statement
+            <Eye className="h-3.5 w-3.5 mr-1" />
+            Preview
           </Button>
         </div>
       </div>
@@ -364,6 +370,13 @@ export function CustomerLedgerPanel({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title="Credit Statement"
+        html={previewHtml}
+      />
     </div>
   );
 }

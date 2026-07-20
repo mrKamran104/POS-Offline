@@ -114,14 +114,15 @@ export function renderThermalReceiptHtml(
     lines.push(`<div class="row"><span>Customer</span><span class="val">${escapeHtml(invoice.customerName)}</span></div>`);
   }
 
-  if (tpl.thermal.showCashierLine || tpl.thermal.showSalesman) {
-    const cashier =
-      invoice.salesman?.trim() ||
-      (invoice as Invoice & { createdByName?: string }).createdByName ||
-      '';
+  if (tpl.thermal.showSalesman && invoice.salesman?.trim()) {
+    lines.push(
+      `<div class="row"><span>Salesman</span><span class="val">${escapeHtml(invoice.salesman.trim())}</span></div>`
+    );
+  } else if (tpl.thermal.showCashierLine) {
+    const cashier = (invoice as Invoice & { createdByName?: string }).createdByName?.trim() || '';
     if (cashier) {
       lines.push(
-        `<div class="row"><span>${tpl.thermal.showSalesman ? 'Salesman' : 'Cashier'}</span><span class="val">${escapeHtml(cashier)}</span></div>`
+        `<div class="row"><span>Cashier</span><span class="val">${escapeHtml(cashier)}</span></div>`
       );
     }
   }

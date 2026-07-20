@@ -31,12 +31,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Search, Loader2, Wallet, Truck, RefreshCw, Trash2, Banknote, HandCoins } from 'lucide-react';
+import { Search, Loader2, Wallet, Truck, RefreshCw, Trash2, Banknote, HandCoins, Eye } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { SectionPanel } from '@/components/SectionPanel';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { usePrintAssets } from '@/hooks/usePrintAssets';
+import { buildSimpleA4TableHtml } from '@/lib/print';
 import type { PayableBalanceRow, SupplierPaymentMethod } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
@@ -65,6 +68,7 @@ export default function Payables() {
   const navigate = useNavigate();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
+  const { settings } = usePrintAssets();
   const { toast } = useToast();
 
   const [balances, setBalances] = useState<PayableBalanceRow[]>([]);
@@ -78,6 +82,8 @@ export default function Payables() {
   const [payNotes, setPayNotes] = useState('');
   const [paying, setPaying] = useState(false);
   const [deletePaymentId, setDeletePaymentId] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
 
   const loadBalances = useCallback(async () => {
     setLoading(true);
@@ -185,6 +191,35 @@ export default function Payables() {
     } finally {
       setDeletePaymentId(null);
     }
+  };
+
+  const handlePreviewStatement = () => {
+    if (!ledger) return;
+    setPreviewHtml(
+      buildSimpleA4TableHtml({
+        title: 'Payable Statement',
+        subtitle: `${ledger.supplierName}${ledger.phone ? ` · ${ledger.phone}` : ''} · Balance ${formatMoney(ledger.balance)}`,
+        shopName: settings?.companyName || 'Payilo POS',
+        columns: [
+          { key: 'date', label: 'Date' },
+          { key: 'ref', label: 'Ref' },
+          { key: 'particulars', label: 'Particulars' },
+          { key: 'debit', label: 'Debit', align: 'right' },
+          { key: 'credit', label: 'Credit', align: 'right' },
+          { key: 'balance', label: 'Balance', align: 'right' },
+        ],
+        rows: ledger.entries.map((e) => ({
+          date: formatDate(e.createdAt, 'short'),
+          ref: e.ref,
+          particulars: e.description,
+          debit: e.debit > 0 ? formatMoney(e.debit) : '—',
+          credit: e.credit > 0 ? formatMoney(e.credit) : '—',
+          balance: formatMoney(e.balance),
+        })),
+        footerNote: `Closing balance ${formatMoney(ledger.balance)}`,
+      })
+    );
+    setPreviewOpen(true);
   };
 
   return (
@@ -367,8 +402,19 @@ export default function Payables() {
           )}
 
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-            <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
-              Account statement
+            <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase text-muted-foreground">Account statement</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7"
+                disabled={!ledger}
+                onClick={handlePreviewStatement}
+              >
+                <Eye className="h-3.5 w-3.5 mr-1" />
+                Preview
+              </Button>
             </div>
             <div className="app-h-scroll min-h-0 flex-1">
               {ledgerLoading ? (
@@ -455,6 +501,13 @@ export default function Payables() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title="Payable Statement"
+        html={previewHtml}
+      />
     </PageShell>
   );
 }

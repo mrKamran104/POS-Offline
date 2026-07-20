@@ -42,12 +42,12 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { BrandHeader } from '@/components/BrandLogo';
-import { SyncStatusBadge } from '@/components/SyncStatusBadge';
 import {
   readSidebarCollapsed,
   sidebarWidthPx,
   writeSidebarCollapsed,
 } from '@/lib/sidebarLayout';
+import { useSessionClock } from '@/hooks/useSessionClock';
 
 type NavItem = {
   name: string;
@@ -167,6 +167,7 @@ type NavContentProps = {
   user: { fullName?: string | null; email?: string | null } | null;
   role: string | null;
   isAdmin: boolean;
+  loginAt: string | null;
   onLogout: () => void;
 };
 
@@ -179,8 +180,12 @@ function NavContent({
   user,
   role,
   isAdmin,
+  loginAt,
   onLogout,
 }: NavContentProps) {
+  const session = useSessionClock(loginAt, 30_000);
+  const displayName = user?.fullName || user?.email || 'User';
+
   return (
     <>
       <div
@@ -269,8 +274,19 @@ function NavContent({
                     <UserIcon className="w-4 h-4 text-primary" />
                   </Link>
                 </TooltipTrigger>
-                <TooltipContent side="right" className="text-xs">
-                  {user.fullName || user.email}
+                <TooltipContent side="right" className="text-xs space-y-1">
+                  <p className="font-medium">{displayName}</p>
+                  {session && (
+                    <div className="space-y-0.5 text-muted-foreground">
+                      <p>
+                        Login: <span className="text-foreground tabular-nums">{session.loginLabel}</span>
+                      </p>
+                      <p>
+                        Session:{' '}
+                        <span className="text-foreground tabular-nums">{session.elapsed}</span>
+                      </p>
+                    </div>
+                  )}
                 </TooltipContent>
               </Tooltip>
               <Tooltip>
@@ -291,33 +307,44 @@ function NavContent({
             </>
           ) : (
             <>
-              <div className="px-1">
-                <SyncStatusBadge className="w-full justify-center" />
-              </div>
               <Link
                 to="/profile"
                 onClick={onNavigate}
                 className={cn(
-                  'flex items-center gap-2 px-2 py-1.5 rounded-md transition-colors border border-transparent',
+                  'flex flex-col gap-1.5 px-2 py-1.5 rounded-md transition-colors border border-transparent',
                   pathname === '/profile'
                     ? 'bg-primary/15 border-primary/20'
                     : 'hover:bg-primary/10'
                 )}
               >
-                <div className="w-7 h-7 rounded-md bg-primary/15 flex items-center justify-center ring-1 ring-primary/20">
-                  <UserIcon className="w-3.5 h-3.5 text-primary" />
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-md bg-primary/15 flex items-center justify-center ring-1 ring-primary/20 shrink-0">
+                    <UserIcon className="w-3.5 h-3.5 text-primary" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-semibold truncate text-sidebar-foreground">
+                      {displayName}
+                    </p>
+                    <Badge
+                      variant={isAdmin ? 'default' : 'secondary'}
+                      className="text-[10px] capitalize h-4 px-1.5"
+                    >
+                      {role || 'cashier'}
+                    </Badge>
+                  </div>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold truncate text-sidebar-foreground">
-                    {user.fullName || user.email}
-                  </p>
-                  <Badge
-                    variant={isAdmin ? 'default' : 'secondary'}
-                    className="text-[10px] capitalize h-4 px-1.5"
-                  >
-                    {role || 'cashier'}
-                  </Badge>
-                </div>
+                {session && (
+                  <div className="text-[10px] leading-snug text-muted-foreground space-y-0.5">
+                    <p className="flex justify-between gap-2">
+                      <span>Login</span>
+                      <span className="tabular-nums text-sidebar-foreground/75">{session.loginLabel}</span>
+                    </p>
+                    <p className="flex justify-between gap-2">
+                      <span>Session</span>
+                      <span className="tabular-nums text-sidebar-foreground/75">{session.elapsed}</span>
+                    </p>
+                  </div>
+                )}
               </Link>
               <Button
                 variant="outline"
@@ -339,7 +366,7 @@ function NavContent({
 export function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, role, isAdmin, signOut } = useAuth();
+  const { user, role, isAdmin, loginAt, signOut } = useAuth();
   const { canAccessPage } = usePermissions();
   const { settings: invoiceSettings } = useInvoiceSettings();
   const enableDayClose = mergePrintTemplate(invoiceSettings.templateConfig).enableDayClose;
@@ -415,6 +442,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     user,
     role,
     isAdmin,
+    loginAt,
     onLogout: handleLogout,
   };
 
