@@ -7,7 +7,8 @@ interface ProtectedRouteProps {
   children: React.ReactNode;
   /** @deprecated Use `page` instead */
   requireAdmin?: boolean;
-  page?: PageId;
+  /** Single page, or any-of list (e.g. Item Master hub). */
+  page?: PageId | PageId[];
   fallback?: string;
 }
 
@@ -46,12 +47,16 @@ export function ProtectedRoute({
     return <Navigate to={redirectTo} replace />;
   }
 
-  if (page && !canAccessPage(role, page, user.permissions)) {
-    // Avoid redirect loops when the fallback page is also inaccessible.
-    if (samePath(redirectTo, location.pathname) || redirectTo === '/auth') {
-      return <Navigate to="/auth" replace />;
+  if (page) {
+    const pages = Array.isArray(page) ? page : [page];
+    const allowed = pages.some((p) => canAccessPage(role, p, user.permissions));
+    if (!allowed) {
+      // Avoid redirect loops when the fallback page is also inaccessible.
+      if (samePath(redirectTo, location.pathname) || redirectTo === '/auth') {
+        return <Navigate to="/auth" replace />;
+      }
+      return <Navigate to={redirectTo} replace />;
     }
-    return <Navigate to={redirectTo} replace />;
   }
 
   return <>{children}</>;

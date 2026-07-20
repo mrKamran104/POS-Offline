@@ -26,9 +26,7 @@ import {
   TrendingUp,
   Hourglass,
   Receipt,
-  Tag,
   FilePenLine,
-  ListOrdered,
   ScrollText,
   CircleDollarSign,
   type LucideIcon,
@@ -92,7 +90,6 @@ const NAV_GROUPS: NavGroup[] = [
       { name: 'Supplier Payments', href: '/payables', icon: HandCoins, page: 'payables' },
       { name: 'Stock Adjustment', href: '/stock-adjust', icon: SlidersHorizontal, page: 'stockAdjust' },
       { name: 'Item Master', href: '/products', icon: Package, page: 'products' },
-      { name: 'Price List', href: '/price-list', icon: ListOrdered, page: 'priceList' },
       { name: 'Quotation', href: '/quotations', icon: FilePenLine, page: 'quotations' },
     ],
   },
@@ -114,7 +111,6 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'System',
     items: [
       { name: 'Cash Book / Expense', href: '/expenses', icon: Receipt, page: 'expenses' },
-      { name: 'Barcode Labels', href: '/labels', icon: Tag, page: 'labels' },
       { name: 'About', href: '/about', icon: Info, page: 'about' },
     ],
   },
@@ -434,6 +430,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
         ...g,
         items: g.items.filter((item) => {
           if (item.page === 'dayClose' && !enableDayClose) return false;
+          if (item.page === 'products') {
+            return (
+              canAccessPage('products') ||
+              canAccessPage('priceList') ||
+              canAccessPage('labels')
+            );
+          }
           return canAccessPage(item.page);
         }),
       })).filter((g) => g.items.length > 0),

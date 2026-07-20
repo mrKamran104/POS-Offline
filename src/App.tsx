@@ -30,9 +30,7 @@ const AuditReport = lazy(() => import("./pages/AuditReport"));
 const ItemProfit = lazy(() => import("./pages/ItemProfit"));
 const AgingReport = lazy(() => import("./pages/AgingReport"));
 const Expenses = lazy(() => import("./pages/Expenses"));
-const Labels = lazy(() => import("./pages/Labels"));
 const Quotations = lazy(() => import("./pages/Quotations"));
-const PriceList = lazy(() => import("./pages/PriceList"));
 const Credit = lazy(() => import("./pages/Credit"));
 const DayClosePage = lazy(() => import("./pages/DayClose"));
 const POS = lazy(() => import("./pages/POS"));
@@ -108,7 +106,7 @@ function AppRoutes() {
         </ProtectedRoute>
       } />
       <Route path="/products" element={
-        <ProtectedRoute page="products">
+        <ProtectedRoute page={['products', 'priceList', 'labels']}>
           <AppPage><Products /></AppPage>
         </ProtectedRoute>
       } />
@@ -182,21 +180,13 @@ function AppRoutes() {
           <AppPage><Expenses /></AppPage>
         </ProtectedRoute>
       } />
-      <Route path="/labels" element={
-        <ProtectedRoute page="labels">
-          <AppPage><Labels /></AppPage>
-        </ProtectedRoute>
-      } />
+      <Route path="/labels" element={<Navigate to="/products?tab=labels" replace />} />
       <Route path="/quotations" element={
         <ProtectedRoute page="quotations">
           <AppPage><Quotations /></AppPage>
         </ProtectedRoute>
       } />
-      <Route path="/price-list" element={
-        <ProtectedRoute page="priceList">
-          <AppPage><PriceList /></AppPage>
-        </ProtectedRoute>
-      } />
+      <Route path="/price-list" element={<Navigate to="/products?tab=rates" replace />} />
       <Route path="/credit" element={
         <ProtectedRoute page="credit">
           <AppPage><Credit /></AppPage>

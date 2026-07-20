@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { PriceListPanel } from '@/components/products/PriceListPanel';
+import { LabelsPanel } from '@/components/products/LabelsPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { Product } from '@/types/pos';
 import { api } from '@/lib/api';
@@ -46,6 +49,8 @@ import {
   ChevronLeft,
   ChevronRight,
   RefreshCw,
+  ListOrdered,
+  Tags,
 } from 'lucide-react';
 import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 import { createAfterDemoMutex } from '@/lib/demoCleared';
@@ -166,9 +171,40 @@ function Field({
 
 export default function Products() {
   const { mergeProducts, removeProduct } = usePOS();
-  const { can, canViewCostPrice } = usePermissions();
+  const { can, canViewCostPrice, canAccessPage } = usePermissions();
   const { formatMoney, currency } = useShopLocale();
   const { toast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const showMaster = canAccessPage('products');
+  const showRates = canAccessPage('priceList');
+  const showLabels = canAccessPage('labels');
+
+  const parseTab = (raw: string | null): 'items' | 'rates' | 'labels' => {
+    if (raw === 'rates' && showRates) return 'rates';
+    if (raw === 'labels' && showLabels) return 'labels';
+    if (raw === 'items' && showMaster) return 'items';
+    if (showMaster) return 'items';
+    if (showRates) return 'rates';
+    return 'labels';
+  };
+
+  const [activeTab, setActiveTab] = useState<'items' | 'rates' | 'labels'>(() =>
+    parseTab(searchParams.get('tab'))
+  );
+
+  useEffect(() => {
+    setActiveTab(parseTab(searchParams.get('tab')));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, showMaster, showRates, showLabels]);
+
+  const setTab = (id: 'items' | 'rates' | 'labels') => {
+    setActiveTab(id);
+    const next = new URLSearchParams(searchParams);
+    if (id === 'items') next.delete('tab');
+    else next.set('tab', id);
+    setSearchParams(next, { replace: true });
+  };
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -380,6 +416,7 @@ export default function Products() {
   const gp = retail > 0 ? ((retail - trade) / retail) * 100 : 0;
 
   useEffect(() => {
+    if (activeTab !== 'items') return;
     const onKey = (e: KeyboardEvent) => {
       if (confirmDelete) return;
       if (e.key === 'F2') {
@@ -398,42 +435,111 @@ export default function Products() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [confirmDelete, form, selectedId, saving]);
+  }, [activeTab, confirmDelete, form, selectedId, saving]);
+
+  const tabMeta =
+    activeTab === 'rates'
+      ? {
+          subtitle: 'Bulk update cost · Retail · Wholesale',
+          icon: ListOrdered,
+        }
+      : activeTab === 'labels'
+        ? {
+            subtitle: 'Select items · Print thermal barcode labels',
+            icon: Tags,
+          }
+        : {
+            subtitle: 'Item Master · Trade / Retail / Wholesale · Stock & Expiry',
+            icon: Package,
+          };
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Item Definition"
-        icon={Package}
-        subtitle="Item Master · Trade / Retail / Wholesale · Stock & Expiry"
+        title="Item Master"
+        icon={tabMeta.icon}
+        subtitle={tabMeta.subtitle}
         actions={
-          <>
-          {(can('products.create') || can('products.edit')) && (
-            <Button type="button" size="sm" onClick={handleSave} disabled={saving}>
-              {saving ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Save className="h-4 w-4 mr-1.5" />}
-              {selectedId ? 'Update' : 'Save'}
-            </Button>
-          )}
-          <Button type="button" variant="outline" size="sm" onClick={handleClear}>
-            <Eraser className="h-4 w-4 mr-1.5" />
-            Clear
-          </Button>
-          {can('products.delete') && (
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={!selectedId}
-              onClick={() => setConfirmDelete(true)}
-            >
-              <Trash2 className="h-4 w-4 mr-1.5" />
-              Delete
-            </Button>
-          )}
-          </>
+          activeTab === 'items' ? (
+            <>
+              {(can('products.create') || can('products.edit')) && (
+                <Button type="button" size="sm" onClick={handleSave} disabled={saving}>
+                  {saving ? (
+                    <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                  ) : (
+                    <Save className="h-4 w-4 mr-1.5" />
+                  )}
+                  {selectedId ? 'Update' : 'Save'}
+                </Button>
+              )}
+              <Button type="button" variant="outline" size="sm" onClick={handleClear}>
+                <Eraser className="h-4 w-4 mr-1.5" />
+                Clear
+              </Button>
+              {can('products.delete') && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={!selectedId}
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2 className="h-4 w-4 mr-1.5" />
+                  Delete
+                </Button>
+              )}
+            </>
+          ) : null
         }
       />
 
+      {(showMaster || showRates || showLabels) && (
+        <div className="flex shrink-0 flex-wrap gap-1 border-b pb-1">
+          {showMaster && (
+            <Button
+              type="button"
+              size="sm"
+              variant={activeTab === 'items' ? 'default' : 'outline'}
+              className="h-7 text-xs"
+              onClick={() => setTab('items')}
+            >
+              <Package className="h-3.5 w-3.5 mr-1" />
+              Master
+            </Button>
+          )}
+          {showRates && (
+            <Button
+              type="button"
+              size="sm"
+              variant={activeTab === 'rates' ? 'default' : 'outline'}
+              className="h-7 text-xs"
+              onClick={() => setTab('rates')}
+            >
+              <ListOrdered className="h-3.5 w-3.5 mr-1" />
+              Price List
+            </Button>
+          )}
+          {showLabels && (
+            <Button
+              type="button"
+              size="sm"
+              variant={activeTab === 'labels' ? 'default' : 'outline'}
+              className="h-7 text-xs"
+              onClick={() => setTab('labels')}
+            >
+              <Tags className="h-3.5 w-3.5 mr-1" />
+              Labels
+            </Button>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'rates' ? (
+        <PriceListPanel />
+      ) : activeTab === 'labels' ? (
+        <LabelsPanel />
+      ) : (
+        <>
       {/* Entry form panel */}
       <div className="shrink-0 rounded-md border bg-card shadow-sm">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -842,6 +948,8 @@ export default function Products() {
         <Hotkey keys="F9" label="Save / Update" />
         <Hotkey keys="Click" label="Load item" />
       </HotkeyBar>
+        </>
+      )}
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
