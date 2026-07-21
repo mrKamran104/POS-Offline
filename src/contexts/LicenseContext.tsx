@@ -87,7 +87,10 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
 
   const needsActivation = isDesktop && status?.status === 'missing';
   const needsValidation =
-    isDesktop && (status?.status === 'validation_required' || status?.status === 'clock_tamper');
+    isDesktop &&
+    (status?.status === 'validation_required' ||
+      status?.status === 'clock_tamper' ||
+      status?.status === 'grace');
   const isLocked = isDesktop && Boolean(status?.locked);
 
   const value = useMemo(

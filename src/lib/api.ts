@@ -3,6 +3,10 @@ import { ApiError, messageForHttpStatus } from '@/lib/errors';
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 const AUTH_STORAGE_KEY = 'pos_auth_user';
 
+export function getApiBaseUrl(): string {
+  return API_BASE_URL.replace(/\/$/, '');
+}
+
 function getSessionToken(): string | null {
   try {
     const saved = localStorage.getItem(AUTH_STORAGE_KEY);
@@ -877,14 +881,39 @@ export const api = {
   },
 
   async updateAboutSettings(id: string, updates: {
-    logoUrl?: string;
-    companyDescription?: string;
-    additionalInfo?: string;
-    developerFooterHtml?: string;
+    logoUrl?: string | null;
+    companyDescription?: string | null;
+    additionalInfo?: string | null;
+    developerFooterHtml?: string | null;
   }) {
     return fetchAPI(`/settings/about/${id}`, {
       method: 'PUT',
       body: JSON.stringify(updates),
     });
+  },
+
+  async uploadShopLogo(payload: { dataUrl: string; mimeType?: string }) {
+    return fetchAPI('/settings/about/logo', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }) as Promise<{ logoUrl: string }>;
+  },
+
+  async removeShopLogo() {
+    return fetchAPI('/settings/about/logo', {
+      method: 'DELETE',
+    }) as Promise<{ logoUrl: null }>;
+  },
+
+  async fetchShopLogoBlob(): Promise<Blob> {
+    const url = `${API_BASE_URL}/settings/about/logo`;
+    const response = await fetch(url, { headers: getAuthHeaders() });
+    if (!response.ok) {
+      throw new ApiError(
+        messageForHttpStatus(response.status, 'Could not load shop logo'),
+        response.status,
+      );
+    }
+    return response.blob();
   },
 };

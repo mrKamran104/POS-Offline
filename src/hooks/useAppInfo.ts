@@ -51,8 +51,15 @@ export function useAppInfo() {
     }
   };
 
-  const openDataFolder = () => {
-    window.electronAPI?.openDataFolder?.();
+  const openDataFolder = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!window.electronAPI?.openDataFolder) {
+      return { ok: false, error: 'Desktop app required' };
+    }
+    const result = await window.electronAPI.openDataFolder();
+    if (result && typeof result === 'object' && 'ok' in result && result.ok === false) {
+      return { ok: false, error: result.error || 'Could not open data folder' };
+    }
+    return { ok: true };
   };
 
   return {
@@ -65,5 +72,8 @@ export function useAppInfo() {
     installUpdate,
     openDataFolder,
     isDesktop: Boolean(window.electronAPI?.isDesktop),
+    platform: info?.platform || (typeof navigator !== 'undefined' ? navigator.platform : undefined),
+    isWindows: info?.platform === 'win32',
+    isMac: info?.platform === 'darwin',
   };
 }

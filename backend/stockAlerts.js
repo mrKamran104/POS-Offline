@@ -1,0 +1,33 @@
+import { SETTINGS_FIELD_LIMITS } from './printLimits.js';
+
+/** Keep in sync with DEFAULT_LOW_STOCK_THRESHOLD in src/lib/print/types.ts */
+export const DEFAULT_REORDER_LEVEL = 10;
+
+export function getDefaultReorderLevel(db) {
+  try {
+    const row = db.prepare('SELECT template_config FROM invoice_settings LIMIT 1').get();
+    if (!row?.template_config) return DEFAULT_REORDER_LEVEL;
+    const tpl = JSON.parse(row.template_config);
+    const n = Number(tpl.lowStockThreshold);
+    if (!Number.isFinite(n)) return DEFAULT_REORDER_LEVEL;
+    return Math.min(
+      SETTINGS_FIELD_LIMITS.lowStockMax,
+      Math.max(SETTINGS_FIELD_LIMITS.lowStockMin, Math.floor(n))
+    );
+  } catch {
+    return DEFAULT_REORDER_LEVEL;
+  }
+}
+
+export function resolveReorderLevel(reorderLevel, defaultReorder = DEFAULT_REORDER_LEVEL) {
+  const reorder = Number(reorderLevel);
+  if (Number.isFinite(reorder) && reorder > 0) return Math.floor(reorder);
+  const fallback = Math.floor(Number(defaultReorder));
+  return Math.max(1, Number.isFinite(fallback) ? fallback : DEFAULT_REORDER_LEVEL);
+}
+
+export function isProductLowStock(stock, reorderLevel, defaultReorder = DEFAULT_REORDER_LEVEL) {
+  const qty = Number(stock) || 0;
+  if (qty <= 0) return false;
+  return qty <= resolveReorderLevel(reorderLevel, defaultReorder);
+}

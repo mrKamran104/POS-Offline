@@ -31,8 +31,11 @@ export function LicenseActivationForm({ mode, onSuccess, compact }: LicenseActiv
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const handleActivate = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleActivate = async () => {
+    if (!licenseKey.trim()) {
+      setError('Enter a license key');
+      return;
+    }
     setError('');
     setLoading(true);
     try {
@@ -95,7 +98,7 @@ export function LicenseActivationForm({ mode, onSuccess, compact }: LicenseActiv
   }
 
   return (
-    <form onSubmit={handleActivate} className={compact ? 'space-y-3' : 'space-y-4'}>
+    <div className={compact ? 'space-y-3' : 'space-y-4'}>
       <div className="space-y-2">
         <Label htmlFor="license-key">License key</Label>
         <Input
@@ -104,8 +107,13 @@ export function LicenseActivationForm({ mode, onSuccess, compact }: LicenseActiv
           value={licenseKey}
           onChange={(e) => setLicenseKey(e.target.value.toUpperCase())}
           className="font-mono uppercase tracking-wide"
-          required
           autoComplete="off"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void handleActivate();
+            }
+          }}
         />
       </div>
 
@@ -131,10 +139,15 @@ export function LicenseActivationForm({ mode, onSuccess, compact }: LicenseActiv
         </Alert>
       )}
 
-      <Button type="submit" className="w-full" disabled={loading}>
+      <Button
+        type="button"
+        className="w-full"
+        disabled={loading || !licenseKey.trim()}
+        onClick={() => void handleActivate()}
+      >
         {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
         {loading ? 'Activating…' : 'Activate license'}
       </Button>
-    </form>
+    </div>
   );
 }

@@ -27,6 +27,8 @@ export interface A4TemplateConfig {
   reportTitle: string;
   reportFooter: string;
   showLogo: boolean;
+  /** Independent of invoice `showLogo` — A4 sales report header. */
+  reportShowLogo: boolean;
   showAddress: boolean;
   showPhone: boolean;
   showEmail: boolean;
@@ -40,6 +42,7 @@ export const DEFAULT_LOW_STOCK_THRESHOLD = 10;
 export interface PrintTemplateConfig {
   currencySymbol: string;
   timezone: string;
+  /** Default reorder for new products (Settings → Inventory alerts). */
   lowStockThreshold: number;
   /** When false, Day Close is hidden from nav and POS ignores close status. */
   enableDayClose: boolean;
@@ -87,6 +90,7 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
     reportTitle: 'SALES REPORT',
     reportFooter: 'This is a computer-generated report.',
     showLogo: true,
+    reportShowLogo: true,
     showAddress: true,
     showPhone: true,
     showEmail: true,
@@ -95,6 +99,15 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
     showSalesman: true,
   },
 };
+
+function asFiniteNumber(v: unknown): number | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
 
 export function mergePrintTemplate(
   partial?: Partial<PrintTemplateConfig> | null
@@ -106,19 +119,32 @@ export function mergePrintTemplate(
       a4: { ...DEFAULT_PRINT_TEMPLATE.a4 },
     };
   }
+
+  const lowRaw = asFiniteNumber(partial.lowStockThreshold);
   const lowStockThreshold =
-    typeof partial.lowStockThreshold === 'number' && partial.lowStockThreshold >= 1
-      ? Math.min(9999, Math.floor(partial.lowStockThreshold))
+    lowRaw != null && lowRaw >= 1
+      ? Math.min(500, Math.floor(lowRaw))
       : DEFAULT_PRINT_TEMPLATE.lowStockThreshold;
 
+  const taxRaw = asFiniteNumber(partial.taxRatePercent);
   const taxRatePercent =
-    typeof partial.taxRatePercent === 'number' && partial.taxRatePercent >= 0
-      ? Math.min(100, partial.taxRatePercent)
+    taxRaw != null && taxRaw >= 0
+      ? Math.min(100, taxRaw)
       : DEFAULT_PRINT_TEMPLATE.taxRatePercent;
+
+  const expiryRaw = asFiniteNumber(partial.expiryWarnDays);
   const expiryWarnDays =
-    typeof partial.expiryWarnDays === 'number' && partial.expiryWarnDays >= 0
-      ? Math.min(3650, Math.floor(partial.expiryWarnDays))
+    expiryRaw != null && expiryRaw >= 0
+      ? Math.min(365, Math.floor(expiryRaw))
       : DEFAULT_PRINT_TEMPLATE.expiryWarnDays;
+
+  const a4Partial = partial.a4 || {};
+  const reportShowLogo =
+    typeof a4Partial.reportShowLogo === 'boolean'
+      ? a4Partial.reportShowLogo
+      : typeof a4Partial.showLogo === 'boolean'
+        ? a4Partial.showLogo
+        : DEFAULT_PRINT_TEMPLATE.a4.reportShowLogo;
 
   return {
     currencySymbol: partial.currencySymbol ?? DEFAULT_PRINT_TEMPLATE.currencySymbol,
@@ -136,7 +162,11 @@ export function mergePrintTemplate(
     taxLabel: (partial.taxLabel || DEFAULT_PRINT_TEMPLATE.taxLabel).trim() || 'VAT',
     expiryWarnDays,
     thermal: { ...DEFAULT_PRINT_TEMPLATE.thermal, ...partial.thermal },
-    a4: { ...DEFAULT_PRINT_TEMPLATE.a4, ...partial.a4 },
+    a4: {
+      ...DEFAULT_PRINT_TEMPLATE.a4,
+      ...a4Partial,
+      reportShowLogo,
+    },
   };
 }
 

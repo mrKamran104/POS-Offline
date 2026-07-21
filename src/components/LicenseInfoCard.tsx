@@ -49,7 +49,7 @@ export function LicenseInfoCard() {
   const showDetails = status ? hasActiveLicenseDetails(status) : false;
 
   return (
-    <div className="rounded-md border border-border bg-card overflow-hidden h-full">
+    <div className="rounded-md border border-border bg-card overflow-hidden">
       <div className="border-b border-primary/15 bg-primary/[0.06] px-3 py-1.5">
         <h2 className="text-xs font-bold uppercase tracking-wide text-primary">License</h2>
       </div>
@@ -80,7 +80,7 @@ export function LicenseInfoCard() {
             )}
 
             {status && showValidationWarning(status) && (
-              <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
+              <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
                 {status.message ||
                   'Online validation is due within 7 days. Connect to the internet before the period ends — the app will lock after expiry.'}
               </p>

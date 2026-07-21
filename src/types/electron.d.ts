@@ -5,6 +5,10 @@ export interface AppInfo {
   isDesktop?: boolean;
   dataDir?: string;
   userDataDir?: string;
+  /** Absolute path to SQLite file (platform path separators). */
+  dbPath?: string;
+  /** Node process.platform from Electron (win32 / darwin / linux). */
+  platform?: string;
   electronVersion?: string;
 }
 

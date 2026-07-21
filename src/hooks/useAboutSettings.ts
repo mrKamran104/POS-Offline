@@ -18,6 +18,7 @@ export function useAboutSettings() {
     developerFooterHtml: null,
   });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     fetchSettings();
@@ -26,6 +27,11 @@ export function useAboutSettings() {
   const fetchSettings = async () => {
     try {
       const data = await api.getAboutSettings();
+      if (!data?.id) {
+        setLoadError(true);
+        setLoading(false);
+        return;
+      }
       setSettings({
         id: data.id,
         logoUrl: data.logoUrl,
@@ -33,21 +39,34 @@ export function useAboutSettings() {
         additionalInfo: data.additionalInfo,
         developerFooterHtml: data.developerFooterHtml,
       });
+      setLoadError(false);
     } catch (error) {
       console.error('Error fetching about settings:', error);
+      setLoadError(true);
     }
     setLoading(false);
   };
 
   const updateSettings = async (updates: Partial<Omit<AboutSettings, 'id'>>) => {
-    await api.updateAboutSettings(settings.id, {
-      logoUrl: updates.logoUrl,
-      companyDescription: updates.companyDescription,
-      additionalInfo: updates.additionalInfo,
-      developerFooterHtml: updates.developerFooterHtml,
-    });
+    if (!settings.id) {
+      throw new Error('About settings not loaded');
+    }
+    const payload: Record<string, string | null> = {};
+    if (Object.prototype.hasOwnProperty.call(updates, 'logoUrl')) {
+      payload.logoUrl = updates.logoUrl ?? null;
+    }
+    if (Object.prototype.hasOwnProperty.call(updates, 'companyDescription')) {
+      payload.companyDescription = updates.companyDescription ?? null;
+    }
+    if (Object.prototype.hasOwnProperty.call(updates, 'additionalInfo')) {
+      payload.additionalInfo = updates.additionalInfo ?? null;
+    }
+    if (Object.prototype.hasOwnProperty.call(updates, 'developerFooterHtml')) {
+      payload.developerFooterHtml = updates.developerFooterHtml ?? null;
+    }
+    await api.updateAboutSettings(settings.id, payload);
     await fetchSettings();
   };
 
-  return { settings, loading, updateSettings, refetch: fetchSettings };
+  return { settings, loading, loadError, updateSettings, refetch: fetchSettings };
 }

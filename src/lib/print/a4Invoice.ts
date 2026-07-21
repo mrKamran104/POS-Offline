@@ -19,8 +19,20 @@ const A4_INVOICE_CSS = `
   }
   .brand { flex: 1; }
   .logo { max-height: 60px; max-width: 160px; object-fit: contain; margin-bottom: 8px; display: block; }
-  .brand h1 { font-size: 20px; font-weight: bold; margin-bottom: 6px; }
-  .brand p { font-size: 12px; color: #444; line-height: 1.5; }
+  .brand h1 {
+    font-size: 20px;
+    font-weight: bold;
+    margin-bottom: 6px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .brand p {
+    font-size: 12px;
+    color: #444;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
   .doc-side { text-align: right; }
   .doc-title { font-size: 18px; font-weight: bold; letter-spacing: 1px; margin-bottom: 8px; }
   .doc-no { font-size: 13px; font-weight: bold; }

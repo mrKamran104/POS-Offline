@@ -14,6 +14,11 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
 
   return `
     * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      height: auto;
+      min-height: 0;
+      overflow: visible;
+    }
     body {
       font-family: 'Courier New', Courier, monospace;
       font-size: ${base}px;
@@ -24,22 +29,58 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       margin: 0 auto;
       padding: 3mm 2mm;
       background: #fff;
+      overflow-x: hidden;
     }
     .center { text-align: center; }
-    .shop { font-size: ${shop}px; font-weight: bold; margin-bottom: 2px; }
+    .shop {
+      font-size: ${shop}px;
+      font-weight: bold;
+      margin-bottom: 2px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      max-width: 100%;
+    }
     .logo { max-height: ${is58 ? '36px' : '44px'}; max-width: 90%; object-fit: contain; margin: 0 auto 6px; display: block; }
-    .tagline { font-size: ${small}px; margin-bottom: 4px; }
+    .tagline {
+      font-size: ${small}px;
+      margin-bottom: 4px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      max-width: 100%;
+    }
     .label {
       font-size: ${small}px;
       font-weight: bold;
       letter-spacing: 1px;
       margin: 4px 0 6px;
     }
-    .contact { font-size: ${small}px; line-height: 1.4; margin-bottom: 2px; }
+    .contact {
+      font-size: ${small}px;
+      line-height: 1.4;
+      margin-bottom: 2px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      max-width: 100%;
+    }
     .divider { border-top: 1px dashed #000; margin: 6px 0; }
     .divider-bold { border-top: 2px solid #000; margin: 6px 0; }
-    .row { display: flex; justify-content: space-between; gap: 4px; margin: 2px 0; font-size: ${small}px; }
-    .row .val { font-weight: bold; text-align: right; }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 4px;
+      margin: 2px 0;
+      font-size: ${small}px;
+      min-width: 0;
+    }
+    .row > span:first-child { flex-shrink: 0; }
+    .row .val {
+      font-weight: bold;
+      text-align: right;
+      min-width: 0;
+      max-width: 58%;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
     .items-head {
       display: flex;
       justify-content: space-between;
@@ -50,7 +91,12 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       padding-bottom: 2px;
     }
     .item { margin-bottom: 4px; }
-    .item-name { font-weight: bold; }
+    .item-name {
+      font-weight: bold;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      max-width: 100%;
+    }
     .item-line { display: flex; justify-content: space-between; padding-left: 2px; font-size: ${small}px; }
     .total-row {
       display: flex;
@@ -59,8 +105,23 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       font-weight: bold;
       margin-top: 4px;
     }
-    .thank { text-align: center; font-weight: bold; margin-top: 8px; }
-    .footer { text-align: center; font-size: ${small}px; margin-top: 6px; line-height: 1.45; }
+    .thank {
+      text-align: center;
+      font-weight: bold;
+      margin-top: 8px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      max-width: 100%;
+    }
+    .footer {
+      text-align: center;
+      font-size: ${small}px;
+      margin-top: 6px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      max-width: 100%;
+    }
     @media print {
       body { padding: 0 1mm; }
       @page { size: ${paperWidth} auto; margin: 0; }

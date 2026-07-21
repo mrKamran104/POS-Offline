@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
 import { mergePrintTemplate } from '@/lib/print/types';
+import { isProductLowStock, resolveReorderLevel } from '@/lib/stockAlerts';
 import {
   DEFAULT_CURRENCY,
   DEFAULT_TIMEZONE,
@@ -25,7 +26,7 @@ export function useShopLocale() {
 
   const currency = tpl.currencySymbol || DEFAULT_CURRENCY;
   const timezone = tpl.timezone || DEFAULT_TIMEZONE;
-  const lowStockThreshold = tpl.lowStockThreshold;
+  const defaultReorderLevel = tpl.lowStockThreshold;
   const enableDayClose = tpl.enableDayClose;
 
   return useMemo(
@@ -36,10 +37,15 @@ export function useShopLocale() {
       refetch,
       currency,
       timezone,
-      lowStockThreshold,
+      /** Shop-wide default reorder — new products & fallback when item level is 0. */
+      defaultReorderLevel,
+      /** @deprecated alias */
+      lowStockThreshold: defaultReorderLevel,
       enableDayClose,
-      isLowStock: (stock: number) => stock > 0 && stock < lowStockThreshold,
-      isHealthyStock: (stock: number) => stock >= lowStockThreshold,
+      resolveReorderLevel: (product: { reorderLevel?: number | null }) =>
+        resolveReorderLevel(product, defaultReorderLevel),
+      isProductLowStock: (product: { stock?: number; reorderLevel?: number | null }) =>
+        isProductLowStock(product, defaultReorderLevel),
       formatMoney: (amount: number) => fmtMoney(amount, currency),
       formatDate: (date: Date | string, style: ShopDateStyle = 'medium') =>
         formatShopDate(date, timezone, style),
@@ -57,6 +63,6 @@ export function useShopLocale() {
       subDaysFromKey: (key: string, days: number) => subShopDateKey(key, days),
       nowParts: () => getShopNowParts(timezone),
     }),
-    [settings, loading, updateSettings, refetch, currency, timezone, lowStockThreshold, enableDayClose]
+    [settings, loading, updateSettings, refetch, currency, timezone, defaultReorderLevel, enableDayClose]
   );
 }

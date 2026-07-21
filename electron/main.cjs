@@ -116,7 +116,7 @@ function startBackend() {
     waitForHealth(80, 500).then(resolve).catch((err) => {
       reject(
         new Error(
-          `${err.message}\n\nPaths:\n  Backend: ${serverEntry}\n  Data: ${userData}/pos.db`
+          `${err.message}\n\nPaths:\n  Backend: ${serverEntry}\n  Data: ${path.join(userData, 'pos.db')}`
         )
       );
     });
@@ -305,13 +305,29 @@ ipcMain.handle('get-app-info', async () => {
               ...json,
               electronVersion: process.versions.electron,
               userDataDir: getUserDataDir(),
+              dbPath: path.join(getUserDataDir(), 'pos.db'),
+              platform: process.platform,
             });
           } catch {
-            resolve({ appVersion: APP_VERSION, isDesktop: true });
+            resolve({
+              appVersion: APP_VERSION,
+              isDesktop: true,
+              userDataDir: getUserDataDir(),
+              dbPath: path.join(getUserDataDir(), 'pos.db'),
+              platform: process.platform,
+            });
           }
         });
       })
-      .on('error', () => resolve({ appVersion: APP_VERSION, isDesktop: true }));
+      .on('error', () =>
+        resolve({
+          appVersion: APP_VERSION,
+          isDesktop: true,
+          userDataDir: getUserDataDir(),
+          dbPath: path.join(getUserDataDir(), 'pos.db'),
+          platform: process.platform,
+        })
+      );
   });
 });
 

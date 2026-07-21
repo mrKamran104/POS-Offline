@@ -3,6 +3,7 @@
  * expenses, quotations, price list, and computed reports.
  */
 import { writeAudit } from './audit.js';
+import { getDefaultReorderLevel, isProductLowStock } from './stockAlerts.js';
 
 export function registerAbuzarRoutes(app, db, {
   attachUser,
@@ -836,6 +837,7 @@ export function registerAbuzarRoutes(app, db, {
   app.get('/api/reports/stock', attachUser, requirePage('stockReport'), (req, res) => {
     try {
       const products = db.prepare('SELECT * FROM products ORDER BY name').all();
+      const defaultReorder = getDefaultReorderLevel(db);
       const filter = req.query.filter || 'all'; // all | low | out | dead | expired | expiring
       const deadDays = Math.max(1, Math.min(3650, Number(req.query.deadDays) || 90));
       const expiryDays = Math.max(1, Math.min(3650, Number(req.query.expiryDays) || 30));
@@ -879,7 +881,7 @@ export function registerAbuzarRoutes(app, db, {
           sellingPrice: sell,
           stockValue: stock * cost,
           retailValue: stock * sell,
-          low: stock > 0 && stock <= (p.reorder_level || 5),
+          low: isProductLowStock(stock, p.reorder_level, defaultReorder),
           out: stock <= 0,
           dead: filter === 'dead' ? stock > 0 && !soldRecently.has(p.id) : false,
           expiryDate: expiryRaw,
@@ -1598,15 +1600,20 @@ export function registerAbuzarRoutes(app, db, {
         .sort((a, b) => b.quantity - a.quantity)
         .slice(0, 15);
 
+      const defaultReorder = getDefaultReorderLevel(db);
       const lowStock = db
         .prepare(
           `SELECT id, name, sku, stock, reorder_level AS reorderLevel
            FROM products
-           WHERE stock <= 0 OR stock <= IFNULL(reorder_level, 5)
-           ORDER BY stock ASC, name ASC
-           LIMIT 20`
+           ORDER BY stock ASC, name ASC`
         )
-        .all();
+        .all()
+        .filter(
+          (p) =>
+            (Number(p.stock) || 0) <= 0 ||
+            isProductLowStock(p.stock, p.reorderLevel, defaultReorder)
+        )
+        .slice(0, 20);
 
       const bills = invoices.slice(0, 150).map((inv) => {
         const items = parseItems(inv);

@@ -23,6 +23,16 @@ import { createLicenseMiddleware } from './middleware/license.js';
 import { registerAbuzarRoutes } from './abuzarRoutes.js';
 import { writeAudit } from './audit.js';
 import {
+  deleteLogoFile,
+  findLogoFile,
+  parseLogoUploadBody,
+  readLogoFile,
+  saveLogoFile,
+  UPLOADED_LOGO_URL,
+} from './logoStorage.js';
+import { sanitizeInvoiceSettingsBody, sanitizeAboutSettingsBody } from './printLimits.js';
+import { getDefaultReorderLevel } from './stockAlerts.js';
+import {
   clearDemoCatalog,
   refuseLiveCreateIfDemoLoaded,
   getDemoStatus,
@@ -755,7 +765,7 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
       sellingPrice ?? 0,
       wholesalePrice ?? 0,
       stock ?? 0,
-      reorderLevel ?? 5,
+      reorderLevel ?? getDefaultReorderLevel(db),
       maxStock ?? 0,
       category || '',
       description || null,
@@ -832,7 +842,7 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
       sellingPrice,
       wholesalePrice ?? 0,
       stock,
-      reorderLevel ?? 5,
+      reorderLevel ?? existing.reorder_level ?? getDefaultReorderLevel(db),
       maxStock ?? 0,
       category,
       description,
@@ -1987,7 +1997,14 @@ app.get('/api/settings/invoice', attachUser, (req, res) => {
 app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templates'), (req, res) => {
   try {
     const { id } = req.params;
-    const { companyName, address, phone, email, footerText, templateConfig } = req.body;
+    const {
+      companyName,
+      address,
+      phone,
+      email,
+      footerText,
+      templateConfig,
+    } = sanitizeInvoiceSettingsBody(req.body);
 
     const templateJson =
       templateConfig !== undefined ? JSON.stringify(templateConfig) : undefined;
@@ -2031,13 +2048,21 @@ app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templa
   }
 });
 
+function resolveStoredLogoUrl(stored, dataDir) {
+  if (!stored) return null;
+  if (stored === UPLOADED_LOGO_URL || String(stored).startsWith(`${UPLOADED_LOGO_URL}?`)) {
+    return findLogoFile(dataDir) ? UPLOADED_LOGO_URL : null;
+  }
+  return stored;
+}
+
 // Get about settings
 app.get('/api/settings/about', attachUser, (req, res) => {
   try {
     const settings = db.prepare('SELECT * FROM about_settings LIMIT 1').get();
     res.json({
       id: settings.id,
-      logoUrl: settings.logo_url,
+      logoUrl: resolveStoredLogoUrl(settings.logo_url, dataDir),
       companyDescription: settings.company_description,
       additionalInfo: settings.additional_info,
       developerFooterHtml: settings.developer_footer_html
@@ -2048,12 +2073,35 @@ app.get('/api/settings/about', attachUser, (req, res) => {
 });
 
 // Update about settings
-app.put('/api/settings/about/:id', attachUser, requirePage('settings'), (req, res) => {
+app.put('/api/settings/about/:id', attachUser, requirePage('settings', 'templates'), (req, res) => {
   try {
     const { id } = req.params;
-    const { logoUrl, companyDescription, additionalInfo, developerFooterHtml } = req.body;
+    const existing = db.prepare('SELECT * FROM about_settings WHERE id = ?').get(id);
+    if (!existing) {
+      return res.status(404).json({ error: 'About settings not found' });
+    }
 
-    db.prepare("UPDATE about_settings SET logo_url = ?, company_description = ?, additional_info = ?, developer_footer_html = ?, updated_at = datetime('now') WHERE id = ?").run(logoUrl, companyDescription, additionalInfo, developerFooterHtml, id);
+    const sanitizedBody = sanitizeAboutSettingsBody(req.body || {});
+    let logoUrl = existing.logo_url;
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'logoUrl')) {
+      logoUrl = sanitizedBody.logoUrl ?? null;
+      if (logoUrl !== UPLOADED_LOGO_URL) {
+        deleteLogoFile(dataDir);
+      }
+    }
+    const companyDescription = Object.prototype.hasOwnProperty.call(req.body || {}, 'companyDescription')
+      ? req.body.companyDescription
+      : existing.company_description;
+    const additionalInfo = Object.prototype.hasOwnProperty.call(req.body || {}, 'additionalInfo')
+      ? req.body.additionalInfo
+      : existing.additional_info;
+    const developerFooterHtml = Object.prototype.hasOwnProperty.call(req.body || {}, 'developerFooterHtml')
+      ? req.body.developerFooterHtml
+      : existing.developer_footer_html;
+
+    db.prepare(
+      "UPDATE about_settings SET logo_url = ?, company_description = ?, additional_info = ?, developer_footer_html = ?, updated_at = datetime('now') WHERE id = ?"
+    ).run(logoUrl ?? null, companyDescription ?? null, additionalInfo ?? null, developerFooterHtml ?? null, id);
 
     const settings = db.prepare('SELECT * FROM about_settings WHERE id = ?').get(id);
     writeAudit(db, req, {
@@ -2064,11 +2112,73 @@ app.put('/api/settings/about/:id', attachUser, requirePage('settings'), (req, re
     });
     res.json({
       id: settings.id,
-      logoUrl: settings.logo_url,
+      logoUrl: resolveStoredLogoUrl(settings.logo_url, dataDir),
       companyDescription: settings.company_description,
       additionalInfo: settings.additional_info,
       developerFooterHtml: settings.developer_footer_html
     });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Shop logo file (uploaded PNG/JPG)
+app.get('/api/settings/about/logo', attachUser, (req, res) => {
+  try {
+    const logo = readLogoFile(dataDir);
+    if (!logo) {
+      return res.status(404).json({ error: 'No logo uploaded' });
+    }
+    res.setHeader('Content-Type', logo.mime);
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.send(logo.buffer);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/settings/about/logo', attachUser, requirePage('settings', 'templates'), (req, res) => {
+  try {
+    const { buffer, mime } = parseLogoUploadBody(req.body || {});
+    saveLogoFile(dataDir, buffer, mime);
+    const settings = db.prepare('SELECT * FROM about_settings LIMIT 1').get();
+    if (!settings) {
+      return res.status(404).json({ error: 'About settings not found' });
+    }
+    db.prepare(
+      "UPDATE about_settings SET logo_url = ?, updated_at = datetime('now') WHERE id = ?"
+    ).run(UPLOADED_LOGO_URL, settings.id);
+    writeAudit(db, req, {
+      action: 'update',
+      entity: 'about_settings',
+      entityId: settings.id,
+      summary: 'Uploaded shop logo',
+    });
+    res.json({ logoUrl: UPLOADED_LOGO_URL });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.delete('/api/settings/about/logo', attachUser, requirePage('settings', 'templates'), (req, res) => {
+  try {
+    deleteLogoFile(dataDir);
+    const settings = db.prepare('SELECT * FROM about_settings LIMIT 1').get();
+    if (settings) {
+      const stored = settings.logo_url;
+      if (stored === UPLOADED_LOGO_URL || String(stored || '').startsWith(`${UPLOADED_LOGO_URL}?`)) {
+        db.prepare(
+          "UPDATE about_settings SET logo_url = NULL, updated_at = datetime('now') WHERE id = ?"
+        ).run(settings.id);
+      }
+    }
+    writeAudit(db, req, {
+      action: 'update',
+      entity: 'about_settings',
+      entityId: settings?.id,
+      summary: 'Removed shop logo',
+    });
+    res.json({ logoUrl: null });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

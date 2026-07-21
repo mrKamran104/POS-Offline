@@ -1,13 +1,12 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useDeferredValue } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { useAuth } from '@/contexts/AuthContext';
+import { usePermissions } from '@/hooks/usePermissions';
 import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
 import { useAboutSettings } from '@/hooks/useAboutSettings';
+import { useAppInfo } from '@/hooks/useAppInfo';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -17,7 +16,6 @@ import {
   FileText,
   BarChart3,
   Printer,
-  ImageIcon,
   LayoutTemplate,
   ArrowLeft,
 } from 'lucide-react';
@@ -33,6 +31,16 @@ import {
   printA4Invoice,
   printA4Report,
 } from '@/lib/print';
+import { clampText, clampTemplateConfig, clampCompanyFields, getTextCountProps } from '@/lib/fieldLimits';
+import {
+  invalidateUploadedLogoCache,
+  isUploadedLogoRef,
+  resolveLogoUrl,
+} from '@/lib/logoAsset';
+import { api } from '@/lib/api';
+import { SetupPanel, SetupField, SetupToggleRow } from '@/components/setup/SetupForm';
+import { SetupPageIntro } from '@/components/setup/SetupPageIntro';
+import { ShopLogoField } from '@/components/setup/ShopLogoField';
 import { PrintPreviewFrame } from '@/components/PrintPreviewFrame';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
@@ -59,64 +67,75 @@ const SAMPLE_INVOICE: Invoice = {
   createdAt: new Date().toISOString(),
 };
 
-function Panel({
-  title,
-  children,
-  className,
+function DirectPrintPanel({
+  printers,
+  printerName,
+  printerHint,
+  silentPrint,
+  openCashDrawer,
+  cashDrawerAvailable,
+  onPrinterChange,
+  onSilentPrintChange,
+  onCashDrawerChange,
 }: {
-  title: string;
-  children: React.ReactNode;
-  className?: string;
+  printers: { name: string; displayName: string; isDefault: boolean }[];
+  printerName: string;
+  printerHint: string;
+  silentPrint: boolean;
+  openCashDrawer: boolean;
+  cashDrawerAvailable: boolean;
+  onPrinterChange: (name: string) => void;
+  onSilentPrintChange: (v: boolean) => void;
+  onCashDrawerChange: (v: boolean) => void;
 }) {
   return (
-    <div className={cn('rounded-md border border-border bg-card overflow-hidden', className)}>
-      <div className="border-b border-primary/15 bg-primary/[0.06] px-3 py-1.5">
-        <h2 className="text-xs font-bold uppercase tracking-wide text-primary">{title}</h2>
+    <div className="rounded border border-border overflow-hidden">
+      <div className="bg-muted/50 px-2 py-1 text-[10px] font-bold uppercase text-muted-foreground">
+        Direct print (desktop)
       </div>
-      <div className="p-3">{children}</div>
+      <div className="p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <SetupField
+          label="Thermal printer"
+          hint={printerHint ? `Selected: ${printerHint}` : 'Uses Windows default if none picked'}
+          className="sm:col-span-2"
+        >
+          <Select
+            value={printerName || '__default__'}
+            onValueChange={(v) => onPrinterChange(v === '__default__' ? '' : v)}
+          >
+            <SelectTrigger className="h-9">
+              <SelectValue placeholder="System default" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__default__">System default</SelectItem>
+              {printers.map((p) => (
+                <SelectItem key={p.name} value={p.name}>
+                  {p.displayName}
+                  {p.isDefault ? ' (default)' : ''}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SetupField>
+        <SetupToggleRow
+          label="Silent print"
+          hint="Print receipt directly — no confirmation dialog"
+          checked={silentPrint}
+          onCheckedChange={onSilentPrintChange}
+        />
+        <SetupToggleRow
+          label="Open cash drawer"
+          hint={
+            cashDrawerAvailable
+              ? 'Send drawer kick after each receipt prints'
+              : 'Only available in the Windows desktop app'
+          }
+          checked={openCashDrawer}
+          onCheckedChange={onCashDrawerChange}
+          disabled={!cashDrawerAvailable}
+        />
+      </div>
     </div>
-  );
-}
-
-function Field({
-  label,
-  children,
-  hint,
-  className,
-}: {
-  label: string;
-  children: React.ReactNode;
-  hint?: string;
-  className?: string;
-}) {
-  return (
-    <div className={cn('flex flex-col gap-1 min-w-0', className)}>
-      <Label className="text-xs font-semibold text-foreground/80">{label}</Label>
-      {children}
-      {hint ? <p className="text-[10px] text-muted-foreground">{hint}</p> : null}
-    </div>
-  );
-}
-
-function ToggleRow({
-  label,
-  hint,
-  checked,
-  onCheckedChange,
-}: {
-  label: string;
-  hint?: string;
-  checked: boolean;
-  onCheckedChange: (v: boolean) => void;
-}) {
-  return (
-    <label className="flex items-center justify-between gap-2 border-b border-border/70 px-2 py-1.5 last:border-0 cursor-pointer hover:bg-primary/[0.04]">
-      <span className="min-w-0">
-        <span className="text-xs font-medium block">{label}</span>
-        {hint ? <span className="text-[10px] text-muted-foreground">{hint}</span> : null}
-      </span>
-      <Switch checked={checked} onCheckedChange={onCheckedChange} />
-    </label>
   );
 }
 
@@ -127,10 +146,16 @@ const TABS: { id: TemplateTab; label: string; icon: typeof Receipt }[] = [
 ];
 
 export default function TemplatesPage() {
-  const { isAdmin, loading: authLoading } = useAuth();
+  const { canAccessPage } = usePermissions();
   const { toast } = useToast();
-  const { settings, loading, updateSettings } = useInvoiceSettings();
-  const { settings: aboutSettings, loading: aboutLoading, updateSettings: updateAbout } = useAboutSettings();
+  const { settings, loading, loadError, updateSettings } = useInvoiceSettings();
+  const {
+    settings: aboutSettings,
+    loading: aboutLoading,
+    loadError: aboutLoadError,
+    updateSettings: updateAbout,
+    refetch: refetchAbout,
+  } = useAboutSettings();
 
   const [companyForm, setCompanyForm] = useState({
     companyName: '',
@@ -139,38 +164,141 @@ export default function TemplatesPage() {
     email: '',
     footerText: '',
   });
-  const [logoUrl, setLogoUrl] = useState('');
+  const [logoPendingDataUrl, setLogoPendingDataUrl] = useState<string | null>(null);
+  const [logoRemoved, setLogoRemoved] = useState(false);
+  const [previewLogoResolved, setPreviewLogoResolved] = useState<string | null>(null);
   const [templateForm, setTemplateForm] = useState<PrintTemplateConfig>(DEFAULT_PRINT_TEMPLATE);
   const [saving, setSaving] = useState(false);
   const [printers, setPrinters] = useState<{ name: string; displayName: string; isDefault: boolean }[]>(
     []
   );
   const isDesktop = Boolean(typeof window !== 'undefined' && window.electronAPI?.isDesktop);
+  const canDirectPrint = Boolean(isDesktop && window.electronAPI?.printHtmlSilent);
+  const { isWindows, platform } = useAppInfo();
+  const cashDrawerAvailable =
+    isWindows || platform === 'win32' || /win/i.test(typeof navigator !== 'undefined' ? navigator.platform : '');
   const [activeTab, setActiveTab] = useState<TemplateTab>('thermal');
+  const [hydrated, setHydrated] = useState(false);
+  const [mountId] = useState(() => `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const [pageRestoreTick, setPageRestoreTick] = useState(0);
+  const hydratedForRef = useRef<string | null>(null);
+  const logoHydratedRef = useRef(false);
+  const allowed = canAccessPage('templates') || canAccessPage('settings');
 
   useEffect(() => {
-    if (!isDesktop || !window.electronAPI?.listPrinters) return;
+    if (!canDirectPrint || !window.electronAPI?.listPrinters) return;
     void window.electronAPI.listPrinters().then(setPrinters).catch(() => setPrinters([]));
-  }, [isDesktop]);
+  }, [canDirectPrint]);
 
-  useEffect(() => {
-    if (!loading) {
-      setCompanyForm({
+  const savedSnapshot = useMemo(() => {
+    if (loading || loadError || !settings.id || !hydrated) {
+      return null;
+    }
+    return {
+      company: {
         companyName: settings.companyName,
         address: settings.address,
         phone: settings.phone,
         email: settings.email,
         footerText: settings.footerText,
-      });
-      setTemplateForm(mergePrintTemplate(settings.templateConfig));
-    }
-  }, [loading, settings]);
+      },
+      template: mergePrintTemplate(settings.templateConfig),
+      logoUrl: aboutLoadError ? '' : aboutSettings.logoUrl || '',
+    };
+  }, [loading, loadError, settings, aboutSettings.logoUrl, aboutLoadError, hydrated]);
+
+  const logoDirty = useMemo(() => {
+    if (!savedSnapshot) return false;
+    const saved = savedSnapshot.logoUrl || '';
+    if (logoRemoved && saved) return true;
+    return Boolean(logoPendingDataUrl);
+  }, [savedSnapshot, logoRemoved, logoPendingDataUrl]);
+
+  const isDirty = useMemo(() => {
+    if (!savedSnapshot) return false;
+    return (
+      companyForm.companyName !== savedSnapshot.company.companyName ||
+      companyForm.address !== savedSnapshot.company.address ||
+      companyForm.phone !== savedSnapshot.company.phone ||
+      companyForm.email !== savedSnapshot.company.email ||
+      companyForm.footerText !== savedSnapshot.company.footerText ||
+      JSON.stringify(templateForm) !== JSON.stringify(savedSnapshot.template) ||
+      logoDirty
+    );
+  }, [savedSnapshot, companyForm, templateForm, logoDirty]);
+
+  const syncFormFromServer = () => {
+    setCompanyForm(
+      clampCompanyFields({
+        companyName: settings.companyName || '',
+        address: settings.address || '',
+        phone: settings.phone || '',
+        email: settings.email || '',
+        footerText: settings.footerText || '',
+      })
+    );
+    setTemplateForm(clampTemplateConfig(mergePrintTemplate(settings.templateConfig)));
+    setHydrated(true);
+  };
+
+  // Fresh sync when this page opens.
+  useLayoutEffect(() => {
+    if (loading || loadError || !settings.id) return;
+
+    const hydrateKey = `${mountId}:${pageRestoreTick}`;
+    if (hydratedForRef.current === hydrateKey) return;
+
+    syncFormFromServer();
+    hydratedForRef.current = hydrateKey;
+  }, [mountId, pageRestoreTick, loading, loadError, settings]);
+
+  useLayoutEffect(() => {
+    if (aboutLoading || aboutLoadError || !hydrated) return;
+    if (logoHydratedRef.current) return;
+    logoHydratedRef.current = true;
+    setLogoPendingDataUrl(null);
+    setLogoRemoved(false);
+  }, [aboutLoading, aboutLoadError, aboutSettings.logoUrl, hydrated]);
 
   useEffect(() => {
-    if (!aboutLoading) {
-      setLogoUrl(aboutSettings.logoUrl || '');
+    if (logoRemoved) {
+      setPreviewLogoResolved(null);
+      return;
     }
-  }, [aboutLoading, aboutSettings.logoUrl]);
+    if (logoPendingDataUrl) {
+      setPreviewLogoResolved(logoPendingDataUrl);
+      return;
+    }
+    let cancelled = false;
+    void resolveLogoUrl(aboutSettings.logoUrl).then((resolved) => {
+      if (!cancelled) setPreviewLogoResolved(resolved);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [logoRemoved, logoPendingDataUrl, aboutSettings.logoUrl]);
+
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        hydratedForRef.current = null;
+        logoHydratedRef.current = false;
+        setPageRestoreTick((tick) => tick + 1);
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
 
   const previewSettings = useMemo(
     () => ({
@@ -193,15 +321,21 @@ export default function TemplatesPage() {
     };
   }, [templateForm.taxEnabled, templateForm.taxRatePercent]);
 
-  const previewLogo = logoUrl.trim() || null;
+  const previewLogo = previewLogoResolved;
+
+  // Defer heavy preview rebuild so address/phone typing stays smooth.
+  const deferredSettings = useDeferredValue(previewSettings);
+  const deferredInvoice = useDeferredValue(previewInvoice);
+  const deferredLogo = useDeferredValue(previewLogo);
+  const deferredPaperWidth = useDeferredValue(templateForm.thermal.paperWidth);
 
   const thermalHtml = useMemo(
-    () => renderThermalReceiptHtml(previewInvoice, previewSettings, previewLogo),
-    [previewInvoice, previewSettings, previewLogo]
+    () => renderThermalReceiptHtml(deferredInvoice, deferredSettings, deferredLogo),
+    [deferredInvoice, deferredSettings, deferredLogo]
   );
   const a4Html = useMemo(
-    () => renderA4InvoiceHtml(previewInvoice, previewSettings, previewLogo),
-    [previewInvoice, previewSettings, previewLogo]
+    () => renderA4InvoiceHtml(deferredInvoice, deferredSettings, deferredLogo),
+    [deferredInvoice, deferredSettings, deferredLogo]
   );
   const reportHtml = useMemo(
     () =>
@@ -225,17 +359,17 @@ export default function TemplatesPage() {
             { name: 'Cooking Oil 1L', quantity: 36, revenue: 17280 },
           ],
         },
-        previewSettings,
-        previewLogo
+        deferredSettings,
+        deferredLogo
       ),
-    [previewSettings, previewLogo]
+    [deferredSettings, deferredLogo]
   );
 
-  if (!authLoading && !isAdmin) {
+  if (!loading && !allowed) {
     return <Navigate to="/" replace />;
   }
 
-  if (authLoading || loading || aboutLoading) {
+  if (loading) {
     return (
       <PageShell fillViewport>
         <div className="flex flex-1 items-center justify-center min-h-[400px]">
@@ -245,31 +379,80 @@ export default function TemplatesPage() {
     );
   }
 
+  if (loadError || !settings.id) {
+    return (
+      <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
+        <PageTitleBar title="Invoice Setup" icon={LayoutTemplate} subtitle="Could not load setup" />
+        <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+          Settings failed to load. Try again.
+        </div>
+      </PageShell>
+    );
+  }
+
   const handleSave = async () => {
+    if (!companyForm.companyName.trim()) {
+      toast({ title: 'Shop name is required', variant: 'destructive' });
+      return;
+    }
+    if (!hydrated) {
+      toast({ title: 'Still loading setup…', variant: 'destructive' });
+      return;
+    }
     setSaving(true);
     try {
-      await updateSettings({
-        ...companyForm,
-        templateConfig: {
-          ...templateForm,
-          currencySymbol: mergePrintTemplate(settings.templateConfig).currencySymbol,
-          timezone: mergePrintTemplate(settings.templateConfig).timezone,
-          lowStockThreshold: mergePrintTemplate(settings.templateConfig).lowStockThreshold,
-          enableDayClose: mergePrintTemplate(settings.templateConfig).enableDayClose,
-          taxEnabled: mergePrintTemplate(settings.templateConfig).taxEnabled,
-          taxRatePercent: mergePrintTemplate(settings.templateConfig).taxRatePercent,
-          taxLabel: mergePrintTemplate(settings.templateConfig).taxLabel,
-          expiryWarnDays: mergePrintTemplate(settings.templateConfig).expiryWarnDays,
-        },
-      });
-      if (aboutSettings.id) {
-        await updateAbout({ logoUrl: logoUrl.trim() || null });
+      const shopTpl = mergePrintTemplate(settings.templateConfig);
+      const savedLogo = savedSnapshot?.logoUrl || '';
+      const savedIsUpload = isUploadedLogoRef(savedLogo);
+
+      if (aboutSettings.id && logoDirty) {
+        if (logoPendingDataUrl) {
+          await api.uploadShopLogo({ dataUrl: logoPendingDataUrl });
+          invalidateUploadedLogoCache();
+        } else if (logoRemoved) {
+          if (savedIsUpload) {
+            await api.removeShopLogo();
+          } else if (savedLogo) {
+            await updateAbout({ logoUrl: null });
+          }
+          invalidateUploadedLogoCache();
+        }
       }
+
+      await updateSettings({
+        ...clampCompanyFields(companyForm),
+        templateConfig: clampTemplateConfig({
+          ...templateForm,
+          currencySymbol: shopTpl.currencySymbol,
+          timezone: shopTpl.timezone,
+          lowStockThreshold: shopTpl.lowStockThreshold,
+          enableDayClose: shopTpl.enableDayClose,
+          taxEnabled: shopTpl.taxEnabled,
+          taxRatePercent: shopTpl.taxRatePercent,
+          taxLabel: shopTpl.taxLabel,
+          expiryWarnDays: shopTpl.expiryWarnDays,
+        }),
+      });
+
+      if (logoDirty) {
+        setLogoPendingDataUrl(null);
+        setLogoRemoved(false);
+        await refetchAbout();
+        logoHydratedRef.current = true;
+      }
+
       toast({ title: 'Invoice setup saved' });
     } catch {
       toast({ title: 'Failed to save', variant: 'destructive' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const confirmLeaveIfDirty = (e: React.MouseEvent) => {
+    if (!isDirty) return;
+    if (!window.confirm('You have unsaved changes. Leave without saving?')) {
+      e.preventDefault();
     }
   };
 
@@ -328,16 +511,30 @@ export default function TemplatesPage() {
         ? 'A4 Invoice'
         : 'A4 Sales Report';
 
+  const selectedPrinterLabel = useMemo(() => {
+    const name = templateForm.thermal.printerName?.trim();
+    if (!name) {
+      const def = printers.find((p) => p.isDefault);
+      return def?.displayName || 'System default';
+    }
+    return printers.find((p) => p.name === name)?.displayName || name;
+  }, [templateForm.thermal.printerName, printers]);
+
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Invoice Setup"
         icon={LayoutTemplate}
-        subtitle="Shop identity · Receipt / invoice / report layout"
+        subtitle="Shop details & how bills print"
+        notice={
+          isDirty ? (
+            <span className="text-amber-700 dark:text-amber-400">Unsaved changes — click Save to apply.</span>
+          ) : undefined
+        }
         actions={
           <>
             <Button type="button" variant="outline" size="sm" className="h-8" asChild>
-              <Link to="/settings">
+              <Link to="/settings" onClick={confirmLeaveIfDirty}>
                 <ArrowLeft className="w-3.5 h-3.5 mr-1" />
                 Back to Settings
               </Link>
@@ -346,7 +543,13 @@ export default function TemplatesPage() {
               <Printer className="w-3.5 h-3.5 mr-1" />
               {activeTab === 'thermal' ? 'Test thermal' : activeTab === 'a4' ? 'Test A4' : 'Test report'}
             </Button>
-            <Button type="button" size="sm" className="h-8 font-bold" onClick={handleSave} disabled={saving}>
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 font-bold"
+              onClick={handleSave}
+              disabled={saving || !isDirty}
+            >
               {saving ? (
                 <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
               ) : (
@@ -359,86 +562,111 @@ export default function TemplatesPage() {
       />
 
       <div className="grid h-full min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.95fr)]">
-        <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain pr-0.5">
+        <div
+          className="min-h-0 min-w-0 overflow-y-auto overscroll-contain pr-0.5"
+          data-invoice-setup-form
+        >
           <div className="flex flex-col gap-2 pb-1">
-            <Panel title="Shop identity">
+            <SetupPageIntro>
+              Fill shop details first, then pick what shows on the bill. Preview updates on the right — save when it looks right.
+            </SetupPageIntro>
+
+            <SetupPanel title="Shop details" description="Name, contact and logo print on every bill.">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <Field label="Shop name *" className="sm:col-span-2">
+                <SetupField
+                  label="Shop name *"
+                  {...getTextCountProps('companyName', companyForm.companyName.length)}
+                  className="sm:col-span-2"
+                >
                   <Input
                     value={companyForm.companyName}
-                    onChange={(e) => setCompanyForm({ ...companyForm, companyName: e.target.value })}
+                    onChange={(e) =>
+                      setCompanyForm((prev) => ({
+                        ...prev,
+                        companyName: clampText('companyName', e.target.value),
+                      }))
+                    }
                     placeholder="Your shop name"
                     className="h-9"
                   />
-                </Field>
-                <Field label="Phone">
+                </SetupField>
+                <SetupField label="Phone" {...getTextCountProps('phone', companyForm.phone.length)}>
                   <Input
                     value={companyForm.phone}
-                    onChange={(e) => setCompanyForm({ ...companyForm, phone: e.target.value })}
+                    onChange={(e) =>
+                      setCompanyForm((prev) => ({
+                        ...prev,
+                        phone: clampText('phone', e.target.value),
+                      }))
+                    }
                     placeholder="03xx-xxxxxxx"
                     className="h-9"
                   />
-                </Field>
-                <Field label="Email">
+                </SetupField>
+                <SetupField label="Email" {...getTextCountProps('email', companyForm.email.length)}>
                   <Input
                     type="email"
                     value={companyForm.email}
-                    onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })}
+                    onChange={(e) =>
+                      setCompanyForm((prev) => ({
+                        ...prev,
+                        email: clampText('email', e.target.value),
+                      }))
+                    }
                     placeholder="shop@email.com"
                     className="h-9"
                   />
-                </Field>
-                <Field label="Address" className="sm:col-span-2">
+                </SetupField>
+                <SetupField
+                  label="Address"
+                  {...getTextCountProps('address', companyForm.address.length)}
+                  className="sm:col-span-2"
+                >
                   <Textarea
                     rows={2}
                     value={companyForm.address}
-                    onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })}
+                    onChange={(e) =>
+                      setCompanyForm((prev) => ({
+                        ...prev,
+                        address: clampText('address', e.target.value),
+                      }))
+                    }
                     placeholder="Shop address"
                     className="min-h-[56px] resize-none"
                   />
-                </Field>
-                <Field
-                  label="Logo URL"
-                  hint="PNG/JPG — A4 prints; thermal if Logo toggle is on"
+                </SetupField>
+                <ShopLogoField
+                  previewSrc={previewLogo}
+                  onPickFile={(dataUrl) => {
+                    setLogoPendingDataUrl(dataUrl);
+                    setLogoRemoved(false);
+                  }}
+                  onRemove={() => {
+                    setLogoPendingDataUrl(null);
+                    setLogoRemoved(true);
+                  }}
+                  onFileError={(message) => toast({ title: message, variant: 'destructive' })}
+                />
+                <SetupField
+                  label="Footer note"
+                  hint="Optional — returns policy, WhatsApp, thank-you line"
+                  {...getTextCountProps('footerText', companyForm.footerText.length)}
                   className="sm:col-span-2"
                 >
-                  <div className="flex gap-2 items-start">
-                    <div className="relative flex-1">
-                      <ImageIcon className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                      <Input
-                        value={logoUrl}
-                        onChange={(e) => setLogoUrl(e.target.value)}
-                        placeholder="https://yoursite.com/logo.png"
-                        className="h-9 pl-8"
-                      />
-                    </div>
-                    {previewLogo ? (
-                      <div className="h-9 w-14 shrink-0 rounded border bg-muted/40 flex items-center justify-center overflow-hidden">
-                        <img
-                          src={previewLogo}
-                          alt="Logo"
-                          className="max-h-8 max-w-full object-contain"
-                          onError={(e) => {
-                            (e.target as HTMLImageElement).style.display = 'none';
-                          }}
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-                </Field>
-                <Field label="Footer notes" className="sm:col-span-2">
                   <Input
                     value={companyForm.footerText}
-                    onChange={(e) => setCompanyForm({ ...companyForm, footerText: e.target.value })}
+                    onChange={(e) =>
+                      setCompanyForm((prev) => ({
+                        ...prev,
+                        footerText: clampText('footerText', e.target.value),
+                      }))
+                    }
                     placeholder="Returns within 7 days with receipt..."
                     className="h-9"
                   />
-                </Field>
+                </SetupField>
               </div>
-              <p className="mt-2 text-[10px] text-muted-foreground">
-                Currency ({templateForm.currencySymbol}) &amp; timezone — set in Settings
-              </p>
-            </Panel>
+            </SetupPanel>
 
             <div className="flex rounded-md border border-border overflow-hidden shrink-0">
               {TABS.map(({ id, label, icon: Icon }) => (
@@ -460,9 +688,9 @@ export default function TemplatesPage() {
             </div>
 
             {activeTab === 'thermal' && (
-              <Panel title="Thermal receipt · 58mm / 80mm">
+              <SetupPanel title="Thermal receipt" description="Small printer at the counter — 58mm or 80mm paper.">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3">
-                  <Field label="Paper width">
+                  <SetupField label="Paper width">
                     <Select
                       value={templateForm.thermal.paperWidth}
                       onValueChange={(v: '58mm' | '80mm') => updateThermal({ paperWidth: v })}
@@ -475,208 +703,216 @@ export default function TemplatesPage() {
                         <SelectItem value="80mm">80mm (standard)</SelectItem>
                       </SelectContent>
                     </Select>
-                  </Field>
-                  <Field label="Receipt title">
+                  </SetupField>
+                  <SetupField
+                    label="Receipt title"
+                    {...getTextCountProps('thermalReceiptLabel', templateForm.thermal.receiptLabel.length)}
+                  >
                     <Input
                       value={templateForm.thermal.receiptLabel}
-                      onChange={(e) => updateThermal({ receiptLabel: e.target.value })}
+                      onChange={(e) =>
+                        updateThermal({ receiptLabel: clampText('thermalReceiptLabel', e.target.value) })
+                      }
                       placeholder="SALE RECEIPT"
                       className="h-9"
                     />
-                  </Field>
-                  <Field label="Header line" className="sm:col-span-2">
+                  </SetupField>
+                  <SetupField
+                    label="Header line"
+                    {...getTextCountProps('thermalHeaderLine', templateForm.thermal.headerLine.length)}
+                    className="sm:col-span-2"
+                  >
                     <Input
                       value={templateForm.thermal.headerLine}
-                      onChange={(e) => updateThermal({ headerLine: e.target.value })}
+                      onChange={(e) =>
+                        updateThermal({ headerLine: clampText('thermalHeaderLine', e.target.value) })
+                      }
                       placeholder="Optional tagline"
                       className="h-9"
                     />
-                  </Field>
-                  <Field label="Thank you message" className="sm:col-span-2">
+                  </SetupField>
+                  <SetupField
+                    label="Thank you message"
+                    {...getTextCountProps('thermalThankYouLine', templateForm.thermal.thankYouLine.length)}
+                    className="sm:col-span-2"
+                  >
                     <Input
                       value={templateForm.thermal.thankYouLine}
-                      onChange={(e) => updateThermal({ thankYouLine: e.target.value })}
+                      onChange={(e) =>
+                        updateThermal({ thankYouLine: clampText('thermalThankYouLine', e.target.value) })
+                      }
                       className="h-9"
                     />
-                  </Field>
-                  <Field label="Extra footer" className="sm:col-span-2">
+                  </SetupField>
+                  <SetupField
+                    label="Extra footer"
+                    {...getTextCountProps('thermalFooterLine', templateForm.thermal.footerLine.length)}
+                    className="sm:col-span-2"
+                  >
                     <Input
                       value={templateForm.thermal.footerLine}
-                      onChange={(e) => updateThermal({ footerLine: e.target.value })}
+                      onChange={(e) =>
+                        updateThermal({ footerLine: clampText('thermalFooterLine', e.target.value) })
+                      }
                       placeholder="WhatsApp: 03xx..."
                       className="h-9"
                     />
-                  </Field>
+                  </SetupField>
                 </div>
                 <div className="rounded border border-border overflow-hidden">
                   <div className="bg-muted/50 px-2 py-1 text-[10px] font-bold uppercase text-muted-foreground">
                     Show on receipt
                   </div>
-                  <ToggleRow
+                  <SetupToggleRow
                     label="Logo"
-                    hint="Needs logo URL"
                     checked={templateForm.thermal.showLogo}
                     onCheckedChange={(c) => updateThermal({ showLogo: c })}
                   />
-                  <ToggleRow
+                  <SetupToggleRow
                     label="Address"
                     checked={templateForm.thermal.showAddress}
                     onCheckedChange={(c) => updateThermal({ showAddress: c })}
                   />
-                  <ToggleRow
+                  <SetupToggleRow
                     label="Phone"
                     checked={templateForm.thermal.showPhone}
                     onCheckedChange={(c) => updateThermal({ showPhone: c })}
                   />
-                  <ToggleRow
+                  <SetupToggleRow
                     label="Email"
                     checked={templateForm.thermal.showEmail}
                     onCheckedChange={(c) => updateThermal({ showEmail: c })}
                   />
-                  <ToggleRow
+                  <SetupToggleRow
                     label="Customer name"
                     checked={templateForm.thermal.showCustomer}
                     onCheckedChange={(c) => updateThermal({ showCustomer: c })}
                   />
-                  <ToggleRow
+                  <SetupToggleRow
                     label="Cashier / salesman"
                     checked={templateForm.thermal.showCashierLine || templateForm.thermal.showSalesman}
                     onCheckedChange={(c) => updateThermal({ showCashierLine: c, showSalesman: c })}
                   />
-                  <ToggleRow
+                  <SetupToggleRow
                     label="Payment & change"
-                    hint="Cash / card / credit / tendered"
                     checked={templateForm.thermal.showPayment}
                     onCheckedChange={(c) => updateThermal({ showPayment: c })}
                   />
                 </div>
-                {isDesktop && (
-                  <div className="mt-3 rounded border border-border overflow-hidden">
-                    <div className="bg-muted/50 px-2 py-1 text-[10px] font-bold uppercase text-muted-foreground">
-                      Direct print (desktop)
-                    </div>
-                    <div className="p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <Field label="Thermal printer" className="sm:col-span-2">
-                        <Select
-                          value={templateForm.thermal.printerName || '__default__'}
-                          onValueChange={(v) =>
-                            updateThermal({ printerName: v === '__default__' ? '' : v })
-                          }
-                        >
-                          <SelectTrigger className="h-9">
-                            <SelectValue placeholder="System default" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="__default__">System default</SelectItem>
-                            {printers.map((p) => (
-                              <SelectItem key={p.name} value={p.name}>
-                                {p.displayName}
-                                {p.isDefault ? ' (default)' : ''}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </Field>
-                      <ToggleRow
-                        label="Silent print"
-                        hint="Skip Windows print dialog"
-                        checked={templateForm.thermal.silentPrint}
-                        onCheckedChange={(c) => updateThermal({ silentPrint: c })}
-                      />
-                      <ToggleRow
-                        label="Open cash drawer"
-                        hint="ESC/POS kick after print (needs printer name)"
-                        checked={templateForm.thermal.openCashDrawer}
-                        onCheckedChange={(c) => updateThermal({ openCashDrawer: c })}
-                      />
-                    </div>
+                {canDirectPrint && (
+                  <div className="mt-3">
+                    <DirectPrintPanel
+                      printers={printers}
+                      printerName={templateForm.thermal.printerName}
+                      printerHint={selectedPrinterLabel}
+                      silentPrint={templateForm.thermal.silentPrint !== false}
+                      openCashDrawer={templateForm.thermal.openCashDrawer}
+                      cashDrawerAvailable={cashDrawerAvailable}
+                      onPrinterChange={(name) => updateThermal({ printerName: name })}
+                      onSilentPrintChange={(c) => updateThermal({ silentPrint: c })}
+                      onCashDrawerChange={(c) => updateThermal({ openCashDrawer: c })}
+                    />
                   </div>
                 )}
-              </Panel>
+              </SetupPanel>
             )}
 
             {activeTab === 'a4' && (
-              <Panel title="A4 invoice · Invoices page print">
+              <SetupPanel title="A4 invoice" description="Full-page invoice from the Invoices screen.">
                 <div className="space-y-2.5">
-                  <Field label="Document title">
+                  <SetupField
+                    label="Document title"
+                    {...getTextCountProps('a4InvoiceTitle', templateForm.a4.invoiceTitle.length)}
+                  >
                     <Input
                       value={templateForm.a4.invoiceTitle}
-                      onChange={(e) => updateA4({ invoiceTitle: e.target.value })}
+                      onChange={(e) =>
+                        updateA4({ invoiceTitle: clampText('a4InvoiceTitle', e.target.value) })
+                      }
                       placeholder="TAX INVOICE"
                       className="h-9"
                     />
-                  </Field>
+                  </SetupField>
                   <div className="rounded border border-border overflow-hidden">
                     <div className="bg-muted/50 px-2 py-1 text-[10px] font-bold uppercase text-muted-foreground">
                       Show on invoice
                     </div>
-                    <ToggleRow
+                    <SetupToggleRow
                       label="Logo"
-                      hint="Uses logo URL above"
                       checked={templateForm.a4.showLogo}
                       onCheckedChange={(c) => updateA4({ showLogo: c })}
                     />
-                    <ToggleRow
+                    <SetupToggleRow
                       label="Address"
                       checked={templateForm.a4.showAddress}
                       onCheckedChange={(c) => updateA4({ showAddress: c })}
                     />
-                    <ToggleRow
+                    <SetupToggleRow
                       label="Phone"
                       checked={templateForm.a4.showPhone}
                       onCheckedChange={(c) => updateA4({ showPhone: c })}
                     />
-                    <ToggleRow
+                    <SetupToggleRow
                       label="Email"
                       checked={templateForm.a4.showEmail}
                       onCheckedChange={(c) => updateA4({ showEmail: c })}
                     />
-                    <ToggleRow
+                    <SetupToggleRow
                       label="Customer name"
                       checked={templateForm.a4.showCustomer}
                       onCheckedChange={(c) => updateA4({ showCustomer: c })}
                     />
-                    <ToggleRow
+                    <SetupToggleRow
                       label="Salesman"
                       checked={templateForm.a4.showSalesman}
                       onCheckedChange={(c) => updateA4({ showSalesman: c })}
                     />
-                    <ToggleRow
+                    <SetupToggleRow
                       label="Payment details"
                       checked={templateForm.a4.showPayment}
                       onCheckedChange={(c) => updateA4({ showPayment: c })}
                     />
                   </div>
                 </div>
-              </Panel>
+              </SetupPanel>
             )}
 
             {activeTab === 'report' && (
-              <Panel title="A4 sales report · Analytics print">
+              <SetupPanel title="A4 sales report" description="Printed from Analytics and reports.">
                 <div className="space-y-2.5">
-                  <Field label="Report title">
+                  <SetupField
+                    label="Report title"
+                    {...getTextCountProps('reportTitle', templateForm.a4.reportTitle.length)}
+                  >
                     <Input
                       value={templateForm.a4.reportTitle}
-                      onChange={(e) => updateA4({ reportTitle: e.target.value })}
+                      onChange={(e) =>
+                        updateA4({ reportTitle: clampText('reportTitle', e.target.value) })
+                      }
                       className="h-9"
                     />
-                  </Field>
-                  <Field label="Report footer">
+                  </SetupField>
+                  <SetupField
+                    label="Report footer"
+                    {...getTextCountProps('reportFooter', templateForm.a4.reportFooter.length)}
+                  >
                     <Input
                       value={templateForm.a4.reportFooter}
-                      onChange={(e) => updateA4({ reportFooter: e.target.value })}
+                      onChange={(e) =>
+                        updateA4({ reportFooter: clampText('reportFooter', e.target.value) })
+                      }
                       className="h-9"
                     />
-                  </Field>
+                  </SetupField>
                   <div className="rounded border border-border overflow-hidden">
-                    <ToggleRow
+                    <SetupToggleRow
                       label="Show logo on report"
-                      checked={templateForm.a4.showLogo}
-                      onCheckedChange={(c) => updateA4({ showLogo: c })}
+                      checked={templateForm.a4.reportShowLogo}
+                      onCheckedChange={(c) => updateA4({ reportShowLogo: c })}
                     />
                   </div>
                 </div>
-              </Panel>
+              </SetupPanel>
             )}
           </div>
         </div>
@@ -693,7 +929,7 @@ export default function TemplatesPage() {
               <PrintPreviewFrame
                 html={thermalHtml}
                 variant="thermal"
-                paperWidth={templateForm.thermal.paperWidth}
+                paperWidth={deferredPaperWidth}
                 className="h-full"
               />
             )}
@@ -704,9 +940,7 @@ export default function TemplatesPage() {
               <PrintPreviewFrame html={reportHtml} variant="a4" className="h-full" />
             )}
           </div>
-          <div className="border-t border-border bg-muted/40 px-3 py-1 text-[10px] text-muted-foreground shrink-0">
-            Preview updates as you type · Save to apply on real prints
-          </div>
+          <div className="border-t border-border bg-muted/40 px-3 py-1 min-h-[22px] shrink-0" />
         </aside>
       </div>
     </PageShell>

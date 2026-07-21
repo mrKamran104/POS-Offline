@@ -219,12 +219,12 @@ function AppRoutes() {
         </ProtectedRoute>
       } />
       <Route path="/settings" element={
-        <ProtectedRoute page="settings">
+        <ProtectedRoute page={['settings', 'templates']}>
           <AppPage><SettingsPage /></AppPage>
         </ProtectedRoute>
       } />
       <Route path="/templates" element={
-        <ProtectedRoute page="templates">
+        <ProtectedRoute page={['settings', 'templates']}>
           <AppPage><Templates /></AppPage>
         </ProtectedRoute>
       } />

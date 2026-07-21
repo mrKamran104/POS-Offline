@@ -22,7 +22,42 @@ function getWindowsMachineGuid() {
   }
 }
 
+/** Stable Mac hardware UUID — survives RAM/CPU reporting changes. */
+function getMacHardwareUuid() {
+  if (process.platform !== 'darwin') return null;
+  try {
+    const out = execSync(
+      'ioreg -rd1 -c IOPlatformExpertDevice',
+      { encoding: 'utf8', timeout: 5000 }
+    );
+    const match = out.match(/"IOPlatformUUID"\s*=\s*"([^"]+)"/);
+    return match ? match[1].trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function hardwareId() {
+  return getWindowsMachineGuid() || getMacHardwareUuid() || 'no-hw-id';
+}
+
+/**
+ * Stable fingerprint material (Win + Mac).
+ * Omits totalmem / CPU model — those change and false-lock licenses.
+ */
 function buildFingerprintMaterial(stableSalt) {
+  const parts = [
+    os.hostname(),
+    os.platform(),
+    os.arch(),
+    hardwareId(),
+    stableSalt,
+  ];
+  return parts.join('|');
+}
+
+/** Pre-v2 material (included CPU + RAM) — used only to migrate existing devices. */
+function buildLegacyFingerprintMaterial(stableSalt) {
   const parts = [
     os.hostname(),
     os.platform(),
@@ -54,7 +89,28 @@ function getOrCreateDeviceId(userDataDir) {
       if (data.deviceId && data.stableSalt) {
         const material = buildFingerprintMaterial(data.stableSalt);
         const fingerprintHash = computeFingerprintHash(material);
+
         if (data.fingerprintHash && data.fingerprintHash !== fingerprintHash) {
+          const legacyHash = computeFingerprintHash(
+            buildLegacyFingerprintMaterial(data.stableSalt)
+          );
+          // Migrate old CPU/RAM-bound fingerprints without locking the shop.
+          if (data.fingerprintHash === legacyHash) {
+            const migrated = {
+              ...data,
+              fingerprintHash,
+              fingerprintMeta: {
+                hostname: os.hostname(),
+                platform: process.platform,
+                arch: os.arch(),
+                hasWindowsGuid: Boolean(getWindowsMachineGuid()),
+                hasMacUuid: Boolean(getMacHardwareUuid()),
+                fingerprintVersion: 2,
+              },
+            };
+            fs.writeFileSync(file, JSON.stringify(migrated, null, 2), 'utf8');
+            return migrated;
+          }
           return {
             ...data,
             fingerprintMismatch: true,
@@ -83,9 +139,9 @@ function getOrCreateDeviceId(userDataDir) {
       hostname: os.hostname(),
       platform: process.platform,
       arch: os.arch(),
-      cpuModel: os.cpus()[0]?.model,
-      totalMem: os.totalmem(),
       hasWindowsGuid: Boolean(getWindowsMachineGuid()),
+      hasMacUuid: Boolean(getMacHardwareUuid()),
+      fingerprintVersion: 2,
     },
   };
 

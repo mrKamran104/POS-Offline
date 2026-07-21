@@ -12,16 +12,9 @@ import { DeveloperFooter } from '@/components/DeveloperFooter';
 import { BRAND } from '@/lib/branding';
 import { getDefaultRoute } from '@/lib/permissions';
 import { notifyError } from '@/lib/notifyError';
-import { TIMEZONE_OPTIONS } from '@/lib/shopLocale';
+import { DEFAULT_CURRENCY, DEFAULT_TIMEZONE } from '@/lib/shopLocale';
 import { z } from 'zod';
 import { cn } from '@/lib/utils';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 
 const loginSchema = z.object({
@@ -142,8 +135,6 @@ export default function Auth() {
   const [fullName, setFullName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [shopPhone, setShopPhone] = useState('');
-  const [currencySymbol, setCurrencySymbol] = useState('Rs');
-  const [timezone, setTimezone] = useState('Asia/Karachi');
   const [loadDemo, setLoadDemo] = useState(true);
   const [setupStep, setSetupStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -272,8 +263,8 @@ export default function Auth() {
         fullName,
         companyName: companyName.trim(),
         phone: shopPhone.trim(),
-        currencySymbol: currencySymbol.trim() || 'Rs',
-        timezone: timezone || 'Asia/Karachi',
+        currencySymbol: DEFAULT_CURRENCY,
+        timezone: DEFAULT_TIMEZONE,
         loadDemo,
       });
 
@@ -388,31 +379,6 @@ export default function Auth() {
                     onChange={(e) => setShopPhone(e.target.value)}
                     className="h-8 text-sm"
                   />
-                </FormRow>
-                <FormRow label="Currency" htmlFor="currencySymbol">
-                  <Input
-                    id="currencySymbol"
-                    type="text"
-                    placeholder="Rs"
-                    value={currencySymbol}
-                    onChange={(e) => setCurrencySymbol(e.target.value)}
-                    maxLength={8}
-                    className="h-8 text-sm max-w-[120px]"
-                  />
-                </FormRow>
-                <FormRow label="Timezone" htmlFor="timezone">
-                  <Select value={timezone} onValueChange={setTimezone}>
-                    <SelectTrigger id="timezone" className="h-8 text-sm">
-                      <SelectValue placeholder="Select timezone" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {TIMEZONE_OPTIONS.map((tz) => (
-                        <SelectItem key={tz.value} value={tz.value}>
-                          {tz.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
                 </FormRow>
               </>
             )}

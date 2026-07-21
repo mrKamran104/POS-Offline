@@ -8,7 +8,7 @@ type Props = {
   subtitle?: string;
   actions?: React.ReactNode;
   className?: string;
-  /** Soft alert line under subtitle (e.g. day closed) */
+  /** Inline after title (e.g. unsaved warning, day closed) */
   notice?: React.ReactNode;
 };
 
@@ -29,11 +29,13 @@ export function PageTitleBar({ title, icon: Icon, subtitle, actions, className, 
         <span className="h-5 w-1 rounded-full bg-primary shrink-0" aria-hidden />
         {Icon && <Icon className="h-5 w-5 text-primary shrink-0" aria-hidden />}
         <div className="min-w-0">
-          <h1 className="text-base sm:text-lg font-bold leading-tight text-foreground truncate">{title}</h1>
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+            <h1 className="text-base sm:text-lg font-bold leading-tight text-foreground truncate">{title}</h1>
+            {notice ? <div className="min-w-0 text-[11px] leading-snug font-normal">{notice}</div> : null}
+          </div>
           {subtitle && (
             <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{subtitle}</p>
           )}
-          {notice && <div className="mt-1 text-[11px] leading-snug">{notice}</div>}
         </div>
       </div>
       {actions && (

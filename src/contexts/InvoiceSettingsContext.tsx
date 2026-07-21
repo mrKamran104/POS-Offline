@@ -16,6 +16,8 @@ const defaultSettings: InvoiceSettings = {
 interface InvoiceSettingsContextType {
   settings: InvoiceSettings;
   loading: boolean;
+  /** True when fetch failed or settings id is missing after load. */
+  loadError: boolean;
   updateSettings: (updates: Partial<InvoiceSettings>) => Promise<void>;
   refetch: () => Promise<void>;
 }
@@ -25,10 +27,16 @@ const InvoiceSettingsContext = createContext<InvoiceSettingsContextType | undefi
 export function InvoiceSettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<InvoiceSettings>(defaultSettings);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   const fetchSettings = useCallback(async () => {
     try {
       const data = await api.getInvoiceSettings();
+      if (!data?.id) {
+        setLoadError(true);
+        setLoading(false);
+        return;
+      }
       setSettings({
         id: data.id,
         companyName: data.companyName,
@@ -38,8 +46,10 @@ export function InvoiceSettingsProvider({ children }: { children: ReactNode }) {
         footerText: data.footerText || '',
         templateConfig: mergePrintTemplate(data.templateConfig),
       });
+      setLoadError(false);
     } catch (error) {
       console.error('Error fetching invoice settings:', error);
+      setLoadError(true);
     }
     setLoading(false);
   }, []);
@@ -49,6 +59,9 @@ export function InvoiceSettingsProvider({ children }: { children: ReactNode }) {
   }, [fetchSettings]);
 
   const updateSettings = async (updates: Partial<InvoiceSettings>) => {
+    if (!settings.id) {
+      throw new Error('Invoice settings not loaded');
+    }
     await api.updateInvoiceSettings(settings.id, {
       companyName: updates.companyName ?? settings.companyName,
       address: updates.address ?? settings.address,
@@ -61,7 +74,9 @@ export function InvoiceSettingsProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <InvoiceSettingsContext.Provider value={{ settings, loading, updateSettings, refetch: fetchSettings }}>
+    <InvoiceSettingsContext.Provider
+      value={{ settings, loading, loadError, updateSettings, refetch: fetchSettings }}
+    >
       {children}
     </InvoiceSettingsContext.Provider>
   );

@@ -219,7 +219,10 @@ function NavContent({
             <div className="space-y-0.5">
               {group.items.map((item) => {
                 const Icon = item.icon;
-                const isActive = pathname === item.href;
+                const isActive =
+                  pathname === item.href ||
+                  (item.page === 'settings' &&
+                    (pathname === '/settings' || pathname === '/templates'));
                 const link = (
                   <Link
                     to={item.href}
@@ -279,10 +282,11 @@ function NavContent({
                   {session && (
                     <div className="space-y-0.5 text-muted-foreground">
                       <p>
-                        Login: <span className="text-foreground tabular-nums">{session.loginLabel}</span>
+                        Login Time:{' '}
+                        <span className="text-foreground tabular-nums">{session.loginLabel}</span>
                       </p>
                       <p>
-                        Session:{' '}
+                        Session Time:{' '}
                         <span className="text-foreground tabular-nums">{session.elapsed}</span>
                       </p>
                     </div>
@@ -336,11 +340,11 @@ function NavContent({
                 {session && (
                   <div className="text-[10px] leading-snug text-muted-foreground space-y-0.5">
                     <p className="flex justify-between gap-2">
-                      <span>Login</span>
+                      <span>Login Time</span>
                       <span className="tabular-nums text-sidebar-foreground/75">{session.loginLabel}</span>
                     </p>
                     <p className="flex justify-between gap-2">
-                      <span>Session</span>
+                      <span>Session Time</span>
                       <span className="tabular-nums text-sidebar-foreground/75">{session.elapsed}</span>
                     </p>
                   </div>
@@ -398,7 +402,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
     () =>
       NAV_GROUPS.map((g) => ({
         ...g,
-        items: g.items.filter((item) => {
+        items: g.items
+          .map((item) =>
+            item.page === 'settings'
+              ? {
+                  ...item,
+                  href: canAccessPage('settings') ? '/settings' : '/templates',
+                }
+              : item
+          )
+          .filter((item) => {
           if (item.page === 'dayClose' && !enableDayClose) return false;
           if (item.page === 'products') {
             return (

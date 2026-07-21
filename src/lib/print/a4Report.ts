@@ -17,8 +17,20 @@ const REPORT_CSS = `
     gap: 20px;
   }
   .logo { max-height: 48px; max-width: 140px; object-fit: contain; margin-bottom: 8px; display: block; }
-  .header h1 { font-size: 20px; font-weight: bold; margin-bottom: 4px; }
-  .header p { font-size: 12px; color: #555; line-height: 1.45; }
+  .header h1 {
+    font-size: 20px;
+    font-weight: bold;
+    margin-bottom: 4px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .header p {
+    font-size: 12px;
+    color: #555;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
   .report-title { font-size: 18px; font-weight: bold; text-align: right; letter-spacing: 0.5px; }
   .report-date { font-size: 12px; color: #555; text-align: right; margin-top: 4px; }
   .period {
@@ -113,7 +125,7 @@ export function renderA4ReportHtml(
       <div class="header">
         <div class="header-top">
           <div>
-            ${logoUrl && tpl.a4.showLogo ? `<img class="logo" src="${escapeHtml(logoUrl)}" alt="" />` : ''}
+            ${logoUrl && tpl.a4.reportShowLogo ? `<img class="logo" src="${escapeHtml(logoUrl)}" alt="" />` : ''}
             <h1>${escapeHtml(settings.companyName)}</h1>
             ${settings.address ? `<p>${multilineHtml(settings.address)}</p>` : ''}
           </div>

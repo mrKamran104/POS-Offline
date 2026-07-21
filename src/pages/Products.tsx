@@ -59,6 +59,9 @@ import { createAfterDemoMutex } from '@/lib/demoCleared';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
+import { SetupField } from '@/components/setup/SetupForm';
+import { getLowStockCounterProps } from '@/lib/fieldLimits';
+import { emptyProductForm } from '@/lib/stockAlerts';
 
 const PAGE_SIZE = 50;
 
@@ -95,14 +98,14 @@ const EMPTY_FORM: FormState = {
   sellingPrice: '',
   wholesalePrice: '',
   stock: '0',
-  reorderLevel: '5',
+  reorderLevel: '10',
   maxStock: '0',
   batchNo: '',
   expiryDate: '',
   description: '',
 };
 
-function productToForm(p: Product): FormState {
+function productToForm(p: Product, defaultReorder: number): FormState {
   return {
     name: p.name,
     sku: p.sku,
@@ -115,7 +118,7 @@ function productToForm(p: Product): FormState {
     sellingPrice: String(p.sellingPrice ?? ''),
     wholesalePrice: String(p.wholesalePrice ?? ''),
     stock: String(p.stock ?? 0),
-    reorderLevel: String(p.reorderLevel ?? 5),
+    reorderLevel: String(p.reorderLevel ?? defaultReorder),
     maxStock: String(p.maxStock ?? 0),
     batchNo: p.batchNo || '',
     expiryDate: toDateInputValue(p.expiryDate),
@@ -174,7 +177,8 @@ function Field({
 export default function Products() {
   const { mergeProducts, removeProduct } = usePOS();
   const { can, canViewCostPrice, canAccessPage } = usePermissions();
-  const { formatMoney, currency } = useShopLocale();
+  const { formatMoney, currency, defaultReorderLevel, isProductLowStock: isLowStockItem } =
+    useShopLocale();
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -291,14 +295,14 @@ export default function Products() {
   const handleClear = () => {
     setSelectedId(null);
     setSelectedProduct(null);
-    setForm(EMPTY_FORM);
+    setForm({ ...EMPTY_FORM, reorderLevel: emptyProductForm(defaultReorderLevel) });
     setTimeout(() => nameRef.current?.focus(), 50);
   };
 
   const loadItem = (product: Product) => {
     setSelectedId(product.id);
     setSelectedProduct(product);
-    setForm(productToForm(product));
+    setForm(productToForm(product, defaultReorderLevel));
   };
 
   const refreshList = () => {
@@ -338,7 +342,7 @@ export default function Products() {
       sellingPrice: retail,
       wholesalePrice: wholesale,
       stock,
-      reorderLevel: Number.isNaN(reorder) ? 5 : Math.max(0, reorder),
+      reorderLevel: Number.isNaN(reorder) ? defaultReorderLevel : Math.max(0, reorder),
       maxStock: Number.isNaN(maxStock) ? 0 : Math.max(0, maxStock),
       category: form.category.trim(),
       description: form.description.trim(),
@@ -361,7 +365,7 @@ export default function Products() {
         const updated = (await api.updateProduct(selectedId, payload)) as Product;
         mergeProducts([updated]);
         setSelectedProduct(updated);
-        setForm(productToForm(updated));
+        setForm(productToForm(updated, defaultReorderLevel));
         toast({ title: 'Item updated', description: payload.name });
         await loadPage(page, searchTerm, categoryFilter);
         void loadCategories();
@@ -676,15 +680,20 @@ export default function Products() {
                 className="h-9"
               />
             </Field>
-            <Field label="Reorder Level">
+            <SetupField
+              label="Reorder level"
+              hint={`Alert when stock is at or below this — shop default ${defaultReorderLevel} units`}
+              {...getLowStockCounterProps(form.reorderLevel)}
+            >
               <Input
                 type="number"
                 min="0"
+                max={500}
                 value={form.reorderLevel}
                 onChange={(e) => setField('reorderLevel', e.target.value)}
                 className="h-9"
               />
-            </Field>
+            </SetupField>
             <Field label="Max stock">
               <Input
                 type="number"
@@ -836,8 +845,7 @@ export default function Products() {
                 />
               ) : (
                 pageItems.map((product) => {
-                  const low =
-                    product.stock <= (product.reorderLevel ?? 5) && product.stock > 0;
+                  const low = isLowStockItem(product);
                   const out = product.stock === 0;
                   const expired = isExpired(product.expiryDate);
                   return (

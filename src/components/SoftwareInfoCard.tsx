@@ -23,10 +23,34 @@ export function SoftwareInfoCard() {
       toast({ title: result.message || 'Desktop app required for auto-updates' });
     } else if (result.status === 'error') {
       toast({ title: result.message || 'Update check failed', variant: 'destructive' });
+    } else if (result.status === 'available') {
+      toast({
+        title: result.version ? `Update available · v${result.version}` : 'Update available',
+      });
+    } else if (result.status === 'not-available' || result.status === 'up-to-date') {
+      toast({ title: result.message || 'You are up to date' });
     } else {
-      toast({ title: 'Checking for updates...' });
+      toast({ title: result.message || 'Checking for updates…' });
     }
   };
+
+  const handleOpenDataFolder = async () => {
+    const result = await openDataFolder();
+    if (!result.ok) {
+      toast({
+        title: result.error || 'Could not open data folder',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  const dbPath =
+    info?.dbPath ||
+    (info?.userDataDir || info?.dataDir
+      ? `${(info.userDataDir || info.dataDir || '').replace(/[\\/]+$/, '')}${
+          (info.userDataDir || info.dataDir || '').includes('\\') ? '\\' : '/'
+        }pos.db`
+      : null);
 
   if (loading) {
     return (
@@ -42,7 +66,7 @@ export function SoftwareInfoCard() {
   }
 
   return (
-    <div className="rounded-md border border-border bg-card overflow-hidden h-full">
+    <div className="rounded-md border border-border bg-card overflow-hidden">
       <div className="border-b border-primary/15 bg-primary/[0.06] px-3 py-1.5">
         <h2 className="text-xs font-bold uppercase tracking-wide text-primary">Software info</h2>
       </div>
@@ -57,17 +81,17 @@ export function SoftwareInfoCard() {
             </Badge>
           )}
           <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-5">
-            {isDesktop ? 'Desktop' : 'Web'}
+            {isDesktop ? (info?.platform === 'darwin' ? 'Mac' : info?.platform === 'win32' ? 'Windows' : 'Desktop') : 'Web'}
           </Badge>
         </div>
 
         {isDesktop && (
           <div className="flex flex-wrap gap-1.5">
-            <Button variant="outline" size="sm" className="h-7 text-xs" onClick={handleCheckUpdates}>
+            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={handleCheckUpdates}>
               <RefreshCw className="w-3 h-3 mr-1" />
               Check updates
             </Button>
-            <Button variant="outline" size="sm" className="h-7 text-xs" onClick={openDataFolder}>
+            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void handleOpenDataFolder()}>
               <FolderOpen className="w-3 h-3 mr-1" />
               Data folder
             </Button>
@@ -83,21 +107,21 @@ export function SoftwareInfoCard() {
         )}
 
         {updateStatus?.status === 'available' && (
-          <Button size="sm" className="h-7 text-xs" onClick={() => downloadUpdate()}>
+          <Button type="button" size="sm" className="h-7 text-xs" onClick={() => downloadUpdate()}>
             <Download className="w-3 h-3 mr-1" />
             Download update
           </Button>
         )}
 
         {updateStatus?.status === 'downloaded' && (
-          <Button size="sm" className="h-7 text-xs" onClick={() => installUpdate()}>
+          <Button type="button" size="sm" className="h-7 text-xs" onClick={() => installUpdate()}>
             Restart & install
           </Button>
         )}
 
-        {isDesktop && info?.userDataDir && (
+        {isDesktop && dbPath && (
           <p className="text-[10px] text-muted-foreground break-all leading-relaxed border-t border-border/70 pt-2 font-mono">
-            {info.userDataDir}/pos.db
+            {dbPath}
           </p>
         )}
       </div>

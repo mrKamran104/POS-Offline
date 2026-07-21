@@ -1,5 +1,9 @@
 /** Product expiry helpers for POS FEFO warnings and stock reports. */
 
+import { isProductLowStock, resolveReorderLevel } from '@/lib/stockAlerts';
+
+export { isProductLowStock, resolveReorderLevel };
+
 export function toExpiryKey(expiryDate?: string | null): string | null {
   if (!expiryDate) return null;
   const m = String(expiryDate).trim().match(/^(\d{4}-\d{2}-\d{2})/);
@@ -55,16 +59,12 @@ export function expiryWarnMessage(
   return null;
 }
 
+/** @deprecated Use isProductLowStock(product, defaultReorder) */
 export function isLowStock(
   product: { stock?: number; reorderLevel?: number | null },
-  threshold: number
+  defaultReorder: number
 ): boolean {
-  const stock = Number(product.stock) || 0;
-  if (stock <= 0) return false;
-  const reorder = Number(product.reorderLevel);
-  const limit =
-    Number.isFinite(reorder) && reorder > 0 ? reorder : Math.max(1, threshold);
-  return stock <= limit;
+  return isProductLowStock(product, defaultReorder);
 }
 
 export type InventoryAlertCounts = {
@@ -83,7 +83,7 @@ export function countInventoryAlerts(
   let expiring = 0;
   for (const p of products) {
     const stock = Number(p.stock) || 0;
-    if (isLowStock(p, opts.lowStockThreshold)) low += 1;
+    if (isProductLowStock(p, opts.lowStockThreshold)) low += 1;
     if (stock <= 0) continue;
     const { status } = getExpiryStatus(p.expiryDate, opts.expiryWarnDays);
     if (status === 'expired') expired += 1;
