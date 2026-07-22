@@ -1,26 +1,41 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Monitor } from 'lucide-react';
-import { api, LicenseDevice } from '@/lib/api';
+import { api, LicenseDevice, Paginated } from '@/lib/api';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { DeviceStatusBadge } from '@/components/ui/StatusBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Alert } from '@/components/ui/Alert';
+import { Pagination, emptyPage } from '@/components/ui/Pagination';
+
+const PAGE_SIZE = 25;
 
 export default function Devices() {
   const [devices, setDevices] = useState<LicenseDevice[]>([]);
+  const [meta, setMeta] = useState<Paginated<LicenseDevice>>(emptyPage(PAGE_SIZE));
   const [filter, setFilter] = useState('active');
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    setPage(1);
+  }, [filter]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setLoadError('');
     api
-      .devices(filter ? { status: filter } : undefined)
-      .then((rows) => {
-        if (!cancelled) setDevices(rows);
+      .devices({
+        ...(filter ? { status: filter } : {}),
+        page,
+        limit: PAGE_SIZE,
+      })
+      .then((data) => {
+        if (cancelled) return;
+        setDevices(data.items);
+        setMeta(data);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -32,7 +47,7 @@ export default function Devices() {
     return () => {
       cancelled = true;
     };
-  }, [filter]);
+  }, [filter, page]);
 
   return (
     <div>
@@ -65,7 +80,7 @@ export default function Devices() {
               <div key={i} className="skeleton h-16 w-full rounded-xl" />
             ))}
           </div>
-        ) : loadError ? (
+        ) : loadError && !devices.length ? (
           <div className="space-y-3 py-4 text-center">
             <Alert type="error">{loadError}</Alert>
           </div>
@@ -109,7 +124,9 @@ export default function Devices() {
                         </span>
                       </td>
                       <td className="capitalize">{d.platform || '-'}</td>
-                      <td><DeviceStatusBadge status={d.status} /></td>
+                      <td>
+                        <DeviceStatusBadge status={d.status} />
+                      </td>
                       <td className="text-slate-500">
                         {d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleString() : '-'}
                       </td>
@@ -156,6 +173,8 @@ export default function Devices() {
                 </div>
               ))}
             </div>
+
+            <Pagination meta={meta} onPageChange={setPage} />
           </>
         )}
       </div>

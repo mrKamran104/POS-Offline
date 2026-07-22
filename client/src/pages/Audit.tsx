@@ -1,38 +1,49 @@
 import { useEffect, useState } from 'react';
 import { ScrollText } from 'lucide-react';
-import { api, AuditLog } from '@/lib/api';
+import { api, AuditLog, Paginated } from '@/lib/api';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { Alert } from '@/components/ui/Alert';
+import { Pagination, emptyPage } from '@/components/ui/Pagination';
+
+const PAGE_SIZE = 25;
 
 export default function Audit() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [meta, setMeta] = useState<Paginated<AuditLog>>(emptyPage(PAGE_SIZE));
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setLoadError('');
     api
-      .auditLogs()
+      .auditLogs({ page, limit: PAGE_SIZE })
       .then((data) => {
-        setLogs(data);
-        setLoadError('');
+        if (cancelled) return;
+        setLogs(data.items);
+        setMeta(data);
       })
       .catch((err) => {
-        setLogs([]);
+        if (cancelled) return;
         setLoadError(err instanceof Error ? err.message : 'Failed to load audit log');
       })
-      .finally(() => setLoading(false));
-  }, []);
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [page]);
 
-  if (loading) return <LoadingState label="Loading audit log..." />;
+  if (loading && !logs.length && !loadError) return <LoadingState label="Loading audit log..." />;
 
   return (
     <div>
-      <PageHeader
-        title="Audit log"
-        subtitle="Track all admin actions and changes"
-      />
+      <PageHeader title="Audit log" subtitle="Track all admin actions and changes" />
 
       {loadError && (
         <div className="mb-4">
@@ -41,7 +52,13 @@ export default function Audit() {
       )}
 
       <div className="card">
-        {!logs.length ? (
+        {loadError && !logs.length ? (
+          <div className="space-y-3 py-4 text-center">
+            <button type="button" className="btn-secondary" onClick={() => setPage(1)}>
+              Retry
+            </button>
+          </div>
+        ) : !logs.length ? (
           <EmptyState
             icon={ScrollText}
             title="No audit entries"
@@ -95,6 +112,8 @@ export default function Audit() {
                 </div>
               ))}
             </div>
+
+            <Pagination meta={meta} onPageChange={setPage} />
           </>
         )}
       </div>

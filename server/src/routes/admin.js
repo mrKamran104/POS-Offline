@@ -23,6 +23,7 @@ import {
   clearLoginFailures,
 } from '../middleware/loginLockout.js';
 import { validatePasswordStrength, normalizeEmail } from '../utils/passwordPolicy.js';
+import { parsePagination, paginatedJson } from '../utils/pagination.js';
 
 function sendError(res, error) {
   if (error?.code === '22P02') {
@@ -191,7 +192,9 @@ router.patch('/me', async (req, res) => {
 
 router.get('/dashboard', async (req, res) => {
   try {
-    const [total, active, blocked, expiringSoon, totalDevices] = await Promise.all([
+    const { page, limit, offset } = parsePagination(req.query, { defaultLimit: 15, maxLimit: 50 });
+
+    const [total, active, blocked, expiringSoon, totalDevices, eventsCount] = await Promise.all([
       query('SELECT COUNT(*)::int AS c FROM licenses'),
       query("SELECT COUNT(*)::int AS c FROM licenses WHERE status = 'active' AND current_validation_until >= NOW()"),
       query("SELECT COUNT(*)::int AS c FROM licenses WHERE status = 'blocked'"),
@@ -201,15 +204,19 @@ router.get('/dashboard', async (req, res) => {
          AND current_validation_until < NOW() + INTERVAL '7 days'`
       ),
       query("SELECT COUNT(*)::int AS c FROM license_devices WHERE status = 'active'"),
+      query('SELECT COUNT(*)::int AS c FROM license_events'),
     ]);
 
     const recentEvents = await query(
       `SELECT le.*, l.license_key, l.customer_name
        FROM license_events le
        JOIN licenses l ON l.id = le.license_id
-       ORDER BY le.created_at DESC LIMIT 15`
+       ORDER BY le.created_at DESC
+       LIMIT $1 OFFSET $2`,
+      [limit, offset]
     );
 
+    const eventsTotal = eventsCount.rows[0].c;
     res.json({
       stats: {
         totalLicenses: total.rows[0].c,
@@ -218,15 +225,20 @@ router.get('/dashboard', async (req, res) => {
         expiringSoon: expiringSoon.rows[0].c,
         activeDevices: totalDevices.rows[0].c,
       },
-      recentEvents: recentEvents.rows.map((e) => ({
-        id: e.id,
-        eventType: e.event_type,
-        licenseKey: e.license_key,
-        customerName: e.customer_name,
-        deviceId: e.device_id,
-        createdAt: e.created_at,
-        details: e.details,
-      })),
+      recentEvents: paginatedJson(
+        recentEvents.rows.map((e) => ({
+          id: e.id,
+          eventType: e.event_type,
+          licenseKey: e.license_key,
+          customerName: e.customer_name,
+          deviceId: e.device_id,
+          createdAt: e.created_at,
+          details: e.details,
+        })),
+        eventsTotal,
+        page,
+        limit
+      ),
     });
   } catch (error) {
     sendError(res, error);
@@ -297,17 +309,24 @@ router.delete('/plans/:id', async (req, res) => {
 
 // --- Licenses CRUD ---
 
-router.get('/licenses', async (_req, res) => {
+router.get('/licenses', async (req, res) => {
   try {
+    const { page, limit, offset } = parsePagination(req.query, { defaultLimit: 25, maxLimit: 100 });
+
+    const countResult = await query('SELECT COUNT(*)::int AS c FROM licenses');
+    const total = countResult.rows[0].c;
+
     const result = await query(
       `SELECT l.*,
         p.name AS plan_display_name,
         (SELECT COUNT(*)::int FROM license_devices d WHERE d.license_id = l.id AND d.status = 'active') AS active_devices
        FROM licenses l
        LEFT JOIN license_plans p ON p.slug = l.plan_name
-       ORDER BY l.created_at DESC LIMIT 500`
+       ORDER BY l.created_at DESC
+       LIMIT $1 OFFSET $2`,
+      [limit, offset]
     );
-    res.json(result.rows.map((r) => formatLicense(r, r.active_devices)));
+    res.json(paginatedJson(result.rows.map((r) => formatLicense(r, r.active_devices)), total, page, limit));
   } catch (error) {
     sendError(res, error);
   }
@@ -380,6 +399,19 @@ router.post('/licenses', async (req, res) => {
 router.get('/licenses/:id', async (req, res) => {
   try {
     const { id } = req.params;
+    const eventsPage = parsePagination(
+      { page: req.query.eventsPage, limit: req.query.eventsLimit ?? req.query.limit },
+      { defaultLimit: 15, maxLimit: 50 }
+    );
+    const validationsPage = parsePagination(
+      { page: req.query.validationsPage, limit: req.query.validationsLimit ?? req.query.limit },
+      { defaultLimit: 15, maxLimit: 50 }
+    );
+    const transfersPage = parsePagination(
+      { page: req.query.transfersPage, limit: req.query.transfersLimit ?? req.query.limit },
+      { defaultLimit: 10, maxLimit: 50 }
+    );
+
     const license = await query(
       `SELECT l.*, p.name AS plan_display_name
        FROM licenses l
@@ -389,20 +421,43 @@ router.get('/licenses/:id', async (req, res) => {
     );
     if (!license.rows.length) return res.status(404).json({ error: 'License not found' });
 
-    const [devices, events, validations, transfers] = await Promise.all([
-      query('SELECT * FROM license_devices WHERE license_id = $1 ORDER BY activated_at DESC', [id]),
-      query('SELECT * FROM license_events WHERE license_id = $1 ORDER BY created_at DESC LIMIT 50', [id]),
-      query('SELECT * FROM validation_history WHERE license_id = $1 ORDER BY validated_at DESC LIMIT 50', [id]),
-      query('SELECT * FROM device_transfers WHERE license_id = $1 ORDER BY created_at DESC LIMIT 20', [id]),
-    ]);
+    const [devices, eventsCount, events, validationsCount, validations, transfersCount, transfers] =
+      await Promise.all([
+        query('SELECT * FROM license_devices WHERE license_id = $1 ORDER BY activated_at DESC', [id]),
+        query('SELECT COUNT(*)::int AS c FROM license_events WHERE license_id = $1', [id]),
+        query(
+          `SELECT * FROM license_events WHERE license_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+          [id, eventsPage.limit, eventsPage.offset]
+        ),
+        query('SELECT COUNT(*)::int AS c FROM validation_history WHERE license_id = $1', [id]),
+        query(
+          `SELECT * FROM validation_history WHERE license_id = $1 ORDER BY validated_at DESC LIMIT $2 OFFSET $3`,
+          [id, validationsPage.limit, validationsPage.offset]
+        ),
+        query('SELECT COUNT(*)::int AS c FROM device_transfers WHERE license_id = $1', [id]),
+        query(
+          `SELECT * FROM device_transfers WHERE license_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+          [id, transfersPage.limit, transfersPage.offset]
+        ),
+      ]);
 
     const row = license.rows[0];
     res.json({
       license: formatLicense(row, devices.rows.filter((d) => d.status === 'active').length),
       devices: devices.rows.map(formatDevice),
-      events: events.rows,
-      validationHistory: validations.rows,
-      transfers: transfers.rows,
+      events: paginatedJson(events.rows, eventsCount.rows[0].c, eventsPage.page, eventsPage.limit),
+      validationHistory: paginatedJson(
+        validations.rows,
+        validationsCount.rows[0].c,
+        validationsPage.page,
+        validationsPage.limit
+      ),
+      transfers: paginatedJson(
+        transfers.rows,
+        transfersCount.rows[0].c,
+        transfersPage.page,
+        transfersPage.limit
+      ),
     });
   } catch (error) {
     sendError(res, error);
@@ -810,44 +865,71 @@ router.post('/licenses/:licenseId/devices/:deviceId/deactivate', async (req, res
 router.get('/devices', async (req, res) => {
   try {
     const { licenseId, status } = req.query;
-    let sql = `SELECT d.*, l.license_key, l.customer_name, l.plan_name, l.max_devices
-               FROM license_devices d
-               JOIN licenses l ON l.id = d.license_id WHERE 1=1`;
+    const { page, limit, offset } = parsePagination(req.query, { defaultLimit: 25, maxLimit: 100 });
+
+    let where = ' WHERE 1=1';
     const params = [];
 
     if (licenseId) {
       params.push(licenseId);
-      sql += ` AND d.license_id = $${params.length}`;
+      where += ` AND d.license_id = $${params.length}`;
     }
     if (status) {
       params.push(status);
-      sql += ` AND d.status = $${params.length}`;
+      where += ` AND d.status = $${params.length}`;
     }
-    sql += ' ORDER BY d.last_seen_at DESC LIMIT 500';
 
-    const result = await query(sql, params);
+    const countResult = await query(
+      `SELECT COUNT(*)::int AS c FROM license_devices d JOIN licenses l ON l.id = d.license_id${where}`,
+      params
+    );
+    const total = countResult.rows[0].c;
+
+    const listParams = [...params, limit, offset];
+    const result = await query(
+      `SELECT d.*, l.license_key, l.customer_name, l.plan_name, l.max_devices
+       FROM license_devices d
+       JOIN licenses l ON l.id = d.license_id
+       ${where}
+       ORDER BY d.last_seen_at DESC
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      listParams
+    );
+
     res.json(
-      result.rows.map((d) => ({
-        ...formatDevice(d),
-        licenseKey: d.license_key,
-        customerName: d.customer_name,
-        planName: d.plan_name,
-        maxDevices: d.max_devices,
-      }))
+      paginatedJson(
+        result.rows.map((d) => ({
+          ...formatDevice(d),
+          licenseKey: d.license_key,
+          customerName: d.customer_name,
+          planName: d.plan_name,
+          maxDevices: d.max_devices,
+        })),
+        total,
+        page,
+        limit
+      )
     );
   } catch (error) {
     sendError(res, error);
   }
 });
 
-router.get('/audit-logs', async (_req, res) => {
+router.get('/audit-logs', async (req, res) => {
   try {
+    const { page, limit, offset } = parsePagination(req.query, { defaultLimit: 25, maxLimit: 100 });
+
+    const countResult = await query('SELECT COUNT(*)::int AS c FROM audit_logs');
+    const total = countResult.rows[0].c;
+
     const result = await query(
       `SELECT al.*, au.email AS admin_email FROM audit_logs al
        LEFT JOIN admin_users au ON au.id = al.admin_id
-       ORDER BY al.created_at DESC LIMIT 200`
+       ORDER BY al.created_at DESC
+       LIMIT $1 OFFSET $2`,
+      [limit, offset]
     );
-    res.json(result.rows);
+    res.json(paginatedJson(result.rows, total, page, limit));
   } catch (error) {
     sendError(res, error);
   }

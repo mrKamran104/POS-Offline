@@ -74,8 +74,12 @@ export const api = {
     newPassword?: string;
   }) => request<AdminProfile>('/admin/me', { method: 'PATCH', body: JSON.stringify(body) }),
 
-  dashboard: () =>
-    request<{
+  dashboard: (params?: { page?: number; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.page) q.set('page', String(params.page));
+    if (params?.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return request<{
       stats: {
         totalLicenses: number;
         activeLicenses: number;
@@ -83,8 +87,9 @@ export const api = {
         expiringSoon: number;
         activeDevices: number;
       };
-      recentEvents: LicenseEvent[];
-    }>('/admin/dashboard'),
+      recentEvents: Paginated<LicenseEvent>;
+    }>(`/admin/dashboard${qs ? `?${qs}` : ''}`);
+  },
 
   plans: (params?: { all?: boolean }) => {
     const q = params?.all ? '?all=1' : '';
@@ -99,15 +104,40 @@ export const api = {
       method: 'DELETE',
     }),
 
-  licenses: () => request<License[]>('/admin/licenses'),
-  getLicense: (id: string) =>
-    request<{
+  licenses: (params?: { page?: number; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.page) q.set('page', String(params.page));
+    if (params?.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return request<Paginated<License>>(`/admin/licenses${qs ? `?${qs}` : ''}`);
+  },
+  getLicense: (
+    id: string,
+    params?: {
+      eventsPage?: number;
+      validationsPage?: number;
+      transfersPage?: number;
+      eventsLimit?: number;
+      validationsLimit?: number;
+      transfersLimit?: number;
+    }
+  ) => {
+    const q = new URLSearchParams();
+    if (params?.eventsPage) q.set('eventsPage', String(params.eventsPage));
+    if (params?.validationsPage) q.set('validationsPage', String(params.validationsPage));
+    if (params?.transfersPage) q.set('transfersPage', String(params.transfersPage));
+    if (params?.eventsLimit) q.set('eventsLimit', String(params.eventsLimit));
+    if (params?.validationsLimit) q.set('validationsLimit', String(params.validationsLimit));
+    if (params?.transfersLimit) q.set('transfersLimit', String(params.transfersLimit));
+    const qs = q.toString();
+    return request<{
       license: License;
       devices: LicenseDevice[];
-      events: Record<string, unknown>[];
-      validationHistory: Record<string, unknown>[];
-      transfers: Record<string, unknown>[];
-    }>(`/admin/licenses/${id}`),
+      events: Paginated<Record<string, unknown>>;
+      validationHistory: Paginated<Record<string, unknown>>;
+      transfers: Paginated<Record<string, unknown>>;
+    }>(`/admin/licenses/${id}${qs ? `?${qs}` : ''}`);
+  },
   createLicense: (body: CreateLicenseBody) =>
     request<License>('/admin/licenses', { method: 'POST', body: JSON.stringify(body) }),
   updateLicense: (id: string, body: UpdateLicenseBody) =>
@@ -135,16 +165,34 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ reason }) }
     ),
 
-  devices: (params?: { licenseId?: string; status?: string }) => {
+  devices: (params?: { licenseId?: string; status?: string; page?: number; limit?: number }) => {
     const q = new URLSearchParams();
     if (params?.licenseId) q.set('licenseId', params.licenseId);
     if (params?.status) q.set('status', params.status);
+    if (params?.page) q.set('page', String(params.page));
+    if (params?.limit) q.set('limit', String(params.limit));
     const qs = q.toString();
-    return request<LicenseDevice[]>(`/admin/devices${qs ? `?${qs}` : ''}`);
+    return request<Paginated<LicenseDevice>>(`/admin/devices${qs ? `?${qs}` : ''}`);
   },
 
-  auditLogs: () => request<AuditLog[]>('/admin/audit-logs'),
+  auditLogs: (params?: { page?: number; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.page) q.set('page', String(params.page));
+    if (params?.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return request<Paginated<AuditLog>>(`/admin/audit-logs${qs ? `?${qs}` : ''}`);
+  },
 };
+
+export interface Paginated<T> {
+  items: T[];
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasNext: boolean;
+  hasPrev: boolean;
+}
 
 export interface CreateLicenseBody {
   customerName: string;

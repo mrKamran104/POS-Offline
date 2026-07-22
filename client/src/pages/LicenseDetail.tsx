@@ -20,6 +20,9 @@ import {
   clampValidationDays,
 } from '@/components/ui/ValidationPeriodPicker';
 import { copyText } from '@/lib/clipboard';
+import { Pagination, emptyPage } from '@/components/ui/Pagination';
+
+const HISTORY_PAGE_SIZE = 15;
 
 export default function LicenseDetail() {
   const { id } = useParams<{ id: string }>();
@@ -27,7 +30,13 @@ export default function LicenseDetail() {
   const [license, setLicense] = useState<License | null>(null);
   const [devices, setDevices] = useState<LicenseDevice[]>([]);
   const [events, setEvents] = useState<Record<string, unknown>[]>([]);
+  const [eventsMeta, setEventsMeta] = useState(emptyPage<Record<string, unknown>>(HISTORY_PAGE_SIZE));
   const [validations, setValidations] = useState<Record<string, unknown>[]>([]);
+  const [validationsMeta, setValidationsMeta] = useState(
+    emptyPage<Record<string, unknown>>(HISTORY_PAGE_SIZE)
+  );
+  const [eventsPage, setEventsPage] = useState(1);
+  const [validationsPage, setValidationsPage] = useState(1);
   const [plans, setPlans] = useState<LicensePlan[]>([]);
   const [renewDays, setRenewDays] = useState(30);
   const [selectedPlanSlug, setSelectedPlanSlug] = useState('');
@@ -51,8 +60,10 @@ export default function LicenseDetail() {
   ) => {
     setLicense(data.license);
     setDevices(data.devices);
-    setEvents(data.events);
-    setValidations(data.validationHistory);
+    setEvents(data.events.items);
+    setEventsMeta(data.events);
+    setValidations(data.validationHistory.items);
+    setValidationsMeta(data.validationHistory);
     setPlans(planRows);
     const slug = isCustomPlan(data.license.planName) ? CUSTOM_PLAN_SLUG : data.license.planName;
     setSelectedPlanSlug(slug);
@@ -67,15 +78,28 @@ export default function LicenseDetail() {
     });
   };
 
-  const load = (licenseId = id, opts?: { soft?: boolean }) => {
+  const load = (
+    licenseId = id,
+    opts?: { soft?: boolean; eventsPage?: number; validationsPage?: number }
+  ) => {
     if (!licenseId) return Promise.resolve();
     const gen = ++loadGen.current;
     const soft = Boolean(opts?.soft);
+    const ePage = opts?.eventsPage ?? eventsPage;
+    const vPage = opts?.validationsPage ?? validationsPage;
     if (!soft) {
       setLoading(true);
       setError('');
     }
-    return Promise.all([api.getLicense(licenseId), api.plans({ all: true })])
+    return Promise.all([
+      api.getLicense(licenseId, {
+        eventsPage: ePage,
+        validationsPage: vPage,
+        eventsLimit: HISTORY_PAGE_SIZE,
+        validationsLimit: HISTORY_PAGE_SIZE,
+      }),
+      api.plans({ all: true }),
+    ])
       .then(([data, planRows]) => {
         if (gen !== loadGen.current) return;
         applyLicenseData(data, planRows);
@@ -84,7 +108,6 @@ export default function LicenseDetail() {
         if (gen !== loadGen.current) return;
         const msg = err instanceof Error ? err.message : 'Failed to load license';
         setError(msg);
-        // Only clear license on hard/initial failure — keep data after successful mutations
         if (!soft) setLicense(null);
       })
       .finally(() => {
@@ -92,12 +115,32 @@ export default function LicenseDetail() {
       });
   };
 
+  const prevIdRef = useRef<string | undefined>();
+
   useEffect(() => {
-    void load(id);
+    if (!id) return;
+
+    const idChanged = prevIdRef.current !== id;
+    if (idChanged) {
+      prevIdRef.current = id;
+      if (eventsPage !== 1 || validationsPage !== 1) {
+        setEventsPage(1);
+        setValidationsPage(1);
+        return;
+      }
+    }
+
+    void load(id, {
+      soft: !idChanged && Boolean(license),
+      eventsPage: idChanged ? 1 : eventsPage,
+      validationsPage: idChanged ? 1 : validationsPage,
+    });
+
     return () => {
       loadGen.current += 1;
     };
-  }, [id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, eventsPage, validationsPage]);
 
   const copyKey = async () => {
     if (!license) return;
@@ -656,18 +699,21 @@ export default function LicenseDetail() {
           {!events.length ? (
             <p className="py-6 text-center text-sm text-slate-500">No events yet</p>
           ) : (
-            <ul className="divide-y divide-slate-100">
-              {events.slice(0, 15).map((e) => (
-                <li key={String(e.id)} className="flex items-center justify-between py-3 text-sm">
-                  <span className="capitalize font-medium text-slate-800">
-                    {String(e.event_type).replace(/_/g, ' ')}
-                  </span>
-                  <span className="shrink-0 text-xs text-slate-400">
-                    {new Date(String(e.created_at)).toLocaleString()}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="divide-y divide-slate-100">
+                {events.map((e) => (
+                  <li key={String(e.id)} className="flex items-center justify-between py-3 text-sm">
+                    <span className="capitalize font-medium text-slate-800">
+                      {String(e.event_type).replace(/_/g, ' ')}
+                    </span>
+                    <span className="shrink-0 text-xs text-slate-400">
+                      {new Date(String(e.created_at)).toLocaleString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <Pagination meta={eventsMeta} onPageChange={setEventsPage} compact />
+            </>
           )}
         </div>
 
@@ -681,21 +727,24 @@ export default function LicenseDetail() {
           {!validations.length ? (
             <p className="py-6 text-center text-sm text-slate-500">No validations yet</p>
           ) : (
-            <ul className="divide-y divide-slate-100">
-              {validations.slice(0, 15).map((v) => (
-                <li key={String(v.id)} className="flex items-center justify-between gap-2 py-3 text-sm">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <ResultBadge result={String(v.result)} />
-                    <span className="truncate font-mono text-xs text-slate-500">
-                      {String(v.device_id).slice(0, 12)}...
+            <>
+              <ul className="divide-y divide-slate-100">
+                {validations.map((v) => (
+                  <li key={String(v.id)} className="flex items-center justify-between gap-2 py-3 text-sm">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ResultBadge result={String(v.result)} />
+                      <span className="truncate font-mono text-xs text-slate-500">
+                        {String(v.device_id).slice(0, 12)}...
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-xs text-slate-400">
+                      {new Date(String(v.validated_at)).toLocaleString()}
                     </span>
-                  </div>
-                  <span className="shrink-0 text-xs text-slate-400">
-                    {new Date(String(v.validated_at)).toLocaleString()}
-                  </span>
-                </li>
-              ))}
-            </ul>
+                  </li>
+                ))}
+              </ul>
+              <Pagination meta={validationsMeta} onPageChange={setValidationsPage} compact />
+            </>
           )}
         </div>
       </div>

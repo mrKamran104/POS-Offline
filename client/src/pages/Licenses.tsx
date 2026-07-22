@@ -5,6 +5,7 @@ import {
   api,
   License,
   LicensePlan,
+  Paginated,
   CUSTOM_PLAN_SLUG,
   isCustomPlan,
 } from '@/lib/api';
@@ -17,9 +18,14 @@ import {
   clampValidationDays,
 } from '@/components/ui/ValidationPeriodPicker';
 import { copyText } from '@/lib/clipboard';
+import { Pagination, emptyPage } from '@/components/ui/Pagination';
+
+const PAGE_SIZE = 25;
 
 export default function Licenses() {
   const [licenses, setLicenses] = useState<License[]>([]);
+  const [meta, setMeta] = useState<Paginated<License>>(emptyPage(PAGE_SIZE));
+  const [page, setPage] = useState(1);
   const [plans, setPlans] = useState<LicensePlan[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
@@ -40,17 +46,18 @@ export default function Licenses() {
 
   const customSelected = isCustomPlan(form.planName);
   const selectedPlan = plans.find((p) => p.slug === form.planName) || null;
-  const plansReady = !loading;
+  const plansReady = plans.length > 0 || !loading;
 
-  const load = () => {
+  const load = (p = page) => {
     setLoadError('');
-    return Promise.all([api.licenses(), api.plans()])
-      .then(([licenseRows, planRows]) => {
-        setLicenses(licenseRows);
+    return Promise.all([api.licenses({ page: p, limit: PAGE_SIZE }), api.plans()])
+      .then(([licensePage, planRows]) => {
+        setLicenses(licensePage.items);
+        setMeta(licensePage);
         setPlans(planRows);
         setForm((f) => {
           if (isCustomPlan(f.planName)) return f;
-          if (f.planName && planRows.some((p) => p.slug === f.planName)) return f;
+          if (f.planName && planRows.some((pr) => pr.slug === f.planName)) return f;
           return { ...f, planName: planRows[0]?.slug || CUSTOM_PLAN_SLUG };
         });
       })
@@ -61,8 +68,9 @@ export default function Licenses() {
   };
 
   useEffect(() => {
-    void load();
-  }, []);
+    setLoading(true);
+    void load(page);
+  }, [page]);
 
   const resetForm = (planRows = plans) => ({
     customerName: '',
@@ -125,7 +133,8 @@ export default function Licenses() {
       setCreatedKey(created.licenseKey);
       setShowForm(false);
       setForm(resetForm());
-      load();
+      setPage(1);
+      await load(1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create license');
     } finally {
@@ -479,6 +488,8 @@ export default function Licenses() {
                 </div>
               ))}
             </div>
+
+            <Pagination meta={meta} onPageChange={setPage} />
           </>
         )}
       </div>

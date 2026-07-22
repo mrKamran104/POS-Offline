@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Key, Monitor, ShieldAlert, AlertTriangle, Activity } from 'lucide-react';
-import { api, LicenseEvent } from '@/lib/api';
+import { api, LicenseEvent, Paginated } from '@/lib/api';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { StatCard } from '@/components/ui/StatCard';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Alert } from '@/components/ui/Alert';
+import { Pagination, emptyPage } from '@/components/ui/Pagination';
+
+const PAGE_SIZE = 15;
 
 export default function Dashboard() {
   const [stats, setStats] = useState({
@@ -16,48 +19,39 @@ export default function Dashboard() {
     activeDevices: 0,
   });
   const [events, setEvents] = useState<LicenseEvent[]>([]);
+  const [eventsMeta, setEventsMeta] = useState<Paginated<LicenseEvent>>(emptyPage(PAGE_SIZE));
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
-  useEffect(() => {
-    api
-      .dashboard()
+  const load = (p = page) => {
+    setLoading(true);
+    setLoadError('');
+    return api
+      .dashboard({ page: p, limit: PAGE_SIZE })
       .then((d) => {
         setStats(d.stats);
-        setEvents(d.recentEvents);
-        setLoadError('');
+        setEvents(d.recentEvents.items);
+        setEventsMeta(d.recentEvents);
       })
       .catch((err) => {
         setLoadError(err instanceof Error ? err.message : 'Failed to load dashboard');
       })
       .finally(() => setLoading(false));
-  }, []);
+  };
 
-  if (loading) return <LoadingState label="Loading dashboard..." />;
+  useEffect(() => {
+    void load(page);
+  }, [page]);
 
-  if (loadError) {
+  if (loading && !events.length && !loadError) return <LoadingState label="Loading dashboard..." />;
+
+  if (loadError && !stats.totalLicenses && !events.length) {
     return (
       <div>
         <PageHeader title="Dashboard" subtitle="Overview of licenses, devices, and recent activity" />
         <Alert type="error">{loadError}</Alert>
-        <button
-          type="button"
-          className="btn-secondary mt-4"
-          onClick={() => {
-            setLoading(true);
-            setLoadError('');
-            api
-              .dashboard()
-              .then((d) => {
-                setStats(d.stats);
-                setEvents(d.recentEvents);
-              })
-              .catch((err) => {
-                setLoadError(err instanceof Error ? err.message : 'Failed to load dashboard');
-              })
-              .finally(() => setLoading(false));
-          }}
-        >
+        <button type="button" className="btn-secondary mt-4" onClick={() => void load(page)}>
           Retry
         </button>
       </div>
@@ -66,10 +60,13 @@ export default function Dashboard() {
 
   return (
     <div>
-      <PageHeader
-        title="Dashboard"
-        subtitle="Overview of licenses, devices, and recent activity"
-      />
+      <PageHeader title="Dashboard" subtitle="Overview of licenses, devices, and recent activity" />
+
+      {loadError && (
+        <div className="mb-4">
+          <Alert type="error">{loadError}</Alert>
+        </div>
+      )}
 
       <div className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard label="Total licenses" value={stats.totalLicenses} icon={Key} tone="brand" />
@@ -85,10 +82,13 @@ export default function Dashboard() {
         </div>
 
         {!events.length ? (
-          <EmptyState icon={Activity} title="No events yet" description="License activations and renewals will appear here." />
+          <EmptyState
+            icon={Activity}
+            title="No events yet"
+            description="License activations and renewals will appear here."
+          />
         ) : (
           <>
-            {/* Desktop table */}
             <div className="table-wrap hidden md:block">
               <table className="data-table">
                 <thead>
@@ -116,7 +116,6 @@ export default function Dashboard() {
               </table>
             </div>
 
-            {/* Mobile cards */}
             <div className="space-y-3 md:hidden">
               {events.map((e) => (
                 <div key={e.id} className="mobile-card">
@@ -133,6 +132,8 @@ export default function Dashboard() {
                 </div>
               ))}
             </div>
+
+            <Pagination meta={eventsMeta} onPageChange={setPage} />
           </>
         )}
       </div>
