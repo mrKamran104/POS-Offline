@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { defaultAppPepper, licenseGateSecretSuffix } from './devDefaults.js';
 
 const GATE_FILENAME = 'license-gate.json';
 const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
@@ -12,8 +13,8 @@ const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const OPEN_PATHS = new Set(['/health', '/app/info']);
 
 function signingSecret() {
-  const pepper = process.env.LICENSE_APP_PEPPER || 'payilo-pos-v2';
-  return `${pepper}:license-gate-v1`;
+  const pepper = process.env.LICENSE_APP_PEPPER || defaultAppPepper();
+  return `${pepper}${licenseGateSecretSuffix()}`;
 }
 
 function signPayload(payload) {

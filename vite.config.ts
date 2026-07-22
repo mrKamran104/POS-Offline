@@ -49,6 +49,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
+      sourcemap: false,
       // recharts is lazy-loaded with Analytics; keep warning threshold above that chunk
       chunkSizeWarningLimit: 600,
       rollupOptions: {

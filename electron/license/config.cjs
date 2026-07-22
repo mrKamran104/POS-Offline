@@ -1,4 +1,5 @@
 require('../loadEnv.cjs').loadLicenseEnv();
+const { defaultAppPepper } = require('./devDefaults.cjs');
 
 /** Set by main.cjs after Electron app is ready. Packaged builds never honor LICENSE_SKIP. */
 let packaged = null;
@@ -17,7 +18,8 @@ function isPackagedBuild() {
 
 function hasCustomPepper() {
   const pepper = process.env.LICENSE_APP_PEPPER;
-  return Boolean(pepper && pepper !== 'payilo-pos-v2');
+  const fallback = defaultAppPepper();
+  return Boolean(pepper && pepper !== fallback);
 }
 
 module.exports = {
@@ -36,11 +38,12 @@ module.exports = {
   },
   get appPepper() {
     const pepper = process.env.LICENSE_APP_PEPPER;
-    if (isPackagedBuild() && (!pepper || pepper === 'payilo-pos-v2')) {
+    const fallback = defaultAppPepper();
+    if (isPackagedBuild() && (!pepper || pepper === fallback)) {
       // Packaged builds must ship a custom pepper; fall back only to avoid crash loops
       // while assert-release-license-env fails the build.
-      return pepper || 'payilo-pos-v2';
+      return pepper || fallback;
     }
-    return pepper || 'payilo-pos-v2';
+    return pepper || fallback;
   },
 };

@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const config = require('./config.cjs');
+const { licenseGateSecretSuffix } = require('./devDefaults.cjs');
 
 const GATE_FILENAME = 'license-gate.json';
 /** Backend rejects gate files older than this even if HMAC is valid. */
@@ -12,7 +13,7 @@ function gatePath(userDataDir) {
 }
 
 function signingSecret() {
-  return `${config.appPepper}:license-gate-v1`;
+  return `${config.appPepper}${licenseGateSecretSuffix()}`;
 }
 
 function signPayload(payload) {

@@ -9,7 +9,7 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const envFile = path.join(root, '.env.license');
-const DEFAULT_PEPPER = 'payilo-pos-v2';
+const DEFAULT_PEPPER = Buffer.from('cGF5aWxvLXBvcy12Mg==', 'base64').toString('utf8');
 
 function parseEnvFile() {
   const map = {};
