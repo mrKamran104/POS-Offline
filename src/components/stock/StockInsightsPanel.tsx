@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 function stockLabel(stock: number, looseQty?: number, unitsPerPack?: number) {
   const loose = Number(looseQty) || 0;
   const pack = Number(unitsPerPack) || 0;
-  if (loose > 0 && pack > 1) return formatLooseStockDisplay(stock, loose, pack, 'Tab');
+  if (pack > 1) return formatLooseStockDisplay(stock, loose, pack, 'Tab');
   if (loose > 0) return `${stock} + ${loose}t`;
   return String(stock);
 }
@@ -377,14 +377,7 @@ export function StockInsightsPanel({
                   <li key={`${r.productId}-${r.batchNo}-${r.expiryDate}`} className="truncate">
                     {r.name}
                     {r.batchNo ? ` · ${r.batchNo}` : ''} · {r.expiryDate} · qty{' '}
-                    {(Number(r.looseQty) || 0) > 0
-                      ? formatLooseStockDisplay(
-                          r.stock,
-                          Number(r.looseQty) || 0,
-                          Number(r.unitsPerPack) > 1 ? Number(r.unitsPerPack) : 2,
-                          'Tab'
-                        )
-                      : r.stock}
+                    {stockLabel(r.stock, r.looseQty, r.unitsPerPack)}
                   </li>
                 ))}
               </ul>

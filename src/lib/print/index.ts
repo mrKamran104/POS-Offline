@@ -4,6 +4,7 @@ export { printA4Report, renderA4ReportHtml } from './a4Report';
 export {
   printSimpleA4Table,
   buildSimpleA4TableHtml,
+  buildThermalLabelsHtml,
   printThermalLabels,
   type ThermalLabelItem,
   type SimpleA4TableOpts,

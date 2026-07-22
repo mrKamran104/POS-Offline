@@ -6,6 +6,7 @@ import { mergePrintTemplate } from './types';
 import { A4_BASE_CSS } from './styles';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 import { buildA4InvoiceTableRows } from './invoiceBatchPrint';
+import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 
 const A4_INVOICE_CSS = `
   ${A4_BASE_CSS}
@@ -211,7 +212,12 @@ export function renderA4InvoiceHtml(
           <div class="totals-row"><span>Subtotal</span><span>${formatMoney(invoice.subtotal, sym)}</span></div>
           ${
             invoice.discount > 0
-              ? `<div class="totals-row"><span>Discount</span><span>-${formatMoney(invoice.discount, sym)}</span></div>`
+              ? `<div class="totals-row"><span>${escapeHtml(
+                  discountLabel(
+                    tpl.discountMode,
+                    discountPercentOfSubtotal(invoice.discount, invoice.subtotal)
+                  )
+                )}</span><span>-${formatMoney(invoice.discount, sym)}</span></div>`
               : ''
           }
           ${

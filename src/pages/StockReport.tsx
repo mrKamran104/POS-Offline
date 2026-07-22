@@ -542,7 +542,7 @@ export default function StockReport() {
                     { key: 'note', label: 'Note' },
                   ],
                   ledger.rows.map((r) => ({
-                    date: r.at,
+                    date: formatDate(r.at, 'short'),
                     type: TYPE_LABELS[r.type] || r.type,
                     ref: r.ref,
                     qtyIn: r.qtyIn ? round3(r.qtyIn) : 0,

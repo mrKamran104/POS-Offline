@@ -13,8 +13,8 @@ interface ProtectedRouteProps {
 }
 
 function samePath(a: string, b: string) {
-  const normalize = (p: string) => (p === '/pos' ? '/' : p.replace(/\/+$/, '') || '/');
-  return normalize(a) === normalize(b);
+  const normalize = (p: string) => p.replace(/\/+$/, '') || '/';
+  return normalize(a.split('?')[0]) === normalize(b.split('?')[0]);
 }
 
 export function ProtectedRoute({

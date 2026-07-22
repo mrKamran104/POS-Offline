@@ -196,7 +196,7 @@ export function ExpiryLossReportPanel({ canViewCostPrice }: Props) {
         </div>
         <p className="text-[11px] text-muted-foreground">
           Tracks expired stock write-offs and batch-wise supplier returns. Manager overrides are in{' '}
-          <Link to="/audit-report" className="font-medium text-primary hover:underline">
+          <Link to="/audit-log" className="font-medium text-primary hover:underline">
             Audit Report
           </Link>
           .

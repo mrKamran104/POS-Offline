@@ -3,17 +3,18 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { DemoClearConfirmDialog } from "@/components/DemoClearConfirmDialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { POSProvider } from "./contexts/POSContext";
-import { AuthProvider } from "./contexts/AuthContext";
-import { InvoiceSettingsProvider } from "./contexts/InvoiceSettingsContext";
+import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { InvoiceSettingsProvider } from "@/hooks/useInvoiceSettings";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { LicenseProvider } from "./contexts/LicenseContext";
 import { LicenseGate } from "./components/LicenseGate";
 import { Layout } from "./components/Layout";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { isDesktopApp } from "./lib/isDesktop";
+import { getDefaultRoute } from "./lib/permissions";
 
 const Products = lazy(() => import("./pages/Products"));
 const Customers = lazy(() => import("./pages/Customers"));
@@ -23,7 +24,6 @@ const Payables = lazy(() => import("./pages/Payables"));
 const StockAdjust = lazy(() => import("./pages/StockAdjust"));
 const StockReport = lazy(() => import("./pages/StockReport"));
 const PurchaseReport = lazy(() => import("./pages/PurchaseReport"));
-const SalePurchaseReport = lazy(() => import("./pages/SalePurchaseReport"));
 const ProfitLoss = lazy(() => import("./pages/ProfitLoss"));
 const AuditReport = lazy(() => import("./pages/AuditReport"));
 const ItemProfit = lazy(() => import("./pages/ItemProfit"));
@@ -41,16 +41,6 @@ const About = lazy(() => import("./pages/About"));
 const Auth = lazy(() => import("./pages/Auth"));
 const LicenseActivate = lazy(() => import("./pages/LicenseActivate"));
 const NotFound = lazy(() => import("./pages/NotFound"));
-
-/** Preserve `?customerId=` when redirecting legacy Credit Ledger URLs. */
-function CreditRedirect() {
-  const [searchParams] = useSearchParams();
-  const customerId = searchParams.get("customerId");
-  const to = customerId
-    ? `/customers?customerId=${encodeURIComponent(customerId)}`
-    : "/customers";
-  return <Navigate to={to} replace />;
-}
 
 const isDesktop = isDesktopApp();
 
@@ -81,6 +71,12 @@ function AppPage({ children }: { children: ReactNode }) {
   );
 }
 
+/** `/` has no page — send logged-in users to their first allowed route. */
+function HomeRedirect() {
+  const { user, role } = useAuth();
+  return <Navigate to={getDefaultRoute(role, user?.permissions)} replace />;
+}
+
 function AppRoutes() {
   return (
     <Routes>
@@ -106,7 +102,15 @@ function AppRoutes() {
           }
         />
       )}
-      <Route path="/" element={
+      <Route
+        path="/"
+        element={
+          <ProtectedRoute>
+            <HomeRedirect />
+          </ProtectedRoute>
+        }
+      />
+      <Route path="/pos" element={
         <ProtectedRoute page="pos">
           <AppPage><POS /></AppPage>
         </ProtectedRoute>
@@ -131,8 +135,7 @@ function AppRoutes() {
           <AppPage><Purchases /></AppPage>
         </ProtectedRoute>
       } />
-      <Route path="/purchase-returns" element={<Navigate to="/purchases?return=1" replace />} />
-      <Route path="/payables" element={
+      <Route path="/supplier-payments" element={
         <ProtectedRoute page="payables">
           <AppPage><Payables /></AppPage>
         </ProtectedRoute>
@@ -152,17 +155,12 @@ function AppRoutes() {
           <AppPage><PurchaseReport /></AppPage>
         </ProtectedRoute>
       } />
-      <Route path="/sale-purchase-report" element={
-        <ProtectedRoute page="analytics">
-          <AppPage><SalePurchaseReport /></AppPage>
-        </ProtectedRoute>
-      } />
       <Route path="/profit-loss" element={
         <ProtectedRoute page="profitLoss">
           <AppPage><ProfitLoss /></AppPage>
         </ProtectedRoute>
       } />
-      <Route path="/audit-report" element={
+      <Route path="/audit-log" element={
         <ProtectedRoute page="auditReport">
           <AppPage><AuditReport /></AppPage>
         </ProtectedRoute>
@@ -172,34 +170,28 @@ function AppRoutes() {
           <AppPage><ItemProfit /></AppPage>
         </ProtectedRoute>
       } />
-      <Route path="/aging" element={<Navigate to="/customers?view=aging" replace />} />
       <Route path="/expenses" element={
         <ProtectedRoute page="expenses">
           <AppPage><Expenses /></AppPage>
         </ProtectedRoute>
       } />
-      <Route path="/labels" element={<Navigate to="/products?tab=labels" replace />} />
       <Route path="/quotations" element={
         <ProtectedRoute page="quotations">
           <AppPage><Quotations /></AppPage>
         </ProtectedRoute>
       } />
-      <Route path="/price-list" element={<Navigate to="/products?tab=rates" replace />} />
-      <Route path="/credit" element={<CreditRedirect />} />
       <Route path="/day-close" element={
         <ProtectedRoute page="dayClose">
           <AppPage><DayClosePage /></AppPage>
         </ProtectedRoute>
       } />
-      <Route path="/pos" element={<Navigate to="/" replace />} />
-      <Route path="/invoices" element={
+      <Route path="/sales" element={
         <ProtectedRoute page={['invoices', 'returns']}>
           <AppPage><Invoices /></AppPage>
         </ProtectedRoute>
       } />
-      <Route path="/returns" element={<Navigate to="/invoices?return=1" replace />} />
-      <Route path="/analytics" element={
-        <ProtectedRoute page="analytics">
+      <Route path="/sales-report" element={
+        <ProtectedRoute page={['analytics', 'salePurchaseReport']}>
           <AppPage><Analytics /></AppPage>
         </ProtectedRoute>
       } />

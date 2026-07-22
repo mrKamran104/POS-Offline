@@ -6,6 +6,7 @@ import { Printer, X, Package, Calendar, User, Receipt, FileText, UserRound } fro
 import { printA4Invoice, printThermalReceipt } from '@/lib/print';
 import { formatPaymentSplitLabel } from '@/lib/paymentSplit';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { useToast } from '@/hooks/use-toast';
 import { BatchDetailLines } from '@/components/stock/BatchDetailLines';
 
@@ -24,7 +25,7 @@ export function InvoiceDetailModal({
   open,
   onOpenChange,
 }: InvoiceDetailModalProps) {
-  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
+  const { formatMoney, formatDate, showBatchExpiry, discountMode } = useShopLocale();
   const { toast } = useToast();
 
   if (!invoice) return null;
@@ -149,7 +150,12 @@ export function InvoiceDetailModal({
               </div>
               {invoice.discount > 0 && (
                 <div className="flex justify-between py-1 border-b border-border/70">
-                  <span className="text-muted-foreground text-xs">Discount</span>
+                  <span className="text-muted-foreground text-xs">
+                    {discountLabel(
+                      discountMode,
+                      discountPercentOfSubtotal(invoice.discount, invoice.subtotal)
+                    )}
+                  </span>
                   <Badge variant="destructive" className="font-medium">
                     -{formatMoney(invoice.discount)}
                   </Badge>

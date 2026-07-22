@@ -94,21 +94,30 @@ export type ThermalLabelItem = {
   expiryLabel?: string;
 };
 
-export function printThermalLabels(
+export function buildThermalLabelsHtml(
   items: ThermalLabelItem[],
   shopName: string,
   paperWidth: '58mm' | '80mm' = '58mm'
-) {
+): string {
   const width = paperWidth === '58mm' ? '58mm' : '80mm';
   const blocks = items
     .map((item) => {
-      const codeValue = item.barcode || item.sku || '';
-      const barcodeSvg = renderBarcodeSvgMarkup(codeValue, {
-        height: paperWidth === '58mm' ? 26 : 34,
-      });
-      const codeBlock = barcodeSvg
-        ? `<div class="barcode">${barcodeSvg}</div>`
-        : `<div class="code">${escapeHtml(codeValue)}</div>`;
+      const rawCode = String(item.barcode || item.sku || '').trim();
+      const codeValue = rawCode
+        ? rawCode.length > 48
+          ? rawCode.slice(0, 48)
+          : rawCode
+        : '';
+      const barcodeSvg = codeValue
+        ? renderBarcodeSvgMarkup(codeValue, {
+            height: paperWidth === '58mm' ? 26 : 34,
+          })
+        : '';
+      const codeBlock = !codeValue
+        ? `<div class="code">NO CODE</div>`
+        : barcodeSvg
+          ? `<div class="barcode">${barcodeSvg}</div>`
+          : `<div class="code">${escapeHtml(codeValue)}</div>`;
       return `
     <div class="label">
       <div class="shop">${escapeHtml(shopName)}</div>
@@ -138,5 +147,13 @@ export function printThermalLabels(
     .price { font-size: 14px; font-weight: 800; margin-top: 3px; }
     @media print { body { width: ${width}; } }
   `;
-  openPrintDocument(wrapPrintDocument('Labels', blocks, css), 'Shelf Labels');
+  return wrapPrintDocument('Labels', blocks, css);
+}
+
+export function printThermalLabels(
+  items: ThermalLabelItem[],
+  shopName: string,
+  paperWidth: '58mm' | '80mm' = '58mm'
+) {
+  openPrintDocument(buildThermalLabelsHtml(items, shopName, paperWidth), 'Shelf Labels');
 }

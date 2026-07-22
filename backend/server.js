@@ -12,6 +12,8 @@ import {
   sanitizePermissionsPayload,
   stripInvoice,
   stripProduct,
+  stripBatch,
+  stripReturn,
   canReadProducts,
   canReadCustomers,
   canReadSuppliers,
@@ -45,11 +47,12 @@ import { phoneAlreadyTaken, nextPrefixedNumber } from './phoneNormalize.js';
 import {
   readShopTimezone,
   shopRangeUtcSql,
+  shopRangeWhereSql,
   toDateKeyInTz as toDateKeyInTzShared,
   inShopDateRange,
   resolveReportTz,
 } from './dateKey.js';
-import { proportionalReturnTax, invoiceLineCogs } from './reportHelpers.js';
+import { proportionalReturnTax, invoiceLineCogs, invoiceLineNetRevenue, prorateBillDiscount } from './reportHelpers.js';
 import {
   resolveUnitsPerPack,
   isLooseCapableProduct,
@@ -862,7 +865,10 @@ app.get('/api/products', attachUser, (req, res) => {
     const orderSql = 'ORDER BY created_at DESC';
 
     if (!paged) {
-      const products = db.prepare(`SELECT * FROM products ${whereSql} ${orderSql}`).all(...params);
+      const UNPAGED_CAP = 5000;
+      const products = db
+        .prepare(`SELECT * FROM products ${whereSql} ${orderSql} LIMIT ?`)
+        .all(...params, UNPAGED_CAP);
       return res.json(products.map((p) => stripProduct(mapProduct(p), req.perms)));
     }
 
@@ -932,9 +938,11 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
     const looseQtyVal = Math.max(0, Number(looseQty) || 0);
     const unitsPerPackVal = Math.floor(Number(unitsPerPack) || 0);
     const stockVal = Math.max(0, Math.floor(Number(stock) || 0));
-    const costVal = Number(costPrice) || 0;
+    const canSetCost =
+      req.user.role === 'admin' || canPerformAction(req.perms, 'view.costPrice');
+    const costVal = canSetCost ? Number(costPrice) || 0 : 0;
     const sellVal = Number(sellingPrice) || 0;
-    const wholeVal = Number(wholesalePrice) || 0;
+    const wholeVal = canSetCost ? Number(wholesalePrice) || 0 : 0;
     if (costVal < 0 || sellVal < 0 || wholeVal < 0) {
       return res.status(400).json({ error: 'Prices cannot be negative' });
     }
@@ -1110,9 +1118,13 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
         });
       }
     }
-    const costPrice = pick('costPrice', 'cost_price');
+    const costPrice = canPerformAction(req.perms, 'view.costPrice')
+      ? pick('costPrice', 'cost_price')
+      : existing.cost_price;
     const sellingPrice = pick('sellingPrice', 'selling_price');
-    const wholesalePrice = pick('wholesalePrice', 'wholesale_price');
+    const wholesalePrice = canPerformAction(req.perms, 'view.costPrice')
+      ? pick('wholesalePrice', 'wholesale_price')
+      : existing.wholesale_price;
     const reorderLevel = pick('reorderLevel', 'reorder_level');
     const maxStock = pick('maxStock', 'max_stock');
     const category = pick('category');
@@ -1230,7 +1242,7 @@ app.get('/api/products/:id/batches', attachUser, (req, res) => {
     }
     const product = db.prepare('SELECT id FROM products WHERE id = ?').get(req.params.id);
     if (!product) return res.status(404).json({ error: 'Item not found' });
-    res.json(getProductBatches(db, req.params.id));
+    res.json(getProductBatches(db, req.params.id).map((b) => stripBatch(b, req.perms)));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1636,8 +1648,21 @@ app.get('/api/purchases', attachUser, requirePage('purchases'), (req, res) => {
     const paged = limit > 0 || String(req.query.paged || '') === '1';
 
     const shopTz = resolveReportTz(db, req.query.timeZone || req.query.tz);
-    let rows = db.prepare('SELECT * FROM purchases ORDER BY created_at DESC').all();
-    if (from || to) rows = rows.filter((r) => inShopDateRange(r.created_at, from, to, shopTz));
+    const { startSql, endSql } = shopRangeUtcSql(from || null, to || null, shopTz);
+    const dateClauses = [];
+    const dateParams = [];
+    if (startSql) {
+      dateClauses.push('created_at >= ?');
+      dateParams.push(startSql);
+    }
+    if (endSql) {
+      dateClauses.push('created_at < ?');
+      dateParams.push(endSql);
+    }
+    const dateWhereSql = dateClauses.length ? `WHERE ${dateClauses.join(' AND ')}` : '';
+    let rows = db
+      .prepare(`SELECT * FROM purchases ${dateWhereSql} ORDER BY created_at DESC`)
+      .all(...dateParams);
     if (status === 'paid' || status === 'partial' || status === 'unpaid') {
       rows = rows.filter((r) => {
         const st = r.status || purchasePayStatus(r.paid_amount, r.total);
@@ -1817,8 +1842,11 @@ app.post('/api/purchases', attachUser, requireAction('purchases.create'), (req, 
 
         const product = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
         const tradePrice = Number(item.tradePrice);
-        const nextCost =
-          item.updateTradePrice && !Number.isNaN(tradePrice) ? tradePrice : product.cost_price;
+        const canUpdateTp =
+          item.updateTradePrice &&
+          !Number.isNaN(tradePrice) &&
+          (req.user.role === 'admin' || canPerformAction(req.perms, 'view.costPrice'));
+        const nextCost = canUpdateTp ? tradePrice : product.cost_price;
         const batchNo = item.batchNo || '';
         const expiryDate = item.expiryDate || null;
         const pack = resolveUnitsPerPack(product) || 0;
@@ -1832,7 +1860,7 @@ app.post('/api/purchases', attachUser, requireAction('purchases.create'), (req, 
             looseQty,
             costPrice: nextCost,
           });
-          if (item.updateTradePrice && !Number.isNaN(tradePrice)) {
+          if (canUpdateTp) {
             db.prepare(
               `UPDATE products SET cost_price = ?, updated_at = datetime('now') WHERE id = ?`
             ).run(tradePrice, item.productId);
@@ -2371,7 +2399,7 @@ app.delete('/api/customers/:id', attachUser, requireAction('customers.delete'), 
 
 // ===================== INVOICE ROUTES =====================
 
-function mapInvoice(row, perms) {
+function mapInvoice(row, perms, extras = {}) {
   return stripInvoice({
     id: row.id,
     invoiceNumber: row.invoice_number,
@@ -2393,8 +2421,26 @@ function mapInvoice(row, perms) {
     easypaisaAmount: row.easypaisa_amount ?? 0,
     salesman: row.salesman || undefined,
     createdAt: row.created_at,
-    notes: row.notes
+    notes: row.notes,
+    ...(extras.returnCount != null ? { returnCount: Number(extras.returnCount) || 0 } : {}),
   }, perms);
+}
+
+/** Batch return counts for a page of invoices (avoids N+1). */
+function returnCountsByInvoiceIds(ids) {
+  const map = Object.create(null);
+  if (!ids?.length) return map;
+  const placeholders = ids.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT invoice_id AS id, COUNT(*) AS c
+       FROM returns
+       WHERE invoice_id IN (${placeholders})
+       GROUP BY invoice_id`
+    )
+    .all(...ids);
+  for (const r of rows) map[r.id] = Number(r.c) || 0;
+  return map;
 }
 
 /** Resolve payment portions for an invoice row (legacy-safe). */
@@ -2451,7 +2497,10 @@ app.get('/api/invoices', attachUser, (req, res) => {
       const invoices = db
         .prepare(`SELECT * FROM invoices ${whereSql} ${orderSql} LIMIT ?`)
         .all(...params, UNPAGED_CAP);
-      return res.json(invoices.map((i) => mapInvoice(i, req.perms)));
+      const counts = returnCountsByInvoiceIds(invoices.map((i) => i.id));
+      return res.json(
+        invoices.map((i) => mapInvoice(i, req.perms, { returnCount: counts[i.id] || 0 }))
+      );
     }
 
     const aggregates = db
@@ -2466,7 +2515,10 @@ app.get('/api/invoices', attachUser, (req, res) => {
     const invoices = db
       .prepare(`SELECT * FROM invoices ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
       .all(...params, limit || 100, offset);
-    const items = invoices.map((i) => mapInvoice(i, req.perms));
+    const counts = returnCountsByInvoiceIds(invoices.map((i) => i.id));
+    const items = invoices.map((i) =>
+      mapInvoice(i, req.perms, { returnCount: counts[i.id] || 0 })
+    );
     let itemsSold = 0;
     for (const inv of items) {
       for (const line of inv.items || []) itemsSold += Number(line.quantity) || 0;
@@ -2544,10 +2596,15 @@ app.get('/api/invoices/export', attachUser, (req, res) => {
     }
 
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    // Cap unbounded exports so a full-history dump cannot OOM the process.
+    const EXPORT_CAP = 10000;
     const rows = db
-      .prepare(`SELECT * FROM invoices ${whereSql} ORDER BY created_at DESC`)
-      .all(...params)
+      .prepare(`SELECT * FROM invoices ${whereSql} ORDER BY created_at DESC LIMIT ?`)
+      .all(...params, EXPORT_CAP)
       .map((i) => mapInvoice(i, req.perms));
+    if (rows.length >= EXPORT_CAP && !from && !to) {
+      // Prefer a date range for large histories — still return the newest N rows.
+    }
 
     const includeProfit = canPerformAction(req.perms, 'view.profit');
     const headers = [
@@ -2620,7 +2677,8 @@ app.get('/api/invoices/:id', attachUser, (req, res) => {
     }
     const row = db.prepare('SELECT * FROM invoices WHERE id = ?').get(req.params.id);
     if (!row) return res.status(404).json({ error: 'Invoice not found' });
-    res.json(mapInvoice(row, req.perms));
+    const counts = returnCountsByInvoiceIds([row.id]);
+    res.json(mapInvoice(row, req.perms, { returnCount: counts[row.id] || 0 }));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -2637,7 +2695,6 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
       discount,
       tax,
       total,
-      profit,
       notes,
       paymentMethod,
       cashAmount,
@@ -2649,6 +2706,14 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
       easypaisaAmount,
       salesman,
     } = req.body;
+
+    const shopTzForClose = readShopTimezone(db);
+    const todayBusinessDate = toDateKeyInTz(new Date().toISOString(), shopTzForClose);
+    if (isBusinessDateClosed(todayBusinessDate) && req.user.role !== 'admin') {
+      return res.status(400).json({
+        error: `Cannot save: ${todayBusinessDate} is a closed business day. Ask an admin to reopen Day Close first.`,
+      });
+    }
 
     if (discount > 0 && !req.perms.actions.includes('discount.apply') && req.user.role !== 'admin') {
       return res.status(403).json({ error: 'Discount not allowed for this account' });
@@ -2707,8 +2772,6 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
       });
     }
 
-    const countResult = db.prepare('SELECT COUNT(*) as count FROM invoices').get();
-    const invoiceNumber = `INV-${String(countResult.count + 1).padStart(6, '0')}`;
     const allowedMethods = [
       'cash',
       'card',
@@ -2799,8 +2862,10 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
 
     const id = uuidv4();
     const storedItems = [];
+    let invoiceNumber;
 
     const tx = db.transaction(() => {
+      invoiceNumber = nextPrefixedNumber(db, 'invoices', 'invoice_number', 'INV');
       for (const item of items) {
         const qty = Number(item.quantity) || 0;
         if (qty <= 0 || !item.productId) {
@@ -2862,13 +2927,31 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
             if (currentStock < qty) {
               throw new Error(`Insufficient stock for ${productRow?.name || item.productName || 'item'}`);
             }
-            db.prepare(
-              "UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ? AND stock >= ?"
-            ).run(qty, item.productId, qty);
+            const stockResult = db
+              .prepare(
+                "UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ? AND stock >= ?"
+              )
+              .run(qty, item.productId, qty);
+            if (!stockResult.changes) {
+              throw new Error(
+                `Insufficient stock for ${productRow?.name || item.productName || 'item'}`
+              );
+            }
           }
+          // Never trust client cost for COGS — cashiers without view.costPrice send 0,
+          // which would inflate serverProfit. Batch path already overwrites from allocations.
+          storedLine.costPrice = Number(productRow?.cost_price) || 0;
           storedItems.push(storedLine);
         }
       }
+
+      const invForProfit = { subtotal: clientSubtotal, discount: discountNum };
+      let serverProfit = 0;
+      for (const line of storedItems) {
+        const netRev = invoiceLineNetRevenue(line, invForProfit);
+        serverProfit += netRev - invoiceLineCogs(line);
+      }
+      serverProfit = Math.round(serverProfit * 100) / 100;
 
       db.prepare(
         `INSERT INTO invoices (
@@ -2888,7 +2971,7 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
         discount,
         Math.max(0, Number(tax) || 0),
         total,
-        profit,
+        serverProfit,
         method,
         cash,
         card,
@@ -2923,7 +3006,9 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
     }
     res.status(201).json(mapInvoice(invoice, req.perms));
   } catch (error) {
-    const status = /insufficient stock|expired|not found|does not match|cannot exceed/i.test(error.message)
+    const status = /insufficient stock|expired|not found|does not match|cannot exceed|closed business day/i.test(
+      error.message
+    )
       ? 400
       : 500;
     res.status(status).json({ error: error.message });
@@ -2991,7 +3076,7 @@ app.delete('/api/invoices/:id', attachUser, requireAction('invoices.delete'), (r
     const products = uniqueIds
       .map((pid) => db.prepare('SELECT * FROM products WHERE id = ?').get(pid))
       .filter(Boolean)
-      .map(mapProduct);
+      .map((p) => stripProduct(mapProduct(p), req.perms));
 
     writeAudit(db, req, {
       action: 'delete',
@@ -3007,9 +3092,9 @@ app.delete('/api/invoices/:id', attachUser, requireAction('invoices.delete'), (r
 
 // ===================== RETURN ROUTES =====================
 
-function formatReturn(row) {
+function formatReturn(row, perms) {
   if (!row) return null;
-  return {
+  const mapped = {
     id: row.id,
     returnNumber: row.return_number,
     invoiceId: row.invoice_id,
@@ -3018,12 +3103,14 @@ function formatReturn(row) {
     customerName: row.customer_name,
     items: JSON.parse(row.items || '[]'),
     subtotal: row.subtotal,
+    discount: Number(row.discount) || 0,
     tax: Number(row.tax) || 0,
     total: row.total,
     profitReversed: row.profit_reversed,
     notes: row.notes,
     createdAt: row.created_at,
   };
+  return stripReturn(mapped, perms);
 }
 
 function getReturnedQtyByInvoice(invoiceId) {
@@ -3038,17 +3125,35 @@ function getReturnedQtyByInvoice(invoiceId) {
   return map;
 }
 
-// Returned quantities per product for an invoice
+// Returned quantities + return history for an invoice (Sales bill detail)
 app.get('/api/returns/invoice/:invoiceId', attachUser, (req, res) => {
   try {
     if (
       !canAccessPage(req.perms, 'returns') &&
-      !canPerformAction(req.perms, 'returns.create')
+      !canPerformAction(req.perms, 'returns.create') &&
+      !canAccessPage(req.perms, 'invoices')
     ) {
       return res.status(403).json({ error: 'Access denied' });
     }
-    const returned = getReturnedQtyByInvoice(req.params.invoiceId);
-    res.json({ returned });
+    const invoiceId = req.params.invoiceId;
+    const rows = db
+      .prepare('SELECT * FROM returns WHERE invoice_id = ? ORDER BY created_at DESC')
+      .all(invoiceId);
+    const returns = rows.map((r) => formatReturn(r, req.perms)).filter(Boolean);
+    const returned = getReturnedQtyByInvoice(invoiceId);
+    const returnedTotal = Math.round(
+      returns.reduce((s, r) => s + (Number(r.total) || 0), 0) * 100
+    ) / 100;
+    const returnedQty = Object.values(returned).reduce((s, q) => s + (Number(q) || 0), 0);
+    res.json({
+      returned,
+      returns,
+      summary: {
+        count: returns.length,
+        returnedQty,
+        returnedTotal,
+      },
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -3064,7 +3169,7 @@ app.get('/api/returns', attachUser, requirePage('returns', 'pos', 'analytics'), 
     const rows = db
       .prepare('SELECT * FROM returns ORDER BY created_at DESC LIMIT ? OFFSET ?')
       .all(limit, offset);
-    res.json(rows.map(formatReturn));
+    res.json(rows.map((r) => formatReturn(r, req.perms)));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -3079,73 +3184,97 @@ app.post('/api/returns', attachUser, requireAction('returns.create'), (req, res)
       return res.status(400).json({ error: 'Invoice and at least one item are required' });
     }
 
+    const shopTzForClose = readShopTimezone(db);
+    const todayBusinessDate = toDateKeyInTz(new Date().toISOString(), shopTzForClose);
+    if (isBusinessDateClosed(todayBusinessDate) && req.user.role !== 'admin') {
+      return res.status(400).json({
+        error: `Cannot save: ${todayBusinessDate} is a closed business day. Ask an admin to reopen Day Close first.`,
+      });
+    }
+
     const invoice = db.prepare('SELECT * FROM invoices WHERE id = ?').get(invoiceId);
     if (!invoice) {
       return res.status(404).json({ error: 'Invoice not found' });
     }
 
     const soldItems = JSON.parse(invoice.items || '[]');
-    const returnedMap = getReturnedQtyByInvoice(invoiceId);
-    const returnItems = [];
     const batchMode = isBatchInventoryEnabled(db);
-
-    for (const item of items) {
-      const sold = soldItems.find((s) => s.productId === item.productId);
-      if (!sold) {
-        return res.status(400).json({ error: `Product "${item.productName || item.productId}" was not on this invoice` });
-      }
-
-      const alreadyReturned = returnedMap[item.productId] || 0;
-      const maxReturn = sold.quantity - alreadyReturned;
-
-      if (item.quantity <= 0) {
-        return res.status(400).json({ error: 'Return quantity must be greater than 0' });
-      }
-      if (item.quantity > maxReturn) {
-        return res.status(400).json({
-          error: `Cannot return ${item.quantity} of "${sold.productName}". Max returnable: ${maxReturn}`,
-        });
-      }
-
-      const lineTotal = Math.round(sold.sellingPrice * item.quantity * 100) / 100;
-      returnItems.push({
-        productId: sold.productId,
-        productName: sold.productName,
-        quantity: item.quantity,
-        costPrice: sold.costPrice,
-        sellingPrice: sold.sellingPrice,
-        total: lineTotal,
-        saleUnit: sold.saleUnit,
-        unitsPerPack: sold.unitsPerPack,
-        batchAllocations: sold.batchAllocations,
-      });
-    }
-
-    const subtotal = returnItems.reduce((sum, i) => sum + i.total, 0);
-    const tax = proportionalReturnTax(invoice, subtotal);
-    const total = Math.round((subtotal + tax) * 100) / 100;
-    const invSub = Number(invoice.subtotal) || 0;
-    const invProfit = Number(invoice.profit) || 0;
-    let profitReversed = 0;
-    if (invSub > 0 && invProfit !== 0) {
-      profitReversed = Math.round((subtotal / invSub) * invProfit * 100) / 100;
-    } else {
-      profitReversed = returnItems.reduce((sum, i) => {
-        const rev = Number(i.total) || 0;
-        const cogs = invoiceLineCogs(i);
-        return sum + (rev - cogs);
-      }, 0);
-    }
-
     const id = uuidv4();
 
     const tx = db.transaction(() => {
+      // Re-validate returnable qty inside the TX so two concurrent returns
+      // cannot both pass the same stale maxReturn check.
+      const returnedMap = getReturnedQtyByInvoice(invoiceId);
+      const returnItems = [];
+
+      for (const item of items) {
+        const sold = soldItems.find((s) => s.productId === item.productId);
+        if (!sold) {
+          throw new Error(`Product "${item.productName || item.productId}" was not on this invoice`);
+        }
+
+        const qty = Number(item.quantity);
+        if (!Number.isFinite(qty) || qty <= 0) {
+          throw new Error('Return quantity must be greater than 0');
+        }
+
+        const alreadyReturned = returnedMap[item.productId] || 0;
+        const maxReturn = sold.quantity - alreadyReturned;
+        if (qty > maxReturn) {
+          throw new Error(
+            `Cannot return ${qty} of "${sold.productName}". Max returnable: ${maxReturn}`
+          );
+        }
+        returnedMap[item.productId] = alreadyReturned + qty;
+
+        const lineTotal = Math.round(sold.sellingPrice * qty * 100) / 100;
+        returnItems.push({
+          productId: sold.productId,
+          productName: sold.productName,
+          quantity: qty,
+          costPrice: sold.costPrice,
+          sellingPrice: sold.sellingPrice,
+          total: lineTotal,
+          saleUnit: sold.saleUnit,
+          unitsPerPack: sold.unitsPerPack,
+          batchAllocations: sold.batchAllocations,
+        });
+      }
+
+      const subtotal = returnItems.reduce((sum, i) => sum + i.total, 0);
+      const priorDisc =
+        db
+          .prepare(
+            `SELECT COALESCE(SUM(COALESCE(discount, 0)), 0) AS t FROM returns WHERE invoice_id = ?`
+          )
+          .get(invoiceId)?.t || 0;
+      const discount = prorateBillDiscount(
+        invoice.subtotal,
+        invoice.discount,
+        subtotal,
+        priorDisc
+      );
+      const tax = proportionalReturnTax(invoice, subtotal);
+      const total = Math.round((subtotal - discount + tax) * 100) / 100;
+      const invSub = Number(invoice.subtotal) || 0;
+      const invProfit = Number(invoice.profit) || 0;
+      let profitReversed = 0;
+      if (invSub > 0 && invProfit !== 0) {
+        profitReversed = Math.round((subtotal / invSub) * invProfit * 100) / 100;
+      } else {
+        profitReversed = returnItems.reduce((sum, i) => {
+          const rev = Number(i.total) || 0;
+          const cogs = invoiceLineCogs(i);
+          return sum + (rev - cogs);
+        }, 0);
+      }
+
       const countResult = db.prepare('SELECT COUNT(*) as count FROM returns').get();
       const returnNumber = `RET-${String(countResult.count + 1).padStart(6, '0')}`;
 
       db.prepare(
-        `INSERT INTO returns (id, return_number, invoice_id, invoice_number, customer_id, customer_name, items, subtotal, tax, total, profit_reversed, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO returns (id, return_number, invoice_id, invoice_number, customer_id, customer_name, items, subtotal, discount, tax, total, profit_reversed, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         returnNumber,
@@ -3155,6 +3284,7 @@ app.post('/api/returns', attachUser, requireAction('returns.create'), (req, res)
         invoice.customer_name,
         JSON.stringify(returnItems),
         subtotal,
+        discount,
         tax,
         total,
         profitReversed,
@@ -3191,9 +3321,15 @@ app.post('/api/returns', attachUser, requireAction('returns.create'), (req, res)
       entityId: id,
       summary: `Return ${returnNumber} for ${invoice.invoice_number}`,
     });
-    res.status(201).json(formatReturn(row));
+    res.status(201).json(formatReturn(row, req.perms));
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    const status =
+      /not on this invoice|greater than 0|Cannot return|closed business day|Insufficient/i.test(
+        error.message
+      )
+        ? 400
+        : 500;
+    res.status(status).json({ error: error.message });
   }
 });
 
@@ -3726,6 +3862,14 @@ app.post('/api/credit/payments', attachUser, requireAction('credit.pay'), (req, 
     const { customerId, amount, method, notes } = req.body;
     if (!customerId) return res.status(400).json({ error: 'Customer required' });
 
+    const shopTzForClose = readShopTimezone(db);
+    const todayBusinessDate = toDateKeyInTz(new Date().toISOString(), shopTzForClose);
+    if (isBusinessDateClosed(todayBusinessDate) && req.user.role !== 'admin') {
+      return res.status(400).json({
+        error: `Cannot save: ${todayBusinessDate} is a closed business day. Ask an admin to reopen Day Close first.`,
+      });
+    }
+
     const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(customerId);
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
 
@@ -3751,7 +3895,15 @@ app.post('/api/credit/payments', attachUser, requireAction('credit.pay'), (req, 
       db.prepare(
         `INSERT INTO credit_payments (id, payment_number, customer_id, customer_name, amount, method, notes)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).run(id, paymentNumber, customerId, customer.name, payAmount, payMethod, notes?.trim() || null);
+      ).run(
+        id,
+        paymentNumber,
+        customerId,
+        customer.name,
+        Math.round(payAmount * 100) / 100,
+        payMethod,
+        notes?.trim() || null
+      );
     });
     tx();
 
@@ -3764,7 +3916,7 @@ app.post('/api/credit/payments', attachUser, requireAction('credit.pay'), (req, 
     });
     res.status(201).json(mapCreditPayment(db.prepare('SELECT * FROM credit_payments WHERE id = ?').get(id)));
   } catch (error) {
-    const status = /balance|outstanding/i.test(error.message) ? 400 : 500;
+    const status = /balance|outstanding|closed business day/i.test(error.message) ? 400 : 500;
     res.status(status).json({ error: error.message });
   }
 });
@@ -3773,6 +3925,15 @@ app.delete('/api/credit/payments/:id', attachUser, requireAction('credit.deleteP
   try {
     const existing = db.prepare('SELECT * FROM credit_payments WHERE id = ?').get(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Payment not found' });
+
+    const shopTz = readShopTimezone(db);
+    const businessDate = toDateKeyInTz(existing.created_at, shopTz);
+    if (isBusinessDateClosed(businessDate) && req.user.role !== 'admin') {
+      return res.status(400).json({
+        error: `Cannot delete: ${businessDate} is a closed business day. Ask an admin to reopen Day Close first.`,
+      });
+    }
+
     db.prepare('DELETE FROM credit_payments WHERE id = ?').run(req.params.id);
     writeAudit(db, req, {
       action: 'delete',
@@ -3808,13 +3969,15 @@ function mapDayClose(row) {
 }
 
 function buildDaySummary(businessDate, timeZone = 'Asia/Karachi') {
-  const invoices = db.prepare('SELECT * FROM invoices').all();
-  const returns = db.prepare('SELECT * FROM returns').all();
-  const purchases = db.prepare('SELECT * FROM purchases').all();
-  const creditPayments = db.prepare('SELECT * FROM credit_payments').all();
+  const { clauses, params } = shopRangeWhereSql(businessDate, businessDate, timeZone, 'created_at');
+  const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const invoices = db.prepare(`SELECT * FROM invoices ${whereSql}`).all(...params);
+  const returns = db.prepare(`SELECT * FROM returns ${whereSql}`).all(...params);
+  const purchases = db.prepare(`SELECT * FROM purchases ${whereSql}`).all(...params);
+  const creditPayments = db.prepare(`SELECT * FROM credit_payments ${whereSql}`).all(...params);
   let supplierPayments = [];
   try {
-    supplierPayments = db.prepare('SELECT * FROM supplier_payments').all();
+    supplierPayments = db.prepare(`SELECT * FROM supplier_payments ${whereSql}`).all(...params);
   } catch {
     supplierPayments = [];
   }
@@ -3825,15 +3988,11 @@ function buildDaySummary(businessDate, timeZone = 'Asia/Karachi') {
     expenses = [];
   }
 
-  const dayInvoices = invoices.filter((i) => toDateKeyInTz(i.created_at, timeZone) === businessDate);
-  const dayReturns = returns.filter((r) => toDateKeyInTz(r.created_at, timeZone) === businessDate);
-  const dayPurchases = purchases.filter((p) => toDateKeyInTz(p.created_at, timeZone) === businessDate);
-  const dayCreditPay = creditPayments.filter(
-    (p) => toDateKeyInTz(p.created_at, timeZone) === businessDate
-  );
-  const daySupplierPay = supplierPayments.filter(
-    (p) => toDateKeyInTz(p.created_at, timeZone) === businessDate
-  );
+  const dayInvoices = invoices;
+  const dayReturns = returns;
+  const dayPurchases = purchases;
+  const dayCreditPay = creditPayments;
+  const daySupplierPay = supplierPayments;
   const dayExpenses = expenses.filter(
     (e) => (e.expense_date || toDateKeyInTz(e.created_at, timeZone)) === businessDate
   );
@@ -3850,6 +4009,7 @@ function buildDaySummary(businessDate, timeZone = 'Asia/Karachi') {
   };
   let salesTotal = 0;
   let profitTotal = 0;
+  let discountsTotal = 0;
   let mixedCount = 0;
   for (const inv of dayInvoices) {
     const split = invoicePaymentSplit(inv);
@@ -3866,6 +4026,7 @@ function buildDaySummary(businessDate, timeZone = 'Asia/Karachi') {
     }
     salesTotal += inv.total || 0;
     profitTotal += inv.profit || 0;
+    discountsTotal += Number(inv.discount) || 0;
   }
 
   const returnsTotal = dayReturns.reduce((s, r) => s + (r.total || 0), 0);
@@ -3926,6 +4087,7 @@ function buildDaySummary(businessDate, timeZone = 'Asia/Karachi') {
     timeZone,
     invoiceCount: dayInvoices.length,
     salesTotal,
+    discountsTotal: Math.round(discountsTotal * 100) / 100,
     profitTotal,
     byPayment,
     mixedCount,
@@ -4077,8 +4239,21 @@ app.delete('/api/day-closes/:id', attachUser, requireAction('dayClose.reopen'), 
 
 function mapHeldBill(row) {
   let items = [];
+  let discountInput = null;
+  let discountMode = null;
   try {
-    items = JSON.parse(row.items || '[]');
+    const parsed = JSON.parse(row.items || '[]');
+    if (Array.isArray(parsed)) {
+      items = parsed;
+    } else if (parsed && Array.isArray(parsed.lines)) {
+      items = parsed.lines;
+      if (parsed.discountInput != null && Number.isFinite(Number(parsed.discountInput))) {
+        discountInput = Number(parsed.discountInput);
+      }
+      if (parsed.discountMode === 'percent' || parsed.discountMode === 'amount') {
+        discountMode = parsed.discountMode;
+      }
+    }
   } catch {
     items = [];
   }
@@ -4089,6 +4264,8 @@ function mapHeldBill(row) {
     customerName: row.customer_name || 'Walk-in Customer',
     items,
     discount: Number(row.discount) || 0,
+    discountInput: discountInput == null ? undefined : discountInput,
+    discountMode: discountMode || undefined,
     priceMode: row.price_mode === 'wholesale' ? 'wholesale' : 'retail',
     subtotal: Number(row.subtotal) || 0,
     salesman: row.salesman || undefined,
@@ -4115,6 +4292,8 @@ app.post('/api/held-bills', attachUser, requirePage('pos'), (req, res) => {
       customerName,
       items,
       discount,
+      discountInput,
+      discountMode: bodyDiscountMode,
       priceMode,
       subtotal,
       label,
@@ -4128,6 +4307,17 @@ app.post('/api/held-bills', attachUser, requirePage('pos'), (req, res) => {
     const id = uuidv4();
     const heldAt = new Date().toISOString();
     const mode = priceMode === 'wholesale' ? 'wholesale' : 'retail';
+    const inputMode = bodyDiscountMode === 'percent' ? 'percent' : bodyDiscountMode === 'amount' ? 'amount' : null;
+    const inputNum =
+      discountInput != null && Number.isFinite(Number(discountInput))
+        ? Math.max(0, Number(discountInput))
+        : null;
+    const itemsPayload = JSON.stringify({
+      v: 2,
+      lines: items,
+      ...(inputNum != null ? { discountInput: inputNum } : {}),
+      ...(inputMode ? { discountMode: inputMode } : {}),
+    });
 
     db.prepare(
       `INSERT INTO held_bills (
@@ -4139,7 +4329,7 @@ app.post('/api/held-bills', attachUser, requirePage('pos'), (req, res) => {
       typeof label === 'string' && label.trim() ? label.trim() : null,
       customerId && customerId !== 'walk-in' ? customerId : null,
       customerName || 'Walk-in Customer',
-      JSON.stringify(items),
+      itemsPayload,
       Math.max(0, Number(discount) || 0),
       mode,
       Math.max(0, Number(subtotal) || 0),

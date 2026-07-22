@@ -255,7 +255,7 @@ export default function Payables() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (deletePaymentId || paying) return;
+      if (deletePaymentId || paying || previewOpen) return;
       if (e.key === 'F9') {
         e.preventDefault();
         void handlePay();
@@ -263,7 +263,7 @@ export default function Payables() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [deletePaymentId, paying, handlePay]);
+  }, [deletePaymentId, paying, previewOpen, handlePay]);
 
   const handlePreviewStatement = () => {
     if (!ledger) return;
@@ -302,7 +302,7 @@ export default function Payables() {
         </div>
       )}
       <PageTitleBar
-        title="Supplier Payables"
+        title="Supplier Payments"
         icon={HandCoins}
         subtitle="Payments update purchase bill status · FIFO allocation"
         actions={

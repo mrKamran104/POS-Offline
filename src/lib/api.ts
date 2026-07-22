@@ -580,7 +580,11 @@ export const api = {
     return fetchAPI('/returns');
   },
 
-  async getReturnedQuantities(invoiceId: string) {
+  async getReturnedQuantities(invoiceId: string): Promise<{
+    returned: Record<string, number>;
+    returns?: import('@/types/pos').ProductReturn[];
+    summary?: { count: number; returnedQty: number; returnedTotal: number };
+  }> {
     return fetchAPI(`/returns/invoice/${invoiceId}`);
   },
 
@@ -1040,6 +1044,8 @@ export const api = {
     customerName: string;
     items: unknown[];
     discount: number;
+    discountInput?: number;
+    discountMode?: 'amount' | 'percent';
     priceMode: 'retail' | 'wholesale';
     subtotal: number;
     label?: string;

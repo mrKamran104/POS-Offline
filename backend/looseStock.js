@@ -158,32 +158,67 @@ export function deductTabletsFefo(db, productId, tabletsNeeded, pack) {
   return allocations;
 }
 
+/**
+ * Deduct tablet-equivalent qty from product-level strip+loose stock.
+ * Concurrent-safe: re-reads DB, then CAS-updates with expected stock/loose;
+ * retries if another sale won the race (same class of bug as pack≤1
+ * `UPDATE … AND stock >= ?` + changes check).
+ */
 export function deductTabletsFromProduct(db, product, tabletsNeeded, pack) {
   const need = Math.max(0, Number(tabletsNeeded) || 0);
   if (need <= 0) return;
 
-  let strips = Number(product.stock) || 0;
-  let loose = Number(product.loose_qty) || 0;
-  let remaining = need;
+  const productId = product?.id;
+  if (!productId) throw new Error('Product required for stock deduction');
 
-  while (remaining > 0) {
-    if (loose > 0) {
-      const use = Math.min(remaining, loose);
-      loose -= use;
-      remaining -= use;
-      continue;
-    }
-    if (strips > 0 && pack > 0) {
-      strips -= 1;
-      loose += pack;
-      continue;
-    }
-    throw new Error('Insufficient stock for sale');
+  const packN = Math.max(0, Math.floor(Number(pack) || 0));
+  if (packN <= 1) {
+    throw new Error('deductTabletsFromProduct requires unitsPerPack > 1');
   }
 
-  db.prepare(
-    `UPDATE products SET stock = ?, loose_qty = ?, updated_at = datetime('now') WHERE id = ?`
-  ).run(strips, loose, product.id);
+  const maxAttempts = 8;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const fresh = db
+      .prepare('SELECT id, stock, loose_qty FROM products WHERE id = ?')
+      .get(productId);
+    if (!fresh) throw new Error('Product not found');
+
+    const strips = Number(fresh.stock) || 0;
+    const loose = Number(fresh.loose_qty) || 0;
+    if (strips * packN + loose < need) {
+      throw new Error('Insufficient stock for sale');
+    }
+
+    let remaining = need;
+    let newStrips = strips;
+    let newLoose = loose;
+    while (remaining > 0) {
+      if (newLoose > 0) {
+        const use = Math.min(remaining, newLoose);
+        newLoose -= use;
+        remaining -= use;
+        continue;
+      }
+      if (newStrips > 0) {
+        newStrips -= 1;
+        newLoose += packN;
+        continue;
+      }
+      throw new Error('Insufficient stock for sale');
+    }
+
+    const result = db
+      .prepare(
+        `UPDATE products SET stock = ?, loose_qty = ?, updated_at = datetime('now')
+         WHERE id = ? AND stock = ? AND COALESCE(loose_qty, 0) = ?`
+      )
+      .run(newStrips, newLoose, productId, strips, loose);
+
+    if (result.changes) return;
+    // Another writer changed stock/loose between read and write — retry.
+  }
+
+  throw new Error('Insufficient stock for sale');
 }
 
 export function restoreTabletsToBatch(db, batchId, tablets, pack) {

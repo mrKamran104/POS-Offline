@@ -203,6 +203,24 @@ export function canReadInvoices(perms) {
 /**
  * Strip invoice fields the user cannot see.
  */
+function stripLineCostFields(item) {
+  if (!item || typeof item !== 'object') return item;
+  const copy = { ...item };
+  delete copy.costPrice;
+  if (Array.isArray(copy.batchAllocations)) {
+    copy.batchAllocations = copy.batchAllocations.map((a) => {
+      if (!a || typeof a !== 'object') return a;
+      const alloc = { ...a };
+      delete alloc.costPrice;
+      return alloc;
+    });
+  }
+  return copy;
+}
+
+/**
+ * Strip invoice fields the user cannot see.
+ */
 export function stripInvoice(invoice, perms) {
   if (!invoice) return invoice;
   const out = { ...invoice };
@@ -210,11 +228,7 @@ export function stripInvoice(invoice, perms) {
     delete out.profit;
   }
   if (!canPerformAction(perms, 'view.costPrice') && Array.isArray(out.items)) {
-    out.items = out.items.map((item) => {
-      const copy = { ...item };
-      delete copy.costPrice;
-      return copy;
-    });
+    out.items = out.items.map(stripLineCostFields);
   }
   return out;
 }
@@ -229,6 +243,30 @@ export function stripProduct(product, perms) {
   if (canPerformAction(perms, 'view.costPrice')) return product;
   const out = { ...product };
   delete out.costPrice;
+  return out;
+}
+
+/** Strip cost from a batch row when caller lacks view.costPrice. */
+export function stripBatch(batch, perms) {
+  if (!batch) return batch;
+  if (canPerformAction(perms, 'view.costPrice')) return batch;
+  const out = { ...batch };
+  delete out.costPrice;
+  return out;
+}
+
+/**
+ * Strip sale-return fields the user cannot see (cost on lines + profitReversed).
+ */
+export function stripReturn(ret, perms) {
+  if (!ret) return ret;
+  const out = { ...ret };
+  if (!canPerformAction(perms, 'view.profit')) {
+    delete out.profitReversed;
+  }
+  if (!canPerformAction(perms, 'view.costPrice') && Array.isArray(out.items)) {
+    out.items = out.items.map(stripLineCostFields);
+  }
   return out;
 }
 

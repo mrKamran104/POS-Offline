@@ -4,6 +4,7 @@ import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { printThermalReceipt, printA4Invoice } from '@/lib/print';
 import { formatPaymentSplitLabel } from '@/lib/paymentSplit';
@@ -57,6 +58,7 @@ import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { SaleReturnsPanel } from '@/components/sales/SaleReturnsPanel';
+import { useInvoiceReturnStatus } from '@/hooks/useInvoiceReturnStatus';
 import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/list';
 import { Invoice } from '@/types/pos';
 import { cn } from '@/lib/utils';
@@ -72,7 +74,7 @@ export default function Invoices() {
   const { deleteInvoice } = usePOS();
   const { can, canViewProfit, canAccessPage } = usePermissions();
   const { settings, logoUrl } = usePrintAssets();
-  const { formatMoney, formatDate, dateKey, todayKey, subDaysFromKey, nowParts, timezone } =
+  const { formatMoney, formatDate, dateKey, todayKey, subDaysFromKey, nowParts, timezone, discountMode } =
     useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { toast } = useToast();
@@ -87,6 +89,7 @@ export default function Invoices() {
     () => (urlWantsReturn && showReturns) || (!showRegister && showReturns)
   );
   const [returnInvoice, setReturnInvoice] = useState<Invoice | null>(null);
+  const [returnFocusHistory, setReturnFocusHistory] = useState(false);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [datePreset, setDatePreset] = useState<DatePreset>('all');
@@ -108,6 +111,7 @@ export default function Invoices() {
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [deleteDialog, setDeleteDialog] = useState<Invoice | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const deletingRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const requestIdRef = useRef(0);
@@ -137,6 +141,18 @@ export default function Invoices() {
     (inv: Invoice) => {
       setReturnInvoice(inv);
       returnInvoiceIdRef.current = inv.id;
+      setReturnFocusHistory(false);
+      setReturnMode(true);
+      setReturnQuery(inv.id);
+    },
+    [setReturnQuery]
+  );
+
+  const startReturnDetails = useCallback(
+    (inv: Invoice) => {
+      setReturnInvoice(inv);
+      returnInvoiceIdRef.current = inv.id;
+      setReturnFocusHistory(true);
       setReturnMode(true);
       setReturnQuery(inv.id);
     },
@@ -146,7 +162,15 @@ export default function Invoices() {
   const startReturnsHistory = useCallback(() => {
     setReturnInvoice(null);
     returnInvoiceIdRef.current = null;
+    setReturnFocusHistory(false);
     setReturnMode(true);
+    setReturnQuery(null);
+  }, [setReturnQuery]);
+
+  const clearReturnInvoice = useCallback(() => {
+    setReturnInvoice(null);
+    returnInvoiceIdRef.current = null;
+    setReturnFocusHistory(false);
     setReturnQuery(null);
   }, [setReturnQuery]);
 
@@ -154,6 +178,7 @@ export default function Invoices() {
     setReturnMode(false);
     setReturnInvoice(null);
     returnInvoiceIdRef.current = null;
+    setReturnFocusHistory(false);
     clearReturnQuery();
   }, [clearReturnQuery]);
 
@@ -302,6 +327,7 @@ export default function Invoices() {
   const selected =
     selectedInvoice ||
     (selectedId ? pageItems.find((i) => i.id === selectedId) || null : null);
+  const returnStatus = useInvoiceReturnStatus(selected?.id);
 
   useEffect(() => {
     if (!selectedId) {
@@ -396,12 +422,14 @@ export default function Invoices() {
 
   const handleDelete = async () => {
     if (!deleteDialog) return;
+    if (deletingRef.current) return;
     if (dayClosed) {
       toast({
         title: 'Day already closed',
         description: 'Delete will still run — reopen the day from Day Close if needed.',
       });
     }
+    deletingRef.current = true;
     setDeleting(true);
     try {
       await deleteInvoice(deleteDialog.id);
@@ -415,6 +443,7 @@ export default function Invoices() {
     } catch {
       toast({ title: 'Failed to delete invoice', variant: 'destructive' });
     } finally {
+      deletingRef.current = false;
       setDeleting(false);
     }
   };
@@ -423,7 +452,7 @@ export default function Invoices() {
     return (
       <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
         <PageTitleBar
-          title="Sale Return"
+          title={returnFocusHistory ? 'Return details' : 'Sale Return'}
           icon={RotateCcw}
           subtitle="Return against invoice · Stock restore · F9 to process"
           actions={
@@ -443,7 +472,12 @@ export default function Invoices() {
             </>
           }
         />
-        <SaleReturnsPanel initialInvoice={returnInvoice} onBack={backToRegister} />
+        <SaleReturnsPanel
+          initialInvoice={returnInvoice}
+          focusHistory={returnFocusHistory}
+          onBack={backToRegister}
+          onClearInitial={clearReturnInvoice}
+        />
       </PageShell>
     );
   }
@@ -451,7 +485,7 @@ export default function Invoices() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Sale Register"
+        title="Sales"
         icon={FileText}
         subtitle="Select a bill for print / delete · Double-click for receipt"
         actions={
@@ -680,7 +714,19 @@ export default function Invoices() {
                       )}
                     >
                       <TableCell className="py-1.5 font-mono text-xs font-semibold">
-                        {invoice.invoiceNumber}
+                        <span className="inline-flex items-center gap-1">
+                          {invoice.invoiceNumber}
+                          {(invoice.returnCount || 0) > 0 ? (
+                            <Badge
+                              variant="secondary"
+                              className="h-5 gap-0.5 px-1.5 text-[10px] font-semibold text-orange-700 dark:text-orange-400"
+                              title={`${invoice.returnCount} return${invoice.returnCount === 1 ? '' : 's'}`}
+                            >
+                              <RotateCcw className="h-2.5 w-2.5" />
+                              {invoice.returnCount}
+                            </Badge>
+                          ) : null}
+                        </span>
                       </TableCell>
                       <TableCell className="py-1.5 text-xs text-muted-foreground whitespace-nowrap">
                         {formatDate(invoice.createdAt, 'datetime')}
@@ -823,7 +869,12 @@ export default function Invoices() {
                 </div>
                 {selected.discount > 0 && (
                   <div className="flex justify-between text-destructive">
-                    <span>Discount</span>
+                    <span>
+                      {discountLabel(
+                        discountMode,
+                        discountPercentOfSubtotal(selected.discount, selected.subtotal)
+                      )}
+                    </span>
                     <span className="tabular-nums">-{formatMoney(selected.discount)}</span>
                   </div>
                 )}
@@ -872,6 +923,20 @@ export default function Invoices() {
                     <FileText className="h-3.5 w-3.5 mr-1" />
                     A4
                   </Button>
+                  {showReturns && returnStatus.count > 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() => startReturnDetails(selected)}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                      View returns
+                      <Badge variant="secondary" className="ml-1.5 h-5 px-1.5 text-[10px]">
+                        {returnStatus.count}
+                      </Badge>
+                    </Button>
+                  )}
                   {can('returns.create') && (
                     <Button
                       size="sm"
@@ -880,7 +945,7 @@ export default function Invoices() {
                       onClick={() => startReturn(selected)}
                     >
                       <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                      Return
+                      New return
                     </Button>
                   )}
                   {can('invoices.delete') && (
@@ -901,7 +966,7 @@ export default function Invoices() {
         </div>
       </div>
 
-      <HotkeyBar hint={`Sale Register · ${dateKey(new Date())}`}>
+      <HotkeyBar hint={`Sales · ${dateKey(new Date())}`}>
         <Hotkey keys="Click" label="Select bill" />
         <Hotkey keys="Dbl-Click" label="Print receipt" />
       </HotkeyBar>

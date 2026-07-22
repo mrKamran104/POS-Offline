@@ -106,19 +106,26 @@ export function reverseSupplierPaymentAllocations(db, allocations) {
 
 /** Sum of SPY allocations applied to a purchase (excludes bill-time paid). */
 export function allocatedToPurchase(db, purchaseId, supplierId) {
+  const map = allocationsByPurchaseId(db, supplierId);
+  return map.get(purchaseId) || 0;
+}
+
+/** Parse all supplier payment allocations once — O(payments) instead of O(purchases×payments). */
+export function allocationsByPurchaseId(db, supplierId) {
   const rows = db
     .prepare(
       `SELECT allocations FROM supplier_payments
        WHERE supplier_id = ? AND allocations IS NOT NULL AND allocations != ''`
     )
     .all(supplierId);
-  let sum = 0;
+  const map = new Map();
   for (const row of rows) {
     for (const a of parsePaymentAllocations(row.allocations)) {
-      if (a.purchaseId === purchaseId) sum += a.amount;
+      if (!a.purchaseId) continue;
+      map.set(a.purchaseId, (map.get(a.purchaseId) || 0) + a.amount);
     }
   }
-  return sum;
+  return map;
 }
 
 /**

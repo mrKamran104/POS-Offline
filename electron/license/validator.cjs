@@ -19,6 +19,7 @@ async function verifyToken(token) {
   const { payload } = await jwtVerify(token, key, {
     issuer: 'payilo-license-platform',
     audience: 'payilo-pos',
+    clockTolerance: Math.floor(CLOCK_TOLERANCE_MS / 1000),
   });
   return payload;
 }
@@ -33,6 +34,11 @@ function checkClockRollback(stored) {
       locked: true,
       requiresOnline: true,
       message: 'System clock appears incorrect. Connect to the internet to validate license.',
+      licenseKey: stored.licenseKey,
+      planName: stored.planName,
+      maxDevices: stored.maxDevices,
+      customerName: stored.customerName,
+      nextValidationAt: stored.nextValidationAt,
     };
   }
   return null;
@@ -41,6 +47,63 @@ function checkClockRollback(stored) {
 function tokenEpochOf(payload) {
   const n = Number(payload?.tokenEpoch ?? payload?.token_epoch);
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function storedLicenseFields(stored) {
+  if (!stored) return {};
+  return {
+    licenseKey: stored.licenseKey || undefined,
+    planName: stored.planName || undefined,
+    maxDevices: stored.maxDevices ?? undefined,
+    customerName: stored.customerName || undefined,
+    nextValidationAt: stored.nextValidationAt || undefined,
+    activatedAt: stored.activatedAt || undefined,
+    tokenEpoch: stored.tokenEpoch || undefined,
+  };
+}
+
+/** Map jose / JWT verify failures to actionable POS status (never dump raw claim errors). */
+function statusFromVerifyError(err, stored) {
+  const msg = String(err?.message || err || '');
+  const code = String(err?.code || '');
+  const lower = msg.toLowerCase();
+  const base = {
+    valid: false,
+    locked: true,
+    requiresOnline: true,
+    ...storedLicenseFields(stored),
+  };
+
+  const expired =
+    code === 'ERR_JWT_EXPIRED' ||
+    lower.includes('"exp" claim') ||
+    lower.includes('exp claim timestamp') ||
+    (lower.includes('exp') && lower.includes('timestamp check failed'));
+
+  if (expired) {
+    return {
+      ...base,
+      status: 'validation_required',
+      message:
+        'Offline validation period ended. Connect to the internet and tap Validate. If you already renewed on the server, Validate will unlock the app.',
+    };
+  }
+
+  if (lower.includes('"nbf" claim') || lower.includes('nbf claim timestamp')) {
+    return {
+      ...base,
+      status: 'clock_tamper',
+      message:
+        'System date/time looks wrong (license not valid yet). Turn on automatic time, then Validate online.',
+    };
+  }
+
+  return {
+    ...base,
+    status: 'invalid',
+    message:
+      'License token could not be verified. Re-activate with your license key, or contact support.',
+  };
 }
 
 async function evaluateLicense(_userDataDir, deviceInfo, stored) {
@@ -61,6 +124,7 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
       locked: true,
       requiresOnline: true,
       message: stored.revokeReason || 'License was revoked. Contact support.',
+      ...storedLicenseFields(stored),
     };
   }
 
@@ -76,6 +140,7 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
         valid: false,
         locked: true,
         message: 'Unsupported license token type.',
+        ...storedLicenseFields(stored),
       };
     }
 
@@ -88,6 +153,7 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
         locked: true,
         requiresOnline: true,
         message: 'License was revoked. Contact support or re-validate online.',
+        ...storedLicenseFields(stored),
       };
     }
 
@@ -97,6 +163,7 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
         valid: false,
         locked: true,
         message: 'License is bound to another device.',
+        ...storedLicenseFields(stored),
       };
     }
 
@@ -112,6 +179,7 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
         valid: false,
         locked: true,
         message: 'Hardware fingerprint mismatch. Contact support for device transfer.',
+        ...storedLicenseFields(stored),
       };
     }
 
@@ -159,7 +227,8 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
       locked: true,
       requiresOnline: true,
       validationWarning: false,
-      message: 'Offline validation period ended. Connect to the internet to continue.',
+      message:
+        'Offline validation period ended. Connect to the internet and tap Validate to continue.',
       licenseKey: payload.licenseKey || stored.licenseKey,
       nextValidationAt,
       planName: payload.planName || stored.planName,
@@ -169,13 +238,7 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
       tokenEpoch: epoch ?? stored.tokenEpoch,
     };
   } catch (err) {
-    return {
-      status: 'invalid',
-      valid: false,
-      locked: true,
-      requiresOnline: true,
-      message: err.message || 'Invalid or tampered license.',
-    };
+    return statusFromVerifyError(err, stored);
   }
 }
 
@@ -184,6 +247,7 @@ module.exports = {
   evaluateLicense,
   checkClockRollback,
   tokenEpochOf,
+  statusFromVerifyError,
   VALIDATION_WARNING_DAYS,
   EXPECTED_TYP,
 };

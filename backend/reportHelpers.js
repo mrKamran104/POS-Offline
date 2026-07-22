@@ -5,18 +5,37 @@ import { resolveUnitsPerPack, saleQtyToTablets, pickSaleUnit } from './looseStoc
 export function proportionalReturnTax(invoice, refundItemsTotal) {
   const tax = Math.max(0, Number(invoice?.tax) || 0);
   if (tax <= 0) return 0;
-  const taxable = Math.max(0, (Number(invoice?.subtotal) || 0) - (Number(invoice?.discount) || 0));
-  if (taxable <= 0) return 0;
+  // Allocate by gross line share of bill subtotal so bill-level discount does not
+  // inflate the returned tax above the original invoice tax.
+  const sub = Math.max(0, Number(invoice?.subtotal) || 0);
+  if (sub <= 0) return 0;
   const refund = Math.max(0, Number(refundItemsTotal) || 0);
-  return Math.round((refund / taxable) * tax * 100) / 100;
+  return Math.round((refund / sub) * tax * 100) / 100;
+}
+
+/**
+ * Prorate original bill discount onto a return's gross item amount
+ * (same rule as purchase returns). Caps at remaining unreturned discount.
+ */
+export function prorateBillDiscount(billSubtotal, billDiscount, returnGross, priorDiscount = 0) {
+  const sub = Math.max(0, Number(billSubtotal) || 0);
+  const disc = Math.max(0, Number(billDiscount) || 0);
+  const gross = Math.max(0, Number(returnGross) || 0);
+  const prior = Math.max(0, Number(priorDiscount) || 0);
+  if (sub <= 0.001 || disc <= 0 || gross <= 0) return 0;
+  let share = Math.round(disc * (gross / sub) * 100) / 100;
+  share = Math.min(share, Math.max(0, Math.round((disc - prior) * 100) / 100));
+  return Math.min(share, gross);
 }
 
 /** Gross refund amount including proportional invoice tax (legacy rows had items-only total). */
 export function saleReturnGross(db, ret) {
   const subtotal = Math.max(0, Number(ret.subtotal) || Number(ret.total) || 0);
+  const discount = Math.max(0, Number(ret.discount) || 0);
+  const netItems = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
   const storedTax = Number(ret.tax);
   if (Number.isFinite(storedTax) && storedTax >= 0 && ret.tax != null) {
-    return Math.round((subtotal + storedTax) * 100) / 100;
+    return Math.round((netItems + storedTax) * 100) / 100;
   }
   let inv = null;
   try {
@@ -25,10 +44,10 @@ export function saleReturnGross(db, ret) {
     inv = null;
   }
   const tax = proportionalReturnTax(inv, subtotal);
-  // Legacy: total == subtotal (items only). If total > subtotal, assume tax already baked in.
+  // Legacy: total == subtotal (items only). If total > netItems, assume tax already baked in.
   const rawTotal = Number(ret.total) || 0;
-  if (rawTotal > subtotal + 0.001) return rawTotal;
-  return Math.round((subtotal + tax) * 100) / 100;
+  if (rawTotal > netItems + 0.001) return rawTotal;
+  return Math.round((netItems + tax) * 100) / 100;
 }
 
 /** Purchase line stock-in qty in strip (or unit) terms, including loose tabs. */

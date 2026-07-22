@@ -243,10 +243,15 @@ export default function PurchaseReport() {
   const handlePreview = () => {
     if (tab === 'restock') {
       if (!restockData) return;
+      const shown = restockData.purchaseSuggestions.length;
+      const total = restockData.purchaseSuggestionsTotal ?? shown;
+      const capped = total > shown;
       setPreviewHtml(
         buildSimpleA4TableHtml({
           title: 'Purchase Restock Suggestions',
-          subtitle: `${restockData.purchaseSuggestions.length} item(s) · low / out / expiring`,
+          subtitle: capped
+            ? `Showing ${shown} of ${total} item(s) · low / out / expiring`
+            : `${shown} item(s) · low / out / expiring`,
           shopName: settings?.companyName || 'Payilo POS',
           columns: [
             { key: 'name', label: 'Item' },
@@ -338,13 +343,13 @@ export default function PurchaseReport() {
       for (const item of bill.items || []) {
         flat.push({
           billNo,
-          date: bill.createdAt || '',
+          date: bill.createdAt ? formatDate(bill.createdAt, 'short') : '',
           supplier: bill.supplierName || '',
           item: item.productName || '',
           ...(showBatchExpiry
             ? {
                 batch: item.batchNo || '',
-                expiry: item.expiryDate ? String(item.expiryDate).slice(0, 10) : '',
+                expiry: item.expiryDate ? formatExpiry(formatDate, item.expiryDate) : '',
               }
             : {}),
           qty: lineItemQty(item),
@@ -450,10 +455,17 @@ export default function PurchaseReport() {
                       reorderLevel: s.reorderLevel,
                       suggestQty: suggestionQtyLabel(s),
                       reason: purchaseSuggestionLabel(s),
-                      expiryDate: s.expiryDate ? String(s.expiryDate).slice(0, 10) : '',
+                      expiryDate: s.expiryDate ? formatExpiry(formatDate, s.expiryDate) : '',
                     }))
                   );
-                  toast({ title: 'CSV exported', description: `${n} suggestion(s)` });
+                  const total = restockData.purchaseSuggestionsTotal ?? n;
+                  toast({
+                    title: 'CSV exported',
+                    description:
+                      total > n
+                        ? `Showing ${n} of ${total} suggestion(s)`
+                        : `${n} suggestion(s)`,
+                  });
                   return;
                 }
                 if (tab === 'purchases' && data) {
@@ -468,7 +480,7 @@ export default function PurchaseReport() {
                     ],
                     data.rows.map((r) => ({
                       purchaseNumber: r.purchaseNumber,
-                      date: r.createdAt || '',
+                      date: r.createdAt ? formatDate(r.createdAt, 'short') : '',
                       supplier: r.supplierName || '',
                       items: r.items?.length ?? 0,
                       total: r.total,
@@ -489,7 +501,7 @@ export default function PurchaseReport() {
                     ],
                     returnsData.rows.map((r) => ({
                       returnNumber: r.returnNumber,
-                      date: r.createdAt || '',
+                      date: r.createdAt ? formatDate(r.createdAt, 'short') : '',
                       supplier: r.supplierName || '',
                       items: r.items?.length ?? 0,
                       total: r.total,
@@ -559,7 +571,10 @@ export default function PurchaseReport() {
             Restock suggestions
             {restockData && (
               <Badge variant="secondary" className="h-6 tabular-nums normal-case font-normal">
-                {restockData.purchaseSuggestions.length} item(s)
+                {typeof restockData.purchaseSuggestionsTotal === 'number' &&
+                restockData.purchaseSuggestionsTotal > restockData.purchaseSuggestions.length
+                  ? `Showing ${restockData.purchaseSuggestions.length} of ${restockData.purchaseSuggestionsTotal}`
+                  : `${restockData.purchaseSuggestions.length} item(s)`}
               </Badge>
             )}
           </div>

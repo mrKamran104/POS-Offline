@@ -278,6 +278,7 @@ export default function Products() {
   const nameRef = useRef<HTMLInputElement>(null);
   const requestIdRef = useRef(0);
   const defaultReorderAppliedRef = useRef(false);
+  const savingRef = useRef(false);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
@@ -468,7 +469,7 @@ export default function Products() {
     void loadPage(page, searchTerm, categoryFilter);
   };
 
-  const buildPayload = () => {
+  const buildPayload = useCallback(() => {
     const name = form.name.trim();
     const sku = form.sku.trim();
     if (!name || !sku) {
@@ -481,7 +482,7 @@ export default function Products() {
     const stock = parseInt(form.stock, 10);
     const reorder = parseInt(form.reorderLevel, 10);
     const maxStock = parseInt(form.maxStock, 10);
-    if (trade < 0 || retail < 0 || wholesale < 0) {
+    if ((canViewCostPrice && (trade < 0 || wholesale < 0)) || retail < 0) {
       toast({ title: 'Prices cannot be negative', variant: 'destructive' });
       return null;
     }
@@ -583,9 +584,9 @@ export default function Products() {
             ...(batchStockLocked ? {} : { looseQty }),
           }
         : { unitsPerPack: 0, ...(batchStockLocked ? {} : { looseQty: 0 }) }),
-      costPrice: trade,
+      // Without view.costPrice, omit cost/wholesale so we never wipe DB with 0.
+      ...(canViewCostPrice ? { costPrice: trade, wholesalePrice: wholesale } : {}),
       sellingPrice: retail,
-      wholesalePrice: wholesale,
       reorderLevel: Number.isNaN(reorder) ? defaultReorderLevel : Math.max(0, reorder),
       maxStock: Number.isNaN(maxStock) ? 0 : Math.max(0, maxStock),
       category: form.category.trim(),
@@ -602,10 +603,18 @@ export default function Products() {
       batchNo: form.batchNo.trim(),
       expiryDate: toDateInputValue(form.expiryDate) || null,
     };
-  };
+  }, [
+    form,
+    canViewCostPrice,
+    batchStockLocked,
+    selectedProduct,
+    showBatchExpiry,
+    defaultReorderLevel,
+    toast,
+  ]);
 
-  const handleSave = async () => {
-    if (saving) return;
+  const handleSave = useCallback(async () => {
+    if (savingRef.current) return;
     if (!can(selectedId ? 'products.edit' : 'products.create')) {
       toast({ title: 'Permission denied', variant: 'destructive' });
       return;
@@ -613,6 +622,7 @@ export default function Products() {
     const payload = buildPayload();
     if (!payload) return;
 
+    savingRef.current = true;
     setSaving(true);
     try {
       if (selectedId) {
@@ -646,9 +656,24 @@ export default function Products() {
         variant: 'destructive',
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
-  };
+  }, [
+    can,
+    selectedId,
+    buildPayload,
+    mergeProducts,
+    defaultReorderLevel,
+    toast,
+    loadPage,
+    page,
+    searchTerm,
+    categoryFilter,
+    loadBatches,
+    loadCategories,
+    loadCompanies,
+  ]);
 
   const handleDelete = async () => {
     if (!selectedId || !can('products.delete')) return;
@@ -707,13 +732,13 @@ export default function Products() {
       }
       if (e.key === 'F9') {
         e.preventDefault();
+        if (savingRef.current) return;
         void handleSave();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, confirmDelete, form, selectedId, saving, page, searchTerm, categoryFilter]);
+  }, [activeTab, confirmDelete, handleSave]);
 
   const tabMeta =
     activeTab === 'rates'
@@ -743,7 +768,7 @@ export default function Products() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Item Master"
+        title="Products"
         icon={tabMeta.icon}
         subtitle={tabMeta.subtitle}
         actions={
@@ -1431,7 +1456,7 @@ export default function Products() {
         )}
       </div>
 
-      <HotkeyBar hint="Item Master">
+      <HotkeyBar hint="Products">
         <Hotkey keys="F2" label="Name Focus" />
         <Hotkey keys="F8" label="Clear" />
         <Hotkey keys="F9" label="Save / Update" />
@@ -1446,7 +1471,7 @@ export default function Products() {
             <AlertDialogTitle>Delete item?</AlertDialogTitle>
             <AlertDialogDescription>
               Delete <span className="font-medium text-foreground">{selected?.name}</span> (
-              {selected?.sku}) from Item Master? This cannot be undone.
+              {selected?.sku}) from Products? This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

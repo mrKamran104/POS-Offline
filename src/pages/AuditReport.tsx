@@ -47,6 +47,9 @@ type AuditData = {
   to: string | null;
   rows: AuditRow[];
   count: number;
+  total?: number;
+  limit?: number;
+  offset?: number;
 };
 
 const ENTITY_OPTIONS = [
@@ -164,7 +167,7 @@ export default function AuditReport() {
     if (!data) return;
     setPreviewHtml(
       buildSimpleA4TableHtml({
-        title: 'Audit Trail',
+        title: 'Audit Log',
         subtitle: `${from || '…'} → ${to || '…'} · ${filteredRows.length} events`,
         shopName: settings?.companyName || 'Payilo POS',
         columns: [
@@ -189,7 +192,7 @@ export default function AuditReport() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Audit Trail"
+        title="Audit Log"
         icon={ScrollText}
         subtitle="User actions log"
         actions={
@@ -292,8 +295,12 @@ export default function AuditReport() {
       {data && (
         <div className="flex flex-wrap gap-1.5 shrink-0">
           <Badge variant="secondary" className="h-7 tabular-nums">
-            Events {filteredRows.length}
-            {userFilter && filteredRows.length !== data.count ? ` / ${data.count}` : ''}
+            {typeof data.total === 'number' && data.total > data.rows.length
+              ? `Showing ${data.rows.length} of ${data.total}`
+              : `Events ${filteredRows.length}`}
+            {userFilter && filteredRows.length !== data.rows.length
+              ? ` · filtered ${filteredRows.length}`
+              : ''}
           </Badge>
         </div>
       )}
@@ -414,7 +421,7 @@ export default function AuditReport() {
       <ReportPreviewDialog
         open={previewOpen}
         onOpenChange={setPreviewOpen}
-        title="Audit Trail"
+        title="Audit Log"
         html={previewHtml}
       />
     </PageShell>

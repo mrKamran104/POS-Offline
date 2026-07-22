@@ -216,14 +216,21 @@ export function PriceListPanel() {
     savingRef.current = true;
     setSaving(true);
     try {
-      const updates = toSave.map((r) => ({
-        productId: r.productId,
-        ...(canViewCostPrice
-          ? { costPrice: r.costPrice.trim() === '' ? 0 : parseFloat(r.costPrice) }
-          : {}),
-        sellingPrice: parseFloat(r.sellingPrice),
-        wholesalePrice: r.wholesalePrice.trim() === '' ? 0 : parseFloat(r.wholesalePrice),
-      }));
+      const updates = toSave.map((r) => {
+        const cost = parseFloat(r.costPrice);
+        const sell = parseFloat(r.sellingPrice);
+        const whole = parseFloat(r.wholesalePrice);
+        return {
+          productId: r.productId,
+          ...(canViewCostPrice && r.costPrice.trim() !== '' && Number.isFinite(cost)
+            ? { costPrice: cost }
+            : {}),
+          sellingPrice: sell,
+          ...(r.wholesalePrice.trim() !== '' && Number.isFinite(whole)
+            ? { wholesalePrice: whole }
+            : {}),
+        };
+      });
       const result = await api.updatePriceList(updates);
       const savedIds = new Set(toSave.map((r) => r.productId));
       setPendingById((pend) => {

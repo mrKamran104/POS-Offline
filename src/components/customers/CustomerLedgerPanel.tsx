@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
@@ -69,6 +69,8 @@ export function CustomerLedgerPanel({
   const [deletePaymentId, setDeletePaymentId] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
+  const payingRef = useRef(false);
+  const deletingRef = useRef(false);
 
   const loadLedger = useCallback(async () => {
     setLedgerLoading(true);
@@ -125,6 +127,7 @@ export function CustomerLedgerPanel({
   };
 
   const handleCollect = async () => {
+    if (payingRef.current) return;
     if (!can('credit.pay')) return;
     const amount = parseFloat(payAmount);
     if (!amount || amount <= 0) {
@@ -145,6 +148,7 @@ export function CustomerLedgerPanel({
         description: 'Collection will still save — reopen the day from Day Close if needed.',
       });
     }
+    payingRef.current = true;
     setPaying(true);
     try {
       await api.createCreditPayment({
@@ -164,12 +168,15 @@ export function CustomerLedgerPanel({
         variant: 'destructive',
       });
     } finally {
+      payingRef.current = false;
       setPaying(false);
     }
   };
 
   const handleDeletePayment = async () => {
     if (!deletePaymentId || !can('credit.deletePayment')) return;
+    if (deletingRef.current) return;
+    deletingRef.current = true;
     try {
       await api.deleteCreditPayment(deletePaymentId);
       toast({ title: 'Payment deleted' });
@@ -181,6 +188,7 @@ export function CustomerLedgerPanel({
         variant: 'destructive',
       });
     } finally {
+      deletingRef.current = false;
       setDeletePaymentId(null);
     }
   };
@@ -294,7 +302,7 @@ export function CustomerLedgerPanel({
               size="sm"
               variant="ghost"
               className="h-7 text-xs"
-              onClick={() => setPayAmount(String(ledger.balance))}
+              onClick={() => setPayAmount((Math.round(ledger.balance * 100) / 100).toFixed(2))}
             >
               Fill full balance ({formatMoney(ledger.balance)})
             </Button>

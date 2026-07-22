@@ -3,7 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 /** Bump when adding a new migration below */
-export const CURRENT_SCHEMA_VERSION = 29;
+export const CURRENT_SCHEMA_VERSION = 30;
 
 function getSchemaVersion(db) {
   const table = db
@@ -926,6 +926,15 @@ function migrationV29(db) {
   console.log('Migration v29: returns.tax');
 }
 
+function migrationV30(db) {
+  const cols = db.prepare('PRAGMA table_info(returns)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('discount')) {
+    db.exec(`ALTER TABLE returns ADD COLUMN discount REAL DEFAULT 0`);
+  }
+  console.log('Migration v30: returns.discount (prorated invoice discount)');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -956,6 +965,7 @@ const MIGRATIONS = {
   27: migrationV27,
   28: migrationV28,
   29: migrationV29,
+  30: migrationV30,
 };
 
 /**

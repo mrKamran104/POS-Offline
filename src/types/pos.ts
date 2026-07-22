@@ -185,6 +185,8 @@ export interface Invoice {
   salesman?: string;
   createdAt: string;
   notes?: string;
+  /** Number of sale returns against this invoice (list/detail). */
+  returnCount?: number;
 }
 
 export interface ReturnItem {
@@ -205,6 +207,9 @@ export interface ProductReturn {
   customerName: string;
   items: ReturnItem[];
   subtotal: number;
+  /** Prorated share of original invoice bill discount. */
+  discount?: number;
+  tax?: number;
   total: number;
   profitReversed: number;
   createdAt: string;
@@ -270,6 +275,8 @@ export interface DayCloseSummary {
   timeZone: string;
   invoiceCount: number;
   salesTotal: number;
+  /** Sum of invoice bill discounts for the day (informational; salesTotal is already net). */
+  discountsTotal?: number;
   profitTotal: number;
   /** Allocated tenders. `mixed` = gross of mixed bills (info only). */
   byPayment: {

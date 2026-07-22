@@ -38,6 +38,9 @@ export default function LicenseActivate() {
   const showActivate = needsActivation;
   const showValidate = needsValidation;
   const showContact = status && needsDeveloperContact(status.status);
+  /** Expired / locked but still has a key — allow self-serve validate or re-activate. */
+  const showRecover =
+    Boolean(isLocked && status?.licenseKey) && (showValidate || showContact);
 
   const title = showActivate
     ? 'License Activation'
@@ -51,7 +54,7 @@ export default function LicenseActivate() {
     ? `Enter the license key from ${DEVELOPER.name}. One key works on multiple devices based on your plan.`
     : showValidate
       ? status?.message ||
-        'Your offline validation period ended. Connect to the internet to continue. If renewal was already approved, tap validate below.'
+        'Your offline validation period ended. Connect to the internet and tap Validate. If you already renewed on the server, Validate unlocks the app.'
       : status?.message ||
         `Contact ${DEVELOPER.name} for help with your ${BRAND.name} license.`;
 
@@ -151,7 +154,7 @@ export default function LicenseActivate() {
 
             {showValidate && <LicenseActivationForm mode="validate" />}
 
-            {showContact && (
+            {showContact && !showValidate && (
               <>
                 <div className="rounded border border-destructive/20 bg-destructive/5 px-3 py-2.5 flex gap-2.5">
                   <AlertCircle className="h-4 w-4 shrink-0 text-destructive mt-0.5" />
@@ -168,8 +171,44 @@ export default function LicenseActivate() {
                     for device transfer or support.
                   </p>
                 </div>
-                <ContactDeveloperButton className="w-full h-8" />
+                {status?.licenseKey ? (
+                  <div className="space-y-2">
+                    <p className="text-[11px] text-muted-foreground">
+                      If you already renewed on the server, try validating online or re-enter your key.
+                    </p>
+                    <LicenseActivationForm mode="validate" />
+                    <LicenseActivationForm mode="activate" />
+                  </div>
+                ) : (
+                  <ContactDeveloperButton className="w-full h-8" />
+                )}
               </>
+            )}
+
+            {showContact && showValidate && (
+              <p className="text-[11px] text-muted-foreground">
+                Still stuck after Validate? Re-enter your license key below or visit{' '}
+                <a
+                  href={DEVELOPER.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-foreground hover:text-primary"
+                >
+                  {DEVELOPER.label}
+                </a>
+                .
+              </p>
+            )}
+
+            {showRecover && showValidate && !showActivate && (
+              <details className="rounded border border-border/70 bg-muted/20 px-2.5 py-2">
+                <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+                  Re-enter license key instead
+                </summary>
+                <div className="mt-2">
+                  <LicenseActivationForm mode="activate" compact />
+                </div>
+              </details>
             )}
 
             {!showActivate && !showValidate && !showContact && isLocked && (

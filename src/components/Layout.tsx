@@ -67,8 +67,8 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'sales',
     label: 'Sales',
     items: [
-      { name: 'POS', href: '/', icon: ShoppingCart, page: 'pos' },
-      { name: 'Sale Register', href: '/invoices', icon: FileText, page: 'invoices' },
+      { name: 'POS', href: '/pos', icon: ShoppingCart, page: 'pos' },
+      { name: 'Sales', href: '/sales', icon: FileText, page: 'invoices' },
       { name: 'Day Close', href: '/day-close', icon: CalendarCheck, page: 'dayClose' },
     ],
   },
@@ -76,33 +76,33 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'masters',
     label: 'Masters',
     items: [
-      { name: 'Customer Master', href: '/customers', icon: Users, page: 'customers' },
-      { name: 'Supplier Master', href: '/suppliers', icon: Truck, page: 'suppliers' },
+      { name: 'Customers', href: '/customers', icon: Users, page: 'customers' },
+      { name: 'Suppliers', href: '/suppliers', icon: Truck, page: 'suppliers' },
       { name: 'Purchases', href: '/purchases', icon: PackagePlus, page: 'purchases' },
-      { name: 'Supplier Payments', href: '/payables', icon: HandCoins, page: 'payables' },
-      { name: 'Stock Adjustment', href: '/stock-adjust', icon: SlidersHorizontal, page: 'stockAdjust' },
-      { name: 'Item Master', href: '/products', icon: Package, page: 'products' },
-      { name: 'Quotation', href: '/quotations', icon: FilePenLine, page: 'quotations' },
+      { name: 'Supplier Payments', href: '/supplier-payments', icon: HandCoins, page: 'payables' },
+      { name: 'Stock Adjust', href: '/stock-adjust', icon: SlidersHorizontal, page: 'stockAdjust' },
+      { name: 'Products', href: '/products', icon: Package, page: 'products' },
+      { name: 'Quotations', href: '/quotations', icon: FilePenLine, page: 'quotations' },
     ],
   },
   {
     id: 'reports',
     label: 'Reports',
     items: [
-      { name: 'Sales Report', href: '/analytics', icon: BarChart3, page: 'analytics' },
+      { name: 'Sales Report', href: '/sales-report', icon: BarChart3, page: 'analytics' },
       { name: 'Stock Report', href: '/stock-report', icon: Boxes, page: 'stockReport' },
       { name: 'Purchase Report', href: '/purchase-report', icon: ClipboardList, page: 'purchaseReport' },
-      { name: 'Profit / Loss', href: '/profit-loss', icon: CircleDollarSign, page: 'profitLoss' },
+      { name: 'Profit & Loss', href: '/profit-loss', icon: CircleDollarSign, page: 'profitLoss' },
       { name: 'Item Profit', href: '/item-profit', icon: TrendingUp, page: 'itemProfit' },
-      { name: 'Audit Trail', href: '/audit-report', icon: ScrollText, page: 'auditReport' },
+      { name: 'Audit Log', href: '/audit-log', icon: ScrollText, page: 'auditReport' },
     ],
   },
   {
     id: 'system',
     label: 'System',
     items: [
-      { name: 'Cash Book / Expense', href: '/expenses', icon: Receipt, page: 'expenses' },
-      { name: 'Shop Accounts', href: '/users', icon: Shield, page: 'users' },
+      { name: 'Expenses', href: '/expenses', icon: Receipt, page: 'expenses' },
+      { name: 'Users', href: '/users', icon: Shield, page: 'users' },
       { name: 'Settings', href: '/settings', icon: Settings, page: 'settings' },
       { name: 'About', href: '/about', icon: Info, page: 'about' },
     ],
@@ -425,6 +425,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
           }
           if (item.page === 'invoices') {
             return canAccessPage('invoices') || canAccessPage('returns');
+          }
+          if (item.page === 'analytics') {
+            return canAccessPage('analytics') || canAccessPage('salePurchaseReport');
           }
           if (item.page === 'customers') {
             return (

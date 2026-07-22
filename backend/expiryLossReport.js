@@ -1,7 +1,7 @@
 /** Expiry loss + supplier return-by-batch report (Phase 9A). */
 
 import { resolveUnitsPerPack } from './looseStock.js';
-import { inShopDateRange } from './dateKey.js';
+import { shopRangeWhereSql } from './dateKey.js';
 
 const BATCH_NOTE = /\[batch:([^\]]+)\]/;
 
@@ -16,18 +16,20 @@ export function buildExpiryLossReport(
   { from = null, to = null, productId = null, source = null, timeZone = 'Asia/Karachi' } = {}
 ) {
   const rows = [];
+  const { clauses, params } = shopRangeWhereSql(from, to, timeZone, 'created_at');
+  const whereSql = clauses.length ? `AND ${clauses.join(' AND ')}` : '';
 
   if (!source || source === 'disposal') {
     const adjRows = db
       .prepare(
         `SELECT * FROM stock_adjustments
          WHERE reason = 'expired' AND (quantity_delta < 0 OR COALESCE(loose_qty_delta, 0) < 0)
+         ${whereSql}
          ORDER BY created_at DESC`
       )
-      .all();
+      .all(...params);
 
     for (const row of adjRows) {
-      if (!inShopDateRange(row.created_at, from, to, timeZone)) continue;
       if (productId && row.product_id !== productId) continue;
 
       const stripQty = Math.abs(Number(row.quantity_delta) || 0);
@@ -76,9 +78,11 @@ export function buildExpiryLossReport(
   }
 
   if (!source || source === 'supplier_return') {
-    const returnRows = db.prepare('SELECT * FROM purchase_returns ORDER BY created_at DESC').all();
+    const returnWhere = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const returnRows = db
+      .prepare(`SELECT * FROM purchase_returns ${returnWhere} ORDER BY created_at DESC`)
+      .all(...params);
     for (const pr of returnRows) {
-      if (!inShopDateRange(pr.created_at, from, to, timeZone)) continue;
       const items = JSON.parse(pr.items || '[]');
       for (let i = 0; i < items.length; i++) {
         const item = items[i];

@@ -269,7 +269,7 @@ export default function Users() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Shop Accounts"
+        title="Users"
         icon={Shield}
         subtitle="Admin setup · cashiers & page / action access"
         actions={

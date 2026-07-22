@@ -38,7 +38,7 @@ import {
   Minus,
   Plus,
   FilePenLine,
-  Printer,
+  Eye,
   Pencil,
   Ban,
   Eraser,
@@ -51,11 +51,14 @@ import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { computeBillTax } from '@/lib/tax';
+import { resolveDiscountAmount, discountAmountToInput, discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { mergePrintTemplate } from '@/lib/print/types';
-import { printSimpleA4Table } from '@/lib/print';
+import { buildSimpleA4TableHtml } from '@/lib/print';
 import {
   formatProductStockLabel,
+  formatSaleQtyLabel,
   resolvePackQty,
   stripPriceToTabletPrice,
   type SaleUnit,
@@ -81,7 +84,7 @@ export default function Quotations() {
   useEnsurePOSData('customers');
   const { customers, mergeProducts, refreshData } = usePOS();
   const { can } = usePermissions();
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatMoney, formatDate, currency, discountMode } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -105,7 +108,12 @@ export default function Quotations() {
   const [convertPay, setConvertPay] = useState<'cash' | 'card' | 'credit'>('cash');
   const [converting, setConverting] = useState(false);
   const [selectedQuote, setSelectedQuote] = useState<Quotation | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
+  const [previewTitle, setPreviewTitle] = useState('Quotation');
   const requestIdRef = useRef(0);
+  const savingRef = useRef(false);
+  const convertingRef = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -129,7 +137,8 @@ export default function Quotations() {
   const customerName =
     customers.find((c) => c.id === customerId)?.name || walkInName.trim() || 'Walk-in';
   const subtotal = useMemo(() => lines.reduce((s, l) => s + l.total, 0), [lines]);
-  const discountNum = Math.min(Math.max(0, parseFloat(discount) || 0), Math.max(0, subtotal));
+  const discountInput = Math.max(0, parseFloat(discount) || 0);
+  const discountNum = resolveDiscountAmount(subtotal, discountInput, discountMode);
   const taxTpl = mergePrintTemplate(settings?.templateConfig);
   const billTax = computeBillTax({
     subtotal,
@@ -217,7 +226,9 @@ export default function Quotations() {
       prev.map((l) => {
         if (l.key !== key) return l;
         const next = { ...l, ...patch };
-        next.total = next.quantity * next.sellingPrice;
+        next.total = Number.isFinite(next.sellingPrice)
+          ? next.quantity * next.sellingPrice
+          : 0;
         return next;
       })
     );
@@ -298,7 +309,8 @@ export default function Quotations() {
     setEditingNumber(q.quotationNumber);
     setCustomerId(q.customerId || '');
     setWalkInName(q.customerId ? '' : q.customerName === 'Walk-in' ? '' : q.customerName);
-    setDiscount(String(q.discount || 0));
+    const quoteSub = (q.items || []).reduce((s, i) => s + (Number(i.total) || 0), 0);
+    setDiscount(discountAmountToInput(q.discount || 0, quoteSub, discountMode) || '0');
     setNotes(q.notes || '');
     setLines(
       q.items.map((item) => ({
@@ -336,15 +348,17 @@ export default function Quotations() {
     );
 
   const handleSave = async () => {
+    if (savingRef.current) return;
     if (editingId ? !can('quotations.edit') : !can('quotations.create')) return;
     if (lines.length === 0) {
       toast({ title: 'Add at least one item', variant: 'destructive' });
       return;
     }
-    if (lines.some((l) => l.quantity <= 0 || l.sellingPrice < 0)) {
+    if (lines.some((l) => l.quantity <= 0 || !Number.isFinite(l.sellingPrice) || l.sellingPrice < 0)) {
       toast({ title: 'Invalid qty or price on a line', variant: 'destructive' });
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     try {
       const payload = {
@@ -373,11 +387,13 @@ export default function Quotations() {
         variant: 'destructive',
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const handleConvert = async () => {
+    if (convertingRef.current) return;
     if (!convertTarget || !can('quotations.convert')) return;
     if (convertPay === 'credit' && !convertTarget.customerId) {
       toast({
@@ -393,6 +409,7 @@ export default function Quotations() {
         description: 'Sale will still be created — reopen day close if this date should stay open.',
       });
     }
+    convertingRef.current = true;
     setConverting(true);
     try {
       const result = await api.convertQuotation(convertTarget.id, {
@@ -407,9 +424,9 @@ export default function Quotations() {
       setConvertTarget(null);
       await Promise.all([load(), refreshData()]);
       if (result?.invoice?.id) {
-        navigate(`/invoices?id=${result.invoice.id}`);
+        navigate(`/sales?id=${result.invoice.id}`);
       } else {
-        navigate('/invoices');
+        navigate('/sales');
       }
     } catch (error: unknown) {
       toast({
@@ -418,6 +435,7 @@ export default function Quotations() {
         variant: 'destructive',
       });
     } finally {
+      convertingRef.current = false;
       setConverting(false);
     }
   };
@@ -462,34 +480,47 @@ export default function Quotations() {
       Number(q.tax) > 0
         ? Number(q.tax)
         : Math.max(0, Math.round(((Number(q.total) || 0) - taxable) * 100) / 100);
-    printSimpleA4Table({
-      title: `Quotation ${q.quotationNumber}`,
-      shopName: settings?.companyName?.trim() || 'Payilo POS',
-      subtitle: `${q.customerName} · ${formatDate(q.createdAt, 'short')} · ${q.status}`,
-      columns: [
-        { key: 'item', label: 'Item' },
-        { key: 'qty', label: 'Qty', align: 'center' },
-        { key: 'price', label: 'Price', align: 'right' },
-        { key: 'amount', label: 'Amount', align: 'right' },
-      ],
-      rows: q.items.map((item) => ({
-        item: `${item.productName}${
-          item.saleUnit === 'loose' ? ' (Tab)' : item.saleUnit === 'strip' ? ' (Str)' : ''
-        }`,
-        qty: item.quantity,
-        price: formatMoney(item.sellingPrice),
-        amount: formatMoney(item.total),
-      })),
-      footerNote: [
-        `Subtotal ${formatMoney(q.subtotal)}`,
-        q.discount ? `Discount −${formatMoney(q.discount)}` : '',
-        qTax > 0 ? `${taxLabel} ${formatMoney(qTax)}` : '',
-        `Total ${formatMoney(q.total)}`,
-        q.notes ? `Notes: ${q.notes}` : '',
-      ]
-        .filter(Boolean)
-        .join(' · '),
-    });
+    const title = `Quotation ${q.quotationNumber}`;
+    setPreviewTitle(title);
+    setPreviewHtml(
+      buildSimpleA4TableHtml({
+        title,
+        shopName: settings?.companyName?.trim() || 'Payilo POS',
+        subtitle: `${q.customerName} · ${formatDate(q.createdAt, 'short')} · ${q.status}`,
+        columns: [
+          { key: 'item', label: 'Item' },
+          { key: 'qty', label: 'Qty', align: 'center' },
+          { key: 'price', label: 'Price', align: 'right' },
+          { key: 'amount', label: 'Amount', align: 'right' },
+        ],
+        rows: q.items.map((item) => ({
+          item: `${item.productName}${
+            item.saleUnit === 'loose' ? ' (Tab)' : item.saleUnit === 'strip' ? ' (Str)' : ''
+          }`,
+          qty:
+            item.saleUnit && item.unitsPerPack
+              ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
+              : item.quantity,
+          price: formatMoney(item.sellingPrice),
+          amount: formatMoney(item.total),
+        })),
+        footerNote: [
+          `Subtotal ${formatMoney(q.subtotal)}`,
+          q.discount
+            ? `${discountLabel(
+                discountMode,
+                discountPercentOfSubtotal(q.discount, q.subtotal)
+              )} −${formatMoney(q.discount)}`
+            : '',
+          qTax > 0 ? `${taxLabel} ${formatMoney(qTax)}` : '',
+          `Total ${formatMoney(q.total)}`,
+          q.notes ? `Notes: ${q.notes}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      })
+    );
+    setPreviewOpen(true);
   };
 
   useEffect(() => {
@@ -604,17 +635,25 @@ export default function Quotations() {
               <Input value={walkInName} onChange={(e) => setWalkInName(e.target.value)} className="h-9" />
             </div>
           )}
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs font-semibold">Discount</Label>
+          <div className="relative flex flex-col gap-1">
+            <Label className="text-xs font-semibold">
+              Discount ({discountMode === 'percent' ? '%' : currency})
+            </Label>
             <Input
               type="number"
               min={0}
+              max={discountMode === 'percent' ? 100 : undefined}
               step="0.01"
               value={discount}
               onChange={(e) => setDiscount(e.target.value)}
               className="h-9"
               disabled={!can('discount.apply')}
             />
+            {can('discount.apply') && discountMode === 'percent' && discountNum > 0 ? (
+              <p className="pointer-events-none absolute left-0 top-full z-10 mt-0.5 whitespace-nowrap text-[10px] leading-none text-muted-foreground tabular-nums">
+                = {formatMoney(discountNum)}
+              </p>
+            ) : null}
           </div>
           <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
             <Label className="text-xs font-semibold">Notes</Label>
@@ -736,12 +775,13 @@ export default function Quotations() {
                           type="number"
                           min={0}
                           step="0.01"
-                          value={line.sellingPrice}
-                          onChange={(e) =>
+                          value={Number.isFinite(line.sellingPrice) ? line.sellingPrice : ''}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
                             updateLine(line.key, {
-                              sellingPrice: Math.max(0, parseFloat(e.target.value) || 0),
-                            })
-                          }
+                              sellingPrice: raw === '' ? NaN : Math.max(0, parseFloat(raw)),
+                            });
+                          }}
                           className="h-6 text-right text-xs"
                         />
                       </TableCell>
@@ -774,7 +814,14 @@ export default function Quotations() {
             </div>
             {discountNum > 0 && (
               <div className="flex gap-2">
-                <span className="text-muted-foreground">Discount</span>
+                <span className="text-muted-foreground">
+                  {discountLabel(
+                    discountMode,
+                    discountMode === 'percent'
+                      ? discountInput
+                      : discountPercentOfSubtotal(discountNum, subtotal)
+                  )}
+                </span>
                 <span className="font-semibold tabular-nums">-{formatMoney(discountNum)}</span>
               </div>
             )}
@@ -862,10 +909,10 @@ export default function Quotations() {
                               size="icon"
                               variant="ghost"
                               className="h-7 w-7"
-                              title="Print"
+                              title="Preview"
                               onClick={() => printQuote(q)}
                             >
-                              <Printer className="h-3.5 w-3.5" />
+                              <Eye className="h-3.5 w-3.5" />
                             </Button>
                             {q.status === 'open' && can('quotations.edit') && (
                               <Button
@@ -953,7 +1000,7 @@ export default function Quotations() {
                     size="sm"
                     variant="outline"
                     className="h-7 text-xs"
-                    onClick={() => navigate(`/invoices?id=${selectedQuote.convertedInvoiceId}`)}
+                    onClick={() => navigate(`/sales?id=${selectedQuote.convertedInvoiceId}`)}
                   >
                     Open invoice
                   </Button>
@@ -987,6 +1034,44 @@ export default function Quotations() {
                     ))}
                   </TableBody>
                 </Table>
+                <div className="space-y-1 border-t pt-2 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Subtotal</span>
+                    <span className="font-semibold tabular-nums">
+                      {formatMoney(selectedQuote.subtotal)}
+                    </span>
+                  </div>
+                  {(Number(selectedQuote.discount) || 0) > 0 && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">
+                        {discountLabel(
+                          discountMode,
+                          discountPercentOfSubtotal(
+                            selectedQuote.discount,
+                            selectedQuote.subtotal
+                          )
+                        )}
+                      </span>
+                      <span className="font-semibold tabular-nums">
+                        −{formatMoney(selectedQuote.discount)}
+                      </span>
+                    </div>
+                  )}
+                  {(Number(selectedQuote.tax) || 0) > 0 && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">{taxLabel}</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatMoney(selectedQuote.tax)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-2 border-t pt-1">
+                    <span className="font-medium">Total</span>
+                    <span className="font-bold tabular-nums">
+                      {formatMoney(selectedQuote.total)}
+                    </span>
+                  </div>
+                </div>
                 {selectedQuote.notes && (
                   <p className="text-xs text-muted-foreground">Notes: {selectedQuote.notes}</p>
                 )}
@@ -1076,6 +1161,13 @@ export default function Quotations() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title={previewTitle}
+        html={previewHtml}
+      />
     </PageShell>
   );
 }

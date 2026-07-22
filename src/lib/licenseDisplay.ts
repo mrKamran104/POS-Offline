@@ -75,6 +75,7 @@ export function getLicenseStatusVariant(
 
 /** User must contact developer (cannot self-serve online). */
 export function needsDeveloperContact(status: LicenseStatus['status']): boolean {
+  // Expired JWT / offline due maps to validation_required — user can Validate online.
   return status === 'invalid' || status === 'expired';
 }
 
@@ -125,7 +126,6 @@ export function hasActiveLicenseDetails(status: LicenseStatus): boolean {
   return Boolean(
     status.licenseKey &&
       status.status !== 'missing' &&
-      status.status !== 'invalid' &&
       status.status !== 'skipped'
   );
 }

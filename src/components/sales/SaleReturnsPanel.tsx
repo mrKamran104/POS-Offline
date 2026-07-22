@@ -28,7 +28,8 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { Invoice, InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
-import { proportionalReturnTax } from '@/lib/tax';
+import { proportionalReturnTax, prorateBillDiscount } from '@/lib/tax';
+import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { formatSaleQtyLabel } from '@/lib/looseStock';
 import {
   RotateCcw,
@@ -52,17 +53,25 @@ interface ReturnCartItem extends ReturnItem {
 
 type SaleReturnsPanelProps = {
   initialInvoice?: Invoice | null;
+  /** When true with initialInvoice, open history for that bill and select first return. */
+  focusHistory?: boolean;
   onBack?: () => void;
+  /** Parent should drop locked invoice (URL/state) so Clear fully resets. */
+  onClearInitial?: () => void;
 };
 
 /** Sale returns editor — embedded from Sale Register bill detail / Returns history. */
-export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProps) {
+export function SaleReturnsPanel({
+  initialInvoice = null,
+  focusHistory = false,
+  onClearInitial,
+}: SaleReturnsPanelProps) {
   useEnsurePOSData('returns');
   const { returns, addReturn, deleteReturn } = usePOS();
   const { can } = usePermissions();
   const canCreate = can('returns.create');
   const canDeleteReturns = can('returns.delete');
-  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
+  const { formatMoney, formatDate, showBatchExpiry, discountMode } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { toast } = useToast();
 
@@ -79,23 +88,29 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
   const [lookupInvoices, setLookupInvoices] = useState<Invoice[]>([]);
   const [returnInvoice, setReturnInvoice] = useState<Invoice | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const historyRef = useRef<HTMLDivElement>(null);
+  const submittingRef = useRef(false);
+  const deletingRef = useRef(false);
+  /** Seed each initial invoice id once so Clear is not overwritten by the prop. */
+  const seededInitialIdRef = useRef<string | null>(null);
 
-  // Pre-load invoice from Sale Register bill detail (or URL deep link).
+  // Pre-load invoice from Sale Register bill detail (or URL deep link) — once per id.
   useEffect(() => {
-    if (initialInvoice) {
-      setSelectedInvoice(initialInvoice);
-      setSearchInvoice(initialInvoice.invoiceNumber);
-      setReturnCart([]);
-      setNotes('');
-      setLookupInvoices([]);
+    if (!initialInvoice) {
+      seededInitialIdRef.current = null;
       return;
     }
-    setSelectedInvoice(null);
-    setSearchInvoice('');
+    if (seededInitialIdRef.current === initialInvoice.id) return;
+    seededInitialIdRef.current = initialInvoice.id;
+    setSelectedInvoice(initialInvoice);
+    setSearchInvoice(initialInvoice.invoiceNumber);
     setReturnCart([]);
     setNotes('');
     setLookupInvoices([]);
-  }, [initialInvoice]);
+    if (focusHistory) {
+      setHistorySearch(initialInvoice.invoiceNumber);
+    }
+  }, [initialInvoice, focusHistory]);
 
   // Debounced invoice picker search — queries the server instead of the full
   // in-memory invoice list (invoices are no longer preloaded on this page).
@@ -147,7 +162,14 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
       if (existing) {
         const next = Math.min(maxQty, existing.quantity + addQty);
         if (next === existing.quantity) {
-          toast({ title: `Max returnable: ${maxQty}`, variant: 'destructive' });
+          toast({
+            title: `Max returnable: ${
+              item.saleUnit && item.unitsPerPack
+                ? formatSaleQtyLabel(maxQty, item.saleUnit, item.unitsPerPack)
+                : maxQty
+            }`,
+            variant: 'destructive',
+          });
           return prev;
         }
         return prev.map((c) =>
@@ -192,24 +214,45 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
     setReturnCart((prev) => prev.filter((c) => c.productId !== productId));
   };
 
-  const refundTotal = returnCart.reduce((sum, c) => sum + c.total, 0);
+  const refundItemsGross = returnCart.reduce((sum, c) => sum + c.total, 0);
   const itemsCount = returnCart.reduce((sum, c) => sum + c.quantity, 0);
-  const returnTaxEstimate = selectedInvoice
-    ? proportionalReturnTax(selectedInvoice, refundTotal)
+  const priorReturnDiscount = useMemo(() => {
+    if (!selectedInvoice) return 0;
+    return returns
+      .filter((r) => r.invoiceId === selectedInvoice.id)
+      .reduce((s, r) => s + (Number(r.discount) || 0), 0);
+  }, [returns, selectedInvoice]);
+  const refundDiscount = selectedInvoice
+    ? prorateBillDiscount(
+        selectedInvoice.subtotal,
+        selectedInvoice.discount,
+        refundItemsGross,
+        priorReturnDiscount
+      )
     : 0;
-  const refundWithTaxHint = refundTotal + returnTaxEstimate;
+  const returnTaxEstimate = selectedInvoice
+    ? proportionalReturnTax(selectedInvoice, refundItemsGross)
+    : 0;
+  const refundNet = Math.max(0, Math.round((refundItemsGross - refundDiscount) * 100) / 100);
+  const refundWithTaxHint = refundNet + returnTaxEstimate;
 
   const resetForm = () => {
+    seededInitialIdRef.current = initialInvoice?.id ?? seededInitialIdRef.current;
     setSelectedInvoice(null);
     setSearchInvoice('');
     setLookupInvoices([]);
     setReturnCart([]);
     setNotes('');
+    setReturnedQty({});
+    setHistorySearch('');
+    setSelectedReturnId(null);
+    setReturnInvoice(null);
+    onClearInitial?.();
     searchRef.current?.focus();
   };
 
   const handleSubmitReturn = async () => {
-    if (isSubmitting) return;
+    if (submittingRef.current) return;
     if (!canCreate) {
       toast({ title: 'Permission denied', variant: 'destructive' });
       return;
@@ -229,7 +272,8 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
       });
     }
 
-    const refund = refundTotal;
+    const refund = refundWithTaxHint;
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
       const { returnNumber } = await addReturn({
@@ -252,12 +296,15 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
       const message = getErrorMessage(error, 'Failed to process return');
       toast({ title: message, variant: 'destructive' });
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
 
   const handleDeleteReturn = async () => {
     if (!deleteTarget) return;
+    if (deletingRef.current) return;
+    deletingRef.current = true;
     try {
       await deleteReturn(deleteTarget.id);
       toast({ title: 'Return deleted', description: 'Stock & sales adjusted' });
@@ -265,21 +312,43 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
       setDeleteTarget(null);
     } catch {
       toast({ title: 'Failed to delete return', variant: 'destructive' });
+    } finally {
+      deletingRef.current = false;
     }
   };
 
   const filteredReturns = useMemo(() => {
     const term = historySearch.trim().toLowerCase();
+    const focusId = focusHistory && initialInvoice ? initialInvoice.id : null;
     return returns
-      .filter(
-        (r) =>
+      .filter((r) => {
+        if (focusId && r.invoiceId !== focusId) return false;
+        return (
           !term ||
           r.returnNumber.toLowerCase().includes(term) ||
           r.invoiceNumber.toLowerCase().includes(term) ||
           r.customerName.toLowerCase().includes(term)
-      )
+        );
+      })
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [returns, historySearch]);
+  }, [returns, historySearch, focusHistory, initialInvoice]);
+
+  // From bill detail "View returns": select first return for this invoice.
+  useEffect(() => {
+    if (!focusHistory || !initialInvoice) return;
+    if (filteredReturns.length === 0) {
+      setSelectedReturnId(null);
+      return;
+    }
+    setSelectedReturnId((prev) => {
+      if (prev && filteredReturns.some((r) => r.id === prev)) return prev;
+      return filteredReturns[0].id;
+    });
+    const t = window.setTimeout(() => {
+      historyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+    return () => window.clearTimeout(t);
+  }, [focusHistory, initialInvoice, filteredReturns]);
 
   const selectedReturn = useMemo(
     () => filteredReturns.find((r) => r.id === selectedReturnId) || null,
@@ -317,11 +386,9 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
   const historySummary = useMemo(() => {
     const count = filteredReturns.length;
     const refund = filteredReturns.reduce((s, r) => s + r.total, 0);
-    const qty = filteredReturns.reduce(
-      (s, r) => s + r.items.reduce((q, i) => q + i.quantity, 0),
-      0
-    );
-    return { count, refund, qty };
+    // Don't sum raw qty across strip+loose — units are not comparable.
+    const lines = filteredReturns.reduce((s, r) => s + (r.items?.length || 0), 0);
+    return { count, refund, lines };
   }, [filteredReturns]);
 
   const pickInvoiceBySearch = async () => {
@@ -370,23 +437,10 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, selectedInvoice, returnCart, isSubmitting, canCreate, dayClosed, refundTotal, notes]);
+  }, [deleteTarget, selectedInvoice, returnCart, isSubmitting, canCreate, dayClosed, refundWithTaxHint, notes]);
 
   return (
     <>
-      {initialInvoice && selectedInvoice && (
-        <div className="shrink-0 flex items-center gap-2 rounded-md border border-orange-200/80 bg-orange-50 px-3 py-2 text-sm dark:border-orange-900/50 dark:bg-orange-950/40">
-          <RotateCcw className="h-3.5 w-3.5 shrink-0 text-orange-600" aria-hidden />
-          <span className="font-medium text-orange-900 dark:text-orange-100">
-            Returning against{' '}
-            <span className="font-mono font-semibold">{selectedInvoice.invoiceNumber}</span>
-          </span>
-          <span className="text-xs text-muted-foreground hidden sm:inline">
-            · Clear to pick another invoice
-          </span>
-        </div>
-      )}
-
       {/* Invoice lookup */}
       <div className="shrink-0 rounded-md border bg-card p-2.5">
         <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_auto_1fr]">
@@ -542,14 +596,20 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
                             ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
                             : item.quantity}
                         </TableCell>
-                        <TableCell className="py-1.5 text-center tabular-nums">{already}</TableCell>
+                        <TableCell className="py-1.5 text-center tabular-nums">
+                          {item.saleUnit && item.unitsPerPack
+                            ? formatSaleQtyLabel(already, item.saleUnit, item.unitsPerPack)
+                            : already}
+                        </TableCell>
                         <TableCell
                           className={cn(
                             'py-1.5 text-center tabular-nums font-semibold',
                             max < 1 && 'text-destructive'
                           )}
                         >
-                          {max}
+                          {item.saleUnit && item.unitsPerPack
+                            ? formatSaleQtyLabel(max, item.saleUnit, item.unitsPerPack)
+                            : max}
                         </TableCell>
                         <TableCell className="py-1.5 text-right tabular-nums">
                           {formatMoney(item.sellingPrice)}
@@ -710,14 +770,29 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
               <div>
                 <p className="text-[10px] uppercase text-muted-foreground">Refund Amount</p>
                 <p className="text-2xl font-black tabular-nums text-orange-600 leading-none">
-                  {formatMoney(refundTotal)}
+                  {formatMoney(refundWithTaxHint)}
                 </p>
-                {returnTaxEstimate > 0 && (
-                  <p className="text-[10px] text-muted-foreground mt-1">
-                    Est. tax share {formatMoney(returnTaxEstimate)} · with tax ≈{' '}
-                    {formatMoney(refundWithTaxHint)} (items stored pre-tax)
-                  </p>
-                )}
+                <div className="mt-1 space-y-0.5 text-[10px] text-muted-foreground tabular-nums">
+                  <p>Items {formatMoney(refundItemsGross)}</p>
+                  {refundDiscount > 0 && (
+                    <p>
+                      {discountLabel(
+                        discountMode,
+                        discountPercentOfSubtotal(
+                          refundDiscount,
+                          refundItemsGross || selectedInvoice?.subtotal || 0
+                        )
+                      )}{' '}
+                      −{formatMoney(refundDiscount)}
+                    </p>
+                  )}
+                  {returnTaxEstimate > 0 && (
+                    <p>
+                      Tax share +{formatMoney(returnTaxEstimate)} · net ≈{' '}
+                      {formatMoney(refundWithTaxHint)}
+                    </p>
+                  )}
+                </div>
               </div>
               {canCreate && (
                 <Button
@@ -747,8 +822,8 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
           <p className="text-lg font-bold tabular-nums">{historySummary.count}</p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
-          <p className="text-[10px] uppercase text-muted-foreground">Qty Returned</p>
-          <p className="text-lg font-bold tabular-nums">{historySummary.qty}</p>
+          <p className="text-[10px] uppercase text-muted-foreground">Lines</p>
+          <p className="text-lg font-bold tabular-nums">{historySummary.lines}</p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Total Refund</p>
@@ -758,7 +833,10 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
         </div>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.2fr_1fr]">
+      <div
+        ref={historyRef}
+        className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.2fr_1fr]"
+      >
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
           <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/50 px-3 py-1.5 sm:flex-row sm:items-center sm:justify-between">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
@@ -851,18 +929,23 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
                   <p className="text-lg font-black text-orange-600 tabular-nums">
                     {formatMoney(selectedReturn.total)}
                   </p>
-                  {selectedInvoice?.id === selectedReturn.invoiceId &&
-                    (Number(selectedInvoice.tax) || 0) > 0 && (
-                      <p className="text-[10px] text-muted-foreground">
-                        Est. tax share{' '}
-                        {formatMoney(
-                          proportionalReturnTax(
-                            selectedInvoice,
-                            selectedReturn.subtotal || selectedReturn.total
+                  <div className="mt-0.5 space-y-0.5 text-[10px] text-muted-foreground tabular-nums">
+                    {(Number(selectedReturn.discount) || 0) > 0 && (
+                      <p>
+                        {discountLabel(
+                          discountMode,
+                          discountPercentOfSubtotal(
+                            selectedReturn.discount || 0,
+                            selectedReturn.subtotal
                           )
-                        )}
+                        )}{' '}
+                        −{formatMoney(selectedReturn.discount || 0)}
                       </p>
                     )}
+                    {(Number(selectedReturn.tax) || 0) > 0 && (
+                      <p>Tax +{formatMoney(selectedReturn.tax || 0)}</p>
+                    )}
+                  </div>
                 </div>
               </div>
               <div className="app-h-scroll min-h-0 flex-1">

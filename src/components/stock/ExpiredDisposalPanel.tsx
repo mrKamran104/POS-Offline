@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import {
@@ -22,6 +22,8 @@ import {
 import { Loader2, Trash2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useAuth } from '@/contexts/AuthContext';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { getErrorMessage } from '@/lib/errors';
 import { formatLooseStockDisplay } from '@/lib/looseStock';
 
@@ -48,10 +50,13 @@ type Props = {
 
 export function ExpiredDisposalPanel({ onDisposed }: Props) {
   const { formatDate } = useShopLocale();
+  const { isAdmin } = useAuth();
+  const { dayClosed } = useDayClosedStatus();
   const { toast } = useToast();
   const [rows, setRows] = useState<ExpiredRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [disposingId, setDisposingId] = useState<string | null>(null);
+  const disposingRef = useRef(false);
   const [confirmRow, setConfirmRow] = useState<ExpiredRow | null>(null);
 
   const load = useCallback(async () => {
@@ -80,11 +85,28 @@ export function ExpiredDisposalPanel({ onDisposed }: Props) {
   };
 
   const dispose = async (row: ExpiredRow) => {
+    if (disposingRef.current) return;
     const strips = Number(row.stock) || 0;
     const loose = Number(row.looseQty) || 0;
     if (strips <= 0 && loose <= 0) return;
+    if (dayClosed) {
+      if (!isAdmin) {
+        toast({
+          title: 'Day already closed',
+          description: 'Disposal is blocked until an admin reopens Day Close.',
+          variant: 'destructive',
+        });
+        setConfirmRow(null);
+        return;
+      }
+      toast({
+        title: 'Day already closed',
+        description: 'Disposal will still run — reopen day close if this date should stay open.',
+      });
+    }
     const productId = row.productId || row.id;
     const batchId = row.productId && row.id !== row.productId ? row.id : undefined;
+    disposingRef.current = true;
     setDisposingId(row.id);
     setConfirmRow(null);
     try {
@@ -110,6 +132,7 @@ export function ExpiredDisposalPanel({ onDisposed }: Props) {
         variant: 'destructive',
       });
     } finally {
+      disposingRef.current = false;
       setDisposingId(null);
     }
   };
@@ -127,6 +150,13 @@ export function ExpiredDisposalPanel({ onDisposed }: Props) {
 
   return (
     <div className="shrink-0 rounded-md border border-destructive/25 bg-destructive/5 overflow-hidden">
+      {dayClosed && (
+        <div className="border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+          {isAdmin
+            ? 'Today is day-closed — disposal still runs; reopen Day Close if this date should stay open.'
+            : 'Today is day-closed — disposal is blocked. Ask an admin to reopen Day Close.'}
+        </div>
+      )}
       <div className="flex items-center justify-between gap-2 border-b border-destructive/20 px-3 py-1.5">
         <p className="text-xs font-bold uppercase tracking-wide text-destructive">
           Expired on shelf · {rows.length}
@@ -166,7 +196,7 @@ export function ExpiredDisposalPanel({ onDisposed }: Props) {
                     size="sm"
                     variant="destructive"
                     className="h-7 px-2 text-[11px]"
-                    disabled={disposingId === row.id}
+                    disabled={disposingId === row.id || (dayClosed && !isAdmin)}
                     onClick={() => setConfirmRow(row)}
                   >
                     {disposingId === row.id ? (

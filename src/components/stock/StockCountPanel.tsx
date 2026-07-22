@@ -1,5 +1,5 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,6 +26,8 @@ import { Loader2, Save, Search, ClipboardList } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { SectionPanel } from '@/components/SectionPanel';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useAuth } from '@/contexts/AuthContext';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { formatLooseStockDisplay, resolvePackQty } from '@/lib/looseStock';
 import type { Product } from '@/types/pos';
 
@@ -62,9 +64,12 @@ function formatVar(stripDelta: number, looseDelta: number, stripMode: boolean) {
 
 export function StockCountPanel({ onPosted }: Props) {
   const { can } = usePermissions();
+  const { isAdmin } = useAuth();
+  const { dayClosed } = useDayClosedStatus();
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [posting, setPosting] = useState(false);
+  const postingRef = useRef(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [postScope, setPostScope] = useState<'filtered' | 'all'>('filtered');
@@ -120,32 +125,52 @@ export function StockCountPanel({ onPosted }: Props) {
 
   // A blank field means "not physically counted / unchanged" — it must NOT be treated as
   // an explicit "0" count (which would silently zero out that item's stock on post).
-  const computeVariances = useCallback((source: CountRow[]): Variance[] => {
-    return source
-      .map((r) => {
-        const stripMode = isStripCapable(r);
-        const systemStrips = Number(r.stock) || 0;
-        const systemLoose = Number(r.looseQty) || 0;
-        const stripsRaw = r.physicalStrips.trim();
-        const looseRaw = r.physicalLoose.trim();
-        const stripsProvided = stripsRaw !== '';
-        const looseProvided = stripMode && looseRaw !== '';
-        const physicalStrips = stripsProvided ? Number(stripsRaw) : systemStrips;
-        const physicalLoose = looseProvided ? Number(looseRaw) : systemLoose;
-        if (stripsProvided && (!Number.isFinite(physicalStrips) || !Number.isInteger(physicalStrips))) {
-          return null;
-        }
-        if (looseProvided && (!Number.isFinite(physicalLoose) || !Number.isInteger(physicalLoose))) {
-          return null;
-        }
-        if (physicalStrips < 0 || (stripMode && physicalLoose < 0)) return null;
-        const stripDelta = physicalStrips - systemStrips;
-        const looseDelta = stripMode ? physicalLoose - systemLoose : 0;
-        if (stripDelta === 0 && looseDelta === 0) return null;
-        return { product: r, stripDelta, looseDelta } satisfies Variance;
-      })
-      .filter(Boolean) as Variance[];
+  const parsePhysical = useCallback((r: CountRow) => {
+    const stripMode = isStripCapable(r);
+    const systemStrips = Number(r.stock) || 0;
+    const systemLoose = Number(r.looseQty) || 0;
+    const stripsRaw = r.physicalStrips.trim();
+    const looseRaw = r.physicalLoose.trim();
+    const stripsProvided = stripsRaw !== '';
+    const looseProvided = stripMode && looseRaw !== '';
+    const physicalStrips = stripsProvided ? Number(stripsRaw) : systemStrips;
+    const physicalLoose = looseProvided ? Number(looseRaw) : systemLoose;
+    const stripsInvalid =
+      stripsProvided &&
+      (!Number.isFinite(physicalStrips) || !Number.isInteger(physicalStrips) || physicalStrips < 0);
+    const looseInvalid =
+      looseProvided &&
+      (!Number.isFinite(physicalLoose) || !Number.isInteger(physicalLoose) || physicalLoose < 0);
+    return {
+      stripMode,
+      systemStrips,
+      systemLoose,
+      physicalStrips,
+      physicalLoose,
+      invalid: stripsInvalid || looseInvalid,
+    };
   }, []);
+
+  const computeVariances = useCallback(
+    (source: CountRow[]): Variance[] => {
+      return source
+        .map((r) => {
+          const parsed = parsePhysical(r);
+          if (parsed.invalid) return null;
+          const stripDelta = parsed.physicalStrips - parsed.systemStrips;
+          const looseDelta = parsed.stripMode ? parsed.physicalLoose - parsed.systemLoose : 0;
+          if (stripDelta === 0 && looseDelta === 0) return null;
+          return { product: r, stripDelta, looseDelta } satisfies Variance;
+        })
+        .filter(Boolean) as Variance[];
+    },
+    [parsePhysical]
+  );
+
+  const hasInvalidPhysical = useCallback(
+    (source: CountRow[]) => source.some((r) => parsePhysical(r).invalid),
+    [parsePhysical]
+  );
 
   const filteredVariances = useMemo(
     () => computeVariances(filtered),
@@ -172,10 +197,37 @@ export function StockCountPanel({ onPosted }: Props) {
 
   const handlePost = async () => {
     if (!can('stockAdjust.create')) return;
+    if (postingRef.current) return;
+    const source = postScope === 'all' ? rows : filtered;
+    if (hasInvalidPhysical(source)) {
+      toast({
+        title: 'Invalid physical count',
+        description: 'Fix non-integer or negative values before posting.',
+        variant: 'destructive',
+      });
+      setConfirmOpen(false);
+      return;
+    }
     if (!variances.length) {
       toast({ title: 'No variances to post', variant: 'destructive' });
       return;
     }
+    if (dayClosed) {
+      if (!isAdmin) {
+        toast({
+          title: 'Day already closed',
+          description: 'Posting is blocked until an admin reopens Day Close.',
+          variant: 'destructive',
+        });
+        setConfirmOpen(false);
+        return;
+      }
+      toast({
+        title: 'Day already closed',
+        description: 'Count will still post — reopen day close if this date should stay open.',
+      });
+    }
+    postingRef.current = true;
     setPosting(true);
     setConfirmOpen(false);
     try {
@@ -202,6 +254,7 @@ export function StockCountPanel({ onPosted }: Props) {
         variant: 'destructive',
       });
     } finally {
+      postingRef.current = false;
       setPosting(false);
     }
   };
@@ -216,6 +269,13 @@ export function StockCountPanel({ onPosted }: Props) {
       icon={ClipboardList}
       bodyClassName="p-3 space-y-2.5"
     >
+      {dayClosed && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+          {isAdmin
+            ? 'Today is day-closed — count still posts; reopen Day Close if this date should stay open.'
+            : 'Today is day-closed — posting is blocked. Ask an admin to reopen Day Close.'}
+        </div>
+      )}
       <p className="text-xs text-muted-foreground">
         Enter physical strips and tablets (for pack items). Post creates stock adjustments for
         variances only — in one transaction.
@@ -263,7 +323,7 @@ export function StockCountPanel({ onPosted }: Props) {
             type="button"
             size="sm"
             className="h-9 font-bold"
-            disabled={posting || !variances.length}
+            disabled={posting || !variances.length || (dayClosed && !isAdmin)}
             onClick={() => setConfirmOpen(true)}
           >
             {posting ? (

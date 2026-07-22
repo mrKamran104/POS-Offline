@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -117,6 +117,7 @@ export default function DayClosePage() {
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewTitle, setPreviewTitle] = useState('Daily Sheet');
   const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
   const [reopenTarget, setReopenTarget] = useState<DayClose | null>(null);
 
   const load = useCallback(
@@ -209,6 +210,8 @@ export default function DayClosePage() {
 
   const handleClose = async (printAfter = true) => {
     if (!can('dayClose.close')) return;
+    if (closingRef.current) return;
+    closingRef.current = true;
     setClosing(true);
     try {
       const countedRaw = closingCash.trim();
@@ -219,7 +222,6 @@ export default function DayClosePage() {
           description: 'Enter a number, or leave blank to use expected.',
           variant: 'destructive',
         });
-        setClosing(false);
         setConfirmClose(false);
         return;
       }
@@ -230,7 +232,6 @@ export default function DayClosePage() {
           description: 'Enter opening/closing cash as 0 or a positive amount.',
           variant: 'destructive',
         });
-        setClosing(false);
         setConfirmClose(false);
         return;
       }
@@ -278,6 +279,7 @@ export default function DayClosePage() {
         variant: 'destructive',
       });
     } finally {
+      closingRef.current = false;
       setClosing(false);
       setConfirmClose(false);
     }
@@ -312,7 +314,7 @@ export default function DayClosePage() {
   };
 
   if (!enableDayClose) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/pos" replace />;
   }
 
   return (
@@ -383,6 +385,11 @@ export default function DayClosePage() {
               label="Gross sales"
               value={formatMoney(sheet?.salesTotal || 0)}
               hint={`${sheet?.invoiceCount || 0} bills`}
+            />
+            <Stat
+              label="Discounts"
+              value={formatMoney(sheet?.discountsTotal || 0)}
+              hint="Bill discounts given (sales already net)"
             />
             <Stat
               label="Returns"

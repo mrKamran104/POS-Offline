@@ -5,6 +5,7 @@ import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 import { formatSaleQtyLabel } from '@/lib/looseStock';
+import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 
 function thermalCss(paperWidth: '58mm' | '80mm') {
   const is58 = paperWidth === '58mm';
@@ -218,7 +219,13 @@ export function renderThermalReceiptHtml(
 
   lines.push(`<div class="row"><span>Subtotal</span><span>${formatMoney(invoice.subtotal, sym)}</span></div>`);
   if (invoice.discount > 0) {
-    lines.push(`<div class="row"><span>Discount</span><span>-${formatMoney(invoice.discount, sym)}</span></div>`);
+    const discLabel = discountLabel(
+      tpl.discountMode,
+      discountPercentOfSubtotal(invoice.discount, invoice.subtotal)
+    );
+    lines.push(
+      `<div class="row"><span>${escapeHtml(discLabel)}</span><span>-${formatMoney(invoice.discount, sym)}</span></div>`
+    );
   }
   if (taxAmt > 0) {
     const rateHint = tpl.taxRatePercent > 0 ? ` (${tpl.taxRatePercent}%)` : '';

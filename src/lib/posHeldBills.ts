@@ -21,7 +21,11 @@ export type HeldBill = {
   customerId: string;
   customerName: string;
   items: CartLine[];
+  /** Resolved currency discount (always stored). */
   discount: number;
+  /** What the cashier typed (%, or amount) — preferred on recall. */
+  discountInput?: number;
+  discountMode?: 'amount' | 'percent';
   priceMode: HeldPriceMode;
   subtotal: number;
   salesman?: string;

@@ -625,9 +625,9 @@ export default function Customers() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Customer Definition"
+        title="Customers"
         icon={Users}
-        subtitle="Customer Master · Contact · Purchase history"
+        subtitle="Customers · Contact · Purchase history"
         actions={
           <>
             {(canEditForm) && (
@@ -1074,7 +1074,7 @@ export default function Customers() {
         )}
       </div>
 
-      <HotkeyBar hint="Customer Master">
+      <HotkeyBar hint="Customers">
         <Hotkey keys="F2" label="Name Focus" />
         <Hotkey keys="F8" label="Clear" />
         <Hotkey keys="F9" label="Save / Update" />

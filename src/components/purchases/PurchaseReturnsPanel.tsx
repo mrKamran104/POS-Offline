@@ -69,7 +69,7 @@ function lineReturnAmount(
   const trade = Number(line.tradePrice) || 0;
   let amt = qty * trade;
   if (pack > 1 && loose > 0) amt += loose * (trade / pack);
-  return Math.round(amt * 1000) / 1000;
+  return Math.round(amt * 100) / 100;
 }
 
 function batchFromPurchaseItem(item: PurchaseItem): ProductBatch | undefined {
@@ -124,6 +124,7 @@ export function PurchaseReturnsPanel({
   const { toast } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
   const savingRef = useRef(false);
+  const deletingRef = useRef(false);
 
   const [history, setHistory] = useState<PurchaseReturn[]>([]);
   const [loading, setLoading] = useState(true);
@@ -525,6 +526,8 @@ export function PurchaseReturnsPanel({
 
   const handleDelete = async () => {
     if (!deleteTarget || !can('purchaseReturns.delete')) return;
+    if (deletingRef.current) return;
+    deletingRef.current = true;
     try {
       await api.deletePurchaseReturn(deleteTarget.id);
       patchProductStock(
@@ -543,6 +546,7 @@ export function PurchaseReturnsPanel({
         variant: 'destructive',
       });
     } finally {
+      deletingRef.current = false;
       setDeleteTarget(null);
     }
   };

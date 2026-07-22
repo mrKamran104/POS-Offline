@@ -1,6 +1,7 @@
 import { getErrorMessage } from '@/lib/errors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -84,6 +85,7 @@ type AdjResponse = StockAdjustment & {
 export default function StockAdjust() {
   const { mergeProducts, patchProductStock, applyProductStocks } = usePOS();
   const { can } = usePermissions();
+  const { isAdmin } = useAuth();
   const { formatDate, showBatchExpiry } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { toast } = useToast();
@@ -109,6 +111,7 @@ export default function StockAdjust() {
   const [newStockExpiry, setNewStockExpiry] = useState('');
   const [newStockBatchNo, setNewStockBatchNo] = useState('');
   const requestIdRef = useRef(0);
+  const savingRef = useRef(false);
 
   const packQty = selectedProduct ? resolvePackQty(selectedProduct) : null;
   const stripMode = !!(packQty && packQty > 1);
@@ -247,6 +250,7 @@ export default function StockAdjust() {
   }, [productBatches, packQty, batchesLoading, formatDate, needsBatchPick]);
 
   const handleSave = useCallback(async () => {
+    if (savingRef.current) return;
     if (!canCreate) return;
     if (!selectedProduct || !hasAnyDelta) {
       toast({
@@ -274,11 +278,20 @@ export default function StockAdjust() {
       return;
     }
     if (dayClosed) {
+      if (!isAdmin) {
+        toast({
+          title: 'Day already closed',
+          description: 'Saving is blocked until an admin reopens Day Close.',
+          variant: 'destructive',
+        });
+        return;
+      }
       toast({
         title: 'Day already closed',
         description: 'Adjustment will still save — reopen day close if this date should stay open.',
       });
     }
+    savingRef.current = true;
     setSaving(true);
     try {
       const created = (await api.createStockAdjustment({
@@ -321,6 +334,7 @@ export default function StockAdjust() {
         variant: 'destructive',
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }, [
@@ -339,6 +353,7 @@ export default function StockAdjust() {
     reason,
     notes,
     dayClosed,
+    isAdmin,
     toast,
     applyProductStocks,
     patchProductStock,
@@ -390,7 +405,7 @@ export default function StockAdjust() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Stock Adjustment"
+        title="Stock Adjust"
         icon={SlidersHorizontal}
         subtitle="Damage · Lost · Opening · Expired disposal · Strip / loose"
         actions={
@@ -399,7 +414,7 @@ export default function StockAdjust() {
               type="button"
               size="sm"
               className="h-8 font-bold"
-              disabled={saving || !selectedProduct || !hasAnyDelta}
+              disabled={saving || !selectedProduct || !hasAnyDelta || (dayClosed && !isAdmin)}
               onClick={() => void handleSave()}
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
@@ -411,7 +426,9 @@ export default function StockAdjust() {
 
       {dayClosed && (
         <div className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
-          Today is day-closed — new adjustments still save; reopen Day Close if this date should stay open.
+          {isAdmin
+            ? 'Today is day-closed — new adjustments still save; reopen Day Close if this date should stay open.'
+            : 'Today is day-closed — saving is blocked. Ask an admin to reopen Day Close.'}
         </div>
       )}
 
@@ -677,7 +694,7 @@ export default function StockAdjust() {
         </div>
       </div>
 
-      <HotkeyBar hint="Stock Adjustment">
+      <HotkeyBar hint="Stock Adjust">
         <Hotkey keys="F9" label="Post Adjustment" />
       </HotkeyBar>
 

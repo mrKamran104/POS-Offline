@@ -175,7 +175,9 @@ export function renderA4ReportHtml(
         <tbody>${invoiceRows}</tbody>
         ${
           report.invoices.length
-            ? `<tfoot><tr><td colspan="4" class="num">Total</td><td class="num">${formatMoney(invoiceTotal, sym)}</td></tr></tfoot>`
+            ? `<tfoot><tr><td colspan="4" class="num">${
+                report.billsNote ? 'Listed bills subtotal' : 'Total'
+              }</td><td class="num">${formatMoney(invoiceTotal, sym)}</td></tr></tfoot>`
             : ''
         }
       </table>

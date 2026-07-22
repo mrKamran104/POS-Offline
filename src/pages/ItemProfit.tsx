@@ -29,7 +29,7 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
-import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
+import { rowsToCsv, todayCsvStamp } from '@/lib/csvExport';
 import { formatLooseStockDisplay } from '@/lib/looseStock';
 
 type ItemRow = {
@@ -151,7 +151,7 @@ export default function ItemProfit() {
     setPreviewHtml(
       buildSimpleA4TableHtml({
         title: 'Item Profit Report',
-        subtitle: `${from} → ${to}${categoryFilter ? ` · ${categoryFilter}` : ''} · Qty is ex-tax, after line discount`,
+        subtitle: `${from} → ${to}${categoryFilter ? ` · ${categoryFilter}` : ''} · Revenue is ex-tax, after line discount`,
         shopName: settings?.companyName || 'Payilo POS',
         columns,
         rows: displayRows.map((r) => ({
@@ -168,7 +168,7 @@ export default function ItemProfit() {
             title: 'By Category',
             columns: [
               { key: 'category', label: 'Category' },
-              { key: 'qtySold', label: 'Units', align: 'right' },
+              { key: 'qtySold', label: 'Units (tab eq)', align: 'right' },
               { key: 'revenue', label: 'Revenue', align: 'right' },
               ...(showProfit
                 ? [
@@ -193,32 +193,63 @@ export default function ItemProfit() {
 
   const handleExportCsv = () => {
     if (!displayRows.length) return;
-    const n = downloadCsv(
-      `item-profit-${from}_to_${to}-${todayCsvStamp()}.csv`,
-      [
-        { key: 'productName', label: 'Item' },
+    const itemCols = [
+      { key: 'productName', label: 'Item' },
+      { key: 'category', label: 'Category' },
+      { key: 'qty', label: 'Qty' },
+      { key: 'revenue', label: 'Revenue' },
+      ...(showProfit
+        ? [
+            { key: 'cost', label: 'Cost' },
+            { key: 'profit', label: 'Profit' },
+            { key: 'margin', label: 'Margin %' },
+          ]
+        : []),
+    ];
+    const itemRows = displayRows.map((r) => ({
+      productName: r.productName,
+      category: r.category || '',
+      qty: formatItemQty(r),
+      revenue: r.revenue,
+      cost: r.cost ?? '',
+      profit: r.profit ?? '',
+      margin: r.profit != null ? marginPct(r.profit, r.revenue) : '',
+    }));
+    let csv = rowsToCsv(itemCols, itemRows);
+    if (filteredCategories.length) {
+      const catCols = [
         { key: 'category', label: 'Category' },
-        { key: 'qty', label: 'Qty' },
+        { key: 'qty', label: 'Units (tab eq)' },
         { key: 'revenue', label: 'Revenue' },
         ...(showProfit
           ? [
-              { key: 'cost', label: 'Cost' },
               { key: 'profit', label: 'Profit' },
               { key: 'margin', label: 'Margin %' },
             ]
           : []),
-      ],
-      displayRows.map((r) => ({
-        productName: r.productName,
-        category: r.category || '',
-        qty: formatItemQty(r),
-        revenue: r.revenue,
-        cost: r.cost ?? '',
-        profit: r.profit ?? '',
-        margin: r.profit != null ? marginPct(r.profit, r.revenue) : '',
-      }))
-    );
-    toast({ title: 'CSV exported', description: `${n} item(s)` });
+      ];
+      const catRows = filteredCategories.map((c) => ({
+        category: c.category,
+        qty: Math.round(c.qtySold * 100) / 100,
+        revenue: c.revenue,
+        profit: c.profit,
+        margin: marginPct(c.profit, c.revenue),
+      }));
+      csv += `\n\nBy Category\n${rowsToCsv(catCols, catRows).replace(/^\uFEFF/, '')}`;
+    }
+    const blob = new Blob([csv], { type: 'text/csv; charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `item-profit-${from}_to_${to}-${todayCsvStamp()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast({
+      title: 'CSV exported',
+      description: `${displayRows.length} item(s)${
+        filteredCategories.length ? ` · ${filteredCategories.length} categor${filteredCategories.length === 1 ? 'y' : 'ies'}` : ''
+      }`,
+    });
   };
 
   return (
@@ -365,7 +396,7 @@ export default function ItemProfit() {
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="h-8 text-xs">Category</TableHead>
-                  <TableHead className="h-8 text-xs text-center">Units</TableHead>
+                  <TableHead className="h-8 text-xs text-center">Units (tab eq)</TableHead>
                   <TableHead className="h-8 text-xs text-right">Revenue</TableHead>
                   {showProfit && (
                     <>

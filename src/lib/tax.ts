@@ -30,15 +30,32 @@ export function isTaxInvoice(taxAmount?: number | null, taxEnabled?: boolean): b
   return (Number(taxAmount) || 0) > 0.0001 || Boolean(taxEnabled);
 }
 
-/** Share of invoice tax attributable to a pre-tax refund amount (item lines). */
+/** Share of invoice tax for returned item lines (gross, before bill discount). */
 export function proportionalReturnTax(
   invoice: { subtotal?: number; discount?: number; tax?: number | null },
   refundItemsTotal: number
 ): number {
   const tax = Math.max(0, Number(invoice.tax) || 0);
   if (tax <= 0) return 0;
-  const taxable = Math.max(0, (Number(invoice.subtotal) || 0) - (Number(invoice.discount) || 0));
-  if (taxable <= 0) return 0;
+  const sub = Math.max(0, Number(invoice.subtotal) || 0);
+  if (sub <= 0) return 0;
   const refund = Math.max(0, Number(refundItemsTotal) || 0);
-  return Math.round(((refund / taxable) * tax) * 100) / 100;
+  return Math.round((refund / sub) * tax * 100) / 100;
+}
+
+/** Prorate invoice/purchase bill discount onto a return's gross item amount. */
+export function prorateBillDiscount(
+  billSubtotal: number,
+  billDiscount: number,
+  returnGross: number,
+  priorDiscount = 0
+): number {
+  const sub = Math.max(0, Number(billSubtotal) || 0);
+  const disc = Math.max(0, Number(billDiscount) || 0);
+  const gross = Math.max(0, Number(returnGross) || 0);
+  const prior = Math.max(0, Number(priorDiscount) || 0);
+  if (sub <= 0.001 || disc <= 0 || gross <= 0) return 0;
+  let share = Math.round(disc * (gross / sub) * 100) / 100;
+  share = Math.min(share, Math.max(0, Math.round((disc - prior) * 100) / 100));
+  return Math.min(share, gross);
 }

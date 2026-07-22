@@ -39,6 +39,8 @@ export type StockInsights = {
   expiredRows: StockInsightRow[];
   expiringRows: StockInsightRow[];
   purchaseSuggestions: PurchaseSuggestion[];
+  /** Full suggestion count before client/server limit slice. */
+  purchaseSuggestionsTotal?: number;
 };
 
 export function stockAlertTotal(counts: StockInsights['counts'], trackExpiry: boolean): number {

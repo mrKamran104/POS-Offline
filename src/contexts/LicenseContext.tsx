@@ -4,11 +4,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import type { DeviceInfo, LicenseStatus } from '@/types/electron';
 import { isDesktopApp } from '@/lib/isDesktop';
+import { notifyLicenseUnlocked } from '@/lib/licenseEvents';
 
 interface LicenseContextValue {
   status: LicenseStatus | null;
@@ -25,11 +27,25 @@ interface LicenseContextValue {
 
 const LicenseContext = createContext<LicenseContextValue | null>(null);
 
+function isUnlockedStatus(status: LicenseStatus | null | undefined): boolean {
+  return Boolean(status?.valid) && !status?.locked;
+}
+
 export function LicenseProvider({ children }: { children: ReactNode }) {
   const isDesktop = isDesktopApp();
   const [status, setStatus] = useState<LicenseStatus | null>(null);
   const [device, setDevice] = useState<DeviceInfo | null>(null);
   const [loading, setLoading] = useState(isDesktop);
+  const wasLockedRef = useRef(false);
+
+  const applyStatus = useCallback((next: LicenseStatus) => {
+    const unlocked = isUnlockedStatus(next);
+    if (unlocked && wasLockedRef.current) {
+      notifyLicenseUnlocked();
+    }
+    wasLockedRef.current = !unlocked;
+    setStatus(next);
+  }, []);
 
   const refresh = useCallback(async (options?: { quiet?: boolean }) => {
     if (!isDesktop || !window.electronAPI?.getLicenseStatus) {
@@ -45,12 +61,12 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
         window.electronAPI.getLicenseStatus(),
         window.electronAPI.getDeviceInfo(),
       ]);
-      setStatus(licenseStatus);
+      applyStatus(licenseStatus);
       setDevice(deviceInfo);
     } finally {
       if (!quiet) setLoading(false);
     }
-  }, [isDesktop]);
+  }, [isDesktop, applyStatus]);
 
   useEffect(() => {
     void refresh();
@@ -70,20 +86,20 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
       throw new Error('License activation is only available in the desktop app');
     }
     const result = await window.electronAPI.activateLicense(licenseKey, deviceLabel);
-    setStatus(result);
+    applyStatus(result);
     const deviceInfo = await window.electronAPI.getDeviceInfo();
     setDevice(deviceInfo);
     return result;
-  }, []);
+  }, [applyStatus]);
 
   const validateOnline = useCallback(async () => {
     if (!window.electronAPI?.validateLicenseOnline) {
       throw new Error('Online validation is only available in the desktop app');
     }
     const result = await window.electronAPI.validateLicenseOnline();
-    setStatus(result);
+    applyStatus(result);
     return result;
-  }, []);
+  }, [applyStatus]);
 
   const needsActivation = isDesktop && status?.status === 'missing';
   const needsValidation =

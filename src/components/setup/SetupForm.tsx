@@ -61,7 +61,7 @@ export function SetupField({
           <span
             title={counter}
             className={cn(
-              'max-w-[46%] truncate text-right text-[10px] tabular-nums shrink-0',
+              'shrink-0 whitespace-nowrap text-right text-[10px] tabular-nums',
               counterAtLimit ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'
             )}
           >

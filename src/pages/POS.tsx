@@ -6,6 +6,7 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { printThermalReceipt } from '@/lib/print';
 import { computeBillTax } from '@/lib/tax';
+import { resolveDiscountAmount, discountAmountToInput, discountLabel, discountPercentOfSubtotal, discountDefaultFieldValue, formatDiscountFieldNumber } from '@/lib/discount';
 import { checkPosExpirySaleForDate, findBlockedCartLines, posExpiryBlockMessage, posExpiryBlockTitle } from '@/lib/expiry';
 import { mergePrintTemplate } from '@/lib/print/types';
 import { HeldBillsDialog } from '@/components/pos/HeldBillsDialog';
@@ -171,7 +172,7 @@ export default function POS() {
   const salesmanName = (user?.fullName || user?.email || '').trim();
   const { settings, logoUrl } = usePrintAssets();
   const { dayClosed } = useDayClosedStatus();
-  const { formatMoney, currency, timezone, todayKey, enableDayClose, showBatchExpiry, shopType, formatDate } =
+  const { formatMoney, currency, timezone, todayKey, enableDayClose, showBatchExpiry, shopType, formatDate, discountMode, discountDefault, loading: localeLoading } =
     useShopLocale();
   const pharmacyUx = isPharmacyPos(shopType, showBatchExpiry);
   const { toast } = useToast();
@@ -196,6 +197,7 @@ export default function POS() {
     phone: '',
   });
   const [discount, setDiscount] = useState('');
+  const discountPrefillApplied = useRef(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [priceMode, setPriceMode] = useState<PriceMode>('retail');
@@ -252,6 +254,14 @@ export default function POS() {
     const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
+
+  /** Once settings load: prefill discount on empty new bill (cashier can still clear/edit). */
+  useEffect(() => {
+    if (localeLoading || discountPrefillApplied.current) return;
+    discountPrefillApplied.current = true;
+    const prefill = discountDefaultFieldValue(discountDefault, discountMode);
+    if (prefill) setDiscount(prefill);
+  }, [localeLoading, discountDefault, discountMode]);
 
   /** Load held bills from DB; migrate legacy localStorage once */
   useEffect(() => {
@@ -547,8 +557,8 @@ export default function POS() {
             quantity: addQty,
             costPrice:
               pack && pack > 1 && saleUnit === 'loose'
-                ? product.costPrice / pack
-                : product.costPrice,
+                ? (product.costPrice ?? 0) / pack
+                : (product.costPrice ?? 0),
             sellingPrice: unitPrice,
             total: Math.round(addQty * unitPrice * 100) / 100,
             rateLocked: false,
@@ -715,15 +725,12 @@ export default function POS() {
     const saleUnit = line.saleUnit || defaultSaleUnit(product);
     const stockCap = stockCapForLine(product, undefined, pack);
     const minQ = minLineQty(saleUnit, pack);
-    const qty =
+    const rawQty =
       pack && pack > 1
         ? normalizePosQty(nextQty, stockCap, saleUnit, pack)
         : Math.max(0, Math.min(stockCap, Math.floor(nextQty)));
-    if (qty < minQ) {
-      setCart((prev) => prev.filter((item) => (item.lineId || item.productId) !== lineId));
-      if (activeLineId === lineId) setActiveLineId(null);
-      return;
-    }
+    // Floor at min qty — do not auto-remove; use trash / Delete to clear the line
+    const qty = Math.max(minQ, rawQty);
     setCart((prev) =>
       prev.map((item) =>
         (item.lineId || item.productId) === lineId
@@ -753,10 +760,18 @@ export default function POS() {
   };
 
   const updateLineRate = (lineId: string, rate: number) => {
-    if (rate < 0 || Number.isNaN(rate)) return;
+    if (rate < 0) return;
     setCart((prev) =>
       prev.map((item) => {
         if ((item.lineId || item.productId) !== lineId) return item;
+        if (!Number.isFinite(rate)) {
+          return {
+            ...item,
+            sellingPrice: NaN,
+            total: 0,
+            rateLocked: true,
+          };
+        }
         const product = products.find((p) => p.id === item.productId);
         const pack = getPack(product);
         const stripCatalog = product ? getUnitPrice(product, priceMode) : rate;
@@ -793,6 +808,8 @@ export default function POS() {
     toast({ title: 'Line duplicated' });
   };
 
+  const posDiscountPrefill = () => discountDefaultFieldValue(discountDefault, discountMode);
+
   const clearBill = () => {
     setCart([]);
     setSelectedCustomer('walk-in');
@@ -800,7 +817,7 @@ export default function POS() {
     setGuestName('');
     setGuestPhone('');
     setCustomerQuery('');
-    setDiscount('');
+    setDiscount(posDiscountPrefill());
     setSearchTerm('');
     setActiveLineId(null);
     setPriceMode('retail');
@@ -851,7 +868,7 @@ export default function POS() {
     setCreatePrefill({ name: '', phone: '' });
     toast({
       title: 'Name on this bill only',
-      description: 'Not saved to Customer Master',
+      description: 'Not saved to Customers',
     });
     searchRef.current?.focus();
   };
@@ -895,8 +912,9 @@ export default function POS() {
     }
   };
 
-  const discountValue = Math.max(0, parseFloat(discount) || 0);
   const subtotal = cart.reduce((sum, item) => sum + item.total, 0);
+  const discountInput = Math.max(0, parseFloat(discount) || 0);
+  const discountValue = resolveDiscountAmount(subtotal, discountInput, discountMode);
   const taxTpl = mergePrintTemplate(settings?.templateConfig);
   const billTax = computeBillTax({
     subtotal,
@@ -949,6 +967,18 @@ export default function POS() {
     const hasOverrideLines = cart.some((line) => line.expiryOverride);
     if (cart.length === 0) {
       toast({ title: 'Bill is empty', variant: 'destructive' });
+      return;
+    }
+    if (cart.some((item) => !Number.isFinite(item.sellingPrice) || item.sellingPrice < 0)) {
+      toast({
+        title: 'Invalid rate on a line',
+        description: 'Enter a rate on every line (blank is not allowed).',
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (discountMode === 'percent' && discountInput > 100) {
+      toast({ title: 'Discount cannot exceed 100%', variant: 'destructive' });
       return;
     }
     if (discountValue > subtotal) {
@@ -1161,7 +1191,10 @@ export default function POS() {
       }
       setGuestPhone('');
     }
-    setDiscount(inv.discount > 0 ? String(inv.discount) : '');
+    {
+      const recallSub = safeLines.reduce((s, l) => s + (Number(l.total) || 0), 0);
+      setDiscount(discountAmountToInput(inv.discount || 0, recallSub, discountMode));
+    }
     setRemarks('');
     setPaymentMethod('cash');
     setAmountReceived('');
@@ -1188,6 +1221,8 @@ export default function POS() {
         customerName,
         items: cart,
         discount: discountValue,
+        discountInput: canApplyDiscount ? discountInput : 0,
+        discountMode,
         priceMode,
         subtotal,
         label: label || undefined,
@@ -1268,7 +1303,20 @@ export default function POS() {
         }
         setGuestPhone('');
       }
-      setDiscount(bill.discount > 0 ? String(bill.discount) : '');
+      {
+        const recallSub = safeLines.reduce((s, l) => s + (Number(l.total) || 0), 0);
+        const savedInput = bill.discountInput;
+        const savedMode = bill.discountMode;
+        if (
+          savedInput != null &&
+          savedInput > 0 &&
+          (!savedMode || savedMode === discountMode)
+        ) {
+          setDiscount(formatDiscountFieldNumber(savedInput));
+        } else {
+          setDiscount(discountAmountToInput(bill.discount || 0, recallSub, discountMode));
+        }
+      }
       setPriceMode(bill.priceMode);
       setHoldLabel(bill.label || '');
       await refreshHeldBills();
@@ -1618,7 +1666,7 @@ export default function POS() {
                       <span className="block truncate text-[10px] text-muted-foreground leading-tight">
                         {[selectedCustomerObj.phone, selectedCustomerObj.address]
                           .filter(Boolean)
-                          .join(' · ') || 'Saved · Customer Master'}
+                          .join(' · ') || 'Saved · Customers'}
                       </span>
                     </>
                   ) : isGuestOnBill ? (
@@ -1974,11 +2022,15 @@ export default function POS() {
                           type="number"
                           min="0"
                           step="0.01"
-                          value={item.sellingPrice}
+                          value={Number.isFinite(item.sellingPrice) ? item.sellingPrice : ''}
                           onClick={(e) => e.stopPropagation()}
-                          onChange={(e) =>
-                            updateLineRate(lineKey, parseFloat(e.target.value) || 0)
-                          }
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            updateLineRate(
+                              lineKey,
+                              raw === '' ? NaN : parseFloat(raw)
+                            );
+                          }}
                           title={
                             item.rateLocked
                               ? 'Custom rate (locked) — retail/wholesale toggle will not change this'
@@ -2046,21 +2098,31 @@ export default function POS() {
                 <p className="text-[10px] uppercase text-muted-foreground">Subtotal</p>
                 <p className="text-sm font-semibold tabular-nums">{formatMoney(subtotal)}</p>
               </div>
-              <div className="rounded border bg-background px-2 py-1.5">
-                <p className="text-[10px] uppercase text-muted-foreground">Discount ({currency})</p>
-                {canApplyDiscount ? (
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={discount}
-                    onChange={(e) => setDiscount(e.target.value)}
-                    className="h-7 border-0 p-0 text-sm font-semibold shadow-none focus-visible:ring-0"
-                    placeholder="0"
-                  />
-                ) : (
-                  <p className="text-sm font-semibold tabular-nums">{formatMoney(discountValue)}</p>
-                )}
+              <div className="relative">
+                <div className="rounded border bg-background px-2 py-1.5">
+                  <p className="text-[10px] uppercase text-muted-foreground">
+                    Discount ({discountMode === 'percent' ? '%' : currency})
+                  </p>
+                  {canApplyDiscount ? (
+                    <Input
+                      type="number"
+                      min="0"
+                      max={discountMode === 'percent' ? 100 : undefined}
+                      step="0.01"
+                      value={discount}
+                      onChange={(e) => setDiscount(e.target.value)}
+                      className="h-7 border-0 p-0 text-sm font-semibold shadow-none focus-visible:ring-0 tabular-nums"
+                      placeholder="0"
+                    />
+                  ) : (
+                    <p className="text-sm font-semibold tabular-nums">{formatMoney(discountValue)}</p>
+                  )}
+                </div>
+                {canApplyDiscount && discountMode === 'percent' && discountValue > 0 ? (
+                  <p className="pointer-events-none absolute left-0 top-full z-10 mt-0.5 whitespace-nowrap px-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">
+                    = {formatMoney(discountValue)}
+                  </p>
+                ) : null}
               </div>
               {taxAmount > 0 && (
                 <div className="rounded border bg-background px-2 py-1.5">
@@ -2164,7 +2226,7 @@ export default function POS() {
         <div className="flex min-h-0 flex-col overflow-hidden rounded-md border bg-card">
           <div className="flex items-center justify-between gap-2 border-b bg-muted/50 px-3 py-1.5">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-              {pharmacyUx ? 'Medicine Lookup' : 'Item Master Lookup'}
+              {pharmacyUx ? 'Medicine Lookup' : 'Product Lookup'}
             </span>
             <span className="text-[10px] text-muted-foreground tabular-nums">
               {lookupLoading
@@ -2226,7 +2288,14 @@ export default function POS() {
               <span className="font-semibold tabular-nums">{formatMoney(subtotal)}</span>
             </div>
             <div className="flex justify-between gap-4">
-              <span className="text-muted-foreground">Discount</span>
+              <span className="text-muted-foreground">
+                {discountLabel(
+                  discountMode,
+                  discountMode === 'percent'
+                    ? discountInput
+                    : discountPercentOfSubtotal(discountValue, subtotal)
+                )}
+              </span>
               <span className="font-semibold tabular-nums">{formatMoney(discountValue)}</span>
             </div>
             {taxAmount > 0 && (

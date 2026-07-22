@@ -31,6 +31,7 @@ type ProfitLossData = {
   showProfit: boolean;
   summary: {
     grossSales: number;
+    discountsTotal?: number;
     saleReturnsTotal: number;
     netSales: number;
     grossProfit: number | null;
@@ -101,6 +102,7 @@ export default function ProfitLoss() {
     if (!data || !s) return;
     const summaryRows = [
       { line: 'Gross sales', amount: formatMoney(s.grossSales) },
+      { line: 'Discounts given', amount: formatMoney(s.discountsTotal || 0) },
       { line: 'Sale returns', amount: formatMoney(s.saleReturnsTotal) },
       { line: 'Net sales', amount: formatMoney(s.netSales) },
       { line: 'Purchases (net stock-in)', amount: formatMoney(s.purchasesTotal) },
@@ -162,7 +164,7 @@ export default function ProfitLoss() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Profit / Loss"
+        title="Profit & Loss"
         icon={CircleDollarSign}
         subtitle="Period P&L · Includes expired stock disposal loss"
         actions={
@@ -185,6 +187,7 @@ export default function ProfitLoss() {
                 if (!data || !s) return;
                 const summaryRows = [
                   { line: 'Gross sales', amount: s.grossSales },
+                  { line: 'Discounts given', amount: s.discountsTotal || 0 },
                   { line: 'Sale returns', amount: s.saleReturnsTotal },
                   { line: 'Net sales', amount: s.netSales },
                   { line: 'Purchases (stock-in)', amount: s.purchasesTotal },
@@ -215,7 +218,7 @@ export default function ProfitLoss() {
                     { key: 'amount', label: 'Amount' },
                   ],
                   filteredExpenses.map((e) => ({
-                    date: e.date || '',
+                    date: e.date ? formatDate(e.date, 'short') : '',
                     category: e.category || '',
                     description: e.description || '',
                     amount: e.amount,
@@ -261,12 +264,17 @@ export default function ProfitLoss() {
       {s && (
         <div
           className={`grid grid-cols-2 md:grid-cols-3 gap-2 shrink-0 ${
-            showProfit ? 'xl:grid-cols-9' : 'xl:grid-cols-7'
+            showProfit ? 'xl:grid-cols-5 2xl:grid-cols-10' : 'xl:grid-cols-4 2xl:grid-cols-8'
           }`}
         >
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Gross Sales</p>
             <p className="text-sm font-bold tabular-nums">{formatMoney(s.grossSales)}</p>
+          </div>
+          <div className="rounded-md border bg-card px-3 py-2">
+            <p className="text-[10px] uppercase font-bold text-muted-foreground">Discounts</p>
+            <p className="text-sm font-bold tabular-nums">{formatMoney(s.discountsTotal || 0)}</p>
+            <p className="text-[9px] text-muted-foreground">Already netted in sales</p>
           </div>
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Sale Returns</p>

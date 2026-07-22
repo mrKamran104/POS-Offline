@@ -146,7 +146,8 @@ export function addBatchStock(db, { productId, batchNo, expiryDate, quantity, lo
     const existingUnits = (Number(existing.quantity) || 0) * pack0 + (Number(existing.loose_qty) || 0);
     const addedUnits = qty * pack0 + loose;
     const existingCost = Number(existing.cost_price) || 0;
-    const newCost = cost || existingCost;
+    // Treat explicit 0 as a real cost (free stock), not "missing".
+    const newCost = costPrice != null && costPrice !== '' ? Number(costPrice) || 0 : existingCost;
     const blendedCost =
       existingUnits + addedUnits > 0
         ? Math.round(
@@ -574,14 +575,27 @@ export function consolidateSyntheticBatches(db, productId = null) {
       }
 
       if (target && target.id !== s.id) {
+        const pack =
+          resolveUnitsPerPack(db.prepare('SELECT * FROM products WHERE id = ?').get(pid)) || 1;
+        const targetUnits =
+          (Number(target.quantity) || 0) * pack + (Number(target.loose_qty) || 0);
+        const srcUnits = qty * pack + loose;
+        const targetCost = Number(target.cost_price) || 0;
+        const srcCost = Number(s.cost_price) || 0;
+        const blended =
+          targetUnits + srcUnits > 0
+            ? Math.round(
+                ((targetUnits * targetCost + srcUnits * srcCost) / (targetUnits + srcUnits)) * 10000
+              ) / 10000
+            : srcCost || targetCost;
         db.prepare(
           `UPDATE product_batches SET
              quantity = quantity + ?,
              loose_qty = COALESCE(loose_qty, 0) + ?,
-             cost_price = CASE WHEN cost_price IS NULL OR cost_price = 0 THEN ? ELSE cost_price END,
+             cost_price = ?,
              updated_at = datetime('now')
            WHERE id = ?`
-        ).run(qty, loose, Number(s.cost_price) || 0, target.id);
+        ).run(qty, loose, blended, target.id);
         db.prepare('DELETE FROM product_batches WHERE id = ?').run(s.id);
       } else {
         const product = db.prepare('SELECT batch_no FROM products WHERE id = ?').get(pid);

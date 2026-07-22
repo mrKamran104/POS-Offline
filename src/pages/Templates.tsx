@@ -387,7 +387,7 @@ export default function TemplatesPage() {
   );
 
   if (!loading && !allowed) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/pos" replace />;
   }
 
   if (loading) {

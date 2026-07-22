@@ -1,4 +1,7 @@
 import { normalizeShopType, defaultShowBatchExpiry, type ShopType } from '@/lib/shopType';
+import { normalizeDiscountMode, type DiscountInputMode } from '@/lib/discount';
+
+export type { DiscountInputMode };
 
 export type ThermalPaperWidth = '58mm' | '80mm';
 
@@ -60,6 +63,16 @@ export interface PrintTemplateConfig {
   enableDayClose: boolean;
   /** Add exclusive tax/VAT on (subtotal − discount). */
   taxEnabled: boolean;
+  /**
+   * Default discount field on POS / Quotes / Purchases.
+   * Bills still store the resolved currency amount.
+   */
+  discountMode: DiscountInputMode;
+  /**
+   * Prefill on new POS bills (0 = off). Units follow discountMode (% or currency).
+   * Cashier can still clear or change per bill.
+   */
+  discountDefault: number;
   /** e.g. 5, 15, 18 */
   taxRatePercent: number;
   /** Receipt line label — VAT, GST, Tax */
@@ -80,6 +93,9 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   lowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
   enableDayClose: true,
   taxEnabled: false,
+  /** Pharmacy-style default; shops can switch to amount in Settings. */
+  discountMode: 'percent',
+  discountDefault: 0,
   taxRatePercent: 0,
   taxLabel: 'VAT',
   expiryWarnDays: 30,
@@ -184,6 +200,18 @@ export function mergePrintTemplate(
       typeof partial.taxEnabled === 'boolean'
         ? partial.taxEnabled
         : DEFAULT_PRINT_TEMPLATE.taxEnabled,
+    discountMode: normalizeDiscountMode(
+      partial.discountMode ?? DEFAULT_PRINT_TEMPLATE.discountMode
+    ),
+    discountDefault: (() => {
+      const mode = normalizeDiscountMode(
+        partial.discountMode ?? DEFAULT_PRINT_TEMPLATE.discountMode
+      );
+      const raw = asFiniteNumber(partial.discountDefault);
+      if (raw == null || raw <= 0) return 0;
+      if (mode === 'percent') return Math.min(100, Math.round(raw * 100) / 100);
+      return Math.min(1_000_000, Math.round(raw * 100) / 100);
+    })(),
     taxRatePercent,
     taxLabel: (partial.taxLabel || DEFAULT_PRINT_TEMPLATE.taxLabel).trim() || 'VAT',
     expiryWarnDays,

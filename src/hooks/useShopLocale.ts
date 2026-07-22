@@ -46,6 +46,10 @@ export function useShopLocale() {
       /** @deprecated alias */
       lowStockThreshold: defaultReorderLevel,
       enableDayClose,
+      /** Shop default for discount field: amount (Rs) or percent (%). */
+      discountMode: tpl.discountMode,
+      /** Prefill on new POS bills (0 = none). */
+      discountDefault: tpl.discountDefault ?? 0,
       resolveReorderLevel: (product: { reorderLevel?: number | null }) =>
         resolveReorderLevel(product, defaultReorderLevel),
       isProductLowStock: (product: { stock?: number; reorderLevel?: number | null }) =>
@@ -71,6 +75,6 @@ export function useShopLocale() {
       subDaysFromKey: (key: string, days: number) => subShopDateKey(key, days),
       nowParts: () => getShopNowParts(timezone),
     }),
-    [settings, loading, updateSettings, refetch, currency, timezone, shopType, showBatchExpiry, defaultReorderLevel, enableDayClose]
+    [settings, loading, updateSettings, refetch, currency, timezone, shopType, showBatchExpiry, defaultReorderLevel, enableDayClose, tpl.discountMode, tpl.discountDefault]
   );
 }

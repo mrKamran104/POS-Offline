@@ -339,7 +339,7 @@ export default function Expenses() {
       ],
       rows.map((r) => ({
         expenseNumber: r.expenseNumber,
-        expenseDate: r.expenseDate,
+        expenseDate: formatDate(r.expenseDate, 'date'),
         category: r.category,
         description: r.description || '',
         amount: r.amount,
@@ -355,7 +355,7 @@ export default function Expenses() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Cash Book / Expenses"
+        title="Expenses"
         icon={Receipt}
         subtitle="Expense register (cash out) · Day-close aware"
         actions={

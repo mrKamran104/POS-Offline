@@ -89,7 +89,10 @@ function mapBatchRow(r, { defaultReorder, filter, soldRecently, todayKey, soonKe
 /** Product-level: all / out / low / dead. Batch-level: expiry views. */
 const BATCH_LEVEL_FILTERS = new Set(['expired', 'expiring', 'missingExpiry']);
 
-export function buildStockReport(db, { filter = 'all', deadDays = 90, expiryDays = 30 } = {}) {
+export function buildStockReport(
+  db,
+  { filter = 'all', deadDays = 90, expiryDays = 30, canViewCost = true } = {}
+) {
   const defaultReorder = getDefaultReorderLevel(db);
   const batchMode = isBatchInventoryEnabled(db);
   const tz = readShopTimezone(db);
@@ -160,6 +163,14 @@ export function buildStockReport(db, { filter = 'all', deadDays = 90, expiryDays
     },
     { qty: 0, stockValue: 0, retailValue: 0 }
   );
+
+  if (!canViewCost) {
+    for (const r of rows) {
+      delete r.costPrice;
+      delete r.stockValue;
+    }
+    totals.stockValue = undefined;
+  }
 
   return { filter, deadDays, expiryDays, rows, totals, count: rows.length };
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -41,7 +42,7 @@ import {
   PackagePlus,
   RotateCcw,
   ArrowLeft,
-  Printer,
+  Eye,
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
@@ -52,9 +53,11 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { PurchaseReturnsPanel } from '@/components/purchases/PurchaseReturnsPanel';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { resolveDiscountAmount, discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { printSimpleA4Table } from '@/lib/print';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
+import { buildSimpleA4TableHtml } from '@/lib/print';
 import { StockInsightsPanel } from '@/components/stock/StockInsightsPanel';
 import type { PurchaseSuggestion, StockInsights } from '@/lib/stockInsights';
 import { Product, Purchase, PurchaseItem } from '@/types/pos';
@@ -109,8 +112,10 @@ export default function Purchases() {
   const navigate = useNavigate();
   useEnsurePOSData('suppliers', 'purchases');
   const { suppliers, purchases, addPurchase, deletePurchase, mergeProducts } = usePOS();
-  const { can, canAccessPage } = usePermissions();
-  const { formatMoney, formatDate, showBatchExpiry, timezone } = useShopLocale();
+  const { can, canAccessPage, canViewCostPrice } = usePermissions();
+  const { isAdmin } = useAuth();
+  const { formatMoney, formatDate, showBatchExpiry, timezone, currency, discountMode } =
+    useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { settings: printSettings } = usePrintAssets();
   const { toast } = useToast();
@@ -267,6 +272,9 @@ export default function Purchases() {
   const [selectedDetail, setSelectedDetail] = useState<Purchase | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Purchase | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
+  const [previewTitle, setPreviewTitle] = useState('Purchase');
   const [productMatches, setProductMatches] = useState<Product[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -288,7 +296,8 @@ export default function Purchases() {
   );
 
   const subtotal = useMemo(() => lines.reduce((sum, l) => sum + lineBillAmount(l), 0), [lines]);
-  const discountNum = Math.max(0, parseFloat(discount) || 0);
+  const discountInput = Math.max(0, parseFloat(discount) || 0);
+  const discountNum = resolveDiscountAmount(subtotal, discountInput, discountMode);
   const total = Math.max(0, subtotal - discountNum);
   const historyPageCount = Math.max(1, Math.ceil(historyTotal / HISTORY_PAGE_SIZE));
 
@@ -401,7 +410,13 @@ export default function Purchases() {
             return { ...next, total: lineBillAmount(next) };
           });
         }
-        const tradePrice = product.costPrice || 0;
+        const rawCost = product.costPrice;
+        const hasVisibleCost =
+          canViewCostPrice &&
+          rawCost != null &&
+          Number.isFinite(Number(rawCost)) &&
+          Number(rawCost) > 0;
+        const tradePrice = hasVisibleCost ? Number(rawCost) : 0;
         const draft: Line = {
           key: newKey(),
           productId: product.id,
@@ -414,7 +429,8 @@ export default function Purchases() {
           total: 0,
           batchNo: product.batchNo || '',
           expiryDate: product.expiryDate || '',
-          updateTradePrice: true,
+          // Never auto-check Update TP when cost is redacted/unknown — that would wipe master TP to 0.
+          updateTradePrice: hasVisibleCost,
           unit: product.unit,
           unitsPerPack: product.unitsPerPack,
           currentStock: product.stock,
@@ -426,7 +442,7 @@ export default function Purchases() {
       setSearchTerm('');
       setTimeout(() => searchRef.current?.focus(), 40);
     },
-    []
+    [canViewCostPrice]
   );
 
   const handleAddSuggestion = useCallback(
@@ -543,6 +559,14 @@ export default function Purchases() {
       return;
     }
     if (dayClosed) {
+      if (!isAdmin) {
+        toast({
+          title: 'Day already closed',
+          description: 'Saving is blocked until an admin reopens Day Close.',
+          variant: 'destructive',
+        });
+        return;
+      }
       toast({
         title: 'Day already closed',
         description: 'Purchase will still save — reopen day close if this date should stay open.',
@@ -578,6 +602,21 @@ export default function Purchases() {
       return;
     }
 
+    const badTp = lines.find(
+      (line) =>
+        !!line.updateTradePrice &&
+        canViewCostPrice &&
+        !(Number.isFinite(Number(line.tradePrice)) && Number(line.tradePrice) > 0)
+    );
+    if (badTp) {
+      toast({
+        title: 'Trade price required',
+        description: `${badTp.productName}: enter a valid TP when Update TP is on.`,
+        variant: 'destructive',
+      });
+      return;
+    }
+
     savingRef.current = true;
     setSaving(true);
     try {
@@ -605,7 +644,11 @@ export default function Purchases() {
           total: lineTotal,
           batchNo: batchNo || undefined,
           expiryDate: expiryDate || null,
-          updateTradePrice: !!updateTradePrice,
+          updateTradePrice:
+            !!updateTradePrice &&
+            canViewCostPrice &&
+            Number.isFinite(Number(tradePrice)) &&
+            Number(tradePrice) > 0,
         })
       );
 
@@ -620,7 +663,7 @@ export default function Purchases() {
       if (!supplierId && paid + 0.001 < total) {
         toast({
           title: 'Supplier required',
-          description: 'Credit / unpaid purchases need a supplier from Supplier Master (not walk-in).',
+          description: 'Credit / unpaid purchases need a supplier from Suppliers (not walk-in).',
           variant: 'destructive',
         });
         return;
@@ -682,27 +725,39 @@ export default function Purchases() {
     const status = (p.status || 'paid').toLowerCase();
     const paid = p.paidAmount ?? 0;
     const balance = p.balanceDue ?? Math.max(0, p.total - paid);
-    printSimpleA4Table({
-      title: `Purchase ${p.purchaseNumber}`,
-      subtitle: `${p.supplierName} · ${formatDate(p.createdAt, 'short')} · ${status}`,
-      shopName: printSettings?.companyName || 'Payilo POS',
-      columns: [
-        { key: 'item', label: 'Item' },
-        { key: 'qty', label: 'Received', align: 'center' },
-        { key: 'trade', label: 'Trade', align: 'right' },
-        { key: 'amt', label: 'Amount', align: 'right' },
-      ],
-      rows: p.items.map((item) => ({
-        item: item.productName,
-        qty:
-          (Number(item.looseQty) || 0) > 0
-            ? `${item.receivedQty ?? item.quantity} Str + ${item.looseQty} Tab`
-            : String(item.receivedQty ?? item.quantity),
-        trade: formatMoney(item.tradePrice),
-        amt: formatMoney(item.total),
-      })),
-      footerNote: `Subtotal ${formatMoney(p.subtotal)} · Discount ${formatMoney(p.discount || 0)} · Total ${formatMoney(p.total)} · Paid ${formatMoney(paid)} · Balance ${formatMoney(balance)}${p.dueDate ? ` · Due ${formatDate(p.dueDate, 'short')}` : ''}${p.notes ? ` · ${p.notes}` : ''}`,
-    });
+    const title = `Purchase ${p.purchaseNumber}`;
+    setPreviewTitle(title);
+    setPreviewHtml(
+      buildSimpleA4TableHtml({
+        title,
+        subtitle: `${p.supplierName} · ${formatDate(p.createdAt, 'short')} · ${status}`,
+        shopName: printSettings?.companyName || 'Payilo POS',
+        columns: [
+          { key: 'item', label: 'Item' },
+          { key: 'qty', label: 'Received', align: 'center' },
+          { key: 'trade', label: 'Trade', align: 'right' },
+          { key: 'amt', label: 'Amount', align: 'right' },
+        ],
+        rows: p.items.map((item) => ({
+          item: item.productName,
+          qty:
+            (Number(item.looseQty) || 0) > 0
+              ? `${item.receivedQty ?? item.quantity} Str + ${item.looseQty} Tab`
+              : String(item.receivedQty ?? item.quantity),
+          trade: formatMoney(item.tradePrice),
+          amt: formatMoney(item.total),
+        })),
+        footerNote: `Subtotal ${formatMoney(p.subtotal)} · ${
+          p.discount
+            ? `${discountLabel(
+                discountMode,
+                discountPercentOfSubtotal(p.discount, p.subtotal)
+              )} ${formatMoney(p.discount)} · `
+            : ''
+        }Total ${formatMoney(p.total)} · Paid ${formatMoney(paid)} · Balance ${formatMoney(balance)}${p.dueDate ? ` · Due ${formatDate(p.dueDate, 'short')}` : ''}${p.notes ? ` · ${p.notes}` : ''}`,
+      })
+    );
+    setPreviewOpen(true);
   };
 
   useEffect(() => {
@@ -793,7 +848,9 @@ export default function Purchases() {
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       {dayClosed && (
         <div className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
-          Today is day-closed — new purchases still save; reopen Day Close if this date should stay open.
+          {isAdmin
+            ? 'Today is day-closed — new purchases still save; reopen Day Close if this date should stay open.'
+            : 'Today is day-closed — saving is blocked. Ask an admin to reopen Day Close.'}
         </div>
       )}
       <PageTitleBar
@@ -811,7 +868,7 @@ export default function Purchases() {
                 type="button"
                 size="sm"
                 className="h-8 font-bold"
-                disabled={saving || lines.length === 0}
+                disabled={saving || lines.length === 0 || (dayClosed && !isAdmin)}
                 onClick={() => void handleSave()}
               >
                 {saving ? (
@@ -904,16 +961,25 @@ export default function Purchases() {
               />
             </Field>
           )}
-          <Field label="Discount" className={supplierId ? 'col-span-1' : 'col-span-1'}>
+          <Field
+            label={`Discount (${discountMode === 'percent' ? '%' : currency})`}
+            className={`relative ${supplierId ? 'col-span-1' : 'col-span-1'}`}
+          >
             <Input
               type="number"
               min={0}
+              max={discountMode === 'percent' ? 100 : undefined}
               step="0.01"
               value={discount}
               onChange={(e) => setDiscount(e.target.value)}
               className="h-9"
               disabled={!can('discount.apply')}
             />
+            {can('discount.apply') && discountMode === 'percent' && discountNum > 0 ? (
+              <p className="pointer-events-none absolute left-0 top-full z-10 mt-0.5 whitespace-nowrap px-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">
+                = {formatMoney(discountNum)}
+              </p>
+            ) : null}
           </Field>
           <Field label="Paid amount">
             <Input
@@ -1008,7 +1074,16 @@ export default function Purchases() {
         <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex justify-between">
           <span>Purchase Items</span>
           <span className="normal-case font-semibold tabular-nums">
-            Subtotal {formatMoney(subtotal)} · Total {formatMoney(total)}
+            Subtotal {formatMoney(subtotal)}
+            {discountNum > 0
+              ? ` · ${discountLabel(
+                  discountMode,
+                  discountMode === 'percent'
+                    ? discountInput
+                    : discountPercentOfSubtotal(discountNum, subtotal)
+                )} −${formatMoney(discountNum)}`
+              : ''}{' '}
+            · Total {formatMoney(total)}
           </span>
         </div>
         <div className="app-h-scroll min-h-0 flex-1">
@@ -1161,9 +1236,24 @@ export default function Purchases() {
                     )}
                     <TableCell className="py-1.5 text-center hidden sm:table-cell">
                       <Checkbox
-                        checked={!!line.updateTradePrice}
+                        checked={
+                          !!line.updateTradePrice &&
+                          canViewCostPrice &&
+                          Number.isFinite(Number(line.tradePrice)) &&
+                          Number(line.tradePrice) > 0
+                        }
+                        disabled={
+                          !canViewCostPrice ||
+                          !(Number.isFinite(Number(line.tradePrice)) && Number(line.tradePrice) > 0)
+                        }
                         onCheckedChange={(v) => updateLine(line.key, { updateTradePrice: !!v })}
-                        title="Update item master trade price"
+                        title={
+                          !canViewCostPrice
+                            ? 'Trade price update requires cost visibility'
+                            : !(Number(line.tradePrice) > 0)
+                              ? 'Enter a trade price greater than 0'
+                              : 'Update item master trade price'
+                        }
                       />
                     </TableCell>
                     <TableCell className="py-1.5 text-right font-semibold tabular-nums">
@@ -1453,6 +1543,36 @@ export default function Purchases() {
                     ))}
                   </TableBody>
                 </Table>
+                <div className="mt-2 space-y-1 border-t pt-2 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Subtotal</span>
+                    <span className="font-semibold tabular-nums">
+                      {formatMoney(selectedPurchase.subtotal)}
+                    </span>
+                  </div>
+                  {(Number(selectedPurchase.discount) || 0) > 0 && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">
+                        {discountLabel(
+                          discountMode,
+                          discountPercentOfSubtotal(
+                            selectedPurchase.discount,
+                            selectedPurchase.subtotal
+                          )
+                        )}
+                      </span>
+                      <span className="font-semibold tabular-nums">
+                        −{formatMoney(selectedPurchase.discount)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-2 border-t pt-1">
+                    <span className="font-medium">Total</span>
+                    <span className="font-bold tabular-nums">
+                      {formatMoney(selectedPurchase.total)}
+                    </span>
+                  </div>
+                </div>
                 {selectedPurchase.notes && (
                   <p className="mt-2 text-xs text-muted-foreground">{selectedPurchase.notes}</p>
                 )}
@@ -1463,8 +1583,8 @@ export default function Purchases() {
                     className="h-8"
                     onClick={() => handlePrintPurchase(selectedPurchase)}
                   >
-                    <Printer className="h-3.5 w-3.5 mr-1" />
-                    Print
+                    <Eye className="h-3.5 w-3.5 mr-1" />
+                    Preview
                   </Button>
                   {can('purchaseReturns.create') && showReturns && (
                     <Button
@@ -1535,6 +1655,13 @@ export default function Purchases() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title={previewTitle}
+        html={previewHtml}
+      />
     </PageShell>
   );
 }

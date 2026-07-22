@@ -41,8 +41,10 @@ const DEMO_SUPPLIERS = [
 
 function parseItemsJson(raw) {
   try {
-    const items = JSON.parse(raw || '[]');
-    return Array.isArray(items) ? items : [];
+    const parsed = JSON.parse(raw || '[]');
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && Array.isArray(parsed.lines)) return parsed.lines;
+    return [];
   } catch {
     return [];
   }

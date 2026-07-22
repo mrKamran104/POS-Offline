@@ -1,7 +1,12 @@
-import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { InvoiceSettings } from '@/types/pos';
 import { DEFAULT_PRINT_TEMPLATE, mergePrintTemplate } from '@/lib/print/types';
+import { LICENSE_UNLOCKED_EVENT } from '@/lib/licenseEvents';
+import {
+  InvoiceSettingsContext,
+  type InvoiceSettingsContextType,
+} from '@/contexts/invoiceSettingsContextBase';
 
 const defaultSettings: InvoiceSettings = {
   id: '',
@@ -13,23 +18,13 @@ const defaultSettings: InvoiceSettings = {
   templateConfig: DEFAULT_PRINT_TEMPLATE,
 };
 
-interface InvoiceSettingsContextType {
-  settings: InvoiceSettings;
-  loading: boolean;
-  /** True when fetch failed or settings id is missing after load. */
-  loadError: boolean;
-  updateSettings: (updates: Partial<InvoiceSettings>) => Promise<void>;
-  refetch: () => Promise<void>;
-}
-
-const InvoiceSettingsContext = createContext<InvoiceSettingsContextType | undefined>(undefined);
-
 export function InvoiceSettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<InvoiceSettings>(defaultSettings);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
   const fetchSettings = useCallback(async () => {
+    setLoading(true);
     try {
       const data = await api.getInvoiceSettings();
       if (!data?.id) {
@@ -55,7 +50,16 @@ export function InvoiceSettingsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    fetchSettings();
+    void fetchSettings();
+  }, [fetchSettings]);
+
+  // License gate can block the first fetch (402). Reload after activate/validate.
+  useEffect(() => {
+    const onUnlocked = () => {
+      void fetchSettings();
+    };
+    window.addEventListener(LICENSE_UNLOCKED_EVENT, onUnlocked);
+    return () => window.removeEventListener(LICENSE_UNLOCKED_EVENT, onUnlocked);
   }, [fetchSettings]);
 
   const updateSettings = async (updates: Partial<InvoiceSettings>) => {
@@ -73,12 +77,16 @@ export function InvoiceSettingsProvider({ children }: { children: ReactNode }) {
     await fetchSettings();
   };
 
+  const value: InvoiceSettingsContextType = {
+    settings,
+    loading,
+    loadError,
+    updateSettings,
+    refetch: fetchSettings,
+  };
+
   return (
-    <InvoiceSettingsContext.Provider
-      value={{ settings, loading, loadError, updateSettings, refetch: fetchSettings }}
-    >
-      {children}
-    </InvoiceSettingsContext.Provider>
+    <InvoiceSettingsContext.Provider value={value}>{children}</InvoiceSettingsContext.Provider>
   );
 }
 

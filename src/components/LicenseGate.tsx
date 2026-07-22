@@ -26,7 +26,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
 
   if (!needsActivation && !needsValidation && !isLocked && onLicensePage) {
     const from = (location.state as { from?: string } | null)?.from;
-    const target = from && from !== '/license' ? from : '/';
+    const target = from && from !== '/license' ? from : '/pos';
     return <Navigate to={target} replace />;
   }
 

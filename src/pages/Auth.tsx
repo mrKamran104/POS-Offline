@@ -287,7 +287,7 @@ export default function Auth() {
         title: 'Shop ready',
         description: loadDemo
           ? 'Demo catalog loaded — open POS to try a sale.'
-          : 'You can add items from Item Master.',
+          : 'You can add items from Products.',
       });
     } catch (error: unknown) {
       notifyError(error, 'Setup Failed', 'Failed to complete setup');
@@ -396,7 +396,7 @@ export default function Auth() {
             {setupStep === 3 && (
               <>
                 <p className="text-xs text-muted-foreground pb-1">
-                  Sample catalog fills Item Master so POS is not empty. Clear anytime from Settings.
+                  Sample catalog fills Products so POS is not empty. Clear anytime from Settings.
                 </p>
                 <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2.5">
                   <div className="min-w-0">

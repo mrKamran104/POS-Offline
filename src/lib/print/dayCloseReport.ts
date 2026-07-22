@@ -87,6 +87,7 @@ export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
       <tbody>
         ${section('Sales')}
         ${row('Gross sales', money(summary.salesTotal || 0, currency), true)}
+        ${row('Discounts given', money(summary.discountsTotal || 0, currency))}
         ${row('Bills', String(summary.invoiceCount || 0))}
         ${includeProfit ? row('Gross profit', money(summary.profitTotal || 0, currency)) : ''}
         ${row('Returns', money(summary.returnsTotal || 0, currency))}

@@ -257,9 +257,9 @@ export default function Suppliers() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Supplier Definition"
+        title="Suppliers"
         icon={Truck}
-        subtitle="Supplier Master · Purchase parties"
+        subtitle="Suppliers · Purchase parties"
         actions={
           <>
             {canEdit && (
@@ -315,7 +315,7 @@ export default function Suppliers() {
               variant="outline"
               className="h-8"
               onClick={() =>
-                navigate(selectedId ? `/payables?supplierId=${selectedId}` : '/payables')
+                navigate(selectedId ? `/supplier-payments?supplierId=${selectedId}` : '/supplier-payments')
               }
             >
               <HandCoins className="h-3.5 w-3.5 mr-1" />
@@ -443,7 +443,7 @@ export default function Suppliers() {
                     <TableRow
                       key={s.id}
                       onClick={() => load(s)}
-                      onDoubleClick={() => navigate(`/payables?supplierId=${s.id}`)}
+                      onDoubleClick={() => navigate(`/supplier-payments?supplierId=${s.id}`)}
                       className={cn(
                         'cursor-pointer text-sm',
                         selectedId === s.id && 'bg-primary/10 hover:bg-primary/15'
@@ -479,7 +479,7 @@ export default function Suppliers() {
         </div>
       </div>
 
-      <HotkeyBar hint="Supplier Master">
+      <HotkeyBar hint="Suppliers">
         <Hotkey keys="F2" label="Name Focus" />
         <Hotkey keys="F8" label="Clear" />
         <Hotkey keys="F9" label="Save / Update" />

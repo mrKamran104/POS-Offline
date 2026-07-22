@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { useToast } from '@/hooks/use-toast';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
-import { formatLooseStockDisplay } from '@/lib/looseStock';
+import { formatLooseStockDisplay, formatSaleQtyLabel, type SaleUnit } from '@/lib/looseStock';
 
 type DateRange = 'today' | 'week' | 'month' | 'custom';
 type TabId = 'trend' | 'products' | 'bills' | 'returns' | 'compare';
@@ -84,7 +84,21 @@ interface AnalyticsBillItem {
   productId: string;
   productName: string;
   quantity: number;
+  saleUnit?: SaleUnit | string;
+  unitsPerPack?: number;
   total: number;
+}
+
+function formatAnalyticsLineQty(it: {
+  quantity?: number;
+  saleUnit?: SaleUnit | string;
+  unitsPerPack?: number;
+}): string {
+  const qty = Number(it.quantity) || 0;
+  const pack = Number(it.unitsPerPack) || 0;
+  const unit = (it.saleUnit === 'loose' ? 'loose' : 'strip') as SaleUnit;
+  if (pack > 1) return formatSaleQtyLabel(qty, unit, pack);
+  return String(qty);
 }
 
 interface AnalyticsBill {
@@ -116,6 +130,8 @@ interface SaleReturnItem {
   quantity?: number;
   total?: number;
   sellingPrice?: number;
+  saleUnit?: SaleUnit | string;
+  unitsPerPack?: number;
 }
 
 interface SaleReturnRow {
@@ -140,6 +156,7 @@ interface SaleReturnsData {
 type CompareDay = {
   day: string;
   sales: number;
+  discounts?: number;
   saleReturns: number;
   purchases: number;
   purchaseReturns: number;
@@ -152,6 +169,7 @@ type CompareData = {
   to: string | null;
   summary: {
     salesTotal: number;
+    discountsTotal?: number;
     saleReturnsTotal: number;
     netSales: number;
     salesCount: number;
@@ -419,7 +437,7 @@ export default function Analytics() {
                     ],
                     rows: selectedReturn.items.map((it) => ({
                       name: it.productName || '—',
-                      qty: it.quantity ?? 0,
+                      qty: formatAnalyticsLineQty(it),
                       total: formatMoney(it.total ?? 0),
                     })),
                   },
@@ -437,11 +455,12 @@ export default function Analytics() {
       setPreviewHtml(
         buildSimpleA4TableHtml({
           title: 'Sale vs Purchase',
-          subtitle: `${periodLabel} · Net sales ${formatMoney(compare.summary.netSales)} · Net purchases ${formatMoney(compare.summary.netPurchases)}`,
+          subtitle: `${periodLabel} · Net sales ${formatMoney(compare.summary.netSales)} · Discounts ${formatMoney(compare.summary.discountsTotal || 0)} · Net purchases ${formatMoney(compare.summary.netPurchases)}`,
           shopName: settings?.companyName || 'Payilo POS',
           columns: [
             { key: 'day', label: 'Date' },
             { key: 'sales', label: 'Sales', align: 'right' },
+            { key: 'discounts', label: 'Discount', align: 'right' },
             { key: 'saleReturns', label: 'Sale ret.', align: 'right' },
             { key: 'netSales', label: 'Net sales', align: 'right' },
             { key: 'purchases', label: 'Purchases', align: 'right' },
@@ -451,6 +470,7 @@ export default function Analytics() {
           rows: compare.days.map((d) => ({
             day: formatDate(d.day, 'date'),
             sales: formatMoney(d.sales),
+            discounts: formatMoney(d.discounts || 0),
             saleReturns: formatMoney(d.saleReturns),
             netSales: formatMoney(d.netSales),
             purchases: formatMoney(d.purchases),
@@ -654,6 +674,7 @@ export default function Analytics() {
                     [
                       { key: 'day', label: 'Day' },
                       { key: 'sales', label: 'Sales' },
+                      { key: 'discounts', label: 'Discounts' },
                       { key: 'saleReturns', label: 'Sale returns' },
                       { key: 'purchases', label: 'Purchases' },
                       { key: 'purchaseReturns', label: 'Purchase returns' },
@@ -663,6 +684,7 @@ export default function Analytics() {
                     compare.days.map((d) => ({
                       day: d.day,
                       sales: d.sales,
+                      discounts: d.discounts || 0,
                       saleReturns: d.saleReturns,
                       purchases: d.purchases,
                       purchaseReturns: d.purchaseReturns,
@@ -894,7 +916,9 @@ export default function Analytics() {
                       {(selectedBill.items || []).map((it, i) => (
                         <TableRow key={`${it.productId}-${i}`} className="text-sm">
                           <TableCell className="py-1.5 font-medium">{it.productName || '—'}</TableCell>
-                          <TableCell className="py-1.5 text-center tabular-nums">{it.quantity}</TableCell>
+                          <TableCell className="py-1.5 text-center tabular-nums">
+                            {formatAnalyticsLineQty(it)}
+                          </TableCell>
                           <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(it.total)}</TableCell>
                         </TableRow>
                       ))}
@@ -989,7 +1013,9 @@ export default function Analytics() {
                       {(selectedReturn.items || []).map((it, i) => (
                         <TableRow key={`${it.productName}-${i}`} className="text-sm">
                           <TableCell className="py-1.5 font-medium">{it.productName || '—'}</TableCell>
-                          <TableCell className="py-1.5 text-center tabular-nums">{it.quantity ?? 0}</TableCell>
+                          <TableCell className="py-1.5 text-center tabular-nums">
+                            {formatAnalyticsLineQty(it)}
+                          </TableCell>
                           <TableCell className="py-1.5 text-right tabular-nums">
                             {formatMoney(it.total ?? 0)}
                           </TableCell>
@@ -1006,7 +1032,7 @@ export default function Analytics() {
         {activeTab === 'compare' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {compare?.summary && (
-              <div className="grid shrink-0 grid-cols-2 gap-2 border-b p-2 md:grid-cols-4">
+              <div className="grid shrink-0 grid-cols-2 gap-2 border-b p-2 md:grid-cols-5">
                 <div className="rounded border bg-muted/30 px-2 py-1.5">
                   <p className="text-[10px] font-bold uppercase text-muted-foreground">Net Sales</p>
                   <p className="text-sm font-bold tabular-nums">{formatMoney(compare.summary.netSales)}</p>
@@ -1014,6 +1040,12 @@ export default function Analytics() {
                 <div className="rounded border bg-muted/30 px-2 py-1.5">
                   <p className="text-[10px] font-bold uppercase text-muted-foreground">Gross Sales</p>
                   <p className="text-sm font-bold tabular-nums">{formatMoney(compare.summary.salesTotal)}</p>
+                </div>
+                <div className="rounded border bg-muted/30 px-2 py-1.5">
+                  <p className="text-[10px] font-bold uppercase text-muted-foreground">Discounts</p>
+                  <p className="text-sm font-bold tabular-nums">
+                    {formatMoney(compare.summary.discountsTotal || 0)}
+                  </p>
                 </div>
                 <div className="rounded border bg-muted/30 px-2 py-1.5">
                   <p className="text-[10px] font-bold uppercase text-muted-foreground">Net Purchases</p>
@@ -1036,6 +1068,7 @@ export default function Analytics() {
                     <TableRow className="bg-muted/40 hover:bg-muted/40">
                       <TableHead className="h-8 text-xs">Date</TableHead>
                       <TableHead className="h-8 text-right text-xs">Sales</TableHead>
+                      <TableHead className="h-8 text-right text-xs">Discount</TableHead>
                       <TableHead className="h-8 text-right text-xs">Sale ret.</TableHead>
                       <TableHead className="h-8 text-right text-xs">Net sales</TableHead>
                       <TableHead className="h-8 text-right text-xs">Purchases</TableHead>
@@ -1046,7 +1079,7 @@ export default function Analytics() {
                   <TableBody>
                     {!compare?.days.length ? (
                       <TableRow>
-                        <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
+                        <TableCell colSpan={8} className="h-20 text-center text-sm text-muted-foreground">
                           No activity in range.
                         </TableCell>
                       </TableRow>
@@ -1055,6 +1088,9 @@ export default function Analytics() {
                         <TableRow key={d.day} className="text-sm">
                           <TableCell className="py-1.5 font-medium">{formatDate(d.day, 'date')}</TableCell>
                           <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(d.sales)}</TableCell>
+                          <TableCell className="py-1.5 text-right tabular-nums">
+                            {formatMoney(d.discounts || 0)}
+                          </TableCell>
                           <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(d.saleReturns)}</TableCell>
                           <TableCell className="py-1.5 text-right font-semibold tabular-nums">
                             {formatMoney(d.netSales)}
@@ -1077,7 +1113,7 @@ export default function Analytics() {
         )}
       </div>
 
-      <HotkeyBar hint={`Live from Sale Register · ${todayKey()}`}>
+      <HotkeyBar hint={`Live from Sales · ${todayKey()}`}>
         <Hotkey keys="Period" label="filter report" />
         <Hotkey keys="Preview" label="A4 preview" />
       </HotkeyBar>

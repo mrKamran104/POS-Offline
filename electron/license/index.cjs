@@ -224,18 +224,20 @@ async function validateLicenseOnline(userDataDir) {
 }
 
 /**
- * If the local license is still within its offline window and the network is up,
- * refresh the token in the background. Network failures are ignored.
- * Server "blocked" responses revoke the local license immediately.
+ * If the network is up, refresh the token when the offline window is still open,
+ * or when validation is already required (so a server-side renewal unlocks the app).
+ * Network failures are ignored. Server "blocked" responses revoke the local license.
  */
 async function tryOpportunisticValidate(userDataDir) {
   if (config.skipLicenseCheck) return null;
 
   try {
     const status = await getLicenseStatus(userDataDir);
-    if (!status.valid || status.locked || status.status !== 'valid') {
-      return null;
-    }
+    const canRefresh =
+      (status.valid && !status.locked && status.status === 'valid') ||
+      status.status === 'validation_required' ||
+      status.status === 'clock_tamper';
+    if (!canRefresh) return null;
     return await validateLicenseOnline(userDataDir);
   } catch (err) {
     if (err?.code === 'LICENSE_BLOCKED' || (err?.status === 403 && /blocked/i.test(err.message || ''))) {

@@ -5,13 +5,20 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
-import { AppSelect } from '@/components/AppSelect';
-import { Search, Printer, Tags } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Search, Eye, Tags, Settings2 } from 'lucide-react';
 import { ListLoadingOverlay } from '@/components/list';
 import { useToast } from '@/hooks/use-toast';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { printThermalLabels, mergePrintTemplate, type ThermalLabelItem } from '@/lib/print';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
+import {
+  buildThermalLabelsHtml,
+  mergePrintTemplate,
+  type ThermalLabelItem,
+} from '@/lib/print';
+import { cn } from '@/lib/utils';
+import { isProductOutOfStock } from '@/lib/looseStock';
 import type { Product, ProductBatch } from '@/types/pos';
 
 function formatExpiryLabel(expiryDate?: string | null): string {
@@ -21,6 +28,49 @@ function formatExpiryLabel(expiryDate?: string | null): string {
   if (!y || !m || !d) return key;
   const dt = new Date(y, m - 1, d);
   return dt.toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
+}
+
+function SegmentedToggle<T extends string | boolean>({
+  ariaLabel,
+  value,
+  options,
+  onChange,
+  className,
+}: {
+  ariaLabel: string;
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'inline-flex h-7 shrink-0 overflow-hidden rounded-md border border-input bg-background',
+        className
+      )}
+      role="group"
+      aria-label={ariaLabel}
+    >
+      {options.map((opt, i) => (
+        <button
+          key={String(opt.label)}
+          type="button"
+          onClick={() => onChange(opt.value)}
+          className={cn(
+            'h-full flex-1 min-w-[3.25rem] px-2.5 text-xs font-medium tabular-nums transition-colors',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
+            i > 0 && 'border-l border-input',
+            value === opt.value
+              ? 'bg-primary text-primary-foreground'
+              : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+          )}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /** Shelf label picker — batch, expiry, MRP when pharmacy mode is on. */
@@ -36,8 +86,11 @@ export function LabelsPanel() {
   const [selectedDetails, setSelectedDetails] = useState<Map<string, Product>>(new Map());
   const [includeGeneric, setIncludeGeneric] = useState(true);
   const [includeBatchExpiry, setIncludeBatchExpiry] = useState(true);
+  const [inStockOnly, setInStockOnly] = useState(false);
   const [copies, setCopies] = useState(1);
   const [printing, setPrinting] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
   const [paperWidth, setPaperWidth] = useState<'58mm' | '80mm'>(() => {
     const tpl = mergePrintTemplate(settings?.templateConfig);
     return tpl.thermal.paperWidth === '80mm' ? '80mm' : '58mm';
@@ -100,10 +153,14 @@ export function LabelsPanel() {
     });
   };
 
+  const visibleResults = inStockOnly
+    ? results.filter((p) => !isProductOutOfStock(p))
+    : results;
+
   const toggleAllVisible = (on: boolean) => {
     setSelectedDetails((prev) => {
       const next = new Map(prev);
-      for (const p of results) {
+      for (const p of visibleResults) {
         if (on) next.set(p.id, p);
         else next.delete(p.id);
       }
@@ -165,7 +222,7 @@ export function LabelsPanel() {
     return out;
   };
 
-  const handlePrint = async () => {
+  const handlePreview = async () => {
     const products = [...selectedDetails.values()];
     if (products.length === 0) {
       toast({ title: 'Select at least one product', variant: 'destructive' });
@@ -176,7 +233,14 @@ export function LabelsPanel() {
     try {
       const items = await buildLabelItems(products);
       const expanded = items.flatMap((item) => Array.from({ length: n }, () => item));
-      printThermalLabels(expanded, settings?.companyName?.trim() || 'Payilo POS', paperWidth);
+      setPreviewHtml(
+        buildThermalLabelsHtml(
+          expanded,
+          settings?.companyName?.trim() || 'Payilo POS',
+          paperWidth
+        )
+      );
+      setPreviewOpen(true);
     } catch {
       toast({ title: 'Could not prepare labels', variant: 'destructive' });
     } finally {
@@ -184,35 +248,104 @@ export function LabelsPanel() {
     }
   };
 
-  const allVisibleSelected = results.length > 0 && results.every((p) => selectedDetails.has(p.id));
+  const allVisibleSelected =
+    visibleResults.length > 0 && visibleResults.every((p) => selectedDetails.has(p.id));
+  const activeOptionCount =
+    (inStockOnly ? 1 : 0) +
+    (showBatchExpiry && includeBatchExpiry ? 1 : 0) +
+    (isPharmacy && includeGeneric ? 1 : 0);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
       <div className="border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
         <span className="text-xs font-bold uppercase text-muted-foreground flex items-center gap-1">
           <Tags className="h-3.5 w-3.5" />
-          Shelf labels{searchLoading ? ' · Searching…' : ` · ${results.length}`}
+          Shelf labels{searchLoading ? ' · Searching…' : ` · ${visibleResults.length}`}
           <Badge variant="secondary" className="ml-1 normal-case font-normal tabular-nums">
             {selectedDetails.size} selected
           </Badge>
         </span>
         <div className="flex flex-wrap gap-1.5 items-center w-full sm:w-auto">
-          <label className="flex items-center gap-1.5 text-xs shrink-0">
-            <Checkbox checked={allVisibleSelected} onCheckedChange={(v) => toggleAllVisible(!!v)} />
-            Select visible
-          </label>
-          {showBatchExpiry && (
-            <label className="flex items-center gap-1.5 text-xs shrink-0">
-              <Checkbox checked={includeBatchExpiry} onCheckedChange={(v) => setIncludeBatchExpiry(!!v)} />
-              Batch & expiry
-            </label>
-          )}
-          {isPharmacy && (
-            <label className="flex items-center gap-1.5 text-xs shrink-0">
-              <Checkbox checked={includeGeneric} onCheckedChange={(v) => setIncludeGeneric(!!v)} />
-              Generic
-            </label>
-          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 px-2.5 text-xs"
+            disabled={visibleResults.length === 0}
+            onClick={() => toggleAllVisible(!allVisibleSelected)}
+          >
+            {allVisibleSelected ? 'Clear' : 'Select all'}
+          </Button>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button type="button" size="sm" variant="outline" className="h-7 px-2.5 text-xs gap-1">
+                <Settings2 className="h-3.5 w-3.5" />
+                Options
+                {activeOptionCount > 0 && (
+                  <Badge variant="secondary" className="h-4 px-1 text-[10px] tabular-nums">
+                    {activeOptionCount}
+                  </Badge>
+                )}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-56 space-y-3 p-3">
+              <div className="space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Show products
+                </p>
+                <label className="flex items-start gap-2 text-sm cursor-pointer">
+                  <Checkbox
+                    checked={inStockOnly}
+                    onCheckedChange={(v) => setInStockOnly(!!v)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium">In stock only</span>
+                    <span className="block text-[11px] text-muted-foreground">
+                      Hide out-of-stock items
+                    </span>
+                  </span>
+                </label>
+              </div>
+              {(showBatchExpiry || isPharmacy) && (
+                <div className="space-y-3 border-t border-border pt-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    On each label
+                  </p>
+                  {showBatchExpiry && (
+                    <label className="flex items-start gap-2 text-sm cursor-pointer">
+                      <Checkbox
+                        checked={includeBatchExpiry}
+                        onCheckedChange={(v) => setIncludeBatchExpiry(!!v)}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <span className="font-medium">Batch & expiry</span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          Print batch / exp when available
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                  {isPharmacy && (
+                    <label className="flex items-start gap-2 text-sm cursor-pointer">
+                      <Checkbox
+                        checked={includeGeneric}
+                        onCheckedChange={(v) => setIncludeGeneric(!!v)}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <span className="font-medium">Generic name</span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          Show generic under product name
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
           <label className="flex items-center gap-1 text-xs shrink-0">
             Copies
             <Input
@@ -233,32 +366,32 @@ export function LabelsPanel() {
               className="h-7 pl-7 text-xs"
             />
           </div>
-          <AppSelect
+          <SegmentedToggle
+            ariaLabel="Thermal paper width"
             value={paperWidth}
-            onChange={(v) => setPaperWidth(v as '58mm' | '80mm')}
+            onChange={setPaperWidth}
             options={[
               { value: '58mm', label: '58mm' },
               { value: '80mm', label: '80mm' },
             ]}
-            className="h-7 w-[88px]"
           />
           <Button
             type="button"
             size="sm"
             className="h-7"
             disabled={printing || selectedDetails.size === 0}
-            onClick={() => void handlePrint()}
+            onClick={() => void handlePreview()}
           >
-            <Printer className="h-3.5 w-3.5 mr-1" />
-            Print
+            <Eye className="h-3.5 w-3.5 mr-1" />
+            Preview
           </Button>
         </div>
       </div>
 
       <div className="relative min-h-0 flex-1 overflow-auto">
-        <ListLoadingOverlay show={searchLoading} />
+        {searchLoading && <ListLoadingOverlay />}
         <div className="divide-y">
-          {results.map((p) => {
+          {visibleResults.map((p) => {
             const on = selectedDetails.has(p.id);
             return (
               <label
@@ -278,11 +411,22 @@ export function LabelsPanel() {
               </label>
             );
           })}
-          {!searchLoading && results.length === 0 && (
-            <p className="text-center text-sm text-muted-foreground py-12">No items found</p>
+          {!searchLoading && visibleResults.length === 0 && (
+            <p className="text-center text-sm text-muted-foreground py-12">
+              {inStockOnly && results.length > 0 ? 'No in-stock items' : 'No items found'}
+            </p>
           )}
         </div>
       </div>
+
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title="Shelf Labels"
+        html={previewHtml}
+        variant="thermal"
+        paperWidth={paperWidth}
+      />
     </div>
   );
 }

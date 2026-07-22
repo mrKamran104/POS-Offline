@@ -14,18 +14,36 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   title: string;
   html: string;
+  /** Defaults to A4 report preview. Use thermal for shelf labels / receipts. */
+  variant?: 'a4' | 'thermal';
+  paperWidth?: '58mm' | '80mm';
 };
 
-/** On-screen A4 report preview — Print only after review. */
-export function ReportPreviewDialog({ open, onOpenChange, title, html }: Props) {
+/** On-screen preview — Print only after review. */
+export function ReportPreviewDialog({
+  open,
+  onOpenChange,
+  title,
+  html,
+  variant = 'a4',
+  paperWidth = '80mm',
+}: Props) {
   const handlePrint = () => {
     if (!html) return;
     openPrintDocument(html, title);
   };
 
+  const isThermal = variant === 'thermal';
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="!flex h-[min(92vh,880px)] max-h-[92vh] w-[min(940px,96vw)] max-w-[940px] flex-col gap-0 overflow-hidden p-0 sm:rounded-md">
+      <DialogContent
+        className={
+          isThermal
+            ? '!flex h-[min(92vh,880px)] max-h-[92vh] w-[min(420px,96vw)] max-w-[420px] flex-col gap-0 overflow-hidden p-0 sm:rounded-md'
+            : '!flex h-[min(92vh,880px)] max-h-[92vh] w-[min(940px,96vw)] max-w-[940px] flex-col gap-0 overflow-hidden p-0 sm:rounded-md'
+        }
+      >
         <div className="shrink-0 space-y-1 px-4 py-3 pr-12 text-left">
           <DialogTitle className="text-base font-bold leading-tight text-foreground">{title}</DialogTitle>
           <DialogDescription className="text-[11px] text-muted-foreground">
@@ -35,7 +53,12 @@ export function ReportPreviewDialog({ open, onOpenChange, title, html }: Props) 
 
         <div className="min-h-0 flex-1 overflow-hidden border-y border-border/70 bg-muted/20 px-3 py-3">
           {html ? (
-            <PrintPreviewFrame html={html} variant="a4" className="h-full min-h-[280px]" />
+            <PrintPreviewFrame
+              html={html}
+              variant={variant}
+              paperWidth={paperWidth}
+              className="h-full min-h-[280px]"
+            />
           ) : (
             <div className="flex h-full min-h-[200px] items-center justify-center rounded-md border bg-background text-sm text-muted-foreground">
               Nothing to preview

@@ -163,32 +163,32 @@ export const PERMISSION_SECTIONS: {
     description: 'Which sections appear in the sidebar and can be opened.',
     items: [
       { id: 'pos', label: 'POS', hint: 'Point of sale checkout' },
-      { id: 'products', label: 'Item Master', hint: 'Inventory · tabs: Master / Price List / Labels' },
-      { id: 'customers', label: 'Customer Master', hint: 'Customer database · credit ledger & aging under same page' },
-      { id: 'suppliers', label: 'Supplier Master', hint: 'Supplier database' },
+      { id: 'products', label: 'Products', hint: 'Inventory · tabs: Master / Price List / Labels' },
+      { id: 'customers', label: 'Customers', hint: 'Customer database · credit ledger & aging under same page' },
+      { id: 'suppliers', label: 'Suppliers', hint: 'Supplier database' },
       { id: 'purchases', label: 'Purchases', hint: 'Buy stock · return from bill detail' },
       { id: 'purchaseReturns', label: 'Purchase Returns', hint: 'Return from purchase bill · history' },
       { id: 'payables', label: 'Supplier Payments', hint: 'Pay supplier balances' },
-      { id: 'stockAdjust', label: 'Stock Adjustment', hint: 'Damage / opening / manual stock' },
+      { id: 'stockAdjust', label: 'Stock Adjust', hint: 'Damage / opening / manual stock' },
       { id: 'stockReport', label: 'Stock Report', hint: 'Qty & valuation' },
       { id: 'purchaseReport', label: 'Purchase Report', hint: 'Purchases by date/supplier' },
       { id: 'itemProfit', label: 'Item Profit Report', hint: 'Profit by item / category' },
-      { id: 'agingReport', label: 'Customer Aging', hint: 'Customer Master → Aging overview (receivables by days)' },
-      { id: 'salePurchaseReport', label: 'Sale & Purchase', hint: 'Combined sales vs purchases' },
-      { id: 'profitLoss', label: 'Profit / Loss', hint: 'Period P&L summary' },
-      { id: 'auditReport', label: 'Audit Trail', hint: 'User actions log' },
-      { id: 'expenses', label: 'Cash Book / Expense', hint: 'Shop expenses' },
-      { id: 'labels', label: 'Barcode Labels tab', hint: 'Item Master → Labels (print thermal labels)' },
-      { id: 'quotations', label: 'Quotation', hint: 'Estimate → convert to sale' },
-      { id: 'priceList', label: 'Price List tab', hint: 'Item Master → Price List (bulk rates)' },
-      { id: 'credit', label: 'Credit Ledger', hint: 'Customer Master → Account (collections & statement)' },
+      { id: 'agingReport', label: 'Customer Aging', hint: 'Customers → Aging overview (receivables by days)' },
+      { id: 'salePurchaseReport', label: 'Sale & Purchase', hint: 'Sales Report → Compare tab' },
+      { id: 'profitLoss', label: 'Profit & Loss', hint: 'Period P&L summary' },
+      { id: 'auditReport', label: 'Audit Log', hint: 'User actions log' },
+      { id: 'expenses', label: 'Expenses', hint: 'Shop expenses' },
+      { id: 'labels', label: 'Barcode Labels tab', hint: 'Products → Labels (print thermal labels)' },
+      { id: 'quotations', label: 'Quotations', hint: 'Estimate → convert to sale' },
+      { id: 'priceList', label: 'Price List tab', hint: 'Products → Price List (bulk rates)' },
+      { id: 'credit', label: 'Credit Ledger', hint: 'Customers → Account (collections & statement)' },
       { id: 'dayClose', label: 'Day Close', hint: 'End-of-day cash summary' },
-      { id: 'invoices', label: 'Sale Register', hint: 'Sales history · print / export · return from bill detail' },
-      { id: 'returns', label: 'Sale Returns', hint: 'Sale Register → Return from bill detail / Returns history' },
+      { id: 'invoices', label: 'Sales', hint: 'Sales history · print / export · return from bill detail' },
+      { id: 'returns', label: 'Sale Returns', hint: 'Sales → Return from bill detail / Returns history' },
       { id: 'analytics', label: 'Sales Report', hint: 'Reports & charts' },
       { id: 'about', label: 'About', hint: 'Software information' },
       { id: 'profile', label: 'Profile', hint: 'Own account settings' },
-      { id: 'users', label: 'Shop Accounts', hint: 'Admin setup · create cashiers & page access' },
+      { id: 'users', label: 'Users', hint: 'Admin setup · create cashiers & page access' },
       { id: 'templates', label: 'Invoice Setup', hint: 'Receipt / invoice / report layouts (from Settings)' },
       { id: 'settings', label: 'Settings', hint: 'Admin setup · currency, tax, day close, stock alerts' },
     ],
@@ -237,31 +237,23 @@ export const PERMISSION_SECTIONS: {
 ];
 
 export const ROUTE_PAGES: Record<string, PageId> = {
-  '/': 'pos',
   '/pos': 'pos',
   '/products': 'products',
   '/customers': 'customers',
   '/suppliers': 'suppliers',
   '/purchases': 'purchases',
-  '/purchase-returns': 'purchaseReturns',
-  '/payables': 'payables',
+  '/supplier-payments': 'payables',
   '/stock-adjust': 'stockAdjust',
   '/stock-report': 'stockReport',
   '/purchase-report': 'purchaseReport',
   '/item-profit': 'itemProfit',
-  '/aging': 'agingReport',
-  '/sale-purchase-report': 'salePurchaseReport',
   '/profit-loss': 'profitLoss',
-  '/audit-report': 'auditReport',
+  '/audit-log': 'auditReport',
   '/expenses': 'expenses',
-  '/labels': 'labels',
   '/quotations': 'quotations',
-  '/price-list': 'priceList',
-  '/credit': 'credit',
   '/day-close': 'dayClose',
-  '/invoices': 'invoices',
-  '/returns': 'returns',
-  '/analytics': 'analytics',
+  '/sales': 'invoices',
+  '/sales-report': 'analytics',
   '/about': 'about',
   '/profile': 'profile',
   '/users': 'users',
@@ -335,23 +327,23 @@ const DEFAULT_ROUTE_PRIORITY: PageId[] = [
   'about',
 ];
 
-/** Prefer `/` over `/pos` for the POS page. */
+/** Canonical path for each page (hub tabs use query strings). */
 const PAGE_ROUTES: Partial<Record<PageId, string>> = {
-  ...Object.fromEntries(
-    Object.entries(ROUTE_PAGES)
-      .filter(([route]) => route !== '/pos')
-      .map(([route, page]) => [page, route])
-  ),
-  // Credit + aging live under Customer Master (legacy /credit /aging redirect).
+  ...Object.fromEntries(Object.entries(ROUTE_PAGES).map(([route, page]) => [page, route])),
+  purchaseReturns: '/purchases?return=1',
+  returns: '/sales?return=1',
   credit: '/customers',
   agingReport: '/customers?view=aging',
+  labels: '/products?tab=labels',
+  priceList: '/products?tab=rates',
+  salePurchaseReport: '/sales-report?tab=compare',
 };
 
 export function getDefaultRoute(
   role: AppRole | null | undefined,
   custom?: UserPermissions | null
 ): string {
-  if (role === 'admin') return '/';
+  if (role === 'admin') return '/pos';
   const { pages } = resolvePermissions(role, custom);
   for (const page of DEFAULT_ROUTE_PRIORITY) {
     if (pages.includes(page) && PAGE_ROUTES[page]) {

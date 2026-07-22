@@ -82,6 +82,19 @@ export function sanitizeTemplateConfig(raw) {
   } else if (tpl.shopType !== undefined) {
     tpl.showBatchExpiry = defaultShowBatchExpiry(tpl.shopType);
   }
+  if (tpl.discountMode !== undefined) {
+    tpl.discountMode = tpl.discountMode === 'percent' ? 'percent' : 'amount';
+  }
+  if (tpl.discountDefault !== undefined) {
+    const n = Number(tpl.discountDefault);
+    if (!Number.isFinite(n) || n <= 0) {
+      tpl.discountDefault = 0;
+    } else if (tpl.discountMode === 'percent' || tpl.discountMode === undefined) {
+      tpl.discountDefault = Math.min(100, Math.round(n * 100) / 100);
+    } else {
+      tpl.discountDefault = Math.min(1_000_000, Math.round(n * 100) / 100);
+    }
+  }
 
   if (tpl.thermal && typeof tpl.thermal === 'object') {
     tpl.thermal = {

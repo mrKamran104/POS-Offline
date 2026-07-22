@@ -196,8 +196,12 @@ export function AgingOverviewPanel({
             bucketFilter === 'all' ? 'border-primary bg-primary/10' : 'bg-card hover:bg-muted/40'
           )}
         >
-          <p className="text-[10px] uppercase font-bold text-muted-foreground">Total</p>
-          <p className="text-sm font-bold tabular-nums">{formatMoney(data?.totalBalance || 0)}</p>
+          <p className="text-[10px] uppercase font-bold text-muted-foreground">
+            {isFiltered ? 'Visible' : 'Total'}
+          </p>
+          <p className="text-sm font-bold tabular-nums">
+            {formatMoney(isFiltered ? filteredTotals.total : data?.totalBalance || 0)}
+          </p>
         </button>
         {BUCKET_KEYS.map((k) => (
           <button
@@ -210,7 +214,11 @@ export function AgingOverviewPanel({
             )}
           >
             <p className="text-[10px] uppercase font-bold text-muted-foreground">{k} days</p>
-            <p className="text-sm font-bold tabular-nums">{formatMoney(data?.buckets[k] || 0)}</p>
+            <p className="text-sm font-bold tabular-nums">
+              {formatMoney(
+                isFiltered ? filteredTotals.buckets[k] || 0 : data?.buckets[k] || 0
+              )}
+            </p>
           </button>
         ))}
       </div>
