@@ -1,13 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import type { Paginated } from '@/lib/api';
 
-export type PaginationMeta = {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-  hasNext?: boolean;
-  hasPrev?: boolean;
-};
+export type PaginationMeta = Omit<Paginated<unknown>, 'items'>;
 
 type Props = {
   meta: PaginationMeta;
@@ -63,12 +57,14 @@ export function Pagination({ meta, onPageChange, compact }: Props) {
   );
 }
 
-export const emptyPage = <T,>(limit = 25): { items: T[] } & PaginationMeta => ({
-  items: [],
-  page: 1,
-  limit,
-  total: 0,
-  totalPages: 1,
-  hasNext: false,
-  hasPrev: false,
-});
+export function emptyPage<T>(limit = 25): Paginated<T> {
+  return {
+    items: [],
+    page: 1,
+    limit,
+    total: 0,
+    totalPages: 1,
+    hasNext: false,
+    hasPrev: false,
+  };
+}
