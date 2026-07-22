@@ -18,6 +18,7 @@ backend-dist
 release
 build/icon.iconset
 *.local
+.env
 # .env.license
 tsc-output.txt
 electron/license/public.pem
