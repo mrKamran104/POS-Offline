@@ -1,83 +1,144 @@
 import { useEffect, useState } from 'react';
 import { Plus, Copy, Check, Eye, Key, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { api, License } from '@/lib/api';
+import {
+  api,
+  License,
+  LicensePlan,
+  CUSTOM_PLAN_SLUG,
+  isCustomPlan,
+} from '@/lib/api';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { LicenseStatusBadge } from '@/components/ui/StatusBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Alert } from '@/components/ui/Alert';
-
-const PLANS = [
-  { id: 'starter', label: 'Starter (1 device, 14d)', maxDevices: 1, validationPeriodDays: 14 },
-  { id: 'standard', label: 'Standard (2 devices, 30d)', maxDevices: 2, validationPeriodDays: 30 },
-  { id: 'professional', label: 'Professional (5 devices, 30d)', maxDevices: 5, validationPeriodDays: 30 },
-  { id: 'enterprise', label: 'Enterprise (10 devices, 30d)', maxDevices: 10, validationPeriodDays: 30 },
-];
+import {
+  ValidationPeriodPicker,
+  clampValidationDays,
+} from '@/components/ui/ValidationPeriodPicker';
+import { copyText } from '@/lib/clipboard';
 
 export default function Licenses() {
   const [licenses, setLicenses] = useState<License[]>([]);
+  const [plans, setPlans] = useState<LicensePlan[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
   const [error, setError] = useState('');
+  const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [createdKey, setCreatedKey] = useState('');
   const [form, setForm] = useState({
     customerName: '',
     customerEmail: '',
     customerPhone: '',
-    planName: 'standard',
+    planName: CUSTOM_PLAN_SLUG,
     maxDevices: 2,
     validationPeriodDays: 30,
     notes: '',
   });
 
+  const customSelected = isCustomPlan(form.planName);
+  const selectedPlan = plans.find((p) => p.slug === form.planName) || null;
+  const plansReady = !loading;
+
   const load = () => {
     setLoadError('');
-    return api
-      .licenses()
-      .then(setLicenses)
+    return Promise.all([api.licenses(), api.plans()])
+      .then(([licenseRows, planRows]) => {
+        setLicenses(licenseRows);
+        setPlans(planRows);
+        setForm((f) => {
+          if (isCustomPlan(f.planName)) return f;
+          if (f.planName && planRows.some((p) => p.slug === f.planName)) return f;
+          return { ...f, planName: planRows[0]?.slug || CUSTOM_PLAN_SLUG };
+        });
+      })
       .catch((err) => {
-        setLicenses([]);
         setLoadError(err instanceof Error ? err.message : 'Failed to load licenses');
       })
       .finally(() => setLoading(false));
   };
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const resetForm = (planRows = plans) => ({
+    customerName: '',
+    customerEmail: '',
+    customerPhone: '',
+    planName: planRows[0]?.slug || CUSTOM_PLAN_SLUG,
+    maxDevices: 2,
+    validationPeriodDays: 30,
+    notes: '',
+  });
 
   const handlePlanChange = (planName: string) => {
-    const plan = PLANS.find((p) => p.id === planName);
+    if (isCustomPlan(planName)) {
+      setForm((f) => ({ ...f, planName: CUSTOM_PLAN_SLUG }));
+      return;
+    }
+    const plan = plans.find((p) => p.slug === planName);
     setForm((f) => ({
       ...f,
       planName,
       maxDevices: plan?.maxDevices ?? f.maxDevices,
-      validationPeriodDays: plan?.validationPeriodDays ?? f.validationPeriodDays,
+      validationPeriodDays: clampValidationDays(
+        plan?.validationPeriodDays ?? f.validationPeriodDays
+      ),
     }));
   };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creating) return;
     setError('');
+    if (!form.customerName.trim()) {
+      setError('Customer name is required');
+      return;
+    }
+    if (!form.planName) {
+      setError('Select a plan (or Custom plan).');
+      return;
+    }
+    if (isCustomPlan(form.planName) && (!Number.isFinite(form.maxDevices) || form.maxDevices < 1)) {
+      setError('Max devices must be at least 1');
+      return;
+    }
+    setCreating(true);
     try {
-      await api.createLicense(form);
+      const body = {
+        customerName: form.customerName.trim(),
+        customerEmail: form.customerEmail.trim() || undefined,
+        customerPhone: form.customerPhone.trim() || undefined,
+        planName: form.planName,
+        notes: form.notes.trim() || undefined,
+        ...(isCustomPlan(form.planName)
+          ? {
+              maxDevices: Math.round(form.maxDevices),
+              validationPeriodDays: clampValidationDays(form.validationPeriodDays),
+            }
+          : {}),
+      };
+      const created = await api.createLicense(body);
+      setCreatedKey(created.licenseKey);
       setShowForm(false);
-      setForm({
-        customerName: '',
-        customerEmail: '',
-        customerPhone: '',
-        planName: 'standard',
-        maxDevices: 2,
-        validationPeriodDays: 30,
-        notes: '',
-      });
+      setForm(resetForm());
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create license');
+    } finally {
+      setCreating(false);
     }
   };
 
-  const copyKey = (key: string) => {
-    navigator.clipboard.writeText(key);
+  const copyKey = async (key: string) => {
+    const ok = await copyText(key);
+    if (!ok) {
+      setError('Could not copy license key — copy it manually');
+      return;
+    }
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(''), 2000);
   };
@@ -91,7 +152,16 @@ export default function Licenses() {
           <button
             type="button"
             className="btn-primary w-full sm:w-auto"
-            onClick={() => setShowForm(!showForm)}
+            onClick={() => {
+              if (showForm) {
+                setShowForm(false);
+                return;
+              }
+              if (!plansReady) return;
+              setForm(resetForm());
+              setShowForm(true);
+            }}
+            disabled={!showForm && !plansReady}
           >
             {showForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
             {showForm ? 'Cancel' : 'Create license'}
@@ -105,12 +175,36 @@ export default function Licenses() {
         </div>
       )}
 
+      {createdKey && (
+        <div className="card mb-6 border-emerald-200 bg-emerald-50/50">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-emerald-900">License created</p>
+              <code className="mt-1 block truncate font-mono text-sm text-emerald-800">{createdKey}</code>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => void copyKey(createdKey)}
+              >
+                {copiedKey === createdKey ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                Copy key
+              </button>
+              <button type="button" className="btn-ghost" onClick={() => setCreatedKey('')}>
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showForm && (
         <form onSubmit={handleCreate} className="card mb-8 animate-slide-up space-y-5 shadow-glow">
           <div>
             <h2 className="card-title">New commercial license</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Customer enters this key in Payilo POS on each device (up to the device limit).
+              Pick a plan for locked limits, or Custom plan to set devices and days yourself.
             </p>
           </div>
 
@@ -125,38 +219,79 @@ export default function Licenses() {
                 required
               />
             </div>
-            <div>
-              <label className="label">Plan</label>
-              <select className="select" value={form.planName} onChange={(e) => handlePlanChange(e.target.value)}>
-                {PLANS.map((p) => (
-                  <option key={p.id} value={p.id}>{p.label}</option>
+            <div className="sm:col-span-2">
+              <label className="label">Plan *</label>
+              <select
+                className="select"
+                value={form.planName}
+                onChange={(e) => handlePlanChange(e.target.value)}
+                required
+              >
+                {plans.map((p) => (
+                  <option key={p.id} value={p.slug}>
+                    {p.name} ({p.maxDevices} device{p.maxDevices === 1 ? '' : 's'}, {p.validationPeriodDays}d)
+                  </option>
                 ))}
+                <option value={CUSTOM_PLAN_SLUG}>Custom plan (set your own limits)</option>
               </select>
-            </div>
-            <div>
-              <label className="label">Max devices</label>
-              <input
-                type="number"
-                min={1}
-                className="input"
-                value={form.maxDevices}
-                onChange={(e) => setForm({ ...form, maxDevices: +e.target.value })}
-              />
-            </div>
-            <div>
-              <label className="label">Validation period (days)</label>
-              <input
-                type="number"
-                min={7}
-                max={30}
-                className="input"
-                value={form.validationPeriodDays}
-                onChange={(e) => setForm({ ...form, validationPeriodDays: +e.target.value })}
-              />
               <p className="mt-1 text-xs text-slate-400">
-                Short window (7-30 days) so block/revoke applies sooner. Starter default 14d.
+                Reusable templates live on{' '}
+                <Link to="/plans" className="text-brand-600 hover:text-brand-700">
+                  Plans
+                </Link>
+                . Custom applies only to this license.
               </p>
             </div>
+
+            {customSelected ? (
+              <>
+                <div>
+                  <label className="label">Max devices *</label>
+                  <input
+                    type="number"
+                    min={1}
+                    className="input"
+                    value={Number.isFinite(form.maxDevices) ? form.maxDevices : ''}
+                    onChange={(e) => {
+                      const n = e.target.value === '' ? NaN : Number(e.target.value);
+                      setForm({ ...form, maxDevices: n });
+                    }}
+                    required
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <ValidationPeriodPicker
+                    label="Validation period"
+                    value={form.validationPeriodDays}
+                    onChange={(days) => setForm({ ...form, validationPeriodDays: days })}
+                    id="create-custom-period"
+                    hint="Sets the offline window for this license (and the default for future renewals). Does not extend an already-running validity date by itself."
+                  />
+                </div>
+              </>
+            ) : selectedPlan ? (
+              <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
+                  Locked from plan
+                </p>
+                <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <p className="text-xs text-slate-500">Max devices</p>
+                    <p className="text-lg font-semibold text-slate-900">{selectedPlan.maxDevices}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Validation period</p>
+                    <p className="text-lg font-semibold text-slate-900">
+                      {selectedPlan.validationPeriodDays} days
+                    </p>
+                  </div>
+                </div>
+                {selectedPlan.description ? (
+                  <p className="mt-2 text-sm text-slate-500">{selectedPlan.description}</p>
+                ) : null}
+              </div>
+            ) : null}
+
             <div>
               <label className="label">Email</label>
               <input
@@ -190,9 +325,9 @@ export default function Licenses() {
 
           {error && <Alert type="error">{error}</Alert>}
 
-          <button type="submit" className="btn-primary">
+          <button type="submit" className="btn-primary" disabled={creating}>
             <Key className="h-4 w-4" />
-            Generate license key
+            {creating ? 'Generating…' : 'Generate license key'}
           </button>
         </form>
       )}
@@ -204,6 +339,20 @@ export default function Licenses() {
               <div key={i} className="skeleton h-16 w-full rounded-xl" />
             ))}
           </div>
+        ) : loadError && !licenses.length ? (
+          <div className="space-y-3 py-4 text-center">
+            <Alert type="error">{loadError}</Alert>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                setLoading(true);
+                void load();
+              }}
+            >
+              Retry
+            </button>
+          </div>
         ) : !licenses.length ? (
           <EmptyState
             icon={Key}
@@ -212,7 +361,6 @@ export default function Licenses() {
           />
         ) : (
           <>
-            {/* Desktop table */}
             <div className="table-wrap hidden lg:block">
               <table className="data-table">
                 <thead>
@@ -247,7 +395,15 @@ export default function Licenses() {
                         </div>
                       </td>
                       <td className="font-medium text-slate-900">{l.customerName}</td>
-                      <td className="capitalize">{l.planName}</td>
+                      <td>
+                        {l.isCustomPlan || isCustomPlan(l.planName) ? (
+                          <span className="badge-brand">Custom</span>
+                        ) : (
+                          <span className="font-medium text-slate-800">
+                            {l.planDisplayName || l.planName}
+                          </span>
+                        )}
+                      </td>
                       <td>
                         <span className="font-medium">{l.activeDeviceCount ?? 0}</span>
                         <span className="text-slate-400"> / {l.maxDevices}</span>
@@ -266,7 +422,6 @@ export default function Licenses() {
               </table>
             </div>
 
-            {/* Mobile / tablet cards */}
             <div className="space-y-3 lg:hidden">
               {licenses.map((l) => (
                 <div key={l.id} className="mobile-card">
@@ -294,7 +449,11 @@ export default function Licenses() {
                   <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
                     <div>
                       <p className="text-xs text-slate-400">Plan</p>
-                      <p className="capitalize font-medium text-slate-700">{l.planName}</p>
+                      <p className="font-medium text-slate-700">
+                        {l.isCustomPlan || isCustomPlan(l.planName)
+                          ? 'Custom'
+                          : l.planDisplayName || l.planName}
+                      </p>
                     </div>
                     <div>
                       <p className="text-xs text-slate-400">Devices</p>

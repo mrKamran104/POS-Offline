@@ -2,17 +2,28 @@ import crypto from 'crypto';
 
 const CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-/** Short offline windows so admin block/revoke takes effect sooner. */
-export const MIN_VALIDATION_PERIOD_DAYS = 7;
-export const MAX_VALIDATION_PERIOD_DAYS = 30;
+/** Validation window: 1 day to 1 year. Longer periods delay offline revoke. */
+export const MIN_VALIDATION_PERIOD_DAYS = 1;
+export const MAX_VALIDATION_PERIOD_DAYS = 365;
 export const DEFAULT_VALIDATION_PERIOD_DAYS = 30;
 
-export const PLAN_PRESETS = {
-  starter: { planName: 'starter', maxDevices: 1, validationPeriodDays: 14 },
-  standard: { planName: 'standard', maxDevices: 2, validationPeriodDays: 30 },
-  professional: { planName: 'professional', maxDevices: 5, validationPeriodDays: 30 },
-  enterprise: { planName: 'enterprise', maxDevices: 10, validationPeriodDays: 30 },
-};
+/** Per-license override — not a row in license_plans */
+export const CUSTOM_PLAN_SLUG = 'custom';
+
+export function isCustomPlanSlug(slug) {
+  return String(slug || '').trim().toLowerCase() === CUSTOM_PLAN_SLUG;
+}
+
+/** Reject 0 / negative / NaN — do not silently coerce to 1. */
+export function parseMaxDevices(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 1) {
+    const err = new Error('maxDevices must be an integer of at least 1');
+    err.status = 400;
+    throw err;
+  }
+  return Math.max(1, Math.round(n));
+}
 
 export function clampValidationPeriodDays(days) {
   const n = Number(days);

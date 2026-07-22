@@ -7,11 +7,14 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { Alert } from '@/components/ui/Alert';
 
 export default function Profile() {
-  const { updateEmail } = useAuth();
+  const { login, updateEmail } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [loaded, setLoaded] = useState(false);
+  const [originalEmail, setOriginalEmail] = useState('');
   const [form, setForm] = useState({
     fullName: '',
     email: '',
@@ -20,8 +23,10 @@ export default function Profile() {
     confirmPassword: '',
   });
 
-  useEffect(() => {
-    api
+  const loadProfile = () => {
+    setLoading(true);
+    setLoadError('');
+    return api
       .getProfile()
       .then((profile) => {
         setForm((prev) => ({
@@ -29,11 +34,18 @@ export default function Profile() {
           fullName: profile.fullName || '',
           email: profile.email,
         }));
+        setOriginalEmail(profile.email);
+        setLoaded(true);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Failed to load profile');
+        setLoaded(false);
+        setLoadError(err instanceof Error ? err.message : 'Failed to load profile');
       })
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    void loadProfile();
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -41,9 +53,36 @@ export default function Profile() {
     setError('');
     setSuccess('');
 
-    if (form.newPassword && form.newPassword !== form.confirmPassword) {
-      setError('New passwords do not match');
+    if (!loaded || !form.email.trim()) {
+      setError('Profile is not loaded yet. Refresh and try again.');
       return;
+    }
+
+    const emailChanging =
+      form.email.trim().toLowerCase() !== originalEmail.trim().toLowerCase();
+
+    if (emailChanging && !form.currentPassword) {
+      setError('Current password is required to change email');
+      return;
+    }
+
+    if (form.newPassword || form.confirmPassword) {
+      if (!form.currentPassword) {
+        setError('Current password is required to set a new password');
+        return;
+      }
+      if (!form.newPassword) {
+        setError('Enter a new password');
+        return;
+      }
+      if (form.newPassword.length < 12) {
+        setError('New password must be at least 12 characters');
+        return;
+      }
+      if (form.newPassword !== form.confirmPassword) {
+        setError('New passwords do not match');
+        return;
+      }
     }
 
     setSaving(true);
@@ -54,17 +93,24 @@ export default function Profile() {
         currentPassword?: string;
         newPassword?: string;
       } = {
-        fullName: form.fullName.trim() || undefined,
-        email: form.email.trim() || undefined,
+        fullName: form.fullName.trim(),
+        email: form.email.trim(),
       };
 
-      if (form.newPassword) {
+      if (form.newPassword || emailChanging) {
         body.currentPassword = form.currentPassword;
+      }
+      if (form.newPassword) {
         body.newPassword = form.newPassword;
       }
 
       const updated = await api.updateProfile(body);
-      updateEmail(updated.email);
+      if (updated.token) {
+        login(updated.token, updated.email);
+      } else {
+        updateEmail(updated.email);
+      }
+      setOriginalEmail(updated.email);
       setForm((prev) => ({
         ...prev,
         fullName: updated.fullName || '',
@@ -83,6 +129,18 @@ export default function Profile() {
 
   if (loading) return <LoadingState label="Loading profile..." />;
 
+  if (loadError || !loaded) {
+    return (
+      <div className="max-w-2xl space-y-4">
+        <PageHeader title="Profile" subtitle="Manage your admin account settings" />
+        <Alert type="error">{loadError || 'Failed to load profile'}</Alert>
+        <button type="button" className="btn-secondary" onClick={() => void loadProfile()}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-2xl">
       <PageHeader
@@ -91,7 +149,6 @@ export default function Profile() {
       />
 
       <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Account info */}
         <div className="card space-y-4">
           <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
@@ -128,7 +185,6 @@ export default function Profile() {
           </div>
         </div>
 
-        {/* Password */}
         <div className="card space-y-4">
           <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
@@ -136,7 +192,9 @@ export default function Profile() {
             </div>
             <div>
               <h2 className="font-semibold text-slate-900">Change password</h2>
-              <p className="text-sm text-slate-500">Leave blank to keep current password</p>
+              <p className="text-sm text-slate-500">
+                Leave blank to keep current password (min 12 characters when changing)
+              </p>
             </div>
           </div>
 

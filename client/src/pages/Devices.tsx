@@ -14,16 +14,24 @@ export default function Devices() {
   const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     setLoadError('');
     api
       .devices(filter ? { status: filter } : undefined)
-      .then(setDevices)
+      .then((rows) => {
+        if (!cancelled) setDevices(rows);
+      })
       .catch((err) => {
-        setDevices([]);
+        if (cancelled) return;
         setLoadError(err instanceof Error ? err.message : 'Failed to load devices');
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [filter]);
 
   return (
@@ -56,6 +64,10 @@ export default function Devices() {
             {[1, 2, 3].map((i) => (
               <div key={i} className="skeleton h-16 w-full rounded-xl" />
             ))}
+          </div>
+        ) : loadError ? (
+          <div className="space-y-3 py-4 text-center">
+            <Alert type="error">{loadError}</Alert>
           </div>
         ) : !devices.length ? (
           <EmptyState

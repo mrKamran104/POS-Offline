@@ -35,18 +35,41 @@ export default function Dashboard() {
 
   if (loading) return <LoadingState label="Loading dashboard..." />;
 
+  if (loadError) {
+    return (
+      <div>
+        <PageHeader title="Dashboard" subtitle="Overview of licenses, devices, and recent activity" />
+        <Alert type="error">{loadError}</Alert>
+        <button
+          type="button"
+          className="btn-secondary mt-4"
+          onClick={() => {
+            setLoading(true);
+            setLoadError('');
+            api
+              .dashboard()
+              .then((d) => {
+                setStats(d.stats);
+                setEvents(d.recentEvents);
+              })
+              .catch((err) => {
+                setLoadError(err instanceof Error ? err.message : 'Failed to load dashboard');
+              })
+              .finally(() => setLoading(false));
+          }}
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div>
       <PageHeader
         title="Dashboard"
         subtitle="Overview of licenses, devices, and recent activity"
       />
-
-      {loadError && (
-        <div className="mb-4">
-          <Alert type="error">{loadError}</Alert>
-        </div>
-      )}
 
       <div className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard label="Total licenses" value={stats.totalLicenses} icon={Key} tone="brand" />

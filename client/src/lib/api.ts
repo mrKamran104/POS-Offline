@@ -46,6 +46,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const data = await res.json().catch(() => ({}));
 
   if (res.status === 401 && !path.includes('/admin/login')) {
+    // Session/auth failures only — business 401s should not be returned from /admin/me etc.
     clearSession();
     redirectToLogin();
     throw new ApiError(data.error || 'Session expired. Please sign in again.', 401);
@@ -85,10 +86,18 @@ export const api = {
       recentEvents: LicenseEvent[];
     }>('/admin/dashboard'),
 
-  plans: () =>
-    request<Record<string, { planName: string; maxDevices: number; validationPeriodDays: number }>>(
-      '/admin/plans'
-    ),
+  plans: (params?: { all?: boolean }) => {
+    const q = params?.all ? '?all=1' : '';
+    return request<LicensePlan[]>(`/admin/plans${q}`);
+  },
+  createPlan: (body: CreatePlanBody) =>
+    request<LicensePlan>('/admin/plans', { method: 'POST', body: JSON.stringify(body) }),
+  updatePlan: (id: string, body: Partial<CreatePlanBody> & { isActive?: boolean }) =>
+    request<LicensePlan>(`/admin/plans/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deletePlan: (id: string) =>
+    request<LicensePlan & { message?: string; deactivated?: boolean }>(`/admin/plans/${id}`, {
+      method: 'DELETE',
+    }),
 
   licenses: () => request<License[]>('/admin/licenses'),
   getLicense: (id: string) =>
@@ -101,7 +110,7 @@ export const api = {
     }>(`/admin/licenses/${id}`),
   createLicense: (body: CreateLicenseBody) =>
     request<License>('/admin/licenses', { method: 'POST', body: JSON.stringify(body) }),
-  updateLicense: (id: string, body: Partial<CreateLicenseBody>) =>
+  updateLicense: (id: string, body: UpdateLicenseBody) =>
     request<License>(`/admin/licenses/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   renewLicense: (id: string, body?: { days?: number; notes?: string }) =>
     request<{ license: License; message: string }>(`/admin/licenses/${id}/renew`, {
@@ -141,10 +150,53 @@ export interface CreateLicenseBody {
   customerName: string;
   customerEmail?: string;
   customerPhone?: string;
+  planName: string;
+  /** Required when planName is "custom" */
+  maxDevices?: number;
+  /** Required when planName is "custom" */
+  validationPeriodDays?: number;
+  notes?: string;
+}
+
+export interface UpdateLicenseBody {
+  customerName?: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  /** Named plan locks limits; "custom" uses maxDevices + validationPeriodDays */
   planName?: string;
   maxDevices?: number;
   validationPeriodDays?: number;
   notes?: string;
+}
+
+/** Per-license override — not a Plans-page template */
+export const CUSTOM_PLAN_SLUG = 'custom';
+
+export function isCustomPlan(slug?: string | null) {
+  return String(slug || '').trim().toLowerCase() === CUSTOM_PLAN_SLUG;
+}
+
+export interface CreatePlanBody {
+  name: string;
+  slug?: string;
+  maxDevices: number;
+  validationPeriodDays: number;
+  description?: string;
+  sortOrder?: number;
+  isActive?: boolean;
+}
+
+export interface LicensePlan {
+  id: string;
+  slug: string;
+  name: string;
+  maxDevices: number;
+  validationPeriodDays: number;
+  description?: string;
+  isActive: boolean;
+  sortOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface License {
@@ -154,6 +206,8 @@ export interface License {
   customerEmail?: string;
   customerPhone?: string;
   planName: string;
+  planDisplayName?: string;
+  isCustomPlan?: boolean;
   maxDevices: number;
   validationPeriodDays: number;
   currentValidationUntil: string;
@@ -202,6 +256,8 @@ export interface AdminProfile {
   email: string;
   fullName?: string;
   createdAt?: string;
+  /** Present when email changed — client should replace the session JWT */
+  token?: string;
 }
 
 export interface AuditLog {

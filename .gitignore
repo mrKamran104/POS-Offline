@@ -15,3 +15,5 @@ server/keys/private.pem
 .DS_Store
 *.tsbuildinfo
 .cursor/
+backend-dist/
+dist/

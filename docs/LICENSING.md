@@ -39,14 +39,11 @@ Production-grade offline-first licensing for commercial Payilo POS deployment.
 
 **1 license = X allowed devices** (not 1:1)
 
-| Plan | Devices | Use case |
-|------|---------|----------|
-| Starter | 1 | Single counter |
-| Standard | 2 | Admin + Cashier |
-| Professional | 5 | Multi-counter |
-| Enterprise | Custom | Large stores |
+Device limits and validation windows come from **admin-defined plans** (`license_plans`). Defaults (Starter / Standard / Professional / Enterprise) are seeded on migrate/startup; you can create your own on the Plans page.
 
-Each device activates with the **same license key**. Server enforces `max_devices`.
+Each device activates with the **same license key**. Server enforces `max_devices` from the assigned plan.
+
+**Custom plan** (`plan_name = custom`): per-license override — admin sets `maxDevices` and `validationPeriodDays` freely (not a row in `license_plans`).
 
 ## Validation Strategy (not simple expiry)
 
@@ -59,7 +56,13 @@ Each device activates with the **same license key**. Server enforces `max_device
 
 ## API Reference
 
-All POS endpoints require header: `x-pos-api-key: YOUR_POS_REGISTRATION_KEY`
+All POS endpoints (including `GET /public-key`) require header: `x-pos-api-key: YOUR_POS_REGISTRATION_KEY`
+
+`fingerprintHash` must be **64 hex characters**. `deviceId` min length 16.
+
+### Token epoch (offline revoke)
+
+License JWT claims include `tokenEpoch`. Server bumps `token_epoch` on **renew**, **block**, **device transfer**, and **device deactivate**. POS clients must reject / re-validate tokens when the server’s epoch is higher than the stored token’s epoch (poll via validate/status).
 
 ### POST /api/v1/activate
 
@@ -124,19 +127,22 @@ Check license status (optional online poll).
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/admin/licenses` | Create license + key |
-| POST | `/admin/licenses/:id/renew` | Manual renewal approval |
-| POST | `/admin/licenses/:id/block` | Block license |
-| POST | `/admin/licenses/:id/unblock` | Unblock |
-| POST | `/admin/licenses/:id/transfer-device` | Free device slot |
-| PATCH | `/admin/licenses/:id` | Increase device limit |
-| GET | `/admin/licenses/:id` | Full detail + history |
+| GET/POST | `/api/v1/admin/plans` | List / create plans |
+| PATCH/DELETE | `/api/v1/admin/plans/:id` | Update / delete (or deactivate if in use) |
+| POST | `/api/v1/admin/licenses` | Create license (limits from plan or custom) |
+| POST | `/api/v1/admin/licenses/:id/renew` | Extend `current_validation_until` (does not overwrite plan period) |
+| POST | `/api/v1/admin/licenses/:id/block` | Block license |
+| POST | `/api/v1/admin/licenses/:id/unblock` | Unblock |
+| POST | `/api/v1/admin/licenses/:id/transfer-device` | Free device slot (+ bump `token_epoch`) |
+| PATCH | `/api/v1/admin/licenses/:id` | Update customer fields or assign a different plan |
+| GET | `/api/v1/admin/licenses/:id` | Full detail + history |
 
 ## Database Tables
 
 | Table | Purpose |
 |-------|---------|
-| `licenses` | Commercial license keys, plans, validation period |
+| `license_plans` | Admin-defined plans (devices + validation days) |
+| `licenses` | Commercial license keys, plan slug, validation period |
 | `license_devices` | Devices bound to each license |
 | `validation_history` | Every online validate call |
 | `device_transfers` | Admin device transfer records |
@@ -166,7 +172,7 @@ Check license status (optional online poll).
 | OS keychain (optional) | **keytar** | Store encryption salt in Windows Credential Manager |
 | Validation | **jose jwtVerify** | Signature + claims verification |
 | Anti-tampering | **RSA + fingerprint in claims + encrypted storage** | Defense in depth |
-| Admin API validation | **zod** | Request schema validation |
+| Admin body checks | Ad-hoc + shared helpers | POS routes use **zod**; admin uses explicit validation |
 
 ## POS desktop app (`main` branch)
 

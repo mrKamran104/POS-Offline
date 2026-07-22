@@ -4,10 +4,9 @@ import { fileURLToPath } from 'url';
 import bcrypt from 'bcryptjs';
 import '../env.js';
 import { getPool, query } from './pool.js';
+import { validatePasswordStrength, normalizeEmail } from '../utils/passwordPolicy.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-const WEAK_DEFAULTS = new Set(['changeme123', 'password', 'admin', 'admin123', 'payilo']);
 
 async function migrate() {
   const sql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
@@ -19,11 +18,20 @@ async function migrate() {
     ALTER TABLE licenses
     ADD COLUMN IF NOT EXISTS token_epoch INTEGER NOT NULL DEFAULT 1
   `);
+  await pool.query(`
+    ALTER TABLE admin_users
+    ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0
+  `);
+  await pool.query(`UPDATE admin_users SET email = lower(trim(email)) WHERE email <> lower(trim(email))`);
+
+  const { ensurePlansReady } = await import('../services/planService.js');
+  await ensurePlansReady();
+  console.log('License plans ready.');
 
   const existing = await query('SELECT COUNT(*)::int AS count FROM admin_users');
   if (existing.rows[0].count === 0) {
     const isProd = process.env.NODE_ENV === 'production';
-    const email = process.env.DEFAULT_ADMIN_EMAIL || 'admin@payilo.com';
+    const email = normalizeEmail(process.env.DEFAULT_ADMIN_EMAIL || 'admin@payilo.com');
     const password = process.env.DEFAULT_ADMIN_PASSWORD;
 
     if (!password) {
@@ -31,10 +39,9 @@ async function migrate() {
         'DEFAULT_ADMIN_PASSWORD is required to create the first admin. Set it in .env (min 12 chars).'
       );
     }
-    if (password.length < 12 || WEAK_DEFAULTS.has(password.toLowerCase())) {
-      throw new Error(
-        'DEFAULT_ADMIN_PASSWORD is too weak. Use at least 12 characters and avoid common defaults.'
-      );
+    const pwError = validatePasswordStrength(password);
+    if (pwError) {
+      throw new Error(`DEFAULT_ADMIN_PASSWORD rejected: ${pwError}`);
     }
     if (isProd && email === 'admin@payilo.com') {
       console.warn('Warning: using default admin email in production. Prefer DEFAULT_ADMIN_EMAIL.');

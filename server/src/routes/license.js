@@ -24,8 +24,8 @@ const router = Router();
 
 const activateSchema = z.object({
   licenseKey: z.string().min(8),
-  deviceId: z.string().min(16),
-  fingerprintHash: z.string().min(32),
+  deviceId: z.string().min(16).max(128),
+  fingerprintHash: z.string().regex(/^[a-f0-9]{64}$/i, 'fingerprintHash must be 64 hex characters'),
   deviceLabel: z.string().max(100).optional(),
   hostname: z.string().max(255).optional(),
   platform: z.string().max(50).optional(),
@@ -35,12 +35,12 @@ const activateSchema = z.object({
 
 const validateSchema = z.object({
   licenseKey: z.string().min(8),
-  deviceId: z.string().min(16),
-  fingerprintHash: z.string().min(32),
+  deviceId: z.string().min(16).max(128),
+  fingerprintHash: z.string().regex(/^[a-f0-9]{64}$/i, 'fingerprintHash must be 64 hex characters'),
   appVersion: z.string().max(50).optional(),
 });
 
-router.get('/public-key', (_req, res) => {
+router.get('/public-key', requirePosKey, (_req, res) => {
   res.type('text/plain').send(getPublicKeyPem());
 });
 
@@ -129,7 +129,7 @@ router.post('/validate', requirePosKey, async (req, res) => {
     const now = new Date();
     const validationUntil = new Date(license.current_validation_until);
 
-    if (validationUntil < now) {
+    if (validationUntil <= now) {
       await logValidation({
         licenseId: license.id,
         deviceId: body.deviceId,

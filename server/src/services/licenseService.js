@@ -1,6 +1,6 @@
 import { query, withTransaction } from '../db/pool.js';
 import { signLicenseToken } from './licenseToken.js';
-import { hashFingerprint, normalizeLicenseKey } from './licenseKey.js';
+import { hashFingerprint, normalizeLicenseKey, isCustomPlanSlug } from './licenseKey.js';
 
 export async function getLicenseByKey(licenseKey) {
   const key = normalizeLicenseKey(licenseKey);
@@ -88,7 +88,7 @@ export function assertLicenseUsable(license) {
 export function assertValidationWindowOpen(license) {
   if (!license?.current_validation_until) return;
   const until = new Date(license.current_validation_until);
-  if (until < new Date()) {
+  if (until <= new Date()) {
     const err = new Error('Validation period expired. Contact support for renewal approval.');
     err.status = 403;
     err.requiresRenewal = true;
@@ -97,13 +97,14 @@ export function assertValidationWindowOpen(license) {
 }
 
 export async function issueTokenForDevice(license, deviceRow) {
+  const displayPlan = isCustomPlanSlug(license.plan_name) ? 'Custom' : license.plan_name;
   const { token, jti } = await signLicenseToken({
     licenseId: license.id,
     licenseKey: license.license_key,
     deviceId: deviceRow.device_id,
     fingerprintHash: deviceRow.fingerprint_hash,
     maxDevices: license.max_devices,
-    planName: license.plan_name,
+    planName: displayPlan,
     nextValidationAt: license.current_validation_until,
     tokenEpoch: license.token_epoch ?? 1,
   });
@@ -118,7 +119,7 @@ export async function issueTokenForDevice(license, deviceRow) {
     jti,
     nextValidationAt: license.current_validation_until,
     maxDevices: license.max_devices,
-    planName: license.plan_name,
+    planName: displayPlan,
     tokenEpoch: license.token_epoch ?? 1,
     activeDevices: await countActiveDevices(license.id),
   };
@@ -169,7 +170,7 @@ export async function registerDeviceOnLicense(license, payload) {
             hostname || null,
             platform || null,
             appVersion || null,
-            JSON.stringify(fingerprintMeta || {}),
+            fingerprintMeta !== undefined ? JSON.stringify(fingerprintMeta) : null,
           ]
         );
         return updated.rows[0];
@@ -206,7 +207,7 @@ export async function registerDeviceOnLicense(license, payload) {
           hostname || null,
           platform || null,
           appVersion || null,
-          JSON.stringify(fingerprintMeta || {}),
+          fingerprintMeta !== undefined ? JSON.stringify(fingerprintMeta) : null,
         ]
       );
 
@@ -283,6 +284,7 @@ export async function registerDeviceOnLicense(license, payload) {
 }
 
 export function formatLicense(license, activeDeviceCount) {
+  const isCustom = isCustomPlanSlug(license.plan_name);
   return {
     id: license.id,
     licenseKey: license.license_key,
@@ -290,6 +292,8 @@ export function formatLicense(license, activeDeviceCount) {
     customerEmail: license.customer_email,
     customerPhone: license.customer_phone,
     planName: license.plan_name,
+    planDisplayName: isCustom ? 'Custom' : license.plan_display_name || license.plan_name,
+    isCustomPlan: isCustom,
     maxDevices: license.max_devices,
     validationPeriodDays: license.validation_period_days,
     currentValidationUntil: license.current_validation_until,
@@ -307,10 +311,11 @@ export function formatLicense(license, activeDeviceCount) {
 
 /** POS-facing status — no email/phone/notes. */
 export function formatLicensePublic(license, activeDeviceCount) {
+  const isCustom = isCustomPlanSlug(license.plan_name);
   return {
     id: license.id,
     licenseKey: license.license_key,
-    planName: license.plan_name,
+    planName: isCustom ? 'Custom' : license.plan_name,
     maxDevices: license.max_devices,
     validationPeriodDays: license.validation_period_days,
     currentValidationUntil: license.current_validation_until,

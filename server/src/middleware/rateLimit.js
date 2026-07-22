@@ -1,6 +1,7 @@
 /**
  * Simple in-memory sliding-window rate limiter (no extra dependency).
- * Suitable for a single Node process (e.g. Render web service).
+ * Suitable for a single Node process (e.g. one Render web service).
+ * Not shared across multiple instances — use Redis if you scale horizontally.
  */
 export function createRateLimiter({
   windowMs = 15 * 60 * 1000,

@@ -6,6 +6,7 @@ import Dashboard from '@/pages/Dashboard';
 import Devices from '@/pages/Devices';
 import Licenses from '@/pages/Licenses';
 import LicenseDetail from '@/pages/LicenseDetail';
+import Plans from '@/pages/Plans';
 import Audit from '@/pages/Audit';
 import Profile from '@/pages/Profile';
 
@@ -38,6 +39,7 @@ export default function App() {
             <Route index element={<Dashboard />} />
             <Route path="licenses" element={<Licenses />} />
             <Route path="licenses/:id" element={<LicenseDetail />} />
+            <Route path="plans" element={<Plans />} />
             <Route path="devices" element={<Devices />} />
             <Route path="audit" element={<Audit />} />
             <Route path="profile" element={<Profile />} />

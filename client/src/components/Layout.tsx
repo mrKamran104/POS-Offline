@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Monitor,
   Key,
+  Layers,
   ScrollText,
   LogOut,
   Shield,
@@ -16,10 +17,18 @@ import { useAuth } from '@/context/AuthContext';
 const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/licenses', label: 'Licenses', icon: Key },
+  { to: '/plans', label: 'Plans', icon: Layers },
   { to: '/devices', label: 'Devices', icon: Monitor },
   { to: '/audit', label: 'Audit Log', icon: ScrollText },
-  { to: '/profile', label: 'Profile', icon: User },
 ];
+
+function pageTitle(pathname: string) {
+  if (pathname.startsWith('/profile')) return 'Profile';
+  const match = nav.find((n) =>
+    n.to === '/' ? pathname === '/' : pathname.startsWith(n.to)
+  );
+  return match?.label || 'Payilo License';
+}
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { email, logout } = useAuth();
@@ -59,10 +68,22 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       </nav>
 
       <div className="border-t border-slate-800 p-4">
-        <div className="mb-3 rounded-xl bg-slate-800/50 px-3 py-2">
+        <NavLink
+          to="/profile"
+          onClick={onNavigate}
+          className={({ isActive }) =>
+            `mb-3 block rounded-xl px-3 py-2 transition-colors ${
+              isActive
+                ? 'bg-brand-600/20 ring-1 ring-brand-500/40'
+                : 'bg-slate-800/50 hover:bg-slate-800'
+            }`
+          }
+          title="Open profile"
+        >
           <p className="truncate text-xs text-slate-400">Signed in as</p>
-          <p className="truncate text-sm font-medium text-slate-200">{email}</p>
-        </div>
+          <p className="truncate text-sm font-medium text-slate-200">{email || 'Admin'}</p>
+          <p className="mt-1 text-xs text-brand-400">View profile →</p>
+        </NavLink>
         <button type="button" onClick={handleLogout} className="nav-link-inactive w-full">
           <LogOut className="h-4 w-4" />
           Sign out
@@ -75,9 +96,8 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 export function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
-  const currentPage = nav.find((n) =>
-    n.to === '/' ? location.pathname === '/' : location.pathname.startsWith(n.to)
-  );
+  const navigate = useNavigate();
+  const title = pageTitle(location.pathname);
 
   return (
     <div className="flex min-h-screen min-h-[100dvh] bg-surface-muted">
@@ -126,13 +146,16 @@ export function Layout() {
             <Menu className="h-5 w-5" />
           </button>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-slate-900">
-              {currentPage?.label || 'Payilo License'}
-            </p>
+            <p className="truncate text-sm font-semibold text-slate-900">{title}</p>
           </div>
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 text-brand-700">
-            <Shield className="h-4 w-4" />
-          </div>
+          <button
+            type="button"
+            aria-label="Open profile"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 text-brand-700 hover:bg-brand-200"
+            onClick={() => navigate('/profile')}
+          >
+            <User className="h-4 w-4" />
+          </button>
         </header>
 
         <main className="flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">

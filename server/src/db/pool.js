@@ -19,8 +19,14 @@ function buildSsl() {
     return { rejectUnauthorized: true, ca };
   }
 
-  // Neon and some managed Postgres providers need this unless a CA is provided.
+  // Neon: prefer DATABASE_CA_CERT. Insecure SSL is opt-in via DATABASE_SSL_INSECURE=1
+  // (kept for local/dev convenience; production should set a CA).
   if (url.includes('neon.tech') || process.env.DATABASE_SSL_INSECURE === '1') {
+    if (process.env.NODE_ENV === 'production' && !process.env.DATABASE_CA_CERT) {
+      console.warn(
+        '⚠️  Postgres TLS: rejectUnauthorized=false (set DATABASE_CA_CERT for verified TLS).'
+      );
+    }
     return { rejectUnauthorized: false };
   }
 

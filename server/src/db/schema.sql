@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS admin_users (
   email TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
   full_name TEXT,
+  token_version INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -32,6 +33,22 @@ CREATE TABLE IF NOT EXISTS licenses (
 
 CREATE INDEX IF NOT EXISTS idx_licenses_key ON licenses(license_key);
 CREATE INDEX IF NOT EXISTS idx_licenses_status ON licenses(status);
+
+-- Admin-defined license plans (limits enforced on create)
+CREATE TABLE IF NOT EXISTS license_plans (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  slug TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  max_devices INT NOT NULL DEFAULT 1 CHECK (max_devices >= 1),
+  validation_period_days INT NOT NULL DEFAULT 30,
+  description TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_license_plans_active ON license_plans(is_active, sort_order);
 
 -- Devices bound to a license
 CREATE TABLE IF NOT EXISTS license_devices (

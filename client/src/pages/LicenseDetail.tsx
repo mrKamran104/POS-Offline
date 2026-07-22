@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -10,110 +10,207 @@ import {
   Monitor,
   History,
 } from 'lucide-react';
-import { api, License, LicenseDevice } from '@/lib/api';
+import { api, License, LicenseDevice, LicensePlan, CUSTOM_PLAN_SLUG, isCustomPlan } from '@/lib/api';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { Alert } from '@/components/ui/Alert';
 import { ResultBadge } from '@/components/ui/StatusBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
+import {
+  ValidationPeriodPicker,
+  clampValidationDays,
+} from '@/components/ui/ValidationPeriodPicker';
+import { copyText } from '@/lib/clipboard';
 
 export default function LicenseDetail() {
   const { id } = useParams<{ id: string }>();
+  const loadGen = useRef(0);
   const [license, setLicense] = useState<License | null>(null);
   const [devices, setDevices] = useState<LicenseDevice[]>([]);
   const [events, setEvents] = useState<Record<string, unknown>[]>([]);
   const [validations, setValidations] = useState<Record<string, unknown>[]>([]);
+  const [plans, setPlans] = useState<LicensePlan[]>([]);
   const [renewDays, setRenewDays] = useState(30);
-  const [maxDevices, setMaxDevices] = useState(1);
+  const [selectedPlanSlug, setSelectedPlanSlug] = useState('');
+  const [customMaxDevices, setCustomMaxDevices] = useState(2);
+  const [customPeriodDays, setCustomPeriodDays] = useState(30);
+  const [customerForm, setCustomerForm] = useState({
+    customerName: '',
+    customerEmail: '',
+    customerPhone: '',
+    notes: '',
+  });
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
 
-  const load = () => {
-    if (!id) return;
-    setLoading(true);
-    setError('');
-    api
-      .getLicense(id)
-      .then((data) => {
-        setLicense(data.license);
-        setDevices(data.devices);
-        setEvents(data.events);
-        setValidations(data.validationHistory);
-        setMaxDevices(data.license.maxDevices);
-        setRenewDays(Math.min(30, Math.max(7, data.license.validationPeriodDays || 30)));
-      })
-      .catch((err) => {
-        setLicense(null);
-        setError(err instanceof Error ? err.message : 'Failed to load license');
-      })
-      .finally(() => setLoading(false));
+  const applyLicenseData = (
+    data: Awaited<ReturnType<typeof api.getLicense>>,
+    planRows: LicensePlan[]
+  ) => {
+    setLicense(data.license);
+    setDevices(data.devices);
+    setEvents(data.events);
+    setValidations(data.validationHistory);
+    setPlans(planRows);
+    const slug = isCustomPlan(data.license.planName) ? CUSTOM_PLAN_SLUG : data.license.planName;
+    setSelectedPlanSlug(slug);
+    setCustomMaxDevices(data.license.maxDevices);
+    setCustomPeriodDays(clampValidationDays(data.license.validationPeriodDays || 30));
+    setRenewDays(clampValidationDays(data.license.validationPeriodDays || 30));
+    setCustomerForm({
+      customerName: data.license.customerName || '',
+      customerEmail: data.license.customerEmail || '',
+      customerPhone: data.license.customerPhone || '',
+      notes: data.license.notes || '',
+    });
   };
 
-  useEffect(() => { load(); }, [id]);
+  const load = (licenseId = id, opts?: { soft?: boolean }) => {
+    if (!licenseId) return Promise.resolve();
+    const gen = ++loadGen.current;
+    const soft = Boolean(opts?.soft);
+    if (!soft) {
+      setLoading(true);
+      setError('');
+    }
+    return Promise.all([api.getLicense(licenseId), api.plans({ all: true })])
+      .then(([data, planRows]) => {
+        if (gen !== loadGen.current) return;
+        applyLicenseData(data, planRows);
+      })
+      .catch((err) => {
+        if (gen !== loadGen.current) return;
+        const msg = err instanceof Error ? err.message : 'Failed to load license';
+        setError(msg);
+        // Only clear license on hard/initial failure — keep data after successful mutations
+        if (!soft) setLicense(null);
+      })
+      .finally(() => {
+        if (gen === loadGen.current && !soft) setLoading(false);
+      });
+  };
 
-  const copyKey = () => {
+  useEffect(() => {
+    void load(id);
+    return () => {
+      loadGen.current += 1;
+    };
+  }, [id]);
+
+  const copyKey = async () => {
     if (!license) return;
-    navigator.clipboard.writeText(license.licenseKey);
+    const ok = await copyText(license.licenseKey);
+    if (!ok) {
+      setError('Could not copy license key — copy it manually');
+      return;
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleRenew = async () => {
-    if (!id) return;
+  const runAction = async (fn: () => Promise<void>) => {
+    if (!id || actionLoading) return;
     setError('');
     setMessage('');
     setActionLoading(true);
     try {
-      const res = await api.renewLicense(id, { days: renewDays });
-      setMessage(res.message);
-      load();
+      await fn();
+      await load(id, { soft: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Renewal failed');
+      setError(err instanceof Error ? err.message : 'Action failed');
     } finally {
       setActionLoading(false);
     }
   };
 
-  const handleBlock = async () => {
-    if (!id || !confirm('Block this license? All devices will fail on next validation.')) return;
-    await api.blockLicense(id, 'Blocked by admin');
-    load();
+  const handleRenew = () =>
+    runAction(async () => {
+      const res = await api.renewLicense(id!, { days: renewDays });
+      setMessage(res.message);
+    });
+
+  const handleBlock = () => {
+    if (!confirm('Block this license? All devices will fail on next validation.')) return;
+    void runAction(async () => {
+      await api.blockLicense(id!, 'Blocked by admin');
+      setMessage('License blocked');
+    });
   };
 
-  const handleUnblock = async () => {
-    if (!id) return;
-    await api.unblockLicense(id);
-    load();
+  const handleUnblock = () => {
+    if (!confirm('Unblock this license? Devices can validate again on the next check.')) return;
+    void runAction(async () => {
+      await api.unblockLicense(id!);
+      setMessage('License unblocked');
+    });
   };
 
-  const handleIncreaseLimit = async () => {
-    if (!id) return;
-    setActionLoading(true);
-    try {
-      await api.updateLicense(id, { maxDevices });
-      setMessage('Device limit updated');
-      load();
-    } finally {
-      setActionLoading(false);
+  const handleChangePlan = () =>
+    runAction(async () => {
+      if (!selectedPlanSlug) return;
+      if (isCustomPlan(selectedPlanSlug)) {
+        if (!Number.isFinite(customMaxDevices) || customMaxDevices < 1) {
+          throw new Error('Max devices must be at least 1');
+        }
+        await api.updateLicense(id!, {
+          planName: CUSTOM_PLAN_SLUG,
+          maxDevices: Math.round(customMaxDevices),
+          validationPeriodDays: clampValidationDays(customPeriodDays),
+        });
+        setMessage('Custom plan saved for this license');
+      } else {
+        await api.updateLicense(id!, { planName: selectedPlanSlug });
+        setMessage(
+          'Plan updated — device limit and renewal period template applied. Current valid-until is unchanged until you renew.'
+        );
+      }
+    });
+
+  const handleSaveCustomer = () =>
+    runAction(async () => {
+      if (!customerForm.customerName.trim()) {
+        throw new Error('Customer name is required');
+      }
+      await api.updateLicense(id!, {
+        customerName: customerForm.customerName.trim(),
+        customerEmail: customerForm.customerEmail.trim() || undefined,
+        customerPhone: customerForm.customerPhone.trim() || undefined,
+        notes: customerForm.notes.trim() || undefined,
+      });
+      setMessage('Customer details saved');
+    });
+
+  const handleDeactivate = (deviceId: string) => {
+    if (
+      !confirm(
+        'Deactivate this device (free the slot, no transfer audit)? Customer can activate another machine.'
+      )
+    ) {
+      return;
     }
+    void runAction(async () => {
+      await api.deactivateDevice(id!, deviceId, 'Deactivated by admin');
+      setMessage('Device deactivated');
+    });
   };
 
-  const handleDeactivate = async (deviceId: string) => {
-    if (!id || !confirm('Deactivate this device? Customer can activate another machine.')) return;
-    await api.deactivateDevice(id, deviceId, 'Deactivated by admin');
-    load();
+  const handleTransfer = (deviceId: string) => {
+    if (
+      !confirm(
+        'Transfer: free this device slot and record a transfer audit for a new computer?'
+      )
+    ) {
+      return;
+    }
+    void runAction(async () => {
+      await api.transferDevice(id!, deviceId, 'Admin-initiated transfer');
+      setMessage('Device slot freed (transfer recorded). Customer can activate on a new PC.');
+    });
   };
 
-  const handleTransfer = async (deviceId: string) => {
-    if (!id || !confirm('Free this device slot for transfer to a new computer?')) return;
-    await api.transferDevice(id, deviceId, 'Admin-initiated transfer');
-    setMessage('Device slot freed. Customer can activate on new PC with same license key.');
-    load();
-  };
-
-  if (loading) return <LoadingState label="Loading license..." />;
+  if (loading && !license) return <LoadingState label="Loading license..." />;
   if (!license) {
     return (
       <div className="card text-center space-y-3">
@@ -126,6 +223,26 @@ export default function LicenseDetail() {
   }
 
   const activeDevices = devices.filter((d) => d.status === 'active');
+  const renewBase =
+    new Date(license.currentValidationUntil) > new Date()
+      ? license.currentValidationUntil
+      : new Date().toISOString();
+  const customSelected = isCustomPlan(selectedPlanSlug);
+  const planDirty =
+    selectedPlanSlug !== (isCustomPlan(license.planName) ? CUSTOM_PLAN_SLUG : license.planName) ||
+    (customSelected &&
+      (customMaxDevices !== license.maxDevices ||
+        customPeriodDays !== license.validationPeriodDays));
+  const orphanPlanSlug =
+    !isCustomPlan(selectedPlanSlug) && !plans.some((p) => p.slug === selectedPlanSlug)
+      ? selectedPlanSlug
+      : null;
+  const customerDirty =
+    customerForm.customerName !== (license.customerName || '') ||
+    customerForm.customerEmail !== (license.customerEmail || '') ||
+    customerForm.customerPhone !== (license.customerPhone || '') ||
+    customerForm.notes !== (license.notes || '');
+  const isBlocked = license.status === 'blocked';
 
   return (
     <div>
@@ -157,19 +274,36 @@ export default function LicenseDetail() {
                 {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
               </button>
             </div>
-            <p className="mt-2 text-sm text-slate-500 capitalize">
-              {license.planName} plan | {activeDevices.length}/{license.maxDevices} devices active
+            <p className="mt-2 text-sm text-slate-500">
+              <span className="font-medium text-slate-800">
+                {license.isCustomPlan || isCustomPlan(license.planName)
+                  ? 'Custom'
+                  : license.planDisplayName || license.planName}
+              </span>
+              {' '}
+              | {activeDevices.length}/{license.maxDevices} devices active
+              <span className="text-slate-400"> · {license.validationPeriodDays}d period</span>
             </p>
           </div>
 
           <div className="flex shrink-0 gap-2">
             {license.status === 'blocked' ? (
-              <button type="button" className="btn-primary" onClick={handleUnblock}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleUnblock}
+                disabled={actionLoading}
+              >
                 <ShieldCheck className="h-4 w-4" />
                 Unblock
               </button>
             ) : (
-              <button type="button" className="btn-danger" onClick={handleBlock}>
+              <button
+                type="button"
+                className="btn-danger"
+                onClick={handleBlock}
+                disabled={actionLoading}
+              >
                 <ShieldBan className="h-4 w-4" />
                 Block
               </button>
@@ -180,6 +314,57 @@ export default function LicenseDetail() {
 
       {message && <div className="mb-4"><Alert type="success">{message}</Alert></div>}
       {error && <div className="mb-4"><Alert type="error">{error}</Alert></div>}
+
+      <div className="card mb-6 space-y-4">
+        <h2 className="font-semibold text-slate-900">Customer details</h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label className="label">Customer name</label>
+            <input
+              className="input"
+              value={customerForm.customerName}
+              onChange={(e) => setCustomerForm({ ...customerForm, customerName: e.target.value })}
+              disabled={actionLoading}
+            />
+          </div>
+          <div>
+            <label className="label">Email</label>
+            <input
+              type="email"
+              className="input"
+              value={customerForm.customerEmail}
+              onChange={(e) => setCustomerForm({ ...customerForm, customerEmail: e.target.value })}
+              disabled={actionLoading}
+            />
+          </div>
+          <div>
+            <label className="label">Phone</label>
+            <input
+              className="input"
+              value={customerForm.customerPhone}
+              onChange={(e) => setCustomerForm({ ...customerForm, customerPhone: e.target.value })}
+              disabled={actionLoading}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="label">Notes</label>
+            <textarea
+              className="input min-h-[80px]"
+              value={customerForm.notes}
+              onChange={(e) => setCustomerForm({ ...customerForm, notes: e.target.value })}
+              disabled={actionLoading}
+            />
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={handleSaveCustomer}
+          disabled={actionLoading || !customerDirty}
+        >
+          Save customer details
+        </button>
+      </div>
 
       {/* Action cards */}
       <div className="mb-8 grid gap-4 sm:grid-cols-2">
@@ -193,30 +378,29 @@ export default function LicenseDetail() {
           <p className="text-sm text-slate-500">
             After payment verification, extend the validation period. Devices receive a new token on next online check.
           </p>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="flex-1">
-              <label className="label">Extend by (days)</label>
-              <input
-                type="number"
-                min={7}
-                max={30}
-                className="input"
+          {isBlocked ? (
+            <Alert type="error">Unblock this license before renewing.</Alert>
+          ) : (
+            <>
+              <ValidationPeriodPicker
+                label="Extend by"
                 value={renewDays}
-                onChange={(e) => setRenewDays(+e.target.value)}
+                onChange={setRenewDays}
+                fromDate={renewBase}
+                id="renew-period"
               />
-            </div>
-            <button
-              type="button"
-              className="btn-primary w-full sm:w-auto"
-              onClick={handleRenew}
-              disabled={actionLoading}
-            >
-              Approve renewal
-            </button>
-          </div>
+              <button
+                type="button"
+                className="btn-primary w-full"
+                onClick={handleRenew}
+                disabled={actionLoading || isBlocked}
+              >
+                Approve renewal
+              </button>
+            </>
+          )}
           <p className="text-xs text-slate-400">
-            Valid until: {new Date(license.currentValidationUntil).toLocaleString()}. Renewals are
-            capped at 7-30 days so offline revoke windows stay short.
+            Currently valid until: {new Date(license.currentValidationUntil).toLocaleString()}.
           </p>
         </div>
 
@@ -225,31 +409,131 @@ export default function LicenseDetail() {
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
               <Monitor className="h-4 w-4" />
             </div>
-            <h2 className="font-semibold text-slate-900">Device limit</h2>
+            <h2 className="font-semibold text-slate-900">Plan & limits</h2>
           </div>
           <p className="text-sm text-slate-500">
-            Increase the number of devices that can use this license key simultaneously.
+            Named plans lock limits. Custom plan lets you set devices and validation days for this license only.
           </p>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="flex-1">
-              <label className="label">Max devices</label>
-              <input
-                type="number"
-                min={1}
-                className="input"
-                value={maxDevices}
-                onChange={(e) => setMaxDevices(+e.target.value)}
+          <div>
+            <label className="label">Plan</label>
+            <select
+              className="select"
+              value={selectedPlanSlug}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (
+                  isCustomPlan(selectedPlanSlug) &&
+                  !isCustomPlan(next)
+                ) {
+                  const edited =
+                    customMaxDevices !== license.maxDevices ||
+                    customPeriodDays !== license.validationPeriodDays;
+                  if (edited && !confirm('Discard custom limit edits and switch to a named plan?')) {
+                    return;
+                  }
+                }
+                setSelectedPlanSlug(next);
+                if (!isCustomPlan(next)) {
+                  const plan = plans.find((p) => p.slug === next);
+                  if (plan) {
+                    setCustomMaxDevices(plan.maxDevices);
+                    setCustomPeriodDays(plan.validationPeriodDays);
+                  }
+                } else if (!isCustomPlan(license.planName)) {
+                  setCustomMaxDevices(license.maxDevices);
+                  setCustomPeriodDays(clampValidationDays(license.validationPeriodDays || 30));
+                }
+              }}
+            >
+              {orphanPlanSlug ? (
+                <option value={orphanPlanSlug}>
+                  {license.planDisplayName || orphanPlanSlug} (missing plan — pick another)
+                </option>
+              ) : null}
+              {plans.map((p) => (
+                <option key={p.id} value={p.slug}>
+                  {p.name} ({p.maxDevices} device{p.maxDevices === 1 ? '' : 's'}, {p.validationPeriodDays}d)
+                  {!p.isActive ? ' — inactive' : ''}
+                </option>
+              ))}
+              <option value={CUSTOM_PLAN_SLUG}>Custom plan (set your own limits)</option>
+            </select>
+          </div>
+
+          {customSelected ? (
+            <div className="space-y-4 rounded-xl border border-brand-200 bg-brand-50/40 px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-brand-700">
+                Custom — this license only
+              </p>
+              <div>
+                <label className="label">Max devices</label>
+                <input
+                  type="number"
+                  min={1}
+                  className="input"
+                  value={Number.isFinite(customMaxDevices) ? customMaxDevices : ''}
+                  onChange={(e) => {
+                    const n = e.target.value === '' ? NaN : Number(e.target.value);
+                    setCustomMaxDevices(n);
+                  }}
+                />
+              </div>
+              <ValidationPeriodPicker
+                label="Validation period"
+                value={customPeriodDays}
+                onChange={setCustomPeriodDays}
+                id="detail-custom-period"
+                hint="Updates the stored period used for future renewals. It does not change the current “valid until” date — use Manual renewal to extend that."
               />
             </div>
-            <button
-              type="button"
-              className="btn-secondary w-full sm:w-auto"
-              onClick={handleIncreaseLimit}
-              disabled={actionLoading}
-            >
-              Update limit
-            </button>
-          </div>
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
+                Locked from plan
+              </p>
+              {orphanPlanSlug ? (
+                <p className="mt-2 text-xs text-amber-700">
+                  This plan no longer exists in Plans. Choose an active plan or Custom to continue.
+                </p>
+              ) : null}
+              <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                <div>
+                  <p className="text-xs text-slate-500">Max devices</p>
+                  <p className="text-lg font-semibold text-slate-900">
+                    {plans.find((p) => p.slug === selectedPlanSlug)?.maxDevices ?? license.maxDevices}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-500">Validation period</p>
+                  <p className="text-lg font-semibold text-slate-900">
+                    {plans.find((p) => p.slug === selectedPlanSlug)?.validationPeriodDays ??
+                      license.validationPeriodDays}{' '}
+                    days
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="btn-secondary w-full"
+            onClick={handleChangePlan}
+            disabled={
+              actionLoading ||
+              !planDirty ||
+              Boolean(orphanPlanSlug && selectedPlanSlug === orphanPlanSlug)
+            }
+          >
+            {customSelected ? 'Save custom limits' : 'Apply plan'}
+          </button>
+          <p className="text-xs text-slate-400">
+            Need a reusable template?{' '}
+            <Link to="/plans" className="text-brand-600 hover:text-brand-700">
+              Manage plans
+            </Link>
+            .
+          </p>
         </div>
       </div>
 
@@ -296,6 +580,8 @@ export default function LicenseDetail() {
                             type="button"
                             className="btn-ghost btn-sm"
                             onClick={() => handleTransfer(d.deviceId)}
+                            disabled={actionLoading}
+                            title="Free slot and write a transfer audit record"
                           >
                             Transfer
                           </button>
@@ -303,6 +589,8 @@ export default function LicenseDetail() {
                             type="button"
                             className="btn-danger btn-sm"
                             onClick={() => handleDeactivate(d.deviceId)}
+                            disabled={actionLoading}
+                            title="Free slot without a transfer audit record"
                           >
                             Deactivate
                           </button>
@@ -334,6 +622,8 @@ export default function LicenseDetail() {
                       type="button"
                       className="btn-secondary btn-sm flex-1"
                       onClick={() => handleTransfer(d.deviceId)}
+                      disabled={actionLoading}
+                      title="Free slot and write a transfer audit record"
                     >
                       Transfer
                     </button>
@@ -341,6 +631,8 @@ export default function LicenseDetail() {
                       type="button"
                       className="btn-danger btn-sm flex-1"
                       onClick={() => handleDeactivate(d.deviceId)}
+                      disabled={actionLoading}
+                      title="Free slot without a transfer audit record"
                     >
                       Deactivate
                     </button>

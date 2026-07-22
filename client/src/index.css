@@ -114,6 +114,20 @@
     @apply -mx-5 overflow-x-auto sm:-mx-6;
   }
 
+  .icon-tip {
+    @apply relative inline-flex;
+  }
+
+  /* Below the icon so table overflow-x doesn't clip as easily */
+  .icon-tip-label {
+    @apply pointer-events-none absolute left-1/2 top-full z-50 mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150;
+  }
+
+  .icon-tip:hover .icon-tip-label,
+  .icon-tip:focus-visible .icon-tip-label {
+    @apply opacity-100;
+  }
+
   .data-table {
     @apply w-full min-w-[640px] text-left text-sm;
   }

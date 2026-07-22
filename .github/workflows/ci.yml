@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, license-platform]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install server deps
+        run: npm install --prefix server
+      - name: Unit tests
+        run: npm test --prefix server
+      - name: Install client deps
+        run: npm install --prefix client
+      - name: Typecheck / build client
+        run: npm run build --prefix client
+        env:
+          VITE_API_URL: /api/v1
