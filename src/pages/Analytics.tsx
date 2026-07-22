@@ -32,6 +32,7 @@ import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { useToast } from '@/hooks/use-toast';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
+import { formatLooseStockDisplay } from '@/lib/looseStock';
 
 type DateRange = 'today' | 'week' | 'month' | 'custom';
 type TabId = 'trend' | 'products' | 'bills' | 'returns' | 'compare';
@@ -62,7 +63,21 @@ interface AnalyticsTopProduct {
   productId?: string;
   name: string;
   quantity: number;
+  quantityTablets: number;
+  pack: number;
+  unit: string;
   revenue: number;
+}
+
+/** Strip-sold products are aggregated in tablets — re-expand to `N Str + M Tab`. */
+function formatTopProductQty(p: AnalyticsTopProduct): string {
+  const tablets = p.quantityTablets ?? p.quantity;
+  if (!p.pack || p.pack <= 1) {
+    return `${Math.round(tablets * 100) / 100}`;
+  }
+  const strips = Math.floor(tablets / p.pack);
+  const loose = Math.round((tablets - strips * p.pack) * 100) / 100;
+  return formatLooseStockDisplay(strips, loose, p.pack, p.unit || 'Tab');
 }
 
 interface AnalyticsBillItem {
@@ -473,7 +488,11 @@ export default function Analytics() {
         itemCount: inv.itemCount,
         total: inv.total,
       })),
-      topProducts: topProducts.slice(0, 10),
+      topProducts: topProducts.slice(0, 10).map((p) => ({
+        name: p.name,
+        quantity: formatTopProductQty(p),
+        revenue: p.revenue,
+      })),
       showProfit,
       billsNote: data?.billsTruncated
         ? `showing ${periodBills.length} of ${data.billsTotal ?? periodBills.length} (totals use full period)`
@@ -578,13 +597,19 @@ export default function Analytics() {
                     ],
                     periodBills.map((inv) => ({
                       invoiceNumber: inv.invoiceNumber,
-                      date: inv.createdAt || '',
+                      date: formatDate(inv.createdAt, 'datetime'),
                       customer: inv.customerName || '',
                       total: inv.total,
                       items: inv.itemCount,
                     }))
                   );
-                  toast({ title: 'CSV exported', description: `${n} bill(s)` });
+                  toast({
+                    title: 'CSV exported',
+                    description: data?.billsTruncated
+                      ? `${n} bill(s) — list capped at ${data.billLimit}, some bills not included`
+                      : `${n} bill(s)`,
+                    variant: data?.billsTruncated ? 'destructive' : undefined,
+                  });
                   return;
                 }
                 if (activeTab === 'products') {
@@ -597,7 +622,7 @@ export default function Analytics() {
                     ],
                     topProducts.map((p) => ({
                       name: p.name,
-                      qty: p.quantity,
+                      qty: formatTopProductQty(p),
                       revenue: p.revenue,
                     }))
                   );
@@ -778,7 +803,9 @@ export default function Analytics() {
                     <TableRow key={product.productId || product.name} className="text-sm">
                       <TableCell className="py-1.5 text-xs text-muted-foreground">{index + 1}</TableCell>
                       <TableCell className="py-1.5 font-medium">{product.name}</TableCell>
-                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">{product.quantity}</TableCell>
+                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                        {formatTopProductQty(product)}
+                      </TableCell>
                       <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(product.revenue)}</TableCell>
                     </TableRow>
                   ))

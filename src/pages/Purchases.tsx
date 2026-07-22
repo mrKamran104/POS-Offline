@@ -110,7 +110,7 @@ export default function Purchases() {
   useEnsurePOSData('suppliers', 'purchases');
   const { suppliers, purchases, addPurchase, deletePurchase, mergeProducts } = usePOS();
   const { can, canAccessPage } = usePermissions();
-  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
+  const { formatMoney, formatDate, showBatchExpiry, timezone } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { settings: printSettings } = usePrintAssets();
   const { toast } = useToast();
@@ -326,6 +326,7 @@ export default function Purchases() {
         status: historyStatus === 'all' ? undefined : historyStatus,
         from: historyFrom || undefined,
         to: historyTo || undefined,
+        tz: timezone,
         limit: HISTORY_PAGE_SIZE,
         offset: historyPage * HISTORY_PAGE_SIZE,
       });
@@ -340,7 +341,7 @@ export default function Purchases() {
     } finally {
       if (reqId === historyReqRef.current) setHistoryLoading(false);
     }
-  }, [historySearch, historyStatus, historyFrom, historyTo, historyPage]);
+  }, [historySearch, historyStatus, historyFrom, historyTo, historyPage, timezone]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => void loadHistory(), 220);
@@ -725,7 +726,20 @@ export default function Purchases() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [returnMode, deleteTarget, lines, saving, supplierId]);
+  }, [
+    returnMode,
+    deleteTarget,
+    lines,
+    saving,
+    supplierId,
+    discount,
+    paidAmount,
+    payMethod,
+    dueDate,
+    notes,
+    dayClosed,
+    showBatchExpiry,
+  ]);
 
   if (returnMode && showReturns) {
     return (

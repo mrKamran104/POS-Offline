@@ -1,6 +1,8 @@
 /**
  * Loose tablet sales — strips + open tablets (Pakistan pharmacy counter).
  */
+import { isExpiredProduct } from './expiry.js';
+import { readShopTimezone } from './dateKey.js';
 
 export function resolveUnitsPerPack(product) {
   const explicit = Number(product?.units_per_pack ?? product?.unitsPerPack) || 0;
@@ -104,7 +106,7 @@ export function deductTabletsFefo(db, productId, tabletsNeeded, pack) {
   const need = Math.max(0, Number(tabletsNeeded) || 0);
   if (need <= 0) return [];
 
-  const batches = db
+  const rawBatches = db
     .prepare(
       `SELECT * FROM product_batches
        WHERE product_id = ?
@@ -115,6 +117,16 @@ export function deductTabletsFefo(db, productId, tabletsNeeded, pack) {
          created_at ASC`
     )
     .all(productId);
+
+  // Same rule as deductFefo: consume good (non-expired) stock before ever
+  // touching an expired batch, even if the expired one is earliest by expiry.
+  const tz = readShopTimezone(db);
+  const nonExpired = [];
+  const expired = [];
+  for (const b of rawBatches) {
+    (isExpiredProduct(b.expiry_date, new Date(), tz) ? expired : nonExpired).push(b);
+  }
+  const batches = [...nonExpired, ...expired];
 
   let remaining = need;
   const allocations = [];

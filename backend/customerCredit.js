@@ -1,6 +1,7 @@
 /**
  * Customer credit / AR helpers (shared by credit ledger + aging).
  */
+import { saleReturnGross } from './reportHelpers.js';
 
 export function invoicePaymentSplit(row) {
   const total = Number(row.total) || 0;
@@ -35,7 +36,9 @@ export function invoiceCreditPortion(row) {
 export function customerCreditReturns(db, customerId) {
   const creditReturnRows = db
     .prepare(
-      `SELECT r.total as return_total, i.total as invoice_total, i.credit_amount, i.payment_method,
+      `SELECT r.id as return_id, r.subtotal as return_subtotal, r.tax as return_tax,
+              r.total as return_total, r.invoice_id,
+              i.total as invoice_total, i.credit_amount, i.payment_method,
               i.cash_amount, i.card_amount, i.bank_amount, i.cheque_amount,
               i.jazzcash_amount, i.easypaisa_amount
        FROM returns r
@@ -47,7 +50,15 @@ export function customerCreditReturns(db, customerId) {
     const credit = invoiceCreditPortion(r);
     const invTotal = Number(r.invoice_total) || 0;
     if (credit <= 0 || invTotal <= 0) return s;
-    return s + (Number(r.return_total) || 0) * Math.min(1, credit / invTotal);
+    // Tax-aware gross (subtotal + tax) — a raw return_total on legacy rows can be
+    // items-only, which would under-reduce AR on a full return of a taxed sale.
+    const gross = saleReturnGross(db, {
+      subtotal: r.return_subtotal,
+      tax: r.return_tax,
+      total: r.return_total,
+      invoice_id: r.invoice_id,
+    });
+    return s + gross * Math.min(1, credit / invTotal);
   }, 0);
 }
 
@@ -69,7 +80,7 @@ export function customerCreditBalance(db, customerId) {
     db
       .prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM credit_payments WHERE customer_id = ?`)
       .get(customerId)?.total || 0;
-  return Math.round((opening + creditSales - creditReturns - payments) * 1000) / 1000;
+  return Math.round((opening + creditSales - creditReturns - payments) * 100) / 100;
 }
 
 /**
@@ -109,8 +120,8 @@ export function customerOpenCreditLayers(db, customerId) {
   for (const layer of layers) {
     if (apply <= 0.001) break;
     const take = Math.min(layer.amount, apply);
-    layer.amount = Math.round((layer.amount - take) * 1000) / 1000;
-    apply = Math.round((apply - take) * 1000) / 1000;
+    layer.amount = Math.round((layer.amount - take) * 100) / 100;
+    apply = Math.round((apply - take) * 100) / 100;
   }
 
   return layers.filter((l) => l.amount > 0.001);

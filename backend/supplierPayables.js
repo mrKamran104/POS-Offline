@@ -1,6 +1,7 @@
 /**
  * Supplier payables: balance, FIFO payment allocation to purchases, return credit.
  */
+import { shopTodayKey, toDateKeyInTz, readShopTimezone } from './dateKey.js';
 
 const PAY_METHODS = new Set(['cash', 'card', 'bank']);
 
@@ -28,7 +29,7 @@ export function purchaseReturnCredit(db, purchaseId) {
       `SELECT COALESCE(SUM(total), 0) AS t FROM purchase_returns WHERE purchase_id = ?`
     )
     .get(purchaseId);
-  return Math.round((Number(row?.t) || 0) * 1000) / 1000;
+  return Math.round((Number(row?.t) || 0) * 100) / 100;
 }
 
 export function parsePaymentAllocations(raw) {
@@ -63,7 +64,7 @@ function setPurchasePaid(db, purchaseId, newPaid, total, returnCredit = 0) {
 
 /** FIFO allocate cash/bank payment onto unpaid purchase bills (net of returns). */
 export function allocateSupplierPaymentToPurchases(db, supplierId, amount) {
-  let remaining = Math.round((Number(amount) || 0) * 1000) / 1000;
+  let remaining = Math.round((Number(amount) || 0) * 100) / 100;
   if (!(remaining > 0)) return [];
 
   const purchases = db
@@ -87,9 +88,9 @@ export function allocateSupplierPaymentToPurchases(db, supplierId, amount) {
     allocations.push({
       purchaseId: p.id,
       purchaseNumber: p.purchase_number || undefined,
-      amount: Math.round(take * 1000) / 1000,
+      amount: Math.round(take * 100) / 100,
     });
-    remaining = Math.round((remaining - take) * 1000) / 1000;
+    remaining = Math.round((remaining - take) * 100) / 100;
   }
   return allocations;
 }
@@ -130,7 +131,7 @@ export function supplierReturnCredit(db, supplierId) {
       `SELECT COALESCE(SUM(total), 0) AS t FROM purchase_returns WHERE supplier_id = ?`
     )
     .get(supplierId);
-  return Math.round((Number(row?.t) || 0) * 1000) / 1000;
+  return Math.round((Number(row?.t) || 0) * 100) / 100;
 }
 
 /** Line amount: strips × TP + loose × (TP / pack). */
@@ -142,7 +143,7 @@ export function linePurchaseAmount(item, pack) {
   if (pack > 1 && loose > 0) {
     amt += loose * (trade / pack);
   }
-  return Math.round(amt * 1000) / 1000;
+  return Math.round(amt * 100) / 100;
 }
 
 export function normalizePurchasePayMethod(method) {
@@ -169,7 +170,7 @@ export function unallocatedSupplierPayments(db, supplierId) {
     );
     unalloc += Math.max(0, amt - allocated);
   }
-  return Math.round(unalloc * 1000) / 1000;
+  return Math.round(unalloc * 100) / 100;
 }
 
 /**
@@ -188,7 +189,7 @@ export function supplierPayableBalance(db, supplierId) {
       .get(supplierId)?.t || 0;
   const returns = supplierReturnCredit(db, supplierId);
   const unallocated = unallocatedSupplierPayments(db, supplierId);
-  return Math.round((opening + unpaid - returns - unallocated) * 1000) / 1000;
+  return Math.round((opening + unpaid - returns - unallocated) * 100) / 100;
 }
 
 function bucketAmount(buckets, dueKey, today, amount) {
@@ -214,7 +215,10 @@ function bucketAmount(buckets, dueKey, today, amount) {
  * unallocated payments then return credits (oldest due first).
  */
 export function supplierAgingBuckets(db, supplierId, todayKey) {
-  const today = todayKey || new Date().toISOString().slice(0, 10);
+  // Shop-calendar "today" (not UTC) — a bill due "today" shouldn't age into
+  // overdue near midnight just because the server clock reads the next UTC day.
+  const today = todayKey || shopTodayKey(db);
+  const shopTz = readShopTimezone(db);
   const supplier = db
     .prepare('SELECT opening_balance, created_at FROM suppliers WHERE id = ?')
     .get(supplierId);
@@ -228,7 +232,7 @@ export function supplierAgingBuckets(db, supplierId, todayKey) {
     )
     .all(supplierId)
     .map((p) => ({
-      due: p.due_date ? String(p.due_date).slice(0, 10) : String(p.created_at || '').slice(0, 10),
+      due: p.due_date ? String(p.due_date).slice(0, 10) : toDateKeyInTz(p.created_at, shopTz),
       amount: Math.max(
         0,
         (Number(p.total) || 0) -
@@ -240,7 +244,7 @@ export function supplierAgingBuckets(db, supplierId, todayKey) {
 
   if (opening > 0.001) {
     layers.unshift({
-      due: String(supplier?.created_at || '').slice(0, 10),
+      due: toDateKeyInTz(supplier?.created_at, shopTz),
       amount: opening,
     });
   }
@@ -255,12 +259,12 @@ export function supplierAgingBuckets(db, supplierId, todayKey) {
       .get(supplierId)?.t || 0;
   let apply =
     unallocatedSupplierPayments(db, supplierId) +
-    Math.round((Number(orphanReturns) || 0) * 1000) / 1000;
+    Math.round((Number(orphanReturns) || 0) * 100) / 100;
   for (const layer of layers) {
     if (apply <= 0.001) break;
     const take = Math.min(layer.amount, apply);
-    layer.amount = Math.round((layer.amount - take) * 1000) / 1000;
-    apply = Math.round((apply - take) * 1000) / 1000;
+    layer.amount = Math.round((layer.amount - take) * 100) / 100;
+    apply = Math.round((apply - take) * 100) / 100;
   }
 
   const buckets = { current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0, overdue: 0 };
@@ -268,7 +272,7 @@ export function supplierAgingBuckets(db, supplierId, todayKey) {
     bucketAmount(buckets, layer.due, today, layer.amount);
   }
   for (const k of Object.keys(buckets)) {
-    buckets[k] = Math.round(buckets[k] * 1000) / 1000;
+    buckets[k] = Math.round(buckets[k] * 100) / 100;
   }
   return buckets;
 }

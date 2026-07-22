@@ -223,10 +223,21 @@ export default function DayClosePage() {
         setConfirmClose(false);
         return;
       }
+      const openingNumRaw = parseFloat(openingCash) || 0;
+      if (openingNumRaw < 0 || (countedRaw !== '' && countedNum < 0)) {
+        toast({
+          title: 'Cash cannot be negative',
+          description: 'Enter opening/closing cash as 0 or a positive amount.',
+          variant: 'destructive',
+        });
+        setClosing(false);
+        setConfirmClose(false);
+        return;
+      }
       const closed = (await api.createDayClose({
         businessDate: date,
         timeZone: timezone,
-        openingCash: parseFloat(openingCash) || 0,
+        openingCash: openingNumRaw,
         closingCash: countedRaw === '' ? undefined : countedNum,
         notes: notes.trim() || undefined,
       })) as DayClose;

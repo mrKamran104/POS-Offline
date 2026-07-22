@@ -647,6 +647,7 @@ export const api = {
     limit?: number;
     offset?: number;
     paged?: boolean;
+    tz?: string;
   }): Promise<
     | unknown[]
     | { items: unknown[]; total: number; limit: number; offset: number }
@@ -659,6 +660,7 @@ export const api = {
     if (params?.limit != null) qs.set('limit', String(params.limit));
     if (params?.offset != null) qs.set('offset', String(params.offset));
     if (params?.paged) qs.set('paged', '1');
+    if (params?.tz) qs.set('tz', params.tz);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return fetchAPI(`/purchases${suffix}`);
   },
@@ -668,6 +670,7 @@ export const api = {
     status?: string;
     from?: string;
     to?: string;
+    tz?: string;
     limit?: number;
     offset?: number;
   }): Promise<{ items: unknown[]; total: number; limit: number; offset: number }> {
@@ -770,6 +773,8 @@ export const api = {
     reason?: string;
     notes?: string;
     batchId?: string;
+    expiryDate?: string;
+    batchNo?: string;
   }) {
     return fetchAPI('/stock-adjustments', { method: 'POST', body: JSON.stringify(data) });
   },

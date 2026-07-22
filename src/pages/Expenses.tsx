@@ -296,7 +296,7 @@ export default function Expenses() {
         ],
         rows: rows.map((r) => ({
           expenseNumber: r.expenseNumber,
-          expenseDate: r.expenseDate,
+          expenseDate: formatDate(r.expenseDate, 'date'),
           category: categoryLabel(r.category),
           description: r.description || '—',
           amount: formatMoney(r.amount),

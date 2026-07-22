@@ -21,7 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Loader2, Eye, RefreshCw, TrendingUp } from 'lucide-react';
+import { Loader2, Eye, RefreshCw, TrendingUp, Download } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
@@ -29,16 +29,36 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
+import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
+import { formatLooseStockDisplay } from '@/lib/looseStock';
 
 type ItemRow = {
   productId?: string;
   productName: string;
   category: string;
   qtySold: number;
+  qtySoldTablets: number;
+  pack: number;
+  unit: string;
   revenue: number;
   cost?: number;
   profit?: number;
 };
+
+/** Strip qty is stored raw in tablets — re-expand into `N Str + M Tab` for display. */
+function formatItemQty(r: ItemRow): string {
+  const tablets = r.qtySoldTablets ?? r.qtySold;
+  if (!r.pack || r.pack <= 1) {
+    const rounded = Math.round(tablets * 100) / 100;
+    return `${rounded}`;
+  }
+  const negative = tablets < 0;
+  const abs = Math.abs(tablets);
+  const strips = Math.floor(abs / r.pack);
+  const loose = Math.round((abs - strips * r.pack) * 100) / 100;
+  const label = formatLooseStockDisplay(strips, loose, r.pack, r.unit || 'Tab');
+  return negative && abs > 0 ? `-${label}` : label;
+}
 
 type ItemProfitData = {
   from: string | null;
@@ -131,13 +151,13 @@ export default function ItemProfit() {
     setPreviewHtml(
       buildSimpleA4TableHtml({
         title: 'Item Profit Report',
-        subtitle: `${from} → ${to}${categoryFilter ? ` · ${categoryFilter}` : ''}`,
+        subtitle: `${from} → ${to}${categoryFilter ? ` · ${categoryFilter}` : ''} · Qty is ex-tax, after line discount`,
         shopName: settings?.companyName || 'Payilo POS',
         columns,
         rows: displayRows.map((r) => ({
           productName: r.productName,
           category: r.category || '—',
-          qtySold: r.qtySold,
+          qtySold: formatItemQty(r),
           revenue: formatMoney(r.revenue),
           cost: r.cost != null ? formatMoney(r.cost) : '—',
           profit: r.profit != null ? formatMoney(r.profit) : '—',
@@ -148,7 +168,7 @@ export default function ItemProfit() {
             title: 'By Category',
             columns: [
               { key: 'category', label: 'Category' },
-              { key: 'qtySold', label: 'Qty', align: 'right' },
+              { key: 'qtySold', label: 'Units', align: 'right' },
               { key: 'revenue', label: 'Revenue', align: 'right' },
               ...(showProfit
                 ? [
@@ -159,7 +179,7 @@ export default function ItemProfit() {
             ],
             rows: filteredCategories.map((c) => ({
               category: c.category,
-              qtySold: c.qtySold,
+              qtySold: Math.round(c.qtySold * 100) / 100,
               revenue: formatMoney(c.revenue),
               profit: formatMoney(c.profit),
               margin: marginPct(c.profit, c.revenue),
@@ -169,6 +189,36 @@ export default function ItemProfit() {
       })
     );
     setPreviewOpen(true);
+  };
+
+  const handleExportCsv = () => {
+    if (!displayRows.length) return;
+    const n = downloadCsv(
+      `item-profit-${from}_to_${to}-${todayCsvStamp()}.csv`,
+      [
+        { key: 'productName', label: 'Item' },
+        { key: 'category', label: 'Category' },
+        { key: 'qty', label: 'Qty' },
+        { key: 'revenue', label: 'Revenue' },
+        ...(showProfit
+          ? [
+              { key: 'cost', label: 'Cost' },
+              { key: 'profit', label: 'Profit' },
+              { key: 'margin', label: 'Margin %' },
+            ]
+          : []),
+      ],
+      displayRows.map((r) => ({
+        productName: r.productName,
+        category: r.category || '',
+        qty: formatItemQty(r),
+        revenue: r.revenue,
+        cost: r.cost ?? '',
+        profit: r.profit ?? '',
+        margin: r.profit != null ? marginPct(r.profit, r.revenue) : '',
+      }))
+    );
+    toast({ title: 'CSV exported', description: `${n} item(s)` });
   };
 
   return (
@@ -186,6 +236,17 @@ export default function ItemProfit() {
           <Button type="button" size="sm" variant="outline" className="h-8" onClick={handlePreview} disabled={!data}>
             <Eye className="h-3.5 w-3.5 mr-1" />
             Preview
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8"
+            onClick={handleExportCsv}
+            disabled={!displayRows.length}
+          >
+            <Download className="h-3.5 w-3.5 mr-1" />
+            Export CSV
           </Button>
           </>
         }
@@ -271,7 +332,7 @@ export default function ItemProfit() {
                           <div className="font-medium">{r.productName}</div>
                           <div className="text-[10px] text-muted-foreground">{r.category || '—'}</div>
                         </TableCell>
-                        <TableCell className="py-1.5 text-center tabular-nums">{r.qtySold}</TableCell>
+                        <TableCell className="py-1.5 text-center tabular-nums">{formatItemQty(r)}</TableCell>
                         <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(r.revenue)}</TableCell>
                         {showProfit && (
                           <>
@@ -304,15 +365,20 @@ export default function ItemProfit() {
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="h-8 text-xs">Category</TableHead>
-                  <TableHead className="h-8 text-xs text-center">Qty</TableHead>
+                  <TableHead className="h-8 text-xs text-center">Units</TableHead>
                   <TableHead className="h-8 text-xs text-right">Revenue</TableHead>
-                  {showProfit && <TableHead className="h-8 text-xs text-right">Profit</TableHead>}
+                  {showProfit && (
+                    <>
+                      <TableHead className="h-8 text-xs text-right">Profit</TableHead>
+                      <TableHead className="h-8 text-xs text-right">Margin %</TableHead>
+                    </>
+                  )}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {!filteredCategories.length ? (
                   <TableRow>
-                    <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
+                    <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
                       —
                     </TableCell>
                   </TableRow>
@@ -320,12 +386,19 @@ export default function ItemProfit() {
                   filteredCategories.map((c) => (
                     <TableRow key={c.category} className="text-sm">
                       <TableCell className="py-1.5 font-medium">{c.category}</TableCell>
-                      <TableCell className="py-1.5 text-center tabular-nums">{c.qtySold}</TableCell>
+                      <TableCell className="py-1.5 text-center tabular-nums">
+                        {Math.round(c.qtySold * 100) / 100}
+                      </TableCell>
                       <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(c.revenue)}</TableCell>
                       {showProfit && (
-                        <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                          {formatMoney(c.profit)}
-                        </TableCell>
+                        <>
+                          <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                            {formatMoney(c.profit)}
+                          </TableCell>
+                          <TableCell className="py-1.5 text-right tabular-nums text-muted-foreground">
+                            {marginPct(c.profit, c.revenue)}
+                          </TableCell>
+                        </>
                       )}
                     </TableRow>
                   ))

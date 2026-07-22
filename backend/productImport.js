@@ -293,6 +293,24 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
           });
           continue;
         }
+        if (
+          (row.costPrice != null && row.costPrice < 0) ||
+          (row.sellingPrice != null && row.sellingPrice < 0) ||
+          (row.wholesalePrice != null && row.wholesalePrice < 0)
+        ) {
+          result.errors.push({
+            rowNum: row.rowNum,
+            message: 'Cost / selling / wholesale price cannot be negative',
+          });
+          continue;
+        }
+        if (row.stock != null && row.stock < 0) {
+          result.errors.push({
+            rowNum: row.rowNum,
+            message: 'Stock (qty on hand) cannot be negative',
+          });
+          continue;
+        }
 
         let sku = String(row.sku || '').trim().toUpperCase();
         if (!sku) sku = nextImportSku(db, row.rowNum);
@@ -331,6 +349,14 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
           const hasBatches = batchMode && batchCount > 0;
           const prevStock = Number(existing.stock) || 0;
           const prevLoose = Number(existing.loose_qty) || 0;
+
+          if (hasBatches && row.present?.unit && String(unit) !== String(existing.unit)) {
+            result.errors.push({
+              rowNum: row.rowNum,
+              message: 'Cannot change unit while batch stock exists — clear stock via Stock Adjust first',
+            });
+            continue;
+          }
 
           const newStock = row.stock != null ? Math.max(0, Math.floor(row.stock)) : prevStock;
           const newLoose = row.looseQty != null ? Math.max(0, row.looseQty) : prevLoose;

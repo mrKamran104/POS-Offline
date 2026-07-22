@@ -713,7 +713,7 @@ export default function Products() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, confirmDelete, form, selectedId, saving]);
+  }, [activeTab, confirmDelete, form, selectedId, saving, page, searchTerm, categoryFilter]);
 
   const tabMeta =
     activeTab === 'rates'

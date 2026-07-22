@@ -143,6 +143,10 @@ export default function Customers() {
   const [openingLocked, setOpeningLocked] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [saving, setSaving] = useState(false);
+  // Synchronous lock — `saving` state only flips on the next render, so a double
+  // F9/Enter within the same tick can both slip past a state-only guard and
+  // create two customers.
+  const savingRef = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pageItems, setPageItems] = useState<CustomerRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -370,6 +374,7 @@ export default function Customers() {
   };
 
   const handleSave = async () => {
+    if (savingRef.current) return;
     const name = form.name.trim();
     const phone = form.phone.trim();
     if (!name || !phone) {
@@ -391,6 +396,7 @@ export default function Customers() {
       openingBalance: Math.max(0, parseFloat(form.openingBalance) || 0),
     };
 
+    savingRef.current = true;
     setSaving(true);
     try {
       if (selectedId) {
@@ -413,6 +419,7 @@ export default function Customers() {
         variant: 'destructive',
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -463,7 +470,7 @@ export default function Customers() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [confirmDelete, form, selectedId, ledgerMode, agingMode]);
+  }, [confirmDelete, form, selectedId, ledgerMode, agingMode, saving, page, searchTerm, balanceFilter]);
 
   const ledgerCustomerName = selectedCustomer?.name || selected?.name;
 
@@ -536,6 +543,7 @@ export default function Customers() {
         );
         const source = filteredCreditList.map((r) => {
           const c = byId.get(r.customerId);
+          const aging = agingById[r.customerId];
           return {
             name: c?.name || r.customerName,
             phone: c?.phone || r.phone,
@@ -544,6 +552,8 @@ export default function Customers() {
             notes: c?.notes || '',
             opening: String(c?.openingBalance ?? r.openingBalance ?? 0),
             due: r.balance,
+            agingDays: aging ? aging.daysOutstanding : '',
+            agingBucket: aging ? aging.bucket : '',
           };
         });
         const cols = [
@@ -554,6 +564,8 @@ export default function Customers() {
           { key: 'notes', label: 'Notes' },
           { key: 'opening', label: 'Opening' },
           { key: 'due', label: 'Due' },
+          { key: 'agingDays', label: 'Aging (days)' },
+          { key: 'agingBucket', label: 'Aging Bucket' },
         ];
         const n = downloadCsv(`customers-due-${todayCsvStamp()}.csv`, cols, source);
         const trunc =
@@ -581,6 +593,7 @@ export default function Customers() {
         bills: c.bills ?? 0,
         spent: c.spent ?? 0,
         due: balancesById[c.id] ?? 0,
+        lastSale: c.lastAt ? formatDate(c.lastAt, 'short') : '',
       }));
       const cols = [
         { key: 'name', label: 'Name' },
@@ -592,6 +605,7 @@ export default function Customers() {
         { key: 'bills', label: 'Bills' },
         { key: 'spent', label: 'Spent' },
         ...(showDueColumn ? [{ key: 'due', label: 'Due' }] : []),
+        { key: 'lastSale', label: 'Last Sale' },
       ];
       const n = downloadCsv(`customers-${todayCsvStamp()}.csv`, cols, source);
       const capNote =

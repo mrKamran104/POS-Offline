@@ -88,6 +88,7 @@ export default function Suppliers() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
 
@@ -141,6 +142,7 @@ export default function Suppliers() {
   };
 
   const handleSave = async () => {
+    if (savingRef.current) return;
     if (!form.name.trim() || !form.phone.trim()) {
       toast({ title: 'Supplier name and phone required', variant: 'destructive' });
       return;
@@ -161,6 +163,7 @@ export default function Suppliers() {
       openingBalance: opening,
     };
 
+    savingRef.current = true;
     setSaving(true);
     try {
       if (selectedId) {
@@ -178,6 +181,7 @@ export default function Suppliers() {
         variant: 'destructive',
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };

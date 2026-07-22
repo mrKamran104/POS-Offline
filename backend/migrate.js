@@ -650,7 +650,10 @@ function migrationV22(db) {
   for (const p of products) {
     const unit = String(p.unit || '').toLowerCase();
     if (unit !== 'strip' && unit !== 'tablet' && unit !== 'loose') continue;
-    const m = String(p.pack_size || '').match(/(\d+)/);
+    // Only accept a clean tablet-pack count like "10's" / "10s" / "10" — matches
+    // resolveUnitsPerPack() in looseStock.js. A loose `/(\d+)/` here would wrongly
+    // read the "20" out of a pack size like "20mg" or "100 ml" as units-per-pack.
+    const m = String(p.pack_size || '').trim().match(/^(\d+)\s*'?s?\s*$/i);
     if (!m) continue;
     const n = Number(m[1]);
     if (Number.isFinite(n) && n > 1) upd.run(Math.floor(n), p.id);
@@ -800,12 +803,28 @@ function migrationV25(db) {
     )
     .all();
 
-  function payStatus(paid, total) {
+  function payStatus(paid, total, returnCredit = 0) {
     const p = Number(paid) || 0;
     const t = Number(total) || 0;
+    const ret = Math.max(0, Number(returnCredit) || 0);
+    const netDue = Math.max(0, t - ret);
+    if (netDue <= 0.001) return 'paid';
     if (p <= 0) return 'unpaid';
-    if (p + 0.001 >= t) return 'paid';
+    if (p + 0.001 >= netDue) return 'paid';
     return 'partial';
+  }
+
+  function purchaseReturnCredit(purchaseId) {
+    if (!purchaseId) return 0;
+    try {
+      const row = db
+        .prepare(`SELECT COALESCE(SUM(total), 0) AS t FROM purchase_returns WHERE purchase_id = ?`)
+        .get(purchaseId);
+      return Number(row?.t) || 0;
+    } catch {
+      // purchase_returns table may not exist yet on very old DBs — no returns to net.
+      return 0;
+    }
   }
 
   function allocate(supplierId, amount) {
@@ -821,13 +840,19 @@ function migrationV25(db) {
       if (remaining <= 0.001) break;
       const total = Number(p.total) || 0;
       const paid = Number(p.paid_amount) || 0;
-      const unpaid = Math.max(0, total - paid);
+      // Net already-posted purchase returns so a returned bill isn't marked
+      // "unpaid" for the returned portion (historical payments would then
+      // over-allocate onto it instead of the next real unpaid bill).
+      const ret = purchaseReturnCredit(p.id);
+      const unpaid = Math.max(0, total - paid - ret);
       if (unpaid <= 0.001) continue;
       const take = Math.min(remaining, unpaid);
-      const nextPaid = paid + take;
+      // Cap paid at net bill (total − returns), same rule as setPurchasePaid() in
+      // supplierPayables.js, so a fully-returned bill can never read as overpaid.
+      const nextPaid = Math.min(paid + take, Math.max(0, total - ret), total);
       db.prepare(`UPDATE purchases SET paid_amount = ?, status = ? WHERE id = ?`).run(
         nextPaid,
-        payStatus(nextPaid, total),
+        payStatus(nextPaid, total, ret),
         p.id
       );
       allocations.push({
@@ -955,8 +980,13 @@ export function runMigrations(db, dbPath) {
       throw new Error(`Missing migration for version ${next}`);
     }
     console.log(`Applying database migration v${next}...`);
-    fn(db);
-    setSchemaVersion(db, next);
+    // Run the migration + version bump atomically — a mid-migration throw would
+    // otherwise leave the schema half-applied at the old version, and a retry
+    // could double-apply a non-idempotent step (e.g. data backfills above).
+    db.transaction(() => {
+      fn(db);
+      setSchemaVersion(db, next);
+    })();
     version = next;
   }
 

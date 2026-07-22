@@ -113,6 +113,10 @@ function stockStatus(r: StockRow, filter: string): string {
   return 'OK';
 }
 
+function round3(n: number): number {
+  return Math.round((Number(n) || 0) * 1000) / 1000;
+}
+
 function formatStockQty(r: StockRow): string {
   const strips = Number(r.stock) || 0;
   const loose = Number(r.looseQty) || 0;
@@ -337,6 +341,7 @@ export default function StockReport() {
             ]
           : []),
         { key: 'sellingPrice', label: 'Retail', align: 'right' as const },
+        ...(showBatchExpiry ? [{ key: 'batchNo', label: 'Batch' }] : []),
         { key: 'expiry', label: 'Expiry' },
         { key: 'status', label: 'Status' },
       ];
@@ -358,6 +363,7 @@ export default function StockReport() {
             costPrice: formatMoney(r.costPrice),
             stockValue: formatMoney(r.stockValue),
             sellingPrice: formatMoney(r.sellingPrice),
+            batchNo: r.batchNo || '—',
             expiry: r.expiryDate || '—',
             status: stockStatus(r, filter),
           })),
@@ -393,12 +399,12 @@ export default function StockReport() {
           at: formatDate(r.at, 'short'),
           type: TYPE_LABELS[r.type] || r.type,
           ref: r.ref,
-          qtyIn: r.qtyIn || '',
-          qtyOut: r.qtyOut || '',
-          balance: r.balance,
+          qtyIn: r.qtyIn ? round3(r.qtyIn) : '',
+          qtyOut: r.qtyOut ? round3(r.qtyOut) : '',
+          balance: round3(r.balance),
           note: r.note || '',
         })),
-        footerNote: `Closing balance ${ledger.closingBalance} · On hand ${
+        footerNote: `Closing balance ${round3(ledger.closingBalance)} · On hand ${
           Number(ledger.product.looseQty) > 0
             ? `${ledger.product.stock} Str + ${ledger.product.looseQty} Tab`
             : ledger.product.stock
@@ -496,6 +502,8 @@ export default function StockReport() {
                       { key: 'name', label: 'Name' },
                       { key: 'category', label: 'Category' },
                       { key: 'stock', label: 'Stock' },
+                      { key: 'sellingPrice', label: 'Retail' },
+                      ...(showBatchExpiry ? [{ key: 'batchNo', label: 'Batch' }] : []),
                       { key: 'expiry', label: 'Expiry' },
                       { key: 'status', label: 'Status' },
                       ...(canViewCostPrice
@@ -510,6 +518,8 @@ export default function StockReport() {
                       name: r.name,
                       category: r.category || '',
                       stock: formatStockQty(r),
+                      sellingPrice: r.sellingPrice ?? '',
+                      batchNo: r.batchNo || '',
                       expiry: r.expiryDate || '',
                       status: stockStatus(r, filter),
                       costPrice: r.costPrice ?? '',
@@ -535,9 +545,9 @@ export default function StockReport() {
                     date: r.at,
                     type: TYPE_LABELS[r.type] || r.type,
                     ref: r.ref,
-                    qtyIn: r.qtyIn || 0,
-                    qtyOut: r.qtyOut || 0,
-                    balance: r.balance,
+                    qtyIn: r.qtyIn ? round3(r.qtyIn) : 0,
+                    qtyOut: r.qtyOut ? round3(r.qtyOut) : 0,
+                    balance: round3(r.balance),
                     note: r.note || '',
                   }))
                 );
@@ -799,7 +809,7 @@ export default function StockReport() {
                         >
                           <div className="font-medium truncate">{p.name}</div>
                           <div className="text-[10px] text-muted-foreground font-mono">
-                            {p.sku || '—'} · Qty {p.stock}
+                            {p.sku || '—'} · Qty {formatStockQty(p)}
                           </div>
                         </button>
                       </li>
@@ -819,7 +829,7 @@ export default function StockReport() {
                       {ledger.product.name}
                     </Badge>
                     <Badge variant="outline" className="normal-case font-normal tabular-nums">
-                      Closing {ledger.closingBalance}
+                      Closing {round3(ledger.closingBalance)}
                     </Badge>
                   </>
                 )}
@@ -864,13 +874,13 @@ export default function StockReport() {
                             </TableCell>
                             <TableCell className="py-1.5 font-mono text-xs">{r.ref}</TableCell>
                             <TableCell className="py-1.5 text-right tabular-nums">
-                              {r.qtyIn || '—'}
+                              {r.qtyIn ? round3(r.qtyIn) : '—'}
                             </TableCell>
                             <TableCell className="py-1.5 text-right tabular-nums">
-                              {r.qtyOut || '—'}
+                              {r.qtyOut ? round3(r.qtyOut) : '—'}
                             </TableCell>
                             <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                              {r.balance}
+                              {round3(r.balance)}
                             </TableCell>
                             <TableCell className="py-1.5 text-xs text-muted-foreground truncate max-w-[140px] hidden md:table-cell">
                               {r.note || '—'}

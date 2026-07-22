@@ -55,22 +55,13 @@ type ProfitLossData = {
   }[];
 };
 
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function monthStart() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-}
-
 export default function ProfitLoss() {
   const { canViewProfit } = usePermissions();
   const { formatMoney, formatDate, todayKey: shopToday, monthStartKey, timezone } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
-  const [from, setFrom] = useState(() => monthStartKey?.() || monthStart());
-  const [to, setTo] = useState(() => shopToday?.() || todayKey());
+  const [from, setFrom] = useState(() => monthStartKey());
+  const [to, setTo] = useState(() => shopToday());
   const [data, setData] = useState<ProfitLossData | null>(null);
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
@@ -126,7 +117,9 @@ export default function ProfitLoss() {
     setPreviewHtml(
       buildSimpleA4TableHtml({
         title: 'Profit & Loss',
-        subtitle: `${from} → ${to} · ${s.invoiceCount} invoices · ${s.expenseCount} expenses · Purchases = stock-in spend, not COGS`,
+        subtitle: `${from} → ${to} · ${s.invoiceCount} invoices · ${s.expenseCount} expenses · Purchases = stock-in spend, not COGS${
+          categoryFilter ? ` · Expense detail filtered: ${categoryFilter}` : ''
+        }`,
         shopName: settings?.companyName || 'Payilo POS',
         columns: [
           { key: 'line', label: 'Line' },
@@ -146,14 +139,14 @@ export default function ProfitLoss() {
             })),
           },
           {
-            title: 'Expense Detail',
+            title: categoryFilter ? `Expense Detail (${categoryFilter})` : 'Expense Detail',
             columns: [
               { key: 'date', label: 'Date' },
               { key: 'category', label: 'Category' },
               { key: 'description', label: 'Description' },
               { key: 'amount', label: 'Amount', align: 'right' },
             ],
-            rows: data.expenseRows.map((e) => ({
+            rows: filteredExpenses.map((e) => ({
               date: formatDate(e.date, 'short'),
               category: e.category || '—',
               description: e.description || '—',

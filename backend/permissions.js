@@ -73,6 +73,11 @@ export const ALL_ACTIONS = [
   'discount.apply',
 ];
 
+// Pages that only an admin may ever hold — cashiers must never receive these via
+// permission edits, even through a crafted API payload (mirrors ADMIN_ONLY_PAGES in
+// src/pages/Users.tsx, which only enforces this in the UI).
+export const ADMIN_ONLY_PAGES = ['users', 'templates', 'settings'];
+
 export const CASHIER_DEFAULT_PAGES = [
   'pos',
   'customers',
@@ -103,7 +108,7 @@ export function resolvePermissions(role, permissionsJson) {
       const parsed = JSON.parse(permissionsJson);
       if (Array.isArray(parsed.pages) && Array.isArray(parsed.actions)) {
         return {
-          pages: parsed.pages.filter((p) => ALL_PAGES.includes(p)),
+          pages: parsed.pages.filter((p) => ALL_PAGES.includes(p) && !ADMIN_ONLY_PAGES.includes(p)),
           actions: parsed.actions.filter((a) => ALL_ACTIONS.includes(a)),
         };
       }
@@ -215,12 +220,25 @@ export function stripInvoice(invoice, perms) {
 }
 
 /**
+ * Strip product fields (cost price) the user cannot see — e.g. a cashier's
+ * network tab / devtools should never expose the buy price behind the UI's
+ * hidden Cost column.
+ */
+export function stripProduct(product, perms) {
+  if (!product) return product;
+  if (canPerformAction(perms, 'view.costPrice')) return product;
+  const out = { ...product };
+  delete out.costPrice;
+  return out;
+}
+
+/**
  * @param {unknown} pages
  * @param {unknown} actions
  */
 export function sanitizePermissionsPayload(pages, actions) {
   const safePages = Array.isArray(pages)
-    ? pages.filter((p) => ALL_PAGES.includes(p))
+    ? pages.filter((p) => ALL_PAGES.includes(p) && !ADMIN_ONLY_PAGES.includes(p))
     : [];
   const safeActions = Array.isArray(actions)
     ? actions.filter((a) => ALL_ACTIONS.includes(a))

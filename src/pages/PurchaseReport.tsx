@@ -109,6 +109,14 @@ function suggestionStockLabel(s: {
   return String(Number(s.stock) || 0);
 }
 
+/** suggestQty is always a whole-strip purchase order qty — label it so it's not
+ * mistaken for the tablet-level Str+Tab figures shown in the Stock column. */
+function suggestionQtyLabel(s: { suggestQty: number; unitsPerPack?: number }) {
+  const pack = Number(s.unitsPerPack) || 0;
+  const qty = Number(s.suggestQty) || 0;
+  return pack > 1 ? `${qty} Str` : String(qty);
+}
+
 function lineItemPrice(item: LineItem) {
   return item.tradePrice ?? (item as { costPrice?: number }).costPrice ?? 0;
 }
@@ -253,7 +261,7 @@ export default function PurchaseReport() {
             sku: s.sku || '—',
             stock: suggestionStockLabel(s),
             reorderLevel: s.reorderLevel,
-            suggestQty: s.suggestQty,
+            suggestQty: suggestionQtyLabel(s),
             reason: purchaseSuggestionLabel(s),
           })),
         })
@@ -440,7 +448,7 @@ export default function PurchaseReport() {
                       sku: s.sku || '',
                       stock: suggestionStockLabel(s),
                       reorderLevel: s.reorderLevel,
-                      suggestQty: s.suggestQty,
+                      suggestQty: suggestionQtyLabel(s),
                       reason: purchaseSuggestionLabel(s),
                       expiryDate: s.expiryDate ? String(s.expiryDate).slice(0, 10) : '',
                     }))
@@ -590,7 +598,7 @@ export default function PurchaseReport() {
                         </TableCell>
                         <TableCell className="py-1.5 text-center tabular-nums">{s.reorderLevel}</TableCell>
                         <TableCell className="py-1.5 text-center font-bold tabular-nums text-primary">
-                          {s.suggestQty}
+                          {suggestionQtyLabel(s)}
                         </TableCell>
                         <TableCell className="py-1.5 text-xs">{purchaseSuggestionLabel(s)}</TableCell>
                         <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">

@@ -109,6 +109,25 @@ export function registerAbuzarRoutes(app, db, {
     return resolveReportTz(db, req.query?.tz);
   }
 
+  // Same shop-calendar Day Close gate used for invoice/return delete in server.js —
+  // blocks money/stock-moving creates against an already-closed business day so closed
+  // day totals can't silently drift after the day is "locked". Admins can bypass.
+  function isBusinessDateClosed(dateKey) {
+    if (!dateKey) return false;
+    return !!db.prepare('SELECT id FROM day_closes WHERE business_date = ?').get(dateKey);
+  }
+
+  function blockIfDateClosed(dateKey, req) {
+    if (isBusinessDateClosed(dateKey) && req.user?.role !== 'admin') {
+      return `Cannot save: ${dateKey} is a closed business day. Ask an admin to reopen Day Close first.`;
+    }
+    return null;
+  }
+
+  function blockIfTodayClosed(req) {
+    return blockIfDateClosed(shopTodayKey(db), req);
+  }
+
   function inRangeAt(at, from, to, tz) {
     return inShopDateRange(at, from, to, tz);
   }
@@ -274,7 +293,11 @@ export function registerAbuzarRoutes(app, db, {
   // ---------- Purchase returns ----------
   app.get('/api/purchase-returns', attachUser, requirePage('purchaseReturns'), (req, res) => {
     try {
-      const rows = db.prepare('SELECT * FROM purchase_returns ORDER BY created_at DESC').all();
+      const limit = Math.min(5000, Math.max(1, Number(req.query.limit) || 2000));
+      const offset = Math.max(0, Number(req.query.offset) || 0);
+      const rows = db
+        .prepare('SELECT * FROM purchase_returns ORDER BY created_at DESC LIMIT ? OFFSET ?')
+        .all(limit, offset);
       res.json(rows.map(mapPurchaseReturn));
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -283,6 +306,9 @@ export function registerAbuzarRoutes(app, db, {
 
   app.post('/api/purchase-returns', attachUser, requireAction('purchaseReturns.create'), (req, res) => {
     try {
+      const dayCloseError = blockIfTodayClosed(req);
+      if (dayCloseError) return res.status(400).json({ error: dayCloseError });
+
       const { purchaseId, supplierId, supplierName, items, notes } = req.body;
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'Add at least one item' });
@@ -945,6 +971,8 @@ export function registerAbuzarRoutes(app, db, {
       batchId: rawBatchId,
       fromDisposal,
       allowUndirectedDeduct,
+      expiryDate: newStockExpiryDate,
+      batchNo: newStockBatchNo,
     } = body || {};
 
     const product = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
@@ -1082,14 +1110,16 @@ export function registerAbuzarRoutes(app, db, {
           ).run(stripDelta, batchId);
           syncProductFromBatches(db, product.id);
         } else {
-          // Count surplus / untargeted add: new batch — never inflate FEFO head
-          const exp = product.expiry_date;
+          // Count surplus / untargeted add: new batch — never inflate FEFO head.
+          // Prefer an explicitly supplied expiry (the operator entering fresh stock knows
+          // its real expiry) over the current FEFO head's expiry, which may be stale/unrelated.
+          const exp = (typeof newStockExpiryDate === 'string' && newStockExpiryDate.trim()) || product.expiry_date;
           if (isMissingExpiry(exp)) {
             throw new Error(`Expiry date required to add stock for ${product.name}`);
           }
           const newBatchId = addBatchStock(db, {
             productId: product.id,
-            batchNo: adjBatchNo || product.batch_no || '',
+            batchNo: (typeof newStockBatchNo === 'string' && newStockBatchNo.trim()) || adjBatchNo || product.batch_no || '',
             expiryDate: exp,
             quantity: stripDelta,
             costPrice: product.cost_price,
@@ -1128,13 +1158,13 @@ export function registerAbuzarRoutes(app, db, {
             restoreTabletsToBatch(db, batchId, effectiveLoose, pack);
             syncProductFromBatches(db, product.id);
           } else {
-            const exp = product.expiry_date;
+            const exp = (typeof newStockExpiryDate === 'string' && newStockExpiryDate.trim()) || product.expiry_date;
             if (isMissingExpiry(exp)) {
               throw new Error(`Expiry date required to add stock for ${product.name}`);
             }
             const newBatchId = addBatchStock(db, {
               productId: product.id,
-              batchNo: adjBatchNo || product.batch_no || '',
+              batchNo: (typeof newStockBatchNo === 'string' && newStockBatchNo.trim()) || adjBatchNo || product.batch_no || '',
               expiryDate: exp,
               quantity: 0,
               looseQty: effectiveLoose,
@@ -1332,6 +1362,8 @@ export function registerAbuzarRoutes(app, db, {
 
   app.post('/api/stock-adjustments', attachUser, requireAction('stockAdjust.create'), (req, res) => {
     try {
+      const dayCloseError = blockIfTodayClosed(req);
+      if (dayCloseError) return res.status(400).json({ error: dayCloseError });
       let result;
       const tx = db.transaction(() => {
         // Ignore client bypass flags — only bulk/disposal routes may set them
@@ -1376,6 +1408,8 @@ export function registerAbuzarRoutes(app, db, {
 
   app.post('/api/stock-adjustments/bulk', attachUser, requireAction('stockAdjust.create'), (req, res) => {
     try {
+      const dayCloseError = blockIfTodayClosed(req);
+      if (dayCloseError) return res.status(400).json({ error: dayCloseError });
       const items = req.body?.adjustments;
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'No adjustments to post' });
@@ -1421,6 +1455,8 @@ export function registerAbuzarRoutes(app, db, {
   /** Expired disposal — server sets fromDisposal (client cannot spoof on generic create). */
   app.post('/api/stock-adjustments/disposal', attachUser, requireAction('stockAdjust.create'), (req, res) => {
     try {
+      const dayCloseError = blockIfTodayClosed(req);
+      if (dayCloseError) return res.status(400).json({ error: dayCloseError });
       let result;
       const tx = db.transaction(() => {
         result = createStockAdjustmentRecord({
@@ -1469,6 +1505,9 @@ export function registerAbuzarRoutes(app, db, {
       try {
         const row = db.prepare('SELECT * FROM stock_adjustments WHERE id = ?').get(req.params.id);
         if (!row) return res.status(404).json({ error: 'Adjustment not found' });
+
+        const dayCloseError = blockIfDateClosed(toDateKeyInTz(row.created_at, reportTz(req)), req);
+        if (dayCloseError) return res.status(400).json({ error: dayCloseError });
 
         let product;
         const tx = db.transaction(() => {
@@ -1580,6 +1619,8 @@ export function registerAbuzarRoutes(app, db, {
         typeof expenseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(expenseDate)
           ? expenseDate
           : shopTodayKey(db);
+      const dayCloseError = blockIfDateClosed(date, req);
+      if (dayCloseError) return res.status(400).json({ error: dayCloseError });
       const cat = normalizeExpenseCategory(category);
       const payMethod = normalizeExpenseMethod(method);
       db.prepare(
@@ -1612,6 +1653,8 @@ export function registerAbuzarRoutes(app, db, {
     try {
       const existing = db.prepare('SELECT * FROM expenses WHERE id = ?').get(req.params.id);
       if (!existing) return res.status(404).json({ error: 'Expense not found' });
+      const existingDateCloseError = blockIfDateClosed(existing.expense_date, req);
+      if (existingDateCloseError) return res.status(400).json({ error: existingDateCloseError });
       const { category, description, amount, method, expenseDate, notes } = req.body;
       const amt = roundMoney2(amount != null ? amount : existing.amount);
       if (!(amt > 0)) return res.status(400).json({ error: 'Amount must be greater than 0' });
@@ -1619,6 +1662,8 @@ export function registerAbuzarRoutes(app, db, {
         typeof expenseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(expenseDate)
           ? expenseDate
           : existing.expense_date;
+      const newDateCloseError = blockIfDateClosed(date, req);
+      if (newDateCloseError) return res.status(400).json({ error: newDateCloseError });
       const cat =
         category != null ? normalizeExpenseCategory(category) : existing.category || 'misc';
       const payMethod =
@@ -1651,6 +1696,8 @@ export function registerAbuzarRoutes(app, db, {
     try {
       const row = db.prepare('SELECT * FROM expenses WHERE id = ?').get(req.params.id);
       if (!row) return res.status(404).json({ error: 'Expense not found' });
+      const dayCloseError = blockIfDateClosed(row.expense_date, req);
+      if (dayCloseError) return res.status(400).json({ error: dayCloseError });
       db.prepare('DELETE FROM expenses WHERE id = ?').run(req.params.id);
       writeAudit(db, req, {
         action: 'delete',
@@ -2217,7 +2264,19 @@ export function registerAbuzarRoutes(app, db, {
         return Number(delta) || 0;
       };
 
-      for (const p of db.prepare('SELECT * FROM purchases').all()) {
+      // Movements after `to` are always dropped below (never counted in the opening
+      // balance or the visible range), so bounding the scan to `created_at < to` at
+      // the SQL level is behavior-preserving and avoids paging in the entire
+      // historical table (with every line-item JSON blob) on every ledger view.
+      const { clauses: upperClauses, params: upperParams } = shopRangeWhereSql(
+        null,
+        to,
+        tz,
+        'created_at'
+      );
+      const upperWhereSql = upperClauses.length ? `WHERE ${upperClauses.join(' AND ')}` : '';
+
+      for (const p of db.prepare(`SELECT * FROM purchases ${upperWhereSql}`).all(...upperParams)) {
         for (const item of JSON.parse(p.items || '[]')) {
           if (item.productId !== productId) continue;
           const qty = purchaseLineStockQty(item);
@@ -2232,7 +2291,9 @@ export function registerAbuzarRoutes(app, db, {
           });
         }
       }
-      for (const r of db.prepare('SELECT * FROM purchase_returns').all()) {
+      for (const r of db
+        .prepare(`SELECT * FROM purchase_returns ${upperWhereSql}`)
+        .all(...upperParams)) {
         for (const item of JSON.parse(r.items || '[]')) {
           if (item.productId !== productId) continue;
           const qty = purchaseLineStockQty(item);
@@ -2247,7 +2308,7 @@ export function registerAbuzarRoutes(app, db, {
           });
         }
       }
-      for (const inv of db.prepare('SELECT * FROM invoices').all()) {
+      for (const inv of db.prepare(`SELECT * FROM invoices ${upperWhereSql}`).all(...upperParams)) {
         for (const item of JSON.parse(inv.items || '[]')) {
           if (item.productId !== productId) continue;
           const qty = saleLineStockQty(item, product);
@@ -2262,7 +2323,7 @@ export function registerAbuzarRoutes(app, db, {
           });
         }
       }
-      for (const r of db.prepare('SELECT * FROM returns').all()) {
+      for (const r of db.prepare(`SELECT * FROM returns ${upperWhereSql}`).all(...upperParams)) {
         for (const item of JSON.parse(r.items || '[]')) {
           if (item.productId !== productId) continue;
           const qty = saleLineStockQty(item, product);
@@ -2277,7 +2338,9 @@ export function registerAbuzarRoutes(app, db, {
           });
         }
       }
-      for (const a of db.prepare('SELECT * FROM stock_adjustments').all()) {
+      for (const a of db
+        .prepare(`SELECT * FROM stock_adjustments ${upperWhereSql}`)
+        .all(...upperParams)) {
         if (a.product_id !== productId) continue;
         const delta = Number(a.quantity_delta) || 0;
         const looseDelta = Number(a.loose_qty_delta) || 0;
@@ -2563,14 +2626,16 @@ export function registerAbuzarRoutes(app, db, {
       const from = req.query.from || null;
       const to = req.query.to || null;
       const tz = reportTz(req);
-      const inRange = (at) => inRangeAt(at, from, to, tz);
-      const invoices = db.prepare('SELECT * FROM invoices').all().filter((i) => inRange(i.created_at));
-      const saleReturns = db.prepare('SELECT * FROM returns').all().filter((r) => inRange(r.created_at));
-      const purchases = db.prepare('SELECT * FROM purchases').all().filter((p) => inRange(p.created_at));
+      // Push the date range into SQL so large historical tables aren't fully paged
+      // into memory (with all their line-item JSON) just to filter most rows out.
+      const { clauses: plClauses, params: plParams } = shopRangeWhereSql(from, to, tz, 'created_at');
+      const plWhereSql = plClauses.length ? `WHERE ${plClauses.join(' AND ')}` : '';
+      const invoices = db.prepare(`SELECT * FROM invoices ${plWhereSql}`).all(...plParams);
+      const saleReturns = db.prepare(`SELECT * FROM returns ${plWhereSql}`).all(...plParams);
+      const purchases = db.prepare(`SELECT * FROM purchases ${plWhereSql}`).all(...plParams);
       const purchaseReturns = db
-        .prepare('SELECT * FROM purchase_returns')
-        .all()
-        .filter((r) => inRange(r.created_at));
+        .prepare(`SELECT * FROM purchase_returns ${plWhereSql}`)
+        .all(...plParams);
       const expenses = db.prepare('SELECT * FROM expenses').all().filter((e) => {
         const dayKey = e.expense_date
           ? String(e.expense_date).slice(0, 10)
@@ -2737,14 +2802,14 @@ export function registerAbuzarRoutes(app, db, {
       const from = req.query.from || null;
       const to = req.query.to || null;
       const tz = reportTz(req);
-      const invoices = db
-        .prepare('SELECT * FROM invoices')
-        .all()
-        .filter((i) => inRangeAt(i.created_at, from, to, tz));
-      const returns = db
-        .prepare('SELECT * FROM returns')
-        .all()
-        .filter((r) => inRangeAt(r.created_at, from, to, tz));
+      const { clauses: ipClauses, params: ipParams } = shopRangeWhereSql(from, to, tz, 'created_at');
+      const ipWhereSql = ipClauses.length ? `WHERE ${ipClauses.join(' AND ')}` : '';
+      const invoices = db.prepare(`SELECT * FROM invoices ${ipWhereSql}`).all(...ipParams);
+      const returns = db.prepare(`SELECT * FROM returns ${ipWhereSql}`).all(...ipParams);
+
+      const products = db.prepare('SELECT * FROM products').all();
+      const productById = Object.fromEntries(products.map((p) => [p.id, p]));
+      const catById = Object.fromEntries(products.map((p) => [p.id, p.category || '']));
 
       const map = new Map();
       const bump = (key, patch) => {
@@ -2754,6 +2819,9 @@ export function registerAbuzarRoutes(app, db, {
             productName: patch.productName,
             category: '',
             qtySold: 0,
+            qtySoldTablets: 0,
+            pack: patch.pack || 0,
+            unit: patch.unit || '',
             revenue: 0,
             cost: 0,
             profit: 0,
@@ -2761,24 +2829,43 @@ export function registerAbuzarRoutes(app, db, {
         }
         const row = map.get(key);
         row.qtySold += patch.qtySold || 0;
+        row.qtySoldTablets += patch.qtySoldTablets ?? patch.qtySold ?? 0;
         row.revenue += patch.revenue || 0;
         row.cost += patch.cost || 0;
         row.profit += patch.profit || 0;
         if (patch.productName) row.productName = patch.productName;
         if (patch.productId) row.productId = patch.productId;
+        if (patch.pack) row.pack = patch.pack;
+        if (patch.unit) row.unit = patch.unit;
+      };
+
+      // Strip/loose products mix strip-qty and tablet-qty lines — aggregate in
+      // tablets (base unit) so a running total is coherent, then re-expand to
+      // strip+tab for display using the product's pack size.
+      const lineTablets = (item, product) => {
+        const qty = Number(item.quantity) || 0;
+        const pack = resolveUnitsPerPack(product) || Number(item.unitsPerPack) || 0;
+        if (pack <= 1) return { tablets: qty, pack: 0 };
+        const saleUnit = pickSaleUnit(item, product);
+        return { tablets: saleQtyToTablets(qty, saleUnit, pack), pack };
       };
 
       for (const inv of invoices) {
         const items = JSON.parse(inv.items || '[]');
         for (const item of items) {
           const key = item.productId || item.productName;
+          const product = productById[item.productId];
           const qty = Number(item.quantity) || 0;
+          const { tablets, pack } = lineTablets(item, product);
           const revenue = invoiceLineNetRevenue(item, inv);
           const cost = invoiceLineCogs(item);
           bump(key, {
             productId: item.productId,
             productName: item.productName,
             qtySold: qty,
+            qtySoldTablets: tablets,
+            pack,
+            unit: product?.unit || '',
             revenue,
             cost,
             profit: revenue - cost,
@@ -2791,13 +2878,18 @@ export function registerAbuzarRoutes(app, db, {
         const inv = db.prepare('SELECT * FROM invoices WHERE id = ?').get(ret.invoice_id);
         for (const item of items) {
           const key = item.productId || item.productName;
+          const product = productById[item.productId];
           const qty = Number(item.quantity) || 0;
+          const { tablets, pack } = lineTablets(item, product);
           const revenue = invoiceLineNetRevenue(item, inv || { subtotal: 0, discount: 0 });
           const cost = invoiceLineCogs(item);
           bump(key, {
             productId: item.productId,
             productName: item.productName,
             qtySold: -qty,
+            qtySoldTablets: -tablets,
+            pack,
+            unit: product?.unit || '',
             revenue: -revenue,
             cost: -cost,
             profit: -(revenue - cost),
@@ -2805,8 +2897,6 @@ export function registerAbuzarRoutes(app, db, {
         }
       }
 
-      const products = db.prepare('SELECT id, category FROM products').all();
-      const catById = Object.fromEntries(products.map((p) => [p.id, p.category || '']));
       let rows = [...map.values()]
         .filter((r) => r.qtySold !== 0 || r.revenue !== 0)
         .map((r) => ({
@@ -2821,7 +2911,9 @@ export function registerAbuzarRoutes(app, db, {
       for (const r of rows) {
         const cat = r.category || 'Uncategorized';
         if (!byCategory[cat]) byCategory[cat] = { category: cat, qtySold: 0, revenue: 0, profit: 0 };
-        byCategory[cat].qtySold += r.qtySold;
+        // Category mixes products with different pack sizes (strips vs loose tabs
+        // vs plain units) — tablet-equivalent total is the only coherent sum here.
+        byCategory[cat].qtySold += r.qtySoldTablets;
         byCategory[cat].revenue += r.revenue;
         if (showProfit) byCategory[cat].profit += r.profit || 0;
       }
@@ -2951,19 +3043,36 @@ export function registerAbuzarRoutes(app, db, {
       }
       const trend = Object.values(trendMap).sort((a, b) => a.key.localeCompare(b.key));
 
+      const analyticsProducts = db.prepare('SELECT * FROM products').all();
+      const analyticsProductById = Object.fromEntries(analyticsProducts.map((p) => [p.id, p]));
+      const analyticsLineTablets = (item, product) => {
+        const qty = Number(item.quantity) || 0;
+        const pack = resolveUnitsPerPack(product) || Number(item.unitsPerPack) || 0;
+        if (pack <= 1) return { tablets: qty, pack: 0 };
+        const saleUnit = pickSaleUnit(item, product);
+        return { tablets: saleQtyToTablets(qty, saleUnit, pack), pack };
+      };
+
       const productSales = {};
       for (const inv of invoices) {
         for (const item of parseItems(inv)) {
           const id = item.productId || item.productName;
+          const product = analyticsProductById[item.productId];
+          const { tablets, pack } = analyticsLineTablets(item, product);
           if (!productSales[id]) {
             productSales[id] = {
               productId: item.productId,
               name: item.productName,
               quantity: 0,
+              quantityTablets: 0,
+              pack: 0,
+              unit: product?.unit || '',
               revenue: 0,
             };
           }
           productSales[id].quantity += Number(item.quantity) || 0;
+          productSales[id].quantityTablets += tablets;
+          if (pack) productSales[id].pack = pack;
           productSales[id].revenue += Number(item.total) || 0;
         }
       }
@@ -2971,13 +3080,16 @@ export function registerAbuzarRoutes(app, db, {
         for (const item of parseItems(ret)) {
           const id = item.productId || item.productName;
           if (!productSales[id]) continue;
+          const product = analyticsProductById[item.productId];
+          const { tablets } = analyticsLineTablets(item, product);
           productSales[id].quantity -= Number(item.quantity) || 0;
+          productSales[id].quantityTablets -= tablets;
           productSales[id].revenue -= Number(item.total) || 0;
         }
       }
       const topProducts = Object.values(productSales)
-        .filter((p) => p.quantity > 0)
-        .sort((a, b) => b.quantity - a.quantity)
+        .filter((p) => p.quantityTablets > 0)
+        .sort((a, b) => b.quantityTablets - a.quantityTablets)
         .slice(0, 25);
 
       const defaultReorder = getDefaultReorderLevel(db);

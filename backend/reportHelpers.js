@@ -57,22 +57,22 @@ export function invoiceLineCogs(item) {
   const cost = Number(item.costPrice) || 0;
   const pack = Number(item.unitsPerPack) || 0;
   const allocs = item.batchAllocations;
+  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
   if (Array.isArray(allocs) && allocs.length) {
     if (pack > 1) {
-      return allocs.reduce(
-        (s, a) => s + (Number(a.qty) || 0) * ((Number(a.costPrice) || 0) / pack),
-        0
+      return round2(
+        allocs.reduce((s, a) => s + (Number(a.qty) || 0) * ((Number(a.costPrice) || 0) / pack), 0)
       );
     }
-    return allocs.reduce((s, a) => s + (Number(a.qty) || 0) * (Number(a.costPrice) || 0), 0);
+    return round2(allocs.reduce((s, a) => s + (Number(a.qty) || 0) * (Number(a.costPrice) || 0), 0));
   }
   // Legacy pack/loose: stored costPrice was strip cost while qty was tablets
   const saleUnit = item.saleUnit || 'strip';
   if (pack > 1 && saleUnit === 'loose' && cost > 0) {
     const sell = Number(item.sellingPrice) || 0;
-    if (sell > 0 && cost > sell * 1.5) return (cost / pack) * qty;
+    if (sell > 0 && cost > sell * 1.5) return round2((cost / pack) * qty);
   }
-  return cost * qty;
+  return round2(cost * qty);
 }
 
 /** Net line revenue after allocating bill discount by line share of subtotal. */

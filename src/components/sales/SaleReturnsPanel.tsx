@@ -29,6 +29,7 @@ import { Invoice, InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { proportionalReturnTax } from '@/lib/tax';
+import { formatSaleQtyLabel } from '@/lib/looseStock';
 import {
   RotateCcw,
   Search,
@@ -151,7 +152,12 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
         }
         return prev.map((c) =>
           c.productId === item.productId
-            ? { ...c, quantity: next, total: next * c.sellingPrice, maxQuantity: maxQty }
+            ? {
+                ...c,
+                quantity: next,
+                total: Math.round(next * c.sellingPrice * 100) / 100,
+                maxQuantity: maxQty,
+              }
             : c
         );
       }
@@ -163,7 +169,7 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
           quantity: addQty,
           costPrice: item.costPrice,
           sellingPrice: item.sellingPrice,
-          total: addQty * item.sellingPrice,
+          total: Math.round(addQty * item.sellingPrice * 100) / 100,
           maxQuantity: maxQty,
         },
       ];
@@ -176,7 +182,7 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
         .map((c) => {
           if (c.productId !== productId) return c;
           const next = Math.max(0, Math.min(c.maxQuantity, Math.floor(qty)));
-          return { ...c, quantity: next, total: next * c.sellingPrice };
+          return { ...c, quantity: next, total: Math.round(next * c.sellingPrice * 100) / 100 };
         })
         .filter((c) => c.quantity > 0)
     );
@@ -364,7 +370,7 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, selectedInvoice, returnCart, isSubmitting, canCreate]);
+  }, [deleteTarget, selectedInvoice, returnCart, isSubmitting, canCreate, dayClosed, refundTotal, notes]);
 
   return (
     <>
@@ -531,7 +537,11 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
                             />
                           </TableCell>
                         )}
-                        <TableCell className="py-1.5 text-center tabular-nums">{item.quantity}</TableCell>
+                        <TableCell className="py-1.5 text-center tabular-nums">
+                          {item.saleUnit && item.unitsPerPack
+                            ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
+                            : item.quantity}
+                        </TableCell>
                         <TableCell className="py-1.5 text-center tabular-nums">{already}</TableCell>
                         <TableCell
                           className={cn(
@@ -876,7 +886,11 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
                             <BatchDetailLines allocations={restore} formatDate={formatDate} className="mt-0.5" />
                           )}
                         </TableCell>
-                        <TableCell className="py-1 text-center tabular-nums">{item.quantity}</TableCell>
+                        <TableCell className="py-1 text-center tabular-nums">
+                          {sold?.saleUnit && sold?.unitsPerPack
+                            ? formatSaleQtyLabel(item.quantity, sold.saleUnit, sold.unitsPerPack)
+                            : item.quantity}
+                        </TableCell>
                         <TableCell className="py-1 text-right tabular-nums">
                           {formatMoney(item.total)}
                         </TableCell>

@@ -42,11 +42,22 @@ export function LabelsPanel() {
     const tpl = mergePrintTemplate(settings?.templateConfig);
     return tpl.thermal.paperWidth === '80mm' ? '80mm' : '58mm';
   });
+  const paperWidthSyncedRef = useRef(false);
   const requestIdRef = useRef(0);
 
   useEffect(() => {
     setIncludeBatchExpiry(showBatchExpiry);
   }, [showBatchExpiry]);
+
+  // Print settings load asynchronously after mount — the useState initializer above
+  // only ran with whatever was available at first render (often nothing yet). Sync
+  // once when settings actually arrive so the default reflects the saved template.
+  useEffect(() => {
+    if (paperWidthSyncedRef.current || !settings) return;
+    paperWidthSyncedRef.current = true;
+    const tpl = mergePrintTemplate(settings.templateConfig);
+    setPaperWidth(tpl.thermal.paperWidth === '80mm' ? '80mm' : '58mm');
+  }, [settings]);
 
   useEffect(() => {
     const delay = searchTerm.trim() ? 220 : 0;

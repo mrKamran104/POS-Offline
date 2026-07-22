@@ -479,7 +479,7 @@ export default function Payables() {
                     size="sm"
                     variant="ghost"
                     className="h-7 text-xs"
-                    onClick={() => setPayAmount(String(ledger.balance))}
+                    onClick={() => setPayAmount((Math.round(ledger.balance * 100) / 100).toFixed(2))}
                   >
                     Fill full balance ({formatMoney(ledger.balance)})
                   </Button>

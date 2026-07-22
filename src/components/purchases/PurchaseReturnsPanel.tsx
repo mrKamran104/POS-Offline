@@ -563,7 +563,7 @@ export function PurchaseReturnsPanel({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, lines, saving]);
+  }, [deleteTarget, lines, saving, notes, subtotal, supplierId, supplierName, purchaseId, selectedPurchase, dayClosed]);
 
   useEffect(() => {
     if (!onActionsChange) return;
@@ -574,7 +574,7 @@ export function PurchaseReturnsPanel({
     });
     return () => onActionsChange(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onActionsChange, lines.length, saving]);
+  }, [onActionsChange, lines, saving, notes, subtotal, supplierId, supplierName, purchaseId, selectedPurchase, dayClosed]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">

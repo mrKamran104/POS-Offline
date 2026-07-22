@@ -40,6 +40,7 @@ import {
   resolvePackQty,
 } from '@/lib/looseStock';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import type { Product, ProductBatch, StockAdjustment } from '@/types/pos';
 
 const REASONS = [
@@ -84,6 +85,7 @@ export default function StockAdjust() {
   const { mergeProducts, patchProductStock, applyProductStocks } = usePOS();
   const { can } = usePermissions();
   const { formatDate, showBatchExpiry } = useShopLocale();
+  const { dayClosed } = useDayClosedStatus();
   const { toast } = useToast();
 
   const [rows, setRows] = useState<StockAdjustment[]>([]);
@@ -104,6 +106,8 @@ export default function StockAdjust() {
   const [productBatches, setProductBatches] = useState<ProductBatch[]>([]);
   const [batchId, setBatchId] = useState('');
   const [batchesLoading, setBatchesLoading] = useState(false);
+  const [newStockExpiry, setNewStockExpiry] = useState('');
+  const [newStockBatchNo, setNewStockBatchNo] = useState('');
   const requestIdRef = useRef(0);
 
   const packQty = selectedProduct ? resolvePackQty(selectedProduct) : null;
@@ -169,7 +173,10 @@ export default function StockAdjust() {
     setSearchTerm(p.name);
     setMatches([]);
     setBatchId('');
+    setQtyDelta('');
     setLooseDelta('');
+    setNewStockExpiry('');
+    setNewStockBatchNo('');
   };
 
   useEffect(() => {
@@ -205,6 +212,12 @@ export default function StockAdjust() {
     showBatchExpiry && !!selectedProduct && hasAnyDelta && productBatches.length > 0;
   const needsBatchPick =
     showBatchPicker && (stripDeltaVal < 0 || looseDeltaVal < 0);
+  // Adding new stock (surplus/opening, no specific existing batch chosen) creates a fresh
+  // batch server-side — the operator must supply that batch's real expiry rather than
+  // silently inheriting the FEFO head's (possibly unrelated/stale) expiry date.
+  const isPositiveAdd = stripDeltaVal > 0 || looseDeltaVal > 0;
+  const needsNewStockExpiry =
+    showBatchExpiry && !!selectedProduct && isPositiveAdd && !batchId;
 
   const batchOptions = useMemo(() => {
     const pack = packQty && packQty > 1 ? packQty : 0;
@@ -252,6 +265,20 @@ export default function StockAdjust() {
       toast({ title: 'Select batch to deduct from', variant: 'destructive' });
       return;
     }
+    if (needsNewStockExpiry && !newStockExpiry.trim()) {
+      toast({
+        title: 'Expiry date required',
+        description: `Adding new stock for ${selectedProduct.name} needs an expiry date.`,
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (dayClosed) {
+      toast({
+        title: 'Day already closed',
+        description: 'Adjustment will still save — reopen day close if this date should stay open.',
+      });
+    }
     setSaving(true);
     try {
       const created = (await api.createStockAdjustment({
@@ -261,6 +288,8 @@ export default function StockAdjust() {
         reason,
         notes: notes.trim() || undefined,
         batchId: showBatchPicker && batchId ? batchId : undefined,
+        expiryDate: needsNewStockExpiry ? newStockExpiry.trim() : undefined,
+        batchNo: needsNewStockExpiry && newStockBatchNo.trim() ? newStockBatchNo.trim() : undefined,
       })) as AdjResponse;
 
       if (created.product) {
@@ -282,6 +311,8 @@ export default function StockAdjust() {
       setSearchTerm('');
       setReason('adjustment');
       setBatchId('');
+      setNewStockExpiry('');
+      setNewStockBatchNo('');
       await load();
     } catch (error: unknown) {
       toast({
@@ -302,8 +333,12 @@ export default function StockAdjust() {
     needsBatchPick,
     batchId,
     showBatchPicker,
+    needsNewStockExpiry,
+    newStockExpiry,
+    newStockBatchNo,
     reason,
     notes,
+    dayClosed,
     toast,
     applyProductStocks,
     patchProductStock,
@@ -373,6 +408,12 @@ export default function StockAdjust() {
           ) : undefined
         }
       />
+
+      {dayClosed && (
+        <div className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+          Today is day-closed — new adjustments still save; reopen Day Close if this date should stay open.
+        </div>
+      )}
 
       {showBatchExpiry && canCreate && (
         <ExpiredDisposalPanel
@@ -494,6 +535,30 @@ export default function StockAdjust() {
               disabled={!canCreate}
             />
           </div>
+        )}
+        {needsNewStockExpiry && (
+          <>
+            <div className="flex flex-col gap-1">
+              <Label className="text-xs font-semibold">New stock expiry *</Label>
+              <Input
+                type="date"
+                value={newStockExpiry}
+                onChange={(e) => setNewStockExpiry(e.target.value)}
+                className="h-9"
+                disabled={!canCreate}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label className="text-xs font-semibold">Batch no. (optional)</Label>
+              <Input
+                value={newStockBatchNo}
+                onChange={(e) => setNewStockBatchNo(e.target.value)}
+                placeholder="e.g. B-2201"
+                className="h-9"
+                disabled={!canCreate}
+              />
+            </div>
+          </>
         )}
         <div className="flex flex-col gap-1 col-span-2 md:col-span-4">
           <Label className="text-xs font-semibold">Notes</Label>

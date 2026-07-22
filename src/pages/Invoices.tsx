@@ -7,6 +7,7 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { printThermalReceipt, printA4Invoice } from '@/lib/print';
 import { formatPaymentSplitLabel } from '@/lib/paymentSplit';
+import { formatSaleQtyLabel } from '@/lib/looseStock';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -797,7 +798,9 @@ export default function Invoices() {
                         </TableCell>
                         <TableCell className="py-1 font-medium">{item.productName}</TableCell>
                         <TableCell className="py-1 text-center tabular-nums">
-                          {item.quantity}
+                          {item.saleUnit && item.unitsPerPack
+                            ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
+                            : item.quantity}
                         </TableCell>
                         <TableCell className="py-1 text-right tabular-nums">
                           {formatMoney(item.sellingPrice)}

@@ -97,12 +97,28 @@ export function AgingOverviewPanel({
     });
   }, [data, search, minBalance, bucketFilter]);
 
+  // Preview must total what's actually printed — `data.totalBalance` / `data.buckets`
+  // are unfiltered period totals and would mislead once search/min-balance/bucket
+  // filters are applied (screen already shows filteredRows only).
+  const filteredTotals = useMemo(() => {
+    const buckets: Record<string, number> = {};
+    let total = 0;
+    for (const r of filteredRows) {
+      total += Number(r.balance) || 0;
+      buckets[r.bucket] = (buckets[r.bucket] || 0) + (Number(r.balance) || 0);
+    }
+    return { total, buckets };
+  }, [filteredRows]);
+
+  const isFiltered =
+    !!search.trim() || !!minBalance.trim() || bucketFilter !== 'all';
+
   const handlePreview = () => {
     if (!data) return;
     setPreviewHtml(
       buildSimpleA4TableHtml({
         title: 'Receivables Aging',
-        subtitle: `Total outstanding ${formatMoney(data.totalBalance)} · Showing ${filteredRows.length}`,
+        subtitle: `${isFiltered ? 'Filtered total' : 'Total outstanding'} ${formatMoney(filteredTotals.total)} · Showing ${filteredRows.length}${isFiltered ? ` of ${data.rows.length}` : ''}`,
         shopName: settings?.companyName || 'Payilo POS',
         columns: [
           { key: 'customerName', label: 'Customer' },
@@ -110,6 +126,7 @@ export function AgingOverviewPanel({
           { key: 'balance', label: 'Balance', align: 'right' },
           { key: 'daysOutstanding', label: 'Days', align: 'right' },
           { key: 'bucket', label: 'Bucket' },
+          { key: 'oldest', label: 'Oldest' },
         ],
         rows: filteredRows.map((r) => ({
           customerName: r.customerName,
@@ -117,8 +134,9 @@ export function AgingOverviewPanel({
           balance: formatMoney(r.balance),
           daysOutstanding: r.daysOutstanding,
           bucket: r.bucket,
+          oldest: r.oldestCreditAt ? formatDate(r.oldestCreditAt, 'short') : '—',
         })),
-        footerNote: BUCKET_KEYS.map((k) => `${k}: ${formatMoney(data.buckets[k] || 0)}`).join(' · '),
+        footerNote: BUCKET_KEYS.map((k) => `${k}: ${formatMoney(filteredTotals.buckets[k] || 0)}`).join(' · '),
       })
     );
     setPreviewOpen(true);

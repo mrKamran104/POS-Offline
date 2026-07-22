@@ -49,6 +49,7 @@ import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { computeBillTax } from '@/lib/tax';
 import { mergePrintTemplate } from '@/lib/print/types';
@@ -81,6 +82,7 @@ export default function Quotations() {
   const { customers, mergeProducts, refreshData } = usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
+  const { dayClosed } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -385,6 +387,12 @@ export default function Quotations() {
       });
       return;
     }
+    if (dayClosed) {
+      toast({
+        title: 'Day already closed',
+        description: 'Sale will still be created — reopen day close if this date should stay open.',
+      });
+    }
     setConverting(true);
     try {
       const result = await api.convertQuotation(convertTarget.id, {
@@ -506,7 +514,23 @@ export default function Quotations() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, convertTarget, lines, saving, searchTerm, productMatches, editingId]);
+  }, [
+    deleteTarget,
+    convertTarget,
+    lines,
+    saving,
+    searchTerm,
+    productMatches,
+    editingId,
+    customerId,
+    customerName,
+    subtotal,
+    discountNum,
+    taxAmount,
+    total,
+    notes,
+    editingNumber,
+  ]);
 
   const canSave = editingId ? can('quotations.edit') : can('quotations.create');
 
@@ -1034,6 +1058,11 @@ export default function Quotations() {
                       </li>
                     ))}
                   </ul>
+                )}
+                {dayClosed && (
+                  <p className="text-xs font-semibold text-amber-600">
+                    Today's day is already closed — the sale will still be created.
+                  </p>
                 )}
               </div>
             </AlertDialogDescription>

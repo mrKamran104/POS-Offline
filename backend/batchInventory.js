@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { sanitizeTemplateConfig } from './printLimits.js';
 import { isExpiredProduct, isMissingExpiry } from './expiry.js';
+import { readShopTimezone } from './dateKey.js';
 import {
   resolveUnitsPerPack,
   restoreTabletsToBatch,
@@ -138,9 +139,23 @@ export function addBatchStock(db, { productId, batchNo, expiryDate, quantity, lo
   const cost = Number(costPrice) || 0;
   const existing = findMatchingBatch(db, productId, bn, exp);
   if (existing) {
+    // Weighted average cost (by tablet-equivalent units), not last-write-wins —
+    // otherwise a small top-up receipt at a different trade price would silently
+    // re-price the entire remaining batch (and its COGS) at the new cost.
+    const pack0 = resolveUnitsPerPack(db.prepare('SELECT * FROM products WHERE id = ?').get(productId)) || 1;
+    const existingUnits = (Number(existing.quantity) || 0) * pack0 + (Number(existing.loose_qty) || 0);
+    const addedUnits = qty * pack0 + loose;
+    const existingCost = Number(existing.cost_price) || 0;
+    const newCost = cost || existingCost;
+    const blendedCost =
+      existingUnits + addedUnits > 0
+        ? Math.round(
+            (((existingUnits * existingCost + addedUnits * newCost) / (existingUnits + addedUnits)) || newCost) * 10000
+          ) / 10000
+        : newCost;
     db.prepare(
       `UPDATE product_batches SET quantity = quantity + ?, loose_qty = COALESCE(loose_qty, 0) + ?, cost_price = ?, updated_at = datetime('now') WHERE id = ?`
-    ).run(qty, loose, cost || existing.cost_price, existing.id);
+    ).run(qty, loose, blendedCost, existing.id);
     if (loose > 0) {
       const pack = resolveUnitsPerPack(db.prepare('SELECT * FROM products WHERE id = ?').get(productId)) || 0;
       if (pack > 1) {
@@ -201,13 +216,33 @@ export function reduceBatchStock(db, batchId, quantity, { exact = false } = {}) 
   return take;
 }
 
+/**
+ * FEFO order with a twist: already-expired batches are pushed to the back of the
+ * queue. Selling should always prefer good, non-expired stock first — an expired
+ * batch sitting at the front of the calendar-expiry order must not block (or
+ * consume ahead of) stock that's still sellable. Expired batches are only used
+ * as a last resort when no good stock remains (e.g. after a manager override).
+ */
+function orderFefoForSale(batches, timeZone) {
+  const nonExpired = [];
+  const expired = [];
+  for (const batch of batches) {
+    if (isExpiredProduct(batch.expiry_date, new Date(), timeZone)) {
+      expired.push(batch);
+    } else {
+      nonExpired.push(batch);
+    }
+  }
+  return [...nonExpired, ...expired];
+}
+
 export function deductFefo(db, productId, quantityNeeded) {
   const need = Math.max(0, Number(quantityNeeded) || 0);
   if (need <= 0) return [];
 
   ensureBatchesFromProduct(db, productId);
 
-  const batches = db
+  const rawBatches = db
     .prepare(
       `SELECT * FROM product_batches
        WHERE product_id = ? AND (quantity > 0 OR loose_qty > 0)
@@ -217,6 +252,7 @@ export function deductFefo(db, productId, quantityNeeded) {
          created_at ASC`
     )
     .all(productId);
+  const batches = orderFefoForSale(rawBatches, readShopTimezone(db));
 
   let remaining = need;
   const allocations = [];
@@ -279,7 +315,7 @@ export function validateBatchSaleItem(db, batchId, productName, { allowExpired =
     if (isMissingExpiry(batch.expiry_date)) {
       return { ok: false, error: `${productName} has no expiry date. Add it in Products or Purchases.` };
     }
-    if (isExpiredProduct(batch.expiry_date)) {
+    if (isExpiredProduct(batch.expiry_date, new Date(), readShopTimezone(db))) {
       const key = String(batch.expiry_date).slice(0, 10);
       return {
         ok: false,
@@ -294,13 +330,37 @@ export function validateBatchSaleItem(db, batchId, productName, { allowExpired =
  * Restore sale allocations to batches.
  * For pack>1 loose sales, allocation.qty is tablets (saleUnit: 'loose').
  */
-export function restoreBatchAllocations(db, allocations) {
+export function restoreBatchAllocations(db, allocations, fallbackProductId = null) {
   const touched = new Set();
   for (const alloc of allocations || []) {
     const qty = Number(alloc.qty) || 0;
     if (qty <= 0 || !alloc.batchId) continue;
     const batch = db.prepare('SELECT * FROM product_batches WHERE id = ?').get(alloc.batchId);
-    if (!batch) continue;
+    if (!batch) {
+      // The batch this sale came from no longer exists (deleted/merged since).
+      // Land it in a synthetic "RTN" batch — product.stock is derived from batch
+      // rows in batch mode, so writing to the product directly would just be
+      // overwritten by the syncProductFromBatches() call below.
+      const pid = alloc.productId || fallbackProductId;
+      if (pid) {
+        const product = db.prepare('SELECT * FROM products WHERE id = ?').get(pid);
+        const pack = resolveUnitsPerPack(product) || Number(alloc.unitsPerPack) || 0;
+        const saleUnit = alloc.saleUnit || (pack > 1 ? 'loose' : 'strip');
+        const tablets = pack > 1 ? saleQtyToTablets(qty, saleUnit, pack) : qty;
+        const stripsBack = pack > 1 ? Math.floor(tablets / pack) : qty;
+        const looseBack = pack > 1 ? tablets % pack : 0;
+        addBatchStock(db, {
+          productId: pid,
+          batchNo: 'RTN',
+          expiryDate: product?.expiry_date || null,
+          quantity: stripsBack,
+          looseQty: looseBack,
+          costPrice: Number(alloc.costPrice) || product?.cost_price || 0,
+        });
+        touched.add(pid);
+      }
+      continue;
+    }
     const product = db.prepare('SELECT * FROM products WHERE id = ?').get(batch.product_id);
     const pack = resolveUnitsPerPack(product) || Number(alloc.unitsPerPack) || 0;
     const saleUnit = alloc.saleUnit || (pack > 1 ? 'loose' : 'strip');
@@ -320,21 +380,32 @@ export function restoreBatchAllocations(db, allocations) {
 
 export function validateFefoSaleItem(db, productId, productName) {
   ensureBatchesFromProduct(db, productId);
-  const head = getFefoHeadBatch(db, productId);
-  if (!head) {
+  const inStock = getProductBatches(db, productId, { inStockOnly: true });
+  if (inStock.length === 0) {
     return { ok: false, error: `${productName} has no batch stock.` };
   }
-  if (isMissingExpiry(head.expiry_date)) {
+
+  const tz = readShopTimezone(db);
+  // Don't just look at the FEFO head — an expired batch sitting earliest in the
+  // expiry queue must not block a sale when a later, still-good batch has stock.
+  const sellable = inStock.find(
+    (b) => !isMissingExpiry(b.expiryDate) && !isExpiredProduct(b.expiryDate, new Date(), tz)
+  );
+  if (sellable) {
+    return { ok: true, head: { id: sellable.id, batch_no: sellable.batchNo, expiry_date: sellable.expiryDate } };
+  }
+
+  // Every batch with stock is either expired or missing expiry — report the
+  // earliest (FEFO head) as the reason, same message as before.
+  const head = inStock[0];
+  if (isMissingExpiry(head.expiryDate)) {
     return { ok: false, error: `${productName} has no expiry date. Add it in Products or Purchases.` };
   }
-  if (isExpiredProduct(head.expiry_date)) {
-    const key = String(head.expiry_date).slice(0, 10);
-    return {
-      ok: false,
-      error: `${productName} is expired (${key}). Remove from shelf — sale blocked.`,
-    };
-  }
-  return { ok: true, head };
+  const key = String(head.expiryDate).slice(0, 10);
+  return {
+    ok: false,
+    error: `${productName} is expired (${key}). Remove from shelf — sale blocked.`,
+  };
 }
 
 export function upsertProductOpeningBatch(db, productId, { batchNo, expiryDate, quantity, looseQty = 0, costPrice }) {
@@ -385,6 +456,10 @@ export function restoreSaleReturn(db, soldItem, returnQty) {
     const allocQty = Number(alloc.qty) || 0;
     const take = Math.min(remaining, allocQty);
     if (take <= 0) continue;
+    // A batch that no longer exists must not silently swallow the restore — only
+    // count it as done once we know it actually landed somewhere (batch or product).
+    const batchExists = !!db.prepare('SELECT id FROM product_batches WHERE id = ?').get(alloc.batchId);
+    if (!batchExists) continue;
     if (pack > 1) {
       restoreTabletsToBatch(db, alloc.batchId, take, pack);
     } else {
@@ -394,10 +469,22 @@ export function restoreSaleReturn(db, soldItem, returnQty) {
     }
     remaining -= take;
   }
-  if (remaining > 0 && allocations[0]?.batchId && pack <= 1) {
-    db.prepare(
-      `UPDATE product_batches SET quantity = quantity + ?, updated_at = datetime('now') WHERE id = ?`
-    ).run(remaining, allocations[0].batchId);
+  // Anything left over (missing batches, or overflow past what the batches
+  // recorded) goes into a synthetic "RTN" batch rather than being dropped —
+  // product.stock is derived from batch rows in batch mode, so writing to the
+  // product directly here would just get overwritten by the sync below.
+  if (remaining > 0) {
+    const product = db.prepare('SELECT * FROM products WHERE id = ?').get(soldItem.productId);
+    const stripsBack = pack > 1 ? Math.floor(remaining / pack) : remaining;
+    const looseBack = pack > 1 ? remaining % pack : 0;
+    addBatchStock(db, {
+      productId: soldItem.productId,
+      batchNo: 'RTN',
+      expiryDate: product?.expiry_date || null,
+      quantity: stripsBack,
+      looseQty: looseBack,
+      costPrice: Number(soldItem.costPrice) || product?.cost_price || 0,
+    });
   }
   syncProductFromBatches(db, soldItem.productId);
 }
@@ -406,7 +493,16 @@ export function applyStockDeltaBatchMode(db, productId, delta, { costPrice, batc
   const change = Number(delta) || 0;
   if (!change) return;
   if (change > 0) {
-    const head = getFefoHeadBatch(db, productId);
+    const tz = readShopTimezone(db);
+    // Prefer landing surplus stock on a non-expired batch — piling it onto an
+    // already-expired FEFO head would keep good stock "behind" expired stock.
+    const inStock = getProductBatches(db, productId, { inStockOnly: true });
+    const sellableHead = inStock.find(
+      (b) => !isMissingExpiry(b.expiryDate) && !isExpiredProduct(b.expiryDate, new Date(), tz)
+    );
+    const head = sellableHead
+      ? { id: sellableHead.id, batch_no: sellableHead.batchNo, expiry_date: sellableHead.expiryDate }
+      : getFefoHeadBatch(db, productId);
     if (head?.id) {
       db.prepare(
         `UPDATE product_batches SET quantity = quantity + ?, updated_at = datetime('now') WHERE id = ?`

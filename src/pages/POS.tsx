@@ -208,6 +208,10 @@ export default function POS() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [printReceipt, setPrintReceipt] = useState(true);
   const [checkingOut, setCheckingOut] = useState(false);
+  // Synchronous lock — `checkingOut` state only updates on the next render, so two
+  // F9/Enter presses in the same tick (before React re-renders) can both slip past
+  // an `if (checkingOut) return;` check and post the same bill twice.
+  const checkingOutRef = useRef(false);
   const [heldOpen, setHeldOpen] = useState(false);
   const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -298,12 +302,17 @@ export default function POS() {
         if (item.rateLocked) return item;
         const product = products.find((p) => p.id === item.productId);
         if (!product) return item;
-        const unitPrice = getUnitPrice(product, priceMode);
+        const stripCatalog = getUnitPrice(product, priceMode);
+        // A loose/tablet line must scale the strip catalog price down per-tablet —
+        // otherwise switching retail/wholesale re-prices a loose line at the full
+        // strip price (e.g. 1 tablet billed at the 10-tablet strip price).
+        const pack = getPack(product);
+        const unitPrice = unitPriceForSale(stripCatalog, item.saleUnit || 'strip', pack);
         if (Math.abs(item.sellingPrice - unitPrice) < 0.001) return item;
         return {
           ...item,
           sellingPrice: unitPrice,
-          total: item.quantity * unitPrice,
+          total: Math.round(item.quantity * unitPrice * 100) / 100,
         };
       })
     );
@@ -935,7 +944,7 @@ export default function POS() {
   }, [paymentMethod, total]);
 
   const saveBill = async (managerOverridePin?: string) => {
-    if (checkingOut) return;
+    if (checkingOutRef.current) return;
     const effectivePin = managerOverridePin || checkoutPinRef.current;
     const hasOverrideLines = cart.some((line) => line.expiryOverride);
     if (cart.length === 0) {
@@ -986,6 +995,7 @@ export default function POS() {
       }
     }
 
+    checkingOutRef.current = true;
     setCheckingOut(true);
     try {
       const netTotal = total;
@@ -1060,15 +1070,20 @@ export default function POS() {
             : 'Ready for next bill',
       });
       searchRef.current?.focus();
-    } catch {
-      toast({ title: 'Failed to save bill', variant: 'destructive' });
+    } catch (error) {
+      toast({
+        title: 'Failed to save bill',
+        description: error instanceof Error ? error.message : undefined,
+        variant: 'destructive',
+      });
     } finally {
+      checkingOutRef.current = false;
       setCheckingOut(false);
     }
   };
 
   const requestSaveBill = () => {
-    if (checkingOut) return;
+    if (checkingOutRef.current) return;
     if (cart.length === 0) {
       toast({ title: 'Bill is empty', variant: 'destructive' });
       return;

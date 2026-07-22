@@ -208,14 +208,25 @@ export function ExpiryLossReportPanel({ canViewCostPrice }: Props) {
           <Badge variant="secondary" className="h-7 tabular-nums">
             Events {data.totals.rowCount}
           </Badge>
-          <Badge variant="outline" className="h-7 tabular-nums gap-1">
+          {/* Disposal qty is tablet-equivalent (strips × pack + loose tabs), return qty is
+              purchase-unit (strip) count — different products/basis, so these two totals
+              are not directly comparable and must never be added together. */}
+          <Badge
+            variant="outline"
+            className="h-7 tabular-nums gap-1"
+            title="Sum of tablets for strip items + units for non-strip items"
+          >
             <Trash2 className="h-3 w-3 text-destructive" />
-            Disposed {data.totals.disposalQty}
+            Disposed {Math.round(data.totals.disposalQty * 100) / 100} tab-equiv.
             {canViewCostPrice && ` · ${formatMoney(data.totals.disposalLoss)}`}
           </Badge>
-          <Badge variant="outline" className="h-7 tabular-nums gap-1">
+          <Badge
+            variant="outline"
+            className="h-7 tabular-nums gap-1"
+            title="Sum of purchase strips/units returned to supplier"
+          >
             <RotateCcw className="h-3 w-3" />
-            Returned {data.totals.returnQty}
+            Returned {Math.round(data.totals.returnQty * 100) / 100} strip-equiv.
             {canViewCostPrice && ` · ${formatMoney(data.totals.returnValue)}`}
           </Badge>
         </div>

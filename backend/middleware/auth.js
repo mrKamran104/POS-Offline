@@ -4,7 +4,7 @@ import {
   resolvePermissions,
 } from '../permissions.js';
 
-function extractSessionToken(req) {
+export function extractSessionToken(req) {
   const header = req.headers['x-session-token'];
   if (header && String(header).trim()) return String(header).trim();
 

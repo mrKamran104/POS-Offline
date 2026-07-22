@@ -158,8 +158,10 @@ export function PriceListPanel() {
     });
   };
 
+  const savingRef = useRef(false);
+
   const handleSave = async () => {
-    if (!can('priceList.update')) return;
+    if (!can('priceList.update') || savingRef.current) return;
     const toSave = Object.values(pendingRef.current).filter(isRowDirty);
     if (toSave.length === 0) {
       toast({ title: 'No price changes' });
@@ -170,6 +172,33 @@ export function PriceListPanel() {
       const cost = parseFloat(r.costPrice);
       const sell = parseFloat(r.sellingPrice);
       const whole = parseFloat(r.wholesalePrice);
+      // A blank/non-numeric field must never silently fall back to 0 — that would
+      // give the item away for free. Selling price is required; cost/wholesale are
+      // optional (blank = leave unset), but if typed they must parse as a number.
+      if (r.sellingPrice.trim() === '' || !Number.isFinite(sell)) {
+        toast({
+          title: 'Selling price is required',
+          description: `${r.name} (${r.sku})`,
+          variant: 'destructive',
+        });
+        return;
+      }
+      if (canViewCostPrice && r.costPrice.trim() !== '' && !Number.isFinite(cost)) {
+        toast({
+          title: 'Invalid cost price',
+          description: `${r.name} (${r.sku})`,
+          variant: 'destructive',
+        });
+        return;
+      }
+      if (r.wholesalePrice.trim() !== '' && !Number.isFinite(whole)) {
+        toast({
+          title: 'Invalid wholesale price',
+          description: `${r.name} (${r.sku})`,
+          variant: 'destructive',
+        });
+        return;
+      }
       if (
         (canViewCostPrice && Number.isFinite(cost) && cost < 0) ||
         (Number.isFinite(sell) && sell < 0) ||
@@ -184,13 +213,16 @@ export function PriceListPanel() {
       }
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const updates = toSave.map((r) => ({
         productId: r.productId,
-        ...(canViewCostPrice ? { costPrice: parseFloat(r.costPrice) || 0 } : {}),
-        sellingPrice: parseFloat(r.sellingPrice) || 0,
-        wholesalePrice: parseFloat(r.wholesalePrice) || 0,
+        ...(canViewCostPrice
+          ? { costPrice: r.costPrice.trim() === '' ? 0 : parseFloat(r.costPrice) }
+          : {}),
+        sellingPrice: parseFloat(r.sellingPrice),
+        wholesalePrice: r.wholesalePrice.trim() === '' ? 0 : parseFloat(r.wholesalePrice),
       }));
       const result = await api.updatePriceList(updates);
       const savedIds = new Set(toSave.map((r) => r.productId));
@@ -208,6 +240,7 @@ export function PriceListPanel() {
         variant: 'destructive',
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -227,7 +260,7 @@ export function PriceListPanel() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saving, dirtyCount, canViewCostPrice]);
+  }, [saving, dirtyCount, canViewCostPrice, page, searchTerm]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">

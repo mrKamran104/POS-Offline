@@ -1,5 +1,6 @@
 import { openPrintDocument, wrapPrintDocument, escapeHtml } from './utils';
 import { A4_BASE_CSS } from './styles';
+import { renderBarcodeSvgMarkup } from './barcode';
 
 export type SimpleReportColumn = {
   key: string;
@@ -100,19 +101,26 @@ export function printThermalLabels(
 ) {
   const width = paperWidth === '58mm' ? '58mm' : '80mm';
   const blocks = items
-    .map(
-      (item) => `
+    .map((item) => {
+      const codeValue = item.barcode || item.sku || '';
+      const barcodeSvg = renderBarcodeSvgMarkup(codeValue, {
+        height: paperWidth === '58mm' ? 26 : 34,
+      });
+      const codeBlock = barcodeSvg
+        ? `<div class="barcode">${barcodeSvg}</div>`
+        : `<div class="code">${escapeHtml(codeValue)}</div>`;
+      return `
     <div class="label">
       <div class="shop">${escapeHtml(shopName)}</div>
       <div class="name">${escapeHtml(item.name)}</div>
       ${item.genericName ? `<div class="generic">${escapeHtml(item.genericName)}</div>` : ''}
       ${item.packSize ? `<div class="pack">${escapeHtml(item.packSize)}</div>` : ''}
-      <div class="code">${escapeHtml(item.barcode || item.sku || '')}</div>
+      ${codeBlock}
       ${item.batchNo ? `<div class="batch">Batch ${escapeHtml(item.batchNo)}</div>` : ''}
       ${item.expiryLabel ? `<div class="exp">Exp ${escapeHtml(item.expiryLabel)}</div>` : ''}
       <div class="price">${escapeHtml(item.priceLabel)}</div>
-    </div>`
-    )
+    </div>`;
+    })
     .join('');
 
   const css = `
@@ -124,6 +132,8 @@ export function printThermalLabels(
     .generic { font-size: 9px; color: #333; margin-top: 1px; font-style: italic; }
     .pack { font-size: 9px; color: #444; margin-top: 1px; }
     .code { font-size: 9px; font-family: monospace; margin-top: 2px; }
+    .barcode { margin-top: 2px; }
+    .barcode svg { max-width: 100%; height: auto; }
     .batch, .exp { font-size: 9px; font-family: monospace; margin-top: 1px; color: #222; }
     .price { font-size: 14px; font-weight: 800; margin-top: 3px; }
     @media print { body { width: ${width}; } }

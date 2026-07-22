@@ -118,16 +118,24 @@ export function StockCountPanel({ onPosted }: Props) {
     );
   }, [rows, search]);
 
+  // A blank field means "not physically counted / unchanged" — it must NOT be treated as
+  // an explicit "0" count (which would silently zero out that item's stock on post).
   const computeVariances = useCallback((source: CountRow[]): Variance[] => {
     return source
       .map((r) => {
         const stripMode = isStripCapable(r);
         const systemStrips = Number(r.stock) || 0;
         const systemLoose = Number(r.looseQty) || 0;
-        const physicalStrips = Number(r.physicalStrips);
-        const physicalLoose = Number(r.physicalLoose);
-        if (!Number.isFinite(physicalStrips) || !Number.isInteger(physicalStrips)) return null;
-        if (stripMode && (!Number.isFinite(physicalLoose) || !Number.isInteger(physicalLoose))) {
+        const stripsRaw = r.physicalStrips.trim();
+        const looseRaw = r.physicalLoose.trim();
+        const stripsProvided = stripsRaw !== '';
+        const looseProvided = stripMode && looseRaw !== '';
+        const physicalStrips = stripsProvided ? Number(stripsRaw) : systemStrips;
+        const physicalLoose = looseProvided ? Number(looseRaw) : systemLoose;
+        if (stripsProvided && (!Number.isFinite(physicalStrips) || !Number.isInteger(physicalStrips))) {
+          return null;
+        }
+        if (looseProvided && (!Number.isFinite(physicalLoose) || !Number.isInteger(physicalLoose))) {
           return null;
         }
         if (physicalStrips < 0 || (stripMode && physicalLoose < 0)) return null;
@@ -302,17 +310,19 @@ export function StockCountPanel({ onPosted }: Props) {
                   const stripMode = isStripCapable(r);
                   const systemStrips = Number(r.stock) || 0;
                   const systemLoose = Number(r.looseQty) || 0;
-                  const physicalStrips = Number(r.physicalStrips);
-                  const physicalLoose = Number(r.physicalLoose);
+                  const stripsRaw = r.physicalStrips.trim();
+                  const looseRaw = r.physicalLoose.trim();
+                  const stripsProvided = stripsRaw !== '';
+                  const looseProvided = stripMode && looseRaw !== '';
+                  const physicalStrips = stripsProvided ? Number(stripsRaw) : systemStrips;
+                  const physicalLoose = looseProvided ? Number(looseRaw) : systemLoose;
                   const stripsValid =
-                    Number.isFinite(physicalStrips) && Number.isInteger(physicalStrips);
+                    !stripsProvided || (Number.isFinite(physicalStrips) && Number.isInteger(physicalStrips));
                   const looseValid =
-                    !stripMode ||
-                    (Number.isFinite(physicalLoose) && Number.isInteger(physicalLoose));
+                    !looseProvided || (Number.isFinite(physicalLoose) && Number.isInteger(physicalLoose));
                   const valid = stripsValid && looseValid;
                   const stripDelta = stripsValid ? physicalStrips - systemStrips : 0;
-                  const looseDelta =
-                    stripMode && looseValid ? physicalLoose - systemLoose : 0;
+                  const looseDelta = stripMode && looseValid ? physicalLoose - systemLoose : 0;
                   const hasVar = stripDelta !== 0 || looseDelta !== 0;
                   const neg = stripDelta < 0 || looseDelta < 0;
                   return (
