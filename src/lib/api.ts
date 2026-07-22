@@ -129,6 +129,7 @@ export const api = {
     address?: string;
     currencySymbol?: string;
     timezone?: string;
+    shopType?: string;
     loadDemo?: boolean;
   }) {
     return fetchAPI('/auth/setup', {
@@ -249,8 +250,25 @@ export const api = {
     return Array.isArray(data) ? data : [];
   },
 
+  async getProductCompanies(): Promise<string[]> {
+    const data = await fetchAPI('/products/companies');
+    return Array.isArray(data) ? data : [];
+  },
+
   async getProduct(id: string) {
     return fetchAPI(`/products/${id}`);
+  },
+
+  async getProductBatches(productId: string) {
+    const data = await fetchAPI(`/products/${productId}/batches`);
+    return Array.isArray(data) ? data : [];
+  },
+
+  async importProducts(payload: { csv: string; mode?: 'upsert' | 'create' }) {
+    return fetchAPI('/products/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   async createProduct(product: {
@@ -260,6 +278,10 @@ export const api = {
     barcodeAlt?: string;
     unit?: string;
     company?: string;
+    genericName?: string;
+    packSize?: string;
+    unitsPerPack?: number;
+    looseQty?: number;
     costPrice: number;
     sellingPrice: number;
     wholesalePrice?: number;
@@ -284,6 +306,10 @@ export const api = {
     barcodeAlt?: string;
     unit?: string;
     company?: string;
+    genericName?: string;
+    packSize?: string;
+    unitsPerPack?: number;
+    looseQty?: number;
     costPrice?: number;
     sellingPrice?: number;
     wholesalePrice?: number;
@@ -478,8 +504,19 @@ export const api = {
     return fetchAPI(`/reports/analytics-summary${s ? `?${s}` : ''}`);
   },
 
+  async getStockInsights() {
+    return fetchAPI('/reports/stock-insights');
+  },
+
   async getInvoiceCount() {
     return fetchAPI('/invoices/count');
+  },
+
+  async verifyManagerPin(pin: string) {
+    return fetchAPI('/auth/verify-manager-pin', {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+    });
   },
 
   async createInvoice(invoice: {
@@ -501,6 +538,7 @@ export const api = {
     easypaisaAmount?: number;
     salesman?: string;
     notes?: string;
+    managerOverridePin?: string;
   }) {
     return fetchAPI('/invoices', {
       method: 'POST',
@@ -635,9 +673,11 @@ export const api = {
   },
   async createStockAdjustment(data: {
     productId: string;
-    quantityDelta: number;
+    quantityDelta?: number;
+    looseQtyDelta?: number;
     reason?: string;
     notes?: string;
+    batchId?: string;
   }) {
     return fetchAPI('/stock-adjustments', { method: 'POST', body: JSON.stringify(data) });
   },
@@ -690,6 +730,20 @@ export const api = {
     if (deadDays != null) q.set('deadDays', String(deadDays));
     if (expiryDays != null) q.set('expiryDays', String(expiryDays));
     return fetchAPI(`/reports/stock?${q}`);
+  },
+  async getExpiryLossReport(params?: {
+    from?: string;
+    to?: string;
+    productId?: string;
+    source?: 'disposal' | 'supplier_return';
+  }) {
+    const q = new URLSearchParams();
+    if (params?.from) q.set('from', params.from);
+    if (params?.to) q.set('to', params.to);
+    if (params?.productId) q.set('productId', params.productId);
+    if (params?.source) q.set('source', params.source);
+    const s = q.toString();
+    return fetchAPI(`/reports/expiry-loss${s ? `?${s}` : ''}`);
   },
   async getStockLedger(params: { productId: string; from?: string; to?: string }) {
     const q = new URLSearchParams();

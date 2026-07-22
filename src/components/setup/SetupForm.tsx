@@ -1,6 +1,7 @@
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
+import { FormFieldTip } from '@/components/FormFieldTip';
 
 export function SetupPanel({
   title,
@@ -50,9 +51,12 @@ export function SetupField({
   return (
     <div className={cn('flex flex-col gap-1 min-w-0', className)}>
       <div className="flex items-center justify-between gap-2 min-h-[16px]">
-        <Label htmlFor={htmlFor} className="text-xs font-semibold text-foreground/80">
-          {label}
-        </Label>
+        <div className="flex items-center gap-1 min-w-0">
+          <Label htmlFor={htmlFor} className="text-xs font-semibold text-foreground/80">
+            {label}
+          </Label>
+          {hint ? <FormFieldTip text={hint} /> : null}
+        </div>
         {counter ? (
           <span
             title={counter}
@@ -68,8 +72,6 @@ export function SetupField({
       {children}
       {error ? (
         <p className="text-[10px] leading-snug text-destructive">{error}</p>
-      ) : hint ? (
-        <p className="text-[10px] leading-snug text-muted-foreground">{hint}</p>
       ) : null}
     </div>
   );

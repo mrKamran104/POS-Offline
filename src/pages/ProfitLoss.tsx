@@ -37,10 +37,12 @@ type ProfitLossData = {
     netProfit: number | null;
     expensesTotal: number;
     purchasesTotal: number;
+    expiryLossTotal: number;
     netAfterExpenses: number | null;
     invoiceCount: number;
     returnCount: number;
     expenseCount: number;
+    expiryLossRows?: number;
   };
   expensesByCategory: { category: string; total: number }[];
   expenseRows: {
@@ -112,11 +114,12 @@ export default function ProfitLoss() {
       { line: 'Net sales', amount: formatMoney(s.netSales) },
       { line: 'Purchases (stock-in spend)', amount: formatMoney(s.purchasesTotal) },
       { line: 'Expenses', amount: formatMoney(s.expensesTotal) },
+      { line: 'Expiry loss (disposed)', amount: formatMoney(s.expiryLossTotal ?? 0) },
       ...(showProfit
         ? [
             { line: 'Gross profit', amount: formatMoney(s.grossProfit ?? 0) },
             { line: 'Net profit', amount: formatMoney(s.netProfit ?? 0) },
-            { line: 'Net after expenses', amount: formatMoney(s.netAfterExpenses ?? 0) },
+            { line: 'Net after expenses & expiry loss', amount: formatMoney(s.netAfterExpenses ?? 0) },
           ]
         : []),
     ];
@@ -168,7 +171,7 @@ export default function ProfitLoss() {
       <PageTitleBar
         title="Profit / Loss"
         icon={CircleDollarSign}
-        subtitle="Period P&L · Purchases = stock-in spend, not COGS"
+        subtitle="Period P&L · Includes expired stock disposal loss"
         actions={
           <>
             <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void load()}>
@@ -193,11 +196,12 @@ export default function ProfitLoss() {
                   { line: 'Net sales', amount: s.netSales },
                   { line: 'Purchases (stock-in)', amount: s.purchasesTotal },
                   { line: 'Expenses', amount: s.expensesTotal },
+                  { line: 'Expiry loss (disposed)', amount: s.expiryLossTotal ?? 0 },
                   ...(showProfit
                     ? [
                         { line: 'Gross profit', amount: s.grossProfit ?? 0 },
                         { line: 'Net profit', amount: s.netProfit ?? 0 },
-                        { line: 'Net after expenses', amount: s.netAfterExpenses ?? 0 },
+                        { line: 'Net after expenses & expiry loss', amount: s.netAfterExpenses ?? 0 },
                       ]
                     : []),
                 ];
@@ -264,7 +268,7 @@ export default function ProfitLoss() {
       {s && (
         <div
           className={`grid grid-cols-2 md:grid-cols-3 gap-2 shrink-0 ${
-            showProfit ? 'xl:grid-cols-8' : 'xl:grid-cols-6'
+            showProfit ? 'xl:grid-cols-9' : 'xl:grid-cols-7'
           }`}
         >
           <div className="rounded-md border bg-card px-3 py-2">
@@ -287,6 +291,12 @@ export default function ProfitLoss() {
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Expenses</p>
             <p className="text-sm font-bold tabular-nums">{formatMoney(s.expensesTotal)}</p>
           </div>
+          <div className="rounded-md border bg-card px-3 py-2 border-amber-500/30">
+            <p className="text-[10px] uppercase font-bold text-muted-foreground">Expiry Loss</p>
+            <p className="text-sm font-bold tabular-nums text-amber-800 dark:text-amber-200">
+              {formatMoney(s.expiryLossTotal ?? 0)}
+            </p>
+          </div>
           {showProfit ? (
             <>
               <div className="rounded-md border bg-card px-3 py-2">
@@ -300,6 +310,7 @@ export default function ProfitLoss() {
               <div className="rounded-md border bg-card px-3 py-2">
                 <p className="text-[10px] uppercase font-bold text-muted-foreground">Net after Exp.</p>
                 <p className="text-sm font-bold tabular-nums">{formatMoney(s.netAfterExpenses ?? 0)}</p>
+                <p className="text-[9px] text-muted-foreground">After expenses & expiry</p>
               </div>
             </>
           ) : (

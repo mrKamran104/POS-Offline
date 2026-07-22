@@ -5,6 +5,7 @@ import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { A4_BASE_CSS } from './styles';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
+import { buildA4InvoiceTableRows } from './invoiceBatchPrint';
 
 const A4_INVOICE_CSS = `
   ${A4_BASE_CSS}
@@ -69,6 +70,8 @@ const A4_INVOICE_CSS = `
   th.num, td.num { text-align: right; }
   th.center, td.center { text-align: center; }
   td { padding: 8px 6px; border-bottom: 1px solid #ddd; vertical-align: top; }
+  td.batch, td.expiry { font-family: 'Courier New', Courier, monospace; font-size: 11px; color: #444; }
+  td.item-muted { color: #888; font-size: 12px; }
   .bottom {
     display: flex;
     justify-content: space-between;
@@ -122,6 +125,15 @@ export function renderA4InvoiceHtml(
   if (a4.showEmail && settings.email) contactBits.push(escapeHtml(settings.email));
 
   const salesman = invoice.salesman?.trim();
+  const showBatch = tpl.a4.showBatchExpiry;
+
+  const tableRows: { index: number; row: ReturnType<typeof buildA4InvoiceTableRows>[number] }[] = [];
+  invoice.items.forEach((item, itemIndex) => {
+    const lines = buildA4InvoiceTableRows(item, showBatch, tpl.timezone);
+    lines.forEach((row) => {
+      tableRows.push({ index: itemIndex + 1, row });
+    });
+  });
 
   const body = `
     <div class="page">
@@ -142,7 +154,7 @@ export function renderA4InvoiceHtml(
         <div>
           <h3>Invoice Details</h3>
           <p><strong>No:</strong> ${escapeHtml(invoice.invoiceNumber)}</p>
-          <p><strong>Date:</strong> ${formatShopDate(invoice.createdAt, tpl.timezone, 'long')}</p>
+          <p><strong>Date:</strong> ${formatShopDate(invoice.createdAt, tpl.timezone, 'date')}</p>
           ${
             a4.showSalesman && salesman
               ? `<p><strong>Salesman:</strong> ${escapeHtml(salesman)}</p>`
@@ -166,21 +178,23 @@ export function renderA4InvoiceHtml(
           <tr>
             <th style="width:32px">#</th>
             <th>Item</th>
+            ${showBatch ? '<th style="width:88px">Batch</th><th style="width:88px">Expiry</th>' : ''}
             <th class="center" style="width:48px">Qty</th>
             <th class="num" style="width:90px">Price</th>
             <th class="num" style="width:90px">Amount</th>
           </tr>
         </thead>
         <tbody>
-          ${invoice.items
+          ${tableRows
             .map(
-              (item, i) => `
+              ({ index, row }) => `
             <tr>
-              <td>${i + 1}</td>
-              <td>${escapeHtml(item.productName)}</td>
-              <td class="center">${item.quantity}</td>
-              <td class="num">${formatMoney(item.sellingPrice, sym)}</td>
-              <td class="num">${formatMoney(item.total, sym)}</td>
+              <td>${index}</td>
+              <td>${row.itemName ? escapeHtml(row.itemName) : '<span class="item-muted">—</span>'}</td>
+              ${showBatch ? `<td class="batch">${escapeHtml(row.batch)}</td><td class="expiry">${escapeHtml(row.expiry)}</td>` : ''}
+              <td class="center">${row.qty}</td>
+              <td class="num">${formatMoney(row.price, sym)}</td>
+              <td class="num">${formatMoney(row.amount, sym)}</td>
             </tr>`
             )
             .join('')}

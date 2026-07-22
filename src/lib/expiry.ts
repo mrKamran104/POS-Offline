@@ -42,7 +42,51 @@ export function getExpiryStatus(
   return { status: 'ok', days };
 }
 
-/** Short POS toast copy for FEFO / expiry awareness. */
+export function isExpiredProduct(expiryDate?: string | null, today = new Date()): boolean {
+  return getExpiryStatus(expiryDate, 0, today).status === 'expired';
+}
+
+export function isMissingExpiry(expiryDate?: string | null): boolean {
+  return getExpiryStatus(expiryDate, 0).status === 'none';
+}
+
+export type PosExpiryBlockReason = 'expired' | 'missing';
+
+export function getPosExpiryBlockReason(
+  expiryDate?: string | null,
+  enforceExpiry = false
+): PosExpiryBlockReason | null {
+  if (!enforceExpiry) return null;
+  const { status } = getExpiryStatus(expiryDate, 0);
+  if (status === 'expired') return 'expired';
+  if (status === 'none') return 'missing';
+  return null;
+}
+
+/** POS block copy when batch/expiry tracking is on. */
+export function expiryBlockMessage(productName: string, expiryDate?: string | null): string {
+  const key = toExpiryKey(expiryDate);
+  return `${productName} is expired${key ? ` (${key})` : ''}. Remove from shelf — sale blocked.`;
+}
+
+export function expiryMissingBlockMessage(productName: string): string {
+  return `${productName} has no expiry date. Add it in Products before selling.`;
+}
+
+export function posExpiryBlockMessage(
+  productName: string,
+  expiryDate: string | null | undefined,
+  reason: PosExpiryBlockReason
+): string {
+  if (reason === 'missing') return expiryMissingBlockMessage(productName);
+  return expiryBlockMessage(productName, expiryDate);
+}
+
+export function posExpiryBlockTitle(reason: PosExpiryBlockReason): string {
+  return reason === 'missing' ? 'No expiry date — sale blocked' : 'Expired — sale blocked';
+}
+
+/** Short POS toast copy for FEFO / expiry awareness (soon-to-expire only). */
 export function expiryWarnMessage(
   productName: string,
   expiryDate?: string | null,
@@ -50,13 +94,66 @@ export function expiryWarnMessage(
 ): string | null {
   const { status, days } = getExpiryStatus(expiryDate, warnDays);
   const key = toExpiryKey(expiryDate);
-  if (status === 'expired') {
-    return `${productName} expired${key ? ` on ${key}` : ''}. Prefer not to sell (FEFO).`;
-  }
   if (status === 'soon') {
     return `${productName} expires${key ? ` ${key}` : ''} (${days}d). Sell older stock first (FEFO).`;
   }
   return null;
+}
+
+export type PosExpiryCheck = {
+  block: boolean;
+  blockReason?: PosExpiryBlockReason;
+  warn: string | null;
+};
+
+/** When batch/expiry is on: block expired or missing expiry; warn on soon-to-expire. */
+export function checkPosExpirySale(
+  product: { name: string; expiryDate?: string | null },
+  opts: { enforceExpiry: boolean; expiryWarnDays: number }
+): PosExpiryCheck {
+  return checkPosExpirySaleForDate(product.name, product.expiryDate, opts);
+}
+
+export function checkPosExpirySaleForDate(
+  productName: string,
+  expiryDate: string | null | undefined,
+  opts: { enforceExpiry: boolean; expiryWarnDays: number }
+): PosExpiryCheck {
+  if (!opts.enforceExpiry) return { block: false, warn: null };
+  const blockReason = getPosExpiryBlockReason(expiryDate, true);
+  if (blockReason) {
+    return { block: true, blockReason, warn: null };
+  }
+  return { block: false, warn: expiryWarnMessage(productName, expiryDate, opts.expiryWarnDays) };
+}
+
+export function findBlockedCartLines<
+  T extends {
+    productId: string;
+    productName: string;
+    expiryOverride?: boolean;
+    lineExpiryDate?: string | null;
+  },
+  P extends { expiryDate?: string | null }
+>(
+  cart: T[],
+  resolveProduct: (productId: string) => P | undefined,
+  enforceExpiry: boolean
+): Array<T & { expiryDate?: string | null; blockReason: PosExpiryBlockReason }> {
+  if (!enforceExpiry) return [];
+  const blocked: Array<T & { expiryDate?: string | null; blockReason: PosExpiryBlockReason }> = [];
+  for (const line of cart) {
+    if (line.expiryOverride) continue;
+    const product = resolveProduct(line.productId);
+    if (!product) continue;
+    const expiryDate =
+      line.lineExpiryDate !== undefined ? line.lineExpiryDate : product.expiryDate;
+    const blockReason = getPosExpiryBlockReason(expiryDate, true);
+    if (blockReason) {
+      blocked.push({ ...line, expiryDate, blockReason });
+    }
+  }
+  return blocked;
 }
 
 /** @deprecated Use isProductLowStock(product, defaultReorder) */
@@ -75,16 +172,26 @@ export type InventoryAlertCounts = {
 
 /** Counts for POS alert strip (in-stock only for expiry buckets). */
 export function countInventoryAlerts(
-  products: { stock?: number; reorderLevel?: number | null; expiryDate?: string | null }[],
-  opts: { lowStockThreshold: number; expiryWarnDays: number }
+  products: {
+    stock?: number;
+    looseQty?: number;
+    reorderLevel?: number | null;
+    expiryDate?: string | null;
+    unit?: string;
+    packSize?: string;
+    unitsPerPack?: number;
+  }[],
+  opts: { lowStockThreshold: number; expiryWarnDays: number; trackExpiry?: boolean }
 ): InventoryAlertCounts {
   let low = 0;
   let expired = 0;
   let expiring = 0;
+  const trackExpiry = opts.trackExpiry !== false;
   for (const p of products) {
-    const stock = Number(p.stock) || 0;
     if (isProductLowStock(p, opts.lowStockThreshold)) low += 1;
-    if (stock <= 0) continue;
+    const onHand =
+      (Number(p.stock) || 0) > 0 || (Number(p.looseQty) || 0) > 0;
+    if (!trackExpiry || !onHand) continue;
     const { status } = getExpiryStatus(p.expiryDate, opts.expiryWarnDays);
     if (status === 'expired') expired += 1;
     else if (status === 'soon') expiring += 1;

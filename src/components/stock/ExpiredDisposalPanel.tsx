@@ -1,0 +1,173 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '@/lib/api';
+import { Button } from '@/components/ui/button';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { Loader2, Trash2 } from 'lucide-react';
+import { useToast } from '@/hooks/use-toast';
+import { useShopLocale } from '@/hooks/useShopLocale';
+import { getErrorMessage } from '@/lib/errors';
+import { formatLooseStockDisplay } from '@/lib/looseStock';
+
+type ExpiredRow = {
+  id: string;
+  productId?: string;
+  name: string;
+  sku: string;
+  stock: number;
+  looseQty?: number;
+  unitsPerPack?: number;
+  batchNo?: string;
+  expiryDate?: string | null;
+};
+
+type Props = {
+  onDisposed?: (productId: string, quantityDelta: number, looseDelta?: number) => void;
+};
+
+export function ExpiredDisposalPanel({ onDisposed }: Props) {
+  const { formatDate } = useShopLocale();
+  const { toast } = useToast();
+  const [rows, setRows] = useState<ExpiredRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [disposingId, setDisposingId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = (await api.getStockReport('expired')) as { rows?: ExpiredRow[] };
+      setRows(res.rows || []);
+    } catch {
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const qtyLabel = (row: ExpiredRow) => {
+    const pack = Number(row.unitsPerPack) || 0;
+    const loose = Number(row.looseQty) || 0;
+    if (pack > 1) {
+      return formatLooseStockDisplay(row.stock, loose, pack, 'Tab');
+    }
+    return String(row.stock);
+  };
+
+  const dispose = async (row: ExpiredRow) => {
+    const strips = Number(row.stock) || 0;
+    const loose = Number(row.looseQty) || 0;
+    if (strips <= 0 && loose <= 0) return;
+    const productId = row.productId || row.id;
+    const batchId = row.productId && row.id !== row.productId ? row.id : undefined;
+    setDisposingId(row.id);
+    try {
+      await api.createStockAdjustment({
+        productId,
+        quantityDelta: strips ? -strips : 0,
+        looseQtyDelta: loose ? -loose : undefined,
+        reason: 'expired',
+        batchId,
+        notes: batchId
+          ? `Expired disposal · ${row.batchNo || '—'} · ${row.expiryDate?.slice(0, 10) || '—'}`
+          : `Expired disposal · ${row.expiryDate?.slice(0, 10) || '—'}`,
+      });
+      toast({
+        title: 'Expired stock removed',
+        description: `${row.name} · −${qtyLabel(row)}`,
+      });
+      await load();
+      onDisposed?.(productId, -strips, loose ? -loose : undefined);
+    } catch (error: unknown) {
+      toast({
+        title: 'Disposal failed',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    } finally {
+      setDisposingId(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center gap-2 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-muted-foreground">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        Loading expired stock…
+      </div>
+    );
+  }
+
+  if (!rows.length) return null;
+
+  return (
+    <div className="shrink-0 rounded-md border border-destructive/25 bg-destructive/5 overflow-hidden">
+      <div className="flex items-center justify-between gap-2 border-b border-destructive/20 px-3 py-1.5">
+        <p className="text-xs font-bold uppercase tracking-wide text-destructive">
+          Expired on shelf · {rows.length}
+        </p>
+        <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => void load()}>
+          Refresh
+        </Button>
+      </div>
+      <div className="max-h-40 overflow-auto">
+        <Table>
+          <TableHeader>
+            <TableRow className="bg-destructive/5 hover:bg-destructive/5">
+              <TableHead className="h-7 text-[10px]">Item</TableHead>
+              <TableHead className="h-7 text-[10px] hidden sm:table-cell">Batch</TableHead>
+              <TableHead className="h-7 text-[10px]">Expiry</TableHead>
+              <TableHead className="h-7 text-[10px] text-center">Qty</TableHead>
+              <TableHead className="h-7 w-24" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((row) => (
+              <TableRow key={row.id} className="text-xs">
+                <TableCell className="py-1">
+                  <p className="font-medium leading-tight">{row.name}</p>
+                  <p className="text-[10px] text-muted-foreground font-mono">{row.sku || '—'}</p>
+                </TableCell>
+                <TableCell className="py-1 font-mono hidden sm:table-cell">{row.batchNo || '—'}</TableCell>
+                <TableCell className="py-1 tabular-nums text-destructive font-medium">
+                  {row.expiryDate ? formatDate(String(row.expiryDate).slice(0, 10), 'date') : '—'}
+                </TableCell>
+                <TableCell className="py-1 text-center font-semibold tabular-nums">
+                  {qtyLabel(row)}
+                </TableCell>
+                <TableCell className="py-1 text-right">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    className="h-7 px-2 text-[11px]"
+                    disabled={disposingId === row.id}
+                    onClick={() => void dispose(row)}
+                  >
+                    {disposingId === row.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <>
+                        <Trash2 className="h-3 w-3 mr-1" />
+                        Dispose
+                      </>
+                    )}
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  );
+}

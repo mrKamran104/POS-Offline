@@ -3,7 +3,15 @@ import type { InvoiceItem } from '@/types/pos';
 export type HeldPriceMode = 'retail' | 'wholesale';
 
 /** Cart line may carry a locked custom rate (not persisted on final invoice). */
-export type CartLine = InvoiceItem & { rateLocked?: boolean };
+export type CartLine = InvoiceItem & {
+  lineId?: string;
+  rateLocked?: boolean;
+  selectedBatchId?: string;
+  selectedBatchNo?: string;
+  /** Effective expiry for POS block checks (batch or FEFO head). */
+  lineExpiryDate?: string | null;
+  saleUnit?: 'strip' | 'loose';
+};
 
 export type HeldBill = {
   id: string;
@@ -41,13 +49,31 @@ export function drainLegacyLocalHeldBills(): HeldBill[] {
 
 /** Strip POS-only fields before saving a final invoice. */
 export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
-  return lines.map(({ productId, productName, quantity, costPrice, sellingPrice, total, sku }) => ({
-    productId,
-    productName,
-    quantity,
-    costPrice,
-    sellingPrice,
-    total,
-    ...(sku ? { sku } : {}),
-  }));
+  return lines.map(
+    ({
+      productId,
+      productName,
+      quantity,
+      costPrice,
+      sellingPrice,
+      total,
+      sku,
+      selectedBatchId,
+      expiryOverride,
+      saleUnit,
+      unitsPerPack,
+    }) => ({
+      productId,
+      productName,
+      quantity,
+      costPrice,
+      sellingPrice,
+      total,
+      ...(sku ? { sku } : {}),
+      ...(selectedBatchId ? { batchId: selectedBatchId } : {}),
+      ...(expiryOverride ? { expiryOverride: true } : {}),
+      ...(saleUnit ? { saleUnit } : {}),
+      ...(unitsPerPack ? { unitsPerPack } : {}),
+    })
+  );
 }

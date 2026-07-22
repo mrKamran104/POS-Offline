@@ -1,5 +1,6 @@
 /** Keep in sync with src/lib/fieldLimits.ts */
 import { UPLOADED_LOGO_URL } from './logoStorage.js';
+import { normalizeShopType, defaultShowBatchExpiry } from './shopType.js';
 
 export const PRINT_FIELD_LIMITS = {
   companyName: 48,
@@ -73,6 +74,14 @@ export function sanitizeTemplateConfig(raw) {
       0
     );
   }
+  if (tpl.shopType !== undefined) {
+    tpl.shopType = normalizeShopType(tpl.shopType);
+  }
+  if (tpl.showBatchExpiry !== undefined) {
+    tpl.showBatchExpiry = Boolean(tpl.showBatchExpiry);
+  } else if (tpl.shopType !== undefined) {
+    tpl.showBatchExpiry = defaultShowBatchExpiry(tpl.shopType);
+  }
 
   if (tpl.thermal && typeof tpl.thermal === 'object') {
     tpl.thermal = {
@@ -81,6 +90,7 @@ export function sanitizeTemplateConfig(raw) {
       headerLine: clampField('thermalHeaderLine', tpl.thermal.headerLine),
       thankYouLine: clampField('thermalThankYouLine', tpl.thermal.thankYouLine),
       footerLine: clampField('thermalFooterLine', tpl.thermal.footerLine),
+      showBatchExpiry: Boolean(tpl.thermal.showBatchExpiry),
     };
   }
   if (tpl.a4 && typeof tpl.a4 === 'object') {
@@ -89,6 +99,7 @@ export function sanitizeTemplateConfig(raw) {
       invoiceTitle: clampField('a4InvoiceTitle', tpl.a4.invoiceTitle),
       reportTitle: clampField('reportTitle', tpl.a4.reportTitle),
       reportFooter: clampField('reportFooter', tpl.a4.reportFooter),
+      showBatchExpiry: Boolean(tpl.a4.showBatchExpiry),
     };
   }
   return tpl;

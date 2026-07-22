@@ -4,6 +4,33 @@
  */
 import { writeAudit } from './audit.js';
 import { getDefaultReorderLevel, isProductLowStock } from './stockAlerts.js';
+import { canAccessPage } from './permissions.js';
+import { computeStockInsights } from './stockInsights.js';
+import { buildStockReport } from './stockReport.js';
+import { buildExpiryLossReport } from './expiryLossReport.js';
+import {
+  isBatchInventoryEnabled,
+  addBatchStock,
+  deductFefo,
+  deductFromBatch,
+  applyStockDeltaBatchMode,
+  validateFefoSaleItem,
+  reduceBatchStock,
+  restoreBatchAllocations,
+  getFefoHeadBatch,
+  syncProductFromBatches,
+} from './batchInventory.js';
+import {
+  resolveUnitsPerPack,
+  productTabletsAvailable,
+  saleQtyToTablets,
+  pickSaleUnit,
+  deductTabletsFromBatch,
+  deductTabletsFefo,
+  deductTabletsFromProduct,
+  restoreTabletsToBatch,
+  restoreTabletsToProduct,
+} from './looseStock.js';
 
 export function registerAbuzarRoutes(app, db, {
   attachUser,
@@ -53,14 +80,21 @@ export function registerAbuzarRoutes(app, db, {
 
   function mapStockAdjustment(row) {
     if (!row) return null;
+    const batchNote = String(row.notes || '').match(/\[batch:([^\]]+)\]/);
     return {
       id: row.id,
       adjustmentNumber: row.adjustment_number,
       productId: row.product_id,
       productName: row.product_name,
       quantityDelta: row.quantity_delta || 0,
+      looseQtyDelta: Number(row.loose_qty_delta) || 0,
       reason: row.reason || 'adjustment',
       notes: row.notes || undefined,
+      batchId: row.batch_id || (batchNote ? batchNote[1] : undefined),
+      batchNo: row.batch_no || undefined,
+      expiryDate: row.expiry_date || undefined,
+      unitCost: Number(row.unit_cost) || 0,
+      lossValue: Number(row.loss_value) || 0,
       createdAt: row.created_at,
     };
   }
@@ -171,15 +205,47 @@ export function registerAbuzarRoutes(app, db, {
 
         for (const item of items) {
           const qty = Number(item.quantity) || 0;
-          if (qty <= 0 || !item.productId) continue;
+          const looseQty = Math.max(0, Number(item.looseQty) || 0);
+          if ((qty <= 0 && looseQty <= 0) || !item.productId) continue;
           const product = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
           if (!product) throw new Error(`Item not found: ${item.productName || item.productId}`);
-          if ((product.stock || 0) < qty) {
+          const pack = resolveUnitsPerPack(product) || 0;
+          const needTabs = pack > 1 ? qty * pack + looseQty : qty;
+          const availTabs =
+            pack > 1 ? productTabletsAvailable(product, pack) : Number(product.stock) || 0;
+          if (availTabs < needTabs) {
             throw new Error(`Insufficient stock for ${product.name}`);
           }
-          db.prepare(
-            `UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?`
-          ).run(qty, item.productId);
+          if (isBatchInventoryEnabled(db)) {
+            if (item.batchId) {
+              const batch = db
+                .prepare('SELECT * FROM product_batches WHERE id = ? AND product_id = ?')
+                .get(item.batchId, item.productId);
+              if (!batch) throw new Error(`Batch not found for ${product.name}`);
+              if (pack > 1) {
+                deductTabletsFromBatch(db, item.batchId, needTabs, pack);
+                syncProductFromBatches(db, item.productId);
+              } else {
+                if ((Number(batch.quantity) || 0) < qty) {
+                  throw new Error(
+                    `Insufficient batch qty for ${product.name} (${batch.batch_no || 'batch'})`
+                  );
+                }
+                deductFromBatch(db, item.batchId, qty);
+              }
+            } else if (pack > 1) {
+              deductTabletsFefo(db, item.productId, needTabs, pack);
+              syncProductFromBatches(db, item.productId);
+            } else {
+              deductFefo(db, item.productId, qty);
+            }
+          } else if (pack > 1) {
+            deductTabletsFromProduct(db, product, needTabs, pack);
+          } else {
+            db.prepare(
+              `UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?`
+            ).run(qty, item.productId);
+          }
         }
       });
       tx();
@@ -188,6 +254,15 @@ export function registerAbuzarRoutes(app, db, {
         entity: 'purchase_return',
         entityId: id,
         summary: `Purchase return ${returnNumber}`,
+        meta: {
+          supplierId: resolvedSupplierId,
+          items: items.map((item) => ({
+            productId: item.productId,
+            batchId: item.batchId || null,
+            batchNo: item.batchNo || null,
+            qty: item.quantity,
+          })),
+        },
       });
       res.status(201).json(mapPurchaseReturn(db.prepare('SELECT * FROM purchase_returns WHERE id = ?').get(id)));
     } catch (error) {
@@ -207,10 +282,41 @@ export function registerAbuzarRoutes(app, db, {
         const tx = db.transaction(() => {
           for (const item of items) {
             const qty = Number(item.quantity) || 0;
-            if (qty <= 0 || !item.productId) continue;
-            db.prepare(
-              `UPDATE products SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?`
-            ).run(qty, item.productId);
+            const looseQty = Math.max(0, Number(item.looseQty) || 0);
+            if ((qty <= 0 && looseQty <= 0) || !item.productId) continue;
+            if (isBatchInventoryEnabled(db)) {
+              if (item.batchId) {
+                const product = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
+                const pack = resolveUnitsPerPack(product) || 0;
+                if (pack > 1) {
+                  restoreTabletsToBatch(db, item.batchId, qty * pack + looseQty, pack);
+                  syncProductFromBatches(db, item.productId);
+                } else {
+                  restoreBatchAllocations(db, [
+                    { batchId: item.batchId, qty, saleUnit: 'strip' },
+                  ]);
+                }
+              } else {
+                addBatchStock(db, {
+                  productId: item.productId,
+                  batchNo: 'RTN',
+                  expiryDate: null,
+                  quantity: qty,
+                  looseQty,
+                  costPrice: Number(item.tradePrice) || 0,
+                });
+              }
+            } else {
+              const product = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
+              const pack = resolveUnitsPerPack(product) || 0;
+              if (pack > 1) {
+                restoreTabletsToProduct(db, item.productId, qty * pack + looseQty, pack);
+              } else {
+                db.prepare(
+                  `UPDATE products SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?`
+                ).run(qty, item.productId);
+              }
+            }
           }
           db.prepare('DELETE FROM purchase_returns WHERE id = ?').run(req.params.id);
         });
@@ -427,42 +533,210 @@ export function registerAbuzarRoutes(app, db, {
 
   app.post('/api/stock-adjustments', attachUser, requireAction('stockAdjust.create'), (req, res) => {
     try {
-      const { productId, quantityDelta, reason, notes } = req.body;
+      const { productId, quantityDelta, looseQtyDelta, reason, notes, batchId } = req.body;
       const product = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
       if (!product) return res.status(404).json({ error: 'Product not found' });
-      const delta = Number(quantityDelta);
-      if (!delta || Number.isNaN(delta)) {
-        return res.status(400).json({ error: 'Quantity delta required (use + or −)' });
-      }
-      const nextStock = (product.stock || 0) + delta;
-      if (nextStock < 0) return res.status(400).json({ error: 'Stock cannot go below zero' });
 
+      const stripDelta = Number(quantityDelta) || 0;
+      const looseDelta = Number(looseQtyDelta) || 0;
+      if ((!stripDelta && !looseDelta) || Number.isNaN(stripDelta) || Number.isNaN(looseDelta)) {
+        return res.status(400).json({ error: 'Enter strips and/or tablets delta (+/−)' });
+      }
+
+      const pack = resolveUnitsPerPack(product) || 0;
+      const useLoose = pack > 1;
+      const effectiveLoose = useLoose ? looseDelta : 0;
+      if (!useLoose && looseDelta) {
+        return res.status(400).json({ error: 'This item does not use loose tablet stock' });
+      }
+
+      if (useLoose) {
+        const nowTabs = productTabletsAvailable(product, pack);
+        const deltaTabs = stripDelta * pack + effectiveLoose;
+        if (nowTabs + deltaTabs < 0) {
+          return res.status(400).json({ error: 'Stock cannot go below zero' });
+        }
+      } else {
+        const nextStock = (product.stock || 0) + stripDelta;
+        if (nextStock < 0) return res.status(400).json({ error: 'Stock cannot go below zero' });
+      }
+
+      const batchMode = isBatchInventoryEnabled(db);
       const id = uuidv4();
       const adjustmentNumber = nextNumber('stock_adjustments', 'ADJ');
+      let storedNotes = typeof notes === 'string' && notes.trim() ? notes.trim() : null;
+      if (batchId) {
+        storedNotes = storedNotes ? `${storedNotes} [batch:${batchId}]` : `[batch:${batchId}]`;
+      }
+
+      let batchMeta = { batchId: batchId || null, batchNo: null, expiryDate: null, unitCost: 0, lossValue: 0 };
+      if (batchId) {
+        const batch = db
+          .prepare('SELECT * FROM product_batches WHERE id = ? AND product_id = ?')
+          .get(batchId, product.id);
+        if (batch) {
+          batchMeta = {
+            batchId,
+            batchNo: batch.batch_no || null,
+            expiryDate: batch.expiry_date || null,
+            unitCost: Number(batch.cost_price) || Number(product.cost_price) || 0,
+            lossValue: 0,
+          };
+        }
+      } else {
+        batchMeta.unitCost = Number(product.cost_price) || 0;
+      }
+
+      if ((stripDelta < 0 || effectiveLoose < 0) && (reason === 'expired' || batchMeta.batchId)) {
+        const unitCost = batchMeta.unitCost || Number(product.cost_price) || 0;
+        batchMeta.unitCost = unitCost;
+        const stripLoss = stripDelta < 0 ? Math.abs(stripDelta) * unitCost : 0;
+        const tabCost = useLoose && pack > 1 ? unitCost / pack : unitCost;
+        const looseLoss = effectiveLoose < 0 ? Math.abs(effectiveLoose) * tabCost : 0;
+        batchMeta.lossValue = stripLoss + looseLoss;
+      }
+
+      const adjBatchNo =
+        reason === 'expired'
+          ? 'EXP-DIS'
+          : String(product.batch_no || '').trim() &&
+              !/^(ADJ|EXP-DIS|RTN)$/i.test(String(product.batch_no).trim())
+            ? product.batch_no
+            : '';
+
       const tx = db.transaction(() => {
         db.prepare(
           `INSERT INTO stock_adjustments (
-            id, adjustment_number, product_id, product_name, quantity_delta, reason, notes
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+            id, adjustment_number, product_id, product_name, quantity_delta, loose_qty_delta, reason, notes,
+            batch_id, batch_no, expiry_date, unit_cost, loss_value
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           id,
           adjustmentNumber,
           product.id,
           product.name,
-          delta,
+          stripDelta,
+          effectiveLoose,
           reason || 'adjustment',
-          notes || null
+          storedNotes,
+          batchMeta.batchId,
+          batchMeta.batchNo,
+          batchMeta.expiryDate,
+          batchMeta.unitCost,
+          batchMeta.lossValue
         );
-        db.prepare(
-          `UPDATE products SET stock = ?, updated_at = datetime('now') WHERE id = ?`
-        ).run(nextStock, product.id);
+
+        if (batchMode) {
+          if (stripDelta > 0) {
+            let targetId = batchId || null;
+            if (!targetId) {
+              targetId = getFefoHeadBatch(db, product.id)?.id || null;
+            }
+            if (targetId) {
+              db.prepare(
+                `UPDATE product_batches SET quantity = quantity + ?, updated_at = datetime('now') WHERE id = ?`
+              ).run(stripDelta, targetId);
+              syncProductFromBatches(db, product.id);
+            } else {
+              addBatchStock(db, {
+                productId: product.id,
+                batchNo: adjBatchNo,
+                expiryDate: product.expiry_date,
+                quantity: stripDelta,
+                costPrice: product.cost_price,
+              });
+            }
+          } else if (stripDelta < 0) {
+            if (batchId) {
+              const batch = db
+                .prepare('SELECT * FROM product_batches WHERE id = ? AND product_id = ?')
+                .get(batchId, product.id);
+              if (!batch) throw new Error('Batch not found for this product');
+              const taken = reduceBatchStock(db, batchId, Math.abs(stripDelta));
+              if (taken !== Math.abs(stripDelta)) {
+                throw new Error(`Insufficient batch qty (available ${taken}, need ${Math.abs(stripDelta)})`);
+              }
+            } else {
+              applyStockDeltaBatchMode(db, product.id, stripDelta, {
+                costPrice: product.cost_price,
+                batchNo: adjBatchNo,
+                expiryDate: product.expiry_date,
+              });
+            }
+          }
+
+          if (effectiveLoose !== 0 && useLoose) {
+            if (effectiveLoose > 0) {
+              let targetId = batchId || null;
+              if (!targetId) {
+                const head = getFefoHeadBatch(db, product.id);
+                targetId = head?.id || null;
+              }
+              if (!targetId) {
+                addBatchStock(db, {
+                  productId: product.id,
+                  batchNo: adjBatchNo,
+                  expiryDate: product.expiry_date,
+                  quantity: 0,
+                  looseQty: effectiveLoose,
+                  costPrice: product.cost_price,
+                });
+              } else {
+                restoreTabletsToBatch(db, targetId, effectiveLoose, pack);
+                syncProductFromBatches(db, product.id);
+              }
+            } else {
+              const need = Math.abs(effectiveLoose);
+              if (batchId) {
+                deductTabletsFromBatch(db, batchId, need, pack);
+              } else {
+                deductTabletsFefo(db, product.id, need, pack);
+              }
+              syncProductFromBatches(db, product.id);
+            }
+          }
+        } else {
+          if (useLoose) {
+            if (stripDelta !== 0) {
+              const nextStock = Math.max(0, (product.stock || 0) + stripDelta);
+              db.prepare(
+                `UPDATE products SET stock = ?, updated_at = datetime('now') WHERE id = ?`
+              ).run(nextStock, product.id);
+            }
+            if (effectiveLoose > 0) {
+              restoreTabletsToProduct(db, product.id, effectiveLoose, pack);
+            } else if (effectiveLoose < 0) {
+              const fresh = db.prepare('SELECT * FROM products WHERE id = ?').get(product.id);
+              deductTabletsFromProduct(db, fresh, Math.abs(effectiveLoose), pack);
+            }
+          } else {
+            const nextStock = (product.stock || 0) + stripDelta;
+            db.prepare(
+              `UPDATE products SET stock = ?, updated_at = datetime('now') WHERE id = ?`
+            ).run(nextStock, product.id);
+          }
+        }
       });
       tx();
+
+      const parts = [];
+      if (stripDelta) parts.push(`${stripDelta > 0 ? '+' : ''}${stripDelta} Str`);
+      if (effectiveLoose) parts.push(`${effectiveLoose > 0 ? '+' : ''}${effectiveLoose} Tab`);
       writeAudit(db, req, {
         action: 'create',
         entity: 'stock_adjustment',
         entityId: id,
-        summary: `Stock adjust ${adjustmentNumber}: ${product.name} ${delta > 0 ? '+' : ''}${delta}`,
+        summary: `Stock adjust ${adjustmentNumber}: ${product.name} ${parts.join(', ') || '0'}`,
+        meta:
+          reason === 'expired' || batchMeta.batchId
+            ? {
+                reason,
+                batchId: batchMeta.batchId,
+                batchNo: batchMeta.batchNo,
+                lossValue: batchMeta.lossValue,
+                looseQtyDelta: effectiveLoose,
+              }
+            : undefined,
       });
       res.status(201).json(mapStockAdjustment(db.prepare('SELECT * FROM stock_adjustments WHERE id = ?').get(id)));
     } catch (error) {
@@ -479,10 +753,71 @@ export function registerAbuzarRoutes(app, db, {
         const row = db.prepare('SELECT * FROM stock_adjustments WHERE id = ?').get(req.params.id);
         if (!row) return res.status(404).json({ error: 'Adjustment not found' });
         const delta = Number(row.quantity_delta) || 0;
+        const looseDelta = Number(row.loose_qty_delta) || 0;
+        const batchNote = String(row.notes || '').match(/\[batch:([^\]]+)\]/);
+        const batchId = row.batch_id || (batchNote ? batchNote[1] : null);
+        const product = db.prepare('SELECT * FROM products WHERE id = ?').get(row.product_id);
+        const pack = resolveUnitsPerPack(product) || 0;
+        const useLoose = pack > 1 && looseDelta !== 0;
+
         const tx = db.transaction(() => {
-          db.prepare(
-            `UPDATE products SET stock = MAX(0, stock - ?), updated_at = datetime('now') WHERE id = ?`
-          ).run(delta, row.product_id);
+          if (isBatchInventoryEnabled(db)) {
+            if (delta !== 0) {
+              if (batchId && delta < 0) {
+                restoreBatchAllocations(db, [{ batchId, qty: -delta }]);
+              } else {
+                applyStockDeltaBatchMode(db, row.product_id, -delta, {
+                  batchNo: product?.batch_no || '',
+                  expiryDate: product?.expiry_date || null,
+                  costPrice: product?.cost_price || 0,
+                });
+              }
+            }
+            if (useLoose) {
+              if (looseDelta > 0) {
+                if (batchId) {
+                  deductTabletsFromBatch(db, batchId, looseDelta, pack);
+                } else {
+                  deductTabletsFefo(db, row.product_id, looseDelta, pack);
+                }
+                syncProductFromBatches(db, row.product_id);
+              } else {
+                const tabs = Math.abs(looseDelta);
+                let targetId = batchId || getFefoHeadBatch(db, row.product_id)?.id || null;
+                if (!targetId) {
+                  addBatchStock(db, {
+                    productId: row.product_id,
+                    batchNo: product?.batch_no || '',
+                    expiryDate: product?.expiry_date || null,
+                    quantity: 0,
+                    looseQty: tabs,
+                    costPrice: product?.cost_price || 0,
+                  });
+                } else {
+                  restoreTabletsToBatch(db, targetId, tabs, pack);
+                  syncProductFromBatches(db, row.product_id);
+                }
+              }
+            }
+          } else {
+            if (useLoose) {
+              if (delta !== 0) {
+                db.prepare(
+                  `UPDATE products SET stock = MAX(0, stock - ?), updated_at = datetime('now') WHERE id = ?`
+                ).run(delta, row.product_id);
+              }
+              const fresh = db.prepare('SELECT * FROM products WHERE id = ?').get(row.product_id);
+              if (looseDelta > 0) {
+                deductTabletsFromProduct(db, fresh, looseDelta, pack);
+              } else if (looseDelta < 0) {
+                restoreTabletsToProduct(db, row.product_id, Math.abs(looseDelta), pack);
+              }
+            } else {
+              db.prepare(
+                `UPDATE products SET stock = MAX(0, stock - ?), updated_at = datetime('now') WHERE id = ?`
+              ).run(delta, row.product_id);
+            }
+          }
           db.prepare('DELETE FROM stock_adjustments WHERE id = ?').run(req.params.id);
         });
         tx();
@@ -717,15 +1052,52 @@ export function registerAbuzarRoutes(app, db, {
         profit = Math.round((profit - discount) * 100) / 100;
 
         const tx = db.transaction(() => {
+          const batchMode = isBatchInventoryEnabled(db);
+          const storedItems = [];
           for (const item of invoiceItems) {
             const product = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
             if (!product) throw new Error(`Item not found: ${item.productName}`);
-            if ((product.stock || 0) < item.quantity) {
+            const pack = resolveUnitsPerPack(product) || 0;
+            const saleUnit = pickSaleUnit(item, product);
+            const need =
+              pack > 1
+                ? saleQtyToTablets(item.quantity, saleUnit, pack)
+                : Number(item.quantity) || 0;
+            const available =
+              pack > 1 ? productTabletsAvailable(product, pack) : Number(product.stock) || 0;
+            if (available < need) {
               throw new Error(`Insufficient stock for ${product.name}`);
             }
-            db.prepare(
-              `UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?`
-            ).run(item.quantity, item.productId);
+            if (batchMode) {
+              const check = validateFefoSaleItem(db, item.productId, item.productName);
+              if (!check.ok) throw new Error(check.error);
+              if (pack > 1) {
+                const allocations = deductTabletsFefo(db, item.productId, need, pack);
+                syncProductFromBatches(db, item.productId);
+                const lineCost = allocations.reduce((sum, a) => sum + a.qty * a.costPrice, 0);
+                const avgCost = need > 0 ? lineCost / need : item.costPrice;
+                storedItems.push({
+                  ...item,
+                  saleUnit,
+                  unitsPerPack: pack,
+                  costPrice: avgCost,
+                  batchAllocations: allocations,
+                });
+              } else {
+                const allocations = deductFefo(db, item.productId, item.quantity);
+                const lineCost = allocations.reduce((sum, a) => sum + a.qty * a.costPrice, 0);
+                const avgCost = item.quantity > 0 ? lineCost / item.quantity : item.costPrice;
+                storedItems.push({ ...item, costPrice: avgCost, batchAllocations: allocations });
+              }
+            } else if (pack > 1) {
+              deductTabletsFromProduct(db, product, need, pack);
+              storedItems.push({ ...item, saleUnit, unitsPerPack: pack });
+            } else {
+              db.prepare(
+                `UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?`
+              ).run(item.quantity, item.productId);
+              storedItems.push(item);
+            }
           }
           db.prepare(
             `INSERT INTO invoices (
@@ -738,7 +1110,7 @@ export function registerAbuzarRoutes(app, db, {
             invoiceNumber,
             q.customer_id,
             q.customer_name,
-            JSON.stringify(invoiceItems),
+            JSON.stringify(storedItems),
             subtotal,
             discount,
             tax,
@@ -834,80 +1206,40 @@ export function registerAbuzarRoutes(app, db, {
   });
 
   // ---------- Reports (computed) ----------
+  app.get('/api/reports/stock-insights', attachUser, (req, res) => {
+    try {
+      const allowed =
+        canAccessPage(req.perms, 'analytics') ||
+        canAccessPage(req.perms, 'purchases') ||
+        canAccessPage(req.perms, 'stockReport') ||
+        canAccessPage(req.perms, 'pos');
+      if (!allowed) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      res.json(computeStockInsights(db));
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.get('/api/reports/stock', attachUser, requirePage('stockReport'), (req, res) => {
     try {
-      const products = db.prepare('SELECT * FROM products ORDER BY name').all();
-      const defaultReorder = getDefaultReorderLevel(db);
-      const filter = req.query.filter || 'all'; // all | low | out | dead | expired | expiring
+      const filter = req.query.filter || 'all';
       const deadDays = Math.max(1, Math.min(3650, Number(req.query.deadDays) || 90));
       const expiryDays = Math.max(1, Math.min(3650, Number(req.query.expiryDays) || 30));
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const todayKey = today.toISOString().slice(0, 10);
-      const soonLimit = new Date(today);
-      soonLimit.setDate(soonLimit.getDate() + expiryDays);
-      const soonKey = soonLimit.toISOString().slice(0, 10);
+      res.json(buildStockReport(db, { filter, deadDays, expiryDays }));
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
 
-      let soldRecently = new Set();
-      if (filter === 'dead') {
-        const since = new Date();
-        since.setDate(since.getDate() - deadDays);
-        const sinceKey = since.toISOString().slice(0, 10);
-        const invoices = db.prepare('SELECT items, created_at FROM invoices').all();
-        for (const inv of invoices) {
-          if (String(inv.created_at).slice(0, 10) < sinceKey) continue;
-          for (const item of JSON.parse(inv.items || '[]')) {
-            if (item.productId) soldRecently.add(item.productId);
-          }
-        }
-      }
-      let rows = products.map((p) => {
-        const stock = p.stock || 0;
-        const cost = p.cost_price || 0;
-        const sell = p.selling_price || 0;
-        const expiryRaw = p.expiry_date ? String(p.expiry_date).slice(0, 10) : null;
-        const expired = Boolean(expiryRaw && expiryRaw < todayKey);
-        const expiring =
-          Boolean(expiryRaw) && !expired && expiryRaw <= soonKey && stock > 0;
-        return {
-          id: p.id,
-          name: p.name,
-          sku: p.sku || '',
-          barcode: p.barcode || '',
-          category: p.category || '',
-          unit: p.unit || '',
-          stock,
-          costPrice: cost,
-          sellingPrice: sell,
-          stockValue: stock * cost,
-          retailValue: stock * sell,
-          low: isProductLowStock(stock, p.reorder_level, defaultReorder),
-          out: stock <= 0,
-          dead: filter === 'dead' ? stock > 0 && !soldRecently.has(p.id) : false,
-          expiryDate: expiryRaw,
-          expired,
-          expiring,
-          batchNo: p.batch_no || '',
-        };
-      });
-      if (filter === 'low') rows = rows.filter((r) => r.low);
-      if (filter === 'out') rows = rows.filter((r) => r.out);
-      if (filter === 'dead') rows = rows.filter((r) => r.dead);
-      if (filter === 'expired') rows = rows.filter((r) => r.expired && r.stock > 0);
-      if (filter === 'expiring') {
-        rows = rows.filter((r) => r.expiring);
-        rows.sort((a, b) => String(a.expiryDate || '').localeCompare(String(b.expiryDate || '')));
-      }
-      const totals = rows.reduce(
-        (acc, r) => {
-          acc.qty += r.stock;
-          acc.stockValue += r.stockValue;
-          acc.retailValue += r.retailValue;
-          return acc;
-        },
-        { qty: 0, stockValue: 0, retailValue: 0 }
-      );
-      res.json({ filter, deadDays, expiryDays, rows, totals, count: rows.length });
+  app.get('/api/reports/expiry-loss', attachUser, requirePage('stockReport'), (req, res) => {
+    try {
+      const from = req.query.from || null;
+      const to = req.query.to || null;
+      const productId = req.query.productId || null;
+      const source = req.query.source || null;
+      res.json(buildExpiryLossReport(db, { from, to, productId, source }));
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -1001,14 +1333,18 @@ export function registerAbuzarRoutes(app, db, {
         if (from && day < from) continue;
         if (to && day > to) continue;
         const delta = Number(a.quantity_delta) || 0;
-        if (!delta) continue;
+        const looseDelta = Number(a.loose_qty_delta) || 0;
+        if (!delta && !looseDelta) continue;
+        const noteParts = [];
+        if (a.notes) noteParts.push(String(a.notes));
+        if (looseDelta) noteParts.push(`tabs ${looseDelta > 0 ? '+' : ''}${looseDelta}`);
         movements.push({
           at: a.created_at,
           type: 'adjustment',
           ref: a.reason || 'adjust',
           qtyIn: delta > 0 ? delta : 0,
           qtyOut: delta < 0 ? Math.abs(delta) : 0,
-          note: a.notes || '',
+          note: noteParts.join(' · ') || '',
         });
       }
 
@@ -1025,6 +1361,7 @@ export function registerAbuzarRoutes(app, db, {
           name: product.name,
           sku: product.sku || '',
           stock: product.stock || 0,
+          looseQty: Number(product.loose_qty) || 0,
         },
         from,
         to,
@@ -1255,6 +1592,8 @@ export function registerAbuzarRoutes(app, db, {
       const netProfit = grossProfit - profitReversed;
       const expensesTotal = expenses.reduce((s, e) => s + (e.amount || 0), 0);
       const purchasesTotal = purchases.reduce((s, p) => s + (p.total || 0), 0);
+      const expiryLoss = buildExpiryLossReport(db, { from, to });
+      const expiryLossTotal = expiryLoss.totals.disposalLoss;
 
       const byCategory = {};
       for (const e of expenses) {
@@ -1274,10 +1613,12 @@ export function registerAbuzarRoutes(app, db, {
           netProfit: showProfit ? netProfit : null,
           expensesTotal,
           purchasesTotal,
-          netAfterExpenses: showProfit ? netProfit - expensesTotal : null,
+          expiryLossTotal,
+          netAfterExpenses: showProfit ? netProfit - expensesTotal - expiryLossTotal : null,
           invoiceCount: invoices.length,
           returnCount: saleReturns.length,
           expenseCount: expenses.length,
+          expiryLossRows: expiryLoss.totals.rowCount,
         },
         expensesByCategory: Object.entries(byCategory)
           .map(([category, total]) => ({ category, total }))

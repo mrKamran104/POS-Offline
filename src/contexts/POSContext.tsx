@@ -13,6 +13,12 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { createAfterDemoMutex } from '@/lib/demoCleared';
+import {
+  deductTabletsFromProductCopy,
+  resolvePackQty,
+  restoreTabletsToProductCopy,
+  saleQtyToTablets,
+} from '@/lib/looseStock';
 
 export type SyncStatus = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -28,6 +34,7 @@ interface POSContextType {
   loading: boolean;
   syncStatus: SyncStatus;
   syncMessage: string;
+  clearSyncStatus: () => void;
   addProduct: (product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   updateProduct: (id: string, product: Partial<Product>) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
@@ -41,7 +48,7 @@ interface POSContextType {
   deleteSupplier: (id: string) => Promise<void>;
   addInvoice: (
     invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>
-  ) => Promise<{ invoiceNumber: string; id: string }>;
+  ) => Promise<{ invoiceNumber: string; id: string; items?: Invoice['items'] }>;
   updateInvoice: (id: string, invoice: Partial<Invoice>) => Promise<void>;
   deleteInvoice: (id: string) => Promise<void>;
   addReturn: (data: {
@@ -66,10 +73,10 @@ interface POSContextType {
   refreshData: () => Promise<void>;
   /** Lazy-load datasets the current page needs (no-op if already loaded, unless force) */
   ensureLoaded: (keys: POSDataKey[], force?: boolean) => Promise<void>;
-  mergeProducts: (items: Product[]) => void;
+  mergeProducts: (items: Product[], opts?: { overwriteStock?: boolean }) => void;
   /** Drop a product from the in-memory cache (after server delete). */
   removeProduct: (id: string) => void;
-  patchProductStock: (deltas: { productId: string; delta: number }[]) => void;
+  patchProductStock: (deltas: { productId: string; delta: number; looseDelta?: number }[]) => void;
 }
 
 const POSContext = createContext<POSContextType | undefined>(undefined);
@@ -88,6 +95,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const [syncMessage, setSyncMessage] = useState('');
   const loadedRef = useRef<Set<POSDataKey>>(new Set());
   const savedTimerRef = useRef<number | null>(null);
+  /** Product ids with optimistic stock — lookup merge must not overwrite until server refresh. */
+  const optimisticStockIdsRef = useRef(new Set<string>());
 
   const markLoaded = (key: POSDataKey) => {
     loadedRef.current.add(key);
@@ -108,6 +117,12 @@ export function POSProvider({ children }: { children: ReactNode }) {
     setSyncStatus('error');
     setSyncMessage(message);
   };
+
+  const clearSyncStatus = useCallback(() => {
+    if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+    setSyncStatus('idle');
+    setSyncMessage('');
+  }, []);
 
   const fetchProducts = useCallback(async () => {
     try {
@@ -230,31 +245,83 @@ export function POSProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('pos-catalog-changed', onCatalogChanged);
   }, [user, ensureLoaded]);
 
-  const mergeProducts = useCallback((items: Product[]) => {
+  const mergeProducts = useCallback((items: Product[], opts?: { overwriteStock?: boolean }) => {
     if (!items.length) return;
     setProducts((prev) => {
       const map = new Map(prev.map((p) => [p.id, p]));
-      for (const item of items) map.set(item.id, item);
+      for (const item of items) {
+        const existing = map.get(item.id);
+        const keepStock =
+          !opts?.overwriteStock && existing && optimisticStockIdsRef.current.has(item.id);
+        if (keepStock) {
+          map.set(item.id, {
+            ...item,
+            stock: existing.stock,
+            looseQty: existing.looseQty ?? 0,
+          });
+        } else {
+          map.set(item.id, item);
+        }
+      }
       return Array.from(map.values());
     });
     markLoaded('products');
   }, []);
 
+  const applyInvoiceStockChange = useCallback(
+    (items: Invoice['items'], mode: 'deduct' | 'restore') => {
+      if (!items.length) return;
+      setProducts((prev) => {
+        const map = new Map(prev.map((p) => [p.id, p]));
+        for (const item of items) {
+          if (!item.productId || !item.quantity) continue;
+          const existing = map.get(item.productId);
+          if (!existing) continue;
+          const pack = resolvePackQty(existing) || Number(item.unitsPerPack) || 0;
+          const saleUnit = item.saleUnit || (pack > 1 ? 'loose' : 'strip');
+          if (pack > 1) {
+            const tablets = saleQtyToTablets(item.quantity, saleUnit, pack);
+            const updated =
+              mode === 'deduct'
+                ? deductTabletsFromProductCopy(existing, tablets, pack)
+                : restoreTabletsToProductCopy(existing, tablets, pack);
+            map.set(item.productId, updated);
+          } else {
+            const delta = (mode === 'deduct' ? -1 : 1) * Math.abs(item.quantity);
+            map.set(item.productId, {
+              ...existing,
+              stock: Math.max(0, existing.stock + delta),
+            });
+          }
+        }
+        return Array.from(map.values());
+      });
+    },
+    []
+  );
+
   const removeProduct = useCallback((id: string) => {
     setProducts((prev) => prev.filter((p) => p.id !== id));
   }, []);
 
-  const patchProductStock = useCallback((deltas: { productId: string; delta: number }[]) => {
-    if (!deltas.length) return;
-    const byId = new Map(deltas.map((d) => [d.productId, d.delta]));
-    setProducts((prev) =>
-      prev.map((p) => {
-        const d = byId.get(p.id);
-        if (d == null) return p;
-        return { ...p, stock: Math.max(0, p.stock + d) };
-      })
-    );
-  }, []);
+  const patchProductStock = useCallback(
+    (deltas: { productId: string; delta: number; looseDelta?: number }[]) => {
+      if (!deltas.length) return;
+      const byId = new Map(deltas.map((d) => [d.productId, d]));
+      setProducts((prev) =>
+        prev.map((p) => {
+          const d = byId.get(p.id);
+          if (!d) return p;
+          const next = { ...p, stock: Math.max(0, p.stock + d.delta) };
+          if (d.looseDelta != null) {
+            next.looseQty = Math.max(0, (Number(p.looseQty) || 0) + d.looseDelta);
+          }
+          return next;
+        })
+      );
+    },
+    []
+  );
 
   const addProduct = async (product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) => {
     setSyncStatus('saving');
@@ -400,14 +467,11 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const addInvoice = async (
     invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>
-  ): Promise<{ invoiceNumber: string; id: string }> => {
-    const stockDeltas = invoice.items.map((item) => ({
-      productId: item.productId,
-      delta: -Math.abs(item.quantity),
-    }));
+  ): Promise<{ invoiceNumber: string; id: string; items?: Invoice['items'] }> => {
+    const productIds = [...new Set(invoice.items.map((item) => item.productId).filter(Boolean))];
+    for (const id of productIds) optimisticStockIdsRef.current.add(id);
 
-    // Optimistic: drop stock immediately for snappy POS feel
-    patchProductStock(stockDeltas);
+    applyInvoiceStockChange(invoice.items, 'deduct');
     setSyncStatus('saving');
     setSyncMessage('Saving bill…');
 
@@ -431,7 +495,19 @@ export function POSProvider({ children }: { children: ReactNode }) {
         easypaisaAmount: invoice.easypaisaAmount,
         salesman: invoice.salesman,
         notes: invoice.notes,
+        managerOverridePin: (invoice as { managerOverridePin?: string }).managerOverridePin,
       });
+
+      if (productIds.length) {
+        try {
+          const refreshed = await Promise.all(
+            productIds.map((id) => api.getProduct(id) as Promise<Product>)
+          );
+          mergeProducts(refreshed.filter(Boolean), { overwriteStock: true });
+        } catch {
+          // Keep optimistic stock if refresh fails — next lookup fetch will reconcile.
+        }
+      }
 
       if (loadedRef.current.has('invoices')) {
         const created: Invoice = {
@@ -444,12 +520,17 @@ export function POSProvider({ children }: { children: ReactNode }) {
       }
 
       flashSaved(`Bill ${data.invoiceNumber} saved`);
-      return { invoiceNumber: data.invoiceNumber, id: data.id };
+      return {
+        invoiceNumber: data.invoiceNumber,
+        id: data.id,
+        items: Array.isArray(data.items) ? data.items : undefined,
+      };
     } catch (e) {
-      // Revert optimistic stock
-      patchProductStock(stockDeltas.map((d) => ({ productId: d.productId, delta: -d.delta })));
+      applyInvoiceStockChange(invoice.items, 'restore');
       setSyncError(getErrorMessage(e, 'Bill save failed'));
       throw e;
+    } finally {
+      for (const id of productIds) optimisticStockIdsRef.current.delete(id);
     }
   };
 
@@ -464,7 +545,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       const result = (await api.deleteInvoice(id)) as { products?: Product[] };
       setInvoices((prev) => prev.filter((inv) => inv.id !== id));
       if (Array.isArray(result?.products) && result.products.length) {
-        mergeProducts(result.products as Product[]);
+        mergeProducts(result.products as Product[], { overwriteStock: true });
       }
       flashSaved('Bill deleted');
     } catch (e) {
@@ -539,6 +620,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
         loading,
         syncStatus,
         syncMessage,
+        clearSyncStatus,
         addProduct,
         updateProduct,
         deleteProduct,

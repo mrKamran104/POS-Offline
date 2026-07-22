@@ -4,9 +4,16 @@ import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
 import { usePermissions } from '@/hooks/usePermissions';
 import { mergePrintTemplate, DEFAULT_LOW_STOCK_THRESHOLD } from '@/lib/print/types';
 import { DEFAULT_CURRENCY, DEFAULT_TIMEZONE } from '@/lib/shopLocale';
+import {
+  getShopTypeDefaults,
+  normalizeShopType,
+  type ShopType,
+} from '@/lib/shopType';
+import { ShopTypeSelect } from '@/components/setup/ShopTypeSelect';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { Save, Loader2, Settings, LayoutTemplate } from 'lucide-react';
 import { LicenseInfoCard } from '@/components/LicenseInfoCard';
@@ -40,12 +47,16 @@ export default function SettingsPage() {
     loadError,
     updateSettings: updateInvoice,
   } = useInvoiceSettings();
+  const [shopType, setShopType] = useState<ShopType>('general');
+  const [showBatchExpiry, setShowBatchExpiry] = useState(true);
   const [lowStockThreshold, setLowStockThreshold] = useState(String(DEFAULT_LOW_STOCK_THRESHOLD));
   const [enableDayClose, setEnableDayClose] = useState(true);
   const [taxEnabled, setTaxEnabled] = useState(false);
   const [taxRatePercent, setTaxRatePercent] = useState('0');
   const [taxLabel, setTaxLabel] = useState('VAT');
   const [expiryWarnDays, setExpiryWarnDays] = useState('30');
+  const [managerPin, setManagerPin] = useState('');
+  const [clearManagerPin, setClearManagerPin] = useState(false);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<{ lowStock?: string; expiry?: string; taxRate?: string }>(
     {}
@@ -56,10 +67,17 @@ export default function SettingsPage() {
   const allowed = canAccessPage('settings') || canAccessPage('templates');
   const templatesOnly = canAccessPage('templates') && !canAccessPage('settings');
 
+  const managerPinConfigured = useMemo(
+    () => Boolean(mergePrintTemplate(invoiceSettings.templateConfig).managerPinConfigured),
+    [invoiceSettings.templateConfig]
+  );
+
   const savedSnapshot = useMemo(() => {
     if (invoiceLoading || loadError || !invoiceSettings.id || !hydrated) return null;
     const tpl = mergePrintTemplate(invoiceSettings.templateConfig);
     return {
+      shopType: normalizeShopType(tpl.shopType),
+      showBatchExpiry: tpl.showBatchExpiry,
       lowStockThreshold: String(tpl.lowStockThreshold),
       enableDayClose: tpl.enableDayClose,
       taxEnabled: tpl.taxEnabled,
@@ -75,21 +93,29 @@ export default function SettingsPage() {
       ? Number(taxRatePercent) !== Number(savedSnapshot.taxRatePercent)
       : false;
     return (
+      shopType !== savedSnapshot.shopType ||
+      showBatchExpiry !== savedSnapshot.showBatchExpiry ||
       lowStockThreshold !== savedSnapshot.lowStockThreshold ||
       enableDayClose !== savedSnapshot.enableDayClose ||
       taxEnabled !== savedSnapshot.taxEnabled ||
       taxRateDirty ||
       (taxLabel.trim() || 'VAT') !== savedSnapshot.taxLabel ||
-      expiryWarnDays !== savedSnapshot.expiryWarnDays
+      expiryWarnDays !== savedSnapshot.expiryWarnDays ||
+      managerPin.trim() !== '' ||
+      clearManagerPin
     );
   }, [
     savedSnapshot,
+    shopType,
+    showBatchExpiry,
     lowStockThreshold,
     enableDayClose,
     taxEnabled,
     taxRatePercent,
     taxLabel,
     expiryWarnDays,
+    managerPin,
+    clearManagerPin,
   ]);
 
   // Hydrate once — never wipe fields while the user is editing.
@@ -97,6 +123,8 @@ export default function SettingsPage() {
     if (invoiceLoading || loadError || !invoiceSettings.id) return;
     if (hydratedRef.current) return;
     const tpl = mergePrintTemplate(invoiceSettings.templateConfig);
+    setShopType(normalizeShopType(tpl.shopType));
+    setShowBatchExpiry(tpl.showBatchExpiry);
     setLowStockThreshold(String(tpl.lowStockThreshold));
     setEnableDayClose(tpl.enableDayClose);
     setTaxEnabled(tpl.taxEnabled);
@@ -185,18 +213,24 @@ export default function SettingsPage() {
           ...tpl,
           currencySymbol: clampedText.currencySymbol,
           timezone: tpl.timezone || DEFAULT_TIMEZONE,
+          shopType: normalizeShopType(shopType),
+          showBatchExpiry,
           lowStockThreshold: parsedThreshold,
           enableDayClose,
           taxEnabled,
           taxRatePercent: rateToKeep,
           taxLabel: clampedText.taxLabel,
           expiryWarnDays: parsedExpiryWarn,
+          ...(managerPin.trim() ? { managerPin: managerPin.trim() } : {}),
+          ...(clearManagerPin ? { clearManagerPin: true } : {}),
         },
       });
       setTaxLabel(clampedText.taxLabel);
       setLowStockThreshold(String(parsedThreshold));
       setTaxRatePercent(String(rateToKeep));
       setExpiryWarnDays(String(parsedExpiryWarn));
+      setManagerPin('');
+      setClearManagerPin(false);
       setFieldErrors({});
       toast({ title: 'Settings saved' });
     } catch {
@@ -233,6 +267,14 @@ export default function SettingsPage() {
   const taxPreviewAmount =
     taxPreviewRate > 0 ? Math.round(((1000 * taxPreviewRate) / 100) * 100) / 100 : 0;
 
+  const handleShopTypeChange = (next: ShopType) => {
+    const defaults = getShopTypeDefaults(next);
+    setShopType(next);
+    setShowBatchExpiry(defaults.showBatchExpiry);
+    setExpiryWarnDays(String(defaults.expiryWarnDays));
+    setLowStockThreshold(String(defaults.lowStockThreshold));
+  };
+
   const confirmLeaveIfDirty = (e: React.MouseEvent) => {
     if (!isDirty) return;
     if (!window.confirm('You have unsaved changes. Leave without saving?')) {
@@ -245,7 +287,7 @@ export default function SettingsPage() {
       <PageTitleBar
         title="Settings"
         icon={Settings}
-        subtitle="Day close, tax & stock alerts"
+        subtitle="Shop type · sales · stock alerts"
         notice={
           isDirty ? (
             <span className="text-amber-700 dark:text-amber-400">Unsaved changes — click Save to apply.</span>
@@ -286,12 +328,31 @@ export default function SettingsPage() {
         <div className="grid grid-cols-1 items-start gap-2 pt-2 pb-3 lg:grid-cols-[minmax(0,1fr)_minmax(380px,560px)]">
           <form id="shop-settings-form" onSubmit={handleSubmit} className="min-w-0 space-y-2">
             <SetupPageIntro>
-              Shop name, logo and bill layout are in{' '}
+              Choose your shop type below, then set sales and stock rules. Shop name, logo and bills are in{' '}
               <Link to="/templates" onClick={confirmLeaveIfDirty} className="font-medium text-primary hover:underline">
                 Invoice Setup
               </Link>
               . Change these only when you need different rules for sales or stock.
             </SetupPageIntro>
+
+            <SetupPanel title="Shop type" description="Pick your business — adjust batch & expiry below if needed.">
+              <div className="space-y-2.5">
+                <SetupField label="Business type" htmlFor="shopType" className="gap-2">
+                  <ShopTypeSelect id="shopType" value={shopType} onValueChange={handleShopTypeChange} />
+                </SetupField>
+                <SetupToggleRow
+                    id="showBatchExpiry"
+                    label="Batch & expiry on items"
+                    hint={
+                      shopType === 'pharmacy'
+                        ? 'On for pharmacy — expired or no-expiry items blocked at POS; soon-to-expire shows FEFO warning'
+                        : 'Off by default for retail — turn on to track batch/expiry and block bad sales'
+                    }
+                    checked={showBatchExpiry}
+                    onCheckedChange={setShowBatchExpiry}
+                />
+              </div>
+            </SetupPanel>
 
             <SetupPanel title="Sales" description="Billing and end-of-day cash count.">
               <div>
@@ -400,6 +461,46 @@ export default function SettingsPage() {
                 </SetupField>
               </div>
             </SetupPanel>
+
+            {showBatchExpiry && (
+              <SetupPanel
+                title="Manager override"
+                description="PIN allows selling expired or missing-expiry items at POS — logged in audit."
+              >
+                <div className="space-y-2.5">
+                  <SetupField
+                    label="Manager PIN"
+                    htmlFor="managerPin"
+                    hint={
+                      managerPinConfigured
+                        ? 'PIN is set. Enter a new PIN to change it, or check Remove below.'
+                        : 'Optional — 4–12 digits for pharmacy override at checkout'
+                    }
+                  >
+                    <Input
+                      id="managerPin"
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      maxLength={12}
+                      value={managerPin}
+                      onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, ''))}
+                      placeholder={managerPinConfigured ? 'New PIN (optional)' : '4–12 digits'}
+                      className="h-9 max-w-[200px] font-mono tracking-widest"
+                    />
+                  </SetupField>
+                  {managerPinConfigured && (
+                    <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                      <Checkbox
+                        checked={clearManagerPin}
+                        onCheckedChange={(v) => setClearManagerPin(v === true)}
+                      />
+                      <span>Remove manager PIN</span>
+                    </label>
+                  )}
+                </div>
+              </SetupPanel>
+            )}
           </form>
 
           <aside className="min-w-0 w-full space-y-2 lg:sticky lg:top-0 lg:max-h-[calc(100vh-8rem)] lg:overflow-y-auto">

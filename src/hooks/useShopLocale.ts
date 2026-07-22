@@ -26,6 +26,8 @@ export function useShopLocale() {
 
   const currency = tpl.currencySymbol || DEFAULT_CURRENCY;
   const timezone = tpl.timezone || DEFAULT_TIMEZONE;
+  const shopType = tpl.shopType;
+  const showBatchExpiry = tpl.showBatchExpiry;
   const defaultReorderLevel = tpl.lowStockThreshold;
   const enableDayClose = tpl.enableDayClose;
 
@@ -37,6 +39,8 @@ export function useShopLocale() {
       refetch,
       currency,
       timezone,
+      shopType,
+      showBatchExpiry,
       /** Shop-wide default reorder — new products & fallback when item level is 0. */
       defaultReorderLevel,
       /** @deprecated alias */
@@ -63,6 +67,6 @@ export function useShopLocale() {
       subDaysFromKey: (key: string, days: number) => subShopDateKey(key, days),
       nowParts: () => getShopNowParts(timezone),
     }),
-    [settings, loading, updateSettings, refetch, currency, timezone, defaultReorderLevel, enableDayClose]
+    [settings, loading, updateSettings, refetch, currency, timezone, shopType, showBatchExpiry, defaultReorderLevel, enableDayClose]
   );
 }

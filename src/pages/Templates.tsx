@@ -310,16 +310,37 @@ export default function TemplatesPage() {
   );
 
   const previewInvoice = useMemo(() => {
-    if (!templateForm.taxEnabled || templateForm.taxRatePercent <= 0) return SAMPLE_INVOICE;
-    const taxable = SAMPLE_INVOICE.subtotal - SAMPLE_INVOICE.discount;
-    const tax = Math.round(((taxable * templateForm.taxRatePercent) / 100) * 100) / 100;
-    return {
-      ...SAMPLE_INVOICE,
-      tax,
-      total: taxable + tax,
-      cashAmount: taxable + tax,
+    const taxBase = () => {
+      if (!templateForm.taxEnabled || templateForm.taxRatePercent <= 0) return SAMPLE_INVOICE;
+      const taxable = SAMPLE_INVOICE.subtotal - SAMPLE_INVOICE.discount;
+      const tax = Math.round(((taxable * templateForm.taxRatePercent) / 100) * 100) / 100;
+      return {
+        ...SAMPLE_INVOICE,
+        tax,
+        total: taxable + tax,
+        cashAmount: taxable + tax,
+      };
     };
-  }, [templateForm.taxEnabled, templateForm.taxRatePercent]);
+    const base = taxBase();
+    const showBatchPreview = templateForm.a4.showBatchExpiry;
+    if (!showBatchPreview) return base;
+    return {
+      ...base,
+      items: base.items.map((item, i) => ({
+        ...item,
+        batchAllocations:
+          i === 0
+            ? [{ batchId: 'b1', batchNo: 'B2401', expiryDate: '2026-08-15', qty: 2, costPrice: 800 }]
+            : i === 1
+              ? [{ batchId: 'b2', batchNo: 'LOT-88', expiryDate: '2026-12-01', qty: 1, costPrice: 420 }]
+              : [{ batchId: 'b3', batchNo: 'TP-03', expiryDate: '2027-03-20', qty: 3, costPrice: 120 }],
+      })),
+    };
+  }, [
+    templateForm.taxEnabled,
+    templateForm.taxRatePercent,
+    templateForm.a4.showBatchExpiry,
+  ]);
 
   const previewLogo = previewLogoResolved;
 
@@ -425,6 +446,8 @@ export default function TemplatesPage() {
           ...templateForm,
           currencySymbol: shopTpl.currencySymbol,
           timezone: shopTpl.timezone,
+          shopType: shopTpl.shopType,
+          showBatchExpiry: shopTpl.showBatchExpiry,
           lowStockThreshold: shopTpl.lowStockThreshold,
           enableDayClose: shopTpl.enableDayClose,
           taxEnabled: shopTpl.taxEnabled,
@@ -872,6 +895,14 @@ export default function TemplatesPage() {
                       checked={templateForm.a4.showPayment}
                       onCheckedChange={(c) => updateA4({ showPayment: c })}
                     />
+                    {templateForm.showBatchExpiry && (
+                      <SetupToggleRow
+                        label="Batch & expiry columns"
+                        hint="Batch and expiry next to each item"
+                        checked={templateForm.a4.showBatchExpiry}
+                        onCheckedChange={(c) => updateA4({ showBatchExpiry: c })}
+                      />
+                    )}
                   </div>
                 </div>
               </SetupPanel>

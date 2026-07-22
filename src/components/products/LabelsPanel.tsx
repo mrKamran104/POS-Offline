@@ -5,36 +5,48 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { AppSelect } from '@/components/AppSelect';
 import { Search, Printer, Tags } from 'lucide-react';
 import { ListLoadingOverlay } from '@/components/list';
 import { useToast } from '@/hooks/use-toast';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { printThermalLabels, mergePrintTemplate } from '@/lib/print';
-import type { Product } from '@/types/pos';
+import { printThermalLabels, mergePrintTemplate, type ThermalLabelItem } from '@/lib/print';
+import type { Product, ProductBatch } from '@/types/pos';
 
-/** Barcode label picker — used as Item Master → Labels tab. */
+function formatExpiryLabel(expiryDate?: string | null): string {
+  if (!expiryDate) return '';
+  const key = String(expiryDate).slice(0, 10);
+  const [y, m, d] = key.split('-').map(Number);
+  if (!y || !m || !d) return key;
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
+}
+
+/** Shelf label picker — batch, expiry, MRP when pharmacy mode is on. */
 export function LabelsPanel() {
   const { mergeProducts } = usePOS();
-  const { formatMoney } = useShopLocale();
+  const { formatMoney, showBatchExpiry, shopType } = useShopLocale();
+  const isPharmacy = shopType === 'pharmacy';
   const { settings } = usePrintAssets();
   const { toast } = useToast();
   const [searchTerm, setSearchTerm] = useState('');
   const [results, setResults] = useState<Product[]>([]);
   const [searchLoading, setSearchLoading] = useState(true);
   const [selectedDetails, setSelectedDetails] = useState<Map<string, Product>>(new Map());
+  const [includeGeneric, setIncludeGeneric] = useState(true);
+  const [includeBatchExpiry, setIncludeBatchExpiry] = useState(true);
+  const [copies, setCopies] = useState(1);
+  const [printing, setPrinting] = useState(false);
   const [paperWidth, setPaperWidth] = useState<'58mm' | '80mm'>(() => {
     const tpl = mergePrintTemplate(settings?.templateConfig);
     return tpl.thermal.paperWidth === '80mm' ? '80mm' : '58mm';
   });
   const requestIdRef = useRef(0);
+
+  useEffect(() => {
+    setIncludeBatchExpiry(showBatchExpiry);
+  }, [showBatchExpiry]);
 
   useEffect(() => {
     const delay = searchTerm.trim() ? 220 : 0;
@@ -44,13 +56,21 @@ export function LabelsPanel() {
       try {
         const page = await api.getProductsPage({
           q: searchTerm.trim() || undefined,
-          limit: 100,
+          limit: 200,
           offset: 0,
         });
         if (reqId !== requestIdRef.current) return;
         const items = page.items as Product[];
         setResults(items);
         mergeProducts(items);
+        setSelectedDetails((prev) => {
+          if (prev.size === 0) return prev;
+          const next = new Map(prev);
+          for (const p of items) {
+            if (next.has(p.id)) next.set(p.id, p);
+          }
+          return next;
+        });
       } catch {
         if (reqId === requestIdRef.current) setResults([]);
       } finally {
@@ -80,18 +100,77 @@ export function LabelsPanel() {
     });
   };
 
-  const handlePrint = () => {
-    const items = [...selectedDetails.values()].map((p) => ({
-      name: p.name,
-      sku: p.sku,
-      barcode: p.barcode,
-      priceLabel: formatMoney(p.sellingPrice),
-    }));
-    if (items.length === 0) {
+  const buildLabelItems = async (products: Product[]): Promise<ThermalLabelItem[]> => {
+    const out: ThermalLabelItem[] = [];
+    for (const p of products) {
+      let fresh = p;
+      try {
+        fresh = (await api.getProduct(p.id)) as Product;
+      } catch {
+        /* use cached */
+      }
+      const base = {
+        name: fresh.name,
+        sku: fresh.sku,
+        barcode: fresh.barcode,
+        packSize: fresh.packSize || undefined,
+        priceLabel: `MRP ${formatMoney(fresh.sellingPrice)}`,
+        genericName:
+          isPharmacy && includeGeneric && fresh.genericName ? fresh.genericName : undefined,
+      };
+
+      if (showBatchExpiry && includeBatchExpiry) {
+        let batches: ProductBatch[] = [];
+        try {
+          batches = (await api.getProductBatches(fresh.id)) as ProductBatch[];
+        } catch {
+          batches = [];
+        }
+        const active = batches.filter(
+          (b) => (Number(b.quantity) || 0) > 0 || (Number(b.looseQty) || 0) > 0
+        );
+        if (active.length) {
+          for (const b of active) {
+            out.push({
+              ...base,
+              batchNo: b.batchNo || undefined,
+              expiryLabel: b.expiryDate ? formatExpiryLabel(b.expiryDate) : undefined,
+            });
+          }
+          continue;
+        }
+        if (fresh.batchNo || fresh.expiryDate) {
+          out.push({
+            ...base,
+            batchNo: fresh.batchNo || undefined,
+            expiryLabel: fresh.expiryDate ? formatExpiryLabel(fresh.expiryDate) : undefined,
+          });
+          continue;
+        }
+      }
+
+      out.push(base);
+    }
+    return out;
+  };
+
+  const handlePrint = async () => {
+    const products = [...selectedDetails.values()];
+    if (products.length === 0) {
       toast({ title: 'Select at least one product', variant: 'destructive' });
       return;
     }
-    printThermalLabels(items, settings?.companyName?.trim() || 'Payilo POS', paperWidth);
+    const n = Math.max(1, Math.min(99, Math.floor(copies) || 1));
+    setPrinting(true);
+    try {
+      const items = await buildLabelItems(products);
+      const expanded = items.flatMap((item) => Array.from({ length: n }, () => item));
+      printThermalLabels(expanded, settings?.companyName?.trim() || 'Payilo POS', paperWidth);
+    } catch {
+      toast({ title: 'Could not prepare labels', variant: 'destructive' });
+    } finally {
+      setPrinting(false);
+    }
   };
 
   const allVisibleSelected = results.length > 0 && results.every((p) => selectedDetails.has(p.id));
@@ -101,7 +180,7 @@ export function LabelsPanel() {
       <div className="border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
         <span className="text-xs font-bold uppercase text-muted-foreground flex items-center gap-1">
           <Tags className="h-3.5 w-3.5" />
-          Products{searchLoading ? ' · Searching…' : ` · ${results.length}`}
+          Shelf labels{searchLoading ? ' · Searching…' : ` · ${results.length}`}
           <Badge variant="secondary" className="ml-1 normal-case font-normal tabular-nums">
             {selectedDetails.size} selected
           </Badge>
@@ -110,6 +189,29 @@ export function LabelsPanel() {
           <label className="flex items-center gap-1.5 text-xs shrink-0">
             <Checkbox checked={allVisibleSelected} onCheckedChange={(v) => toggleAllVisible(!!v)} />
             Select visible
+          </label>
+          {showBatchExpiry && (
+            <label className="flex items-center gap-1.5 text-xs shrink-0">
+              <Checkbox checked={includeBatchExpiry} onCheckedChange={(v) => setIncludeBatchExpiry(!!v)} />
+              Batch & expiry
+            </label>
+          )}
+          {isPharmacy && (
+            <label className="flex items-center gap-1.5 text-xs shrink-0">
+              <Checkbox checked={includeGeneric} onCheckedChange={(v) => setIncludeGeneric(!!v)} />
+              Generic
+            </label>
+          )}
+          <label className="flex items-center gap-1 text-xs shrink-0">
+            Copies
+            <Input
+              type="number"
+              min={1}
+              max={99}
+              value={copies}
+              onChange={(e) => setCopies(Math.max(1, Math.min(99, parseInt(e.target.value, 10) || 1)))}
+              className="h-7 w-14 text-center px-1"
+            />
           </label>
           <div className="relative flex-1 sm:w-48">
             <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -120,44 +222,55 @@ export function LabelsPanel() {
               className="h-7 pl-7 text-xs"
             />
           </div>
-          <Select value={paperWidth} onValueChange={(v) => setPaperWidth(v as '58mm' | '80mm')}>
-            <SelectTrigger className="h-7 w-[88px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="58mm">58mm</SelectItem>
-              <SelectItem value="80mm">80mm</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button type="button" size="sm" className="h-7 font-bold" onClick={handlePrint}>
+          <AppSelect
+            value={paperWidth}
+            onChange={(v) => setPaperWidth(v as '58mm' | '80mm')}
+            options={[
+              { value: '58mm', label: '58mm' },
+              { value: '80mm', label: '80mm' },
+            ]}
+            className="h-7 w-[88px]"
+          />
+          <Button
+            type="button"
+            size="sm"
+            className="h-7"
+            disabled={printing || selectedDetails.size === 0}
+            onClick={() => void handlePrint()}
+          >
             <Printer className="h-3.5 w-3.5 mr-1" />
             Print
           </Button>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto divide-y relative">
-        {searchLoading && <ListLoadingOverlay />}
-        {results.length === 0 && !searchLoading ? (
-          <p className="text-center text-sm text-muted-foreground py-12">No products match.</p>
-        ) : (
-          results.map((p) => (
-            <label
-              key={p.id}
-              className="flex items-center gap-3 px-3 py-2 hover:bg-muted/40 cursor-pointer text-sm"
-            >
-              <Checkbox checked={selectedDetails.has(p.id)} onCheckedChange={() => toggle(p)} />
-              <div className="min-w-0 flex-1">
-                <div className="font-medium truncate">{p.name}</div>
-                <div className="text-[10px] text-muted-foreground font-mono">
-                  {p.barcode || p.sku}
+
+      <div className="relative min-h-0 flex-1 overflow-auto">
+        <ListLoadingOverlay show={searchLoading} />
+        <div className="divide-y">
+          {results.map((p) => {
+            const on = selectedDetails.has(p.id);
+            return (
+              <label
+                key={p.id}
+                className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted/40 cursor-pointer"
+              >
+                <Checkbox checked={on} onCheckedChange={() => toggle(p)} />
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium truncate">{p.name}</p>
+                  <p className="text-[10px] text-muted-foreground truncate">
+                    {p.sku}
+                    {p.packSize ? ` · ${p.packSize}` : ''}
+                    {p.barcode ? ` · ${p.barcode}` : ''}
+                  </p>
                 </div>
-              </div>
-              <span className="tabular-nums font-semibold shrink-0">
-                {formatMoney(p.sellingPrice)}
-              </span>
-            </label>
-          ))
-        )}
+                <span className="text-xs tabular-nums shrink-0">{formatMoney(p.sellingPrice)}</span>
+              </label>
+            );
+          })}
+          {!searchLoading && results.length === 0 && (
+            <p className="text-center text-sm text-muted-foreground py-12">No items found</p>
+          )}
+        </div>
       </div>
     </div>
   );

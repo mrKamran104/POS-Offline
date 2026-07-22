@@ -82,13 +82,19 @@ export function printSimpleA4Table(opts: SimpleA4TableOpts) {
   openPrintDocument(buildSimpleA4TableHtml(opts), opts.title);
 }
 
+export type ThermalLabelItem = {
+  name: string;
+  sku?: string;
+  barcode?: string;
+  priceLabel: string;
+  genericName?: string;
+  packSize?: string;
+  batchNo?: string;
+  expiryLabel?: string;
+};
+
 export function printThermalLabels(
-  items: {
-    name: string;
-    sku?: string;
-    barcode?: string;
-    priceLabel: string;
-  }[],
+  items: ThermalLabelItem[],
   shopName: string,
   paperWidth: '58mm' | '80mm' = '58mm'
 ) {
@@ -99,7 +105,11 @@ export function printThermalLabels(
     <div class="label">
       <div class="shop">${escapeHtml(shopName)}</div>
       <div class="name">${escapeHtml(item.name)}</div>
+      ${item.genericName ? `<div class="generic">${escapeHtml(item.genericName)}</div>` : ''}
+      ${item.packSize ? `<div class="pack">${escapeHtml(item.packSize)}</div>` : ''}
       <div class="code">${escapeHtml(item.barcode || item.sku || '')}</div>
+      ${item.batchNo ? `<div class="batch">Batch ${escapeHtml(item.batchNo)}</div>` : ''}
+      ${item.expiryLabel ? `<div class="exp">Exp ${escapeHtml(item.expiryLabel)}</div>` : ''}
       <div class="price">${escapeHtml(item.priceLabel)}</div>
     </div>`
     )
@@ -109,11 +119,14 @@ export function printThermalLabels(
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { font-family: 'Segoe UI', Arial, sans-serif; width: ${width}; max-width: ${width}; margin: 0 auto; padding: 2mm; color: #111; }
     .label { border: 1px dashed #999; padding: 3mm 2mm; margin-bottom: 3mm; text-align: center; page-break-inside: avoid; }
-    .shop { font-size: 9px; text-transform: uppercase; letter-spacing: 0.04em; color: #444; }
-    .name { font-size: 12px; font-weight: 700; margin-top: 2px; }
-    .code { font-size: 10px; font-family: monospace; margin-top: 2px; }
+    .shop { font-size: 8px; text-transform: uppercase; letter-spacing: 0.04em; color: #444; }
+    .name { font-size: 11px; font-weight: 700; margin-top: 2px; line-height: 1.2; }
+    .generic { font-size: 9px; color: #333; margin-top: 1px; font-style: italic; }
+    .pack { font-size: 9px; color: #444; margin-top: 1px; }
+    .code { font-size: 9px; font-family: monospace; margin-top: 2px; }
+    .batch, .exp { font-size: 9px; font-family: monospace; margin-top: 1px; color: #222; }
     .price { font-size: 14px; font-weight: 800; margin-top: 3px; }
     @media print { body { width: ${width}; } }
   `;
-  openPrintDocument(wrapPrintDocument('Labels', blocks, css), 'Barcode Labels');
+  openPrintDocument(wrapPrintDocument('Labels', blocks, css), 'Shelf Labels');
 }

@@ -5,6 +5,7 @@ export {
   printSimpleA4Table,
   buildSimpleA4TableHtml,
   printThermalLabels,
+  type ThermalLabelItem,
   type SimpleA4TableOpts,
   type SimpleReportColumn,
   type SimpleReportSection,

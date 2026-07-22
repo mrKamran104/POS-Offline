@@ -1,0 +1,541 @@
+/**
+ * Bulk product import from CSV rows (Item Master).
+ */
+import { addBatchStock, isBatchInventoryEnabled } from './batchInventory.js';
+import { getDefaultReorderLevel } from './stockAlerts.js';
+import { writeAudit } from './audit.js';
+import { resolveUnitsPerPack } from './looseStock.js';
+
+const HEADER_ALIASES = {
+  name: ['name', 'item name', 'product name', 'medicine', 'brand'],
+  sku: ['sku', 'item code', 'code', 'itemcode'],
+  barcode: ['barcode', 'bar code'],
+  barcodeAlt: ['barcode alt', 'barcodealt', 'alt barcode'],
+  genericName: ['generic', 'generic name', 'genericname', 'salt'],
+  company: ['company', 'manufacturer', 'mfg', 'brand company'],
+  packSize: ['pack', 'pack size', 'packsize', 'packing'],
+  unit: ['unit', 'uom'],
+  category: ['category', 'cat'],
+  costPrice: ['cost', 'cost price', 'trade', 'trade price', 'purchase price'],
+  sellingPrice: [
+    'price',
+    'retail',
+    'mrp',
+    'selling',
+    'selling price',
+    'retail price',
+    'retail / mrp',
+    'retail/mrp',
+  ],
+  wholesalePrice: ['wholesale', 'wholesale price', 'ws'],
+  stock: ['stock', 'qty', 'quantity', 'opening stock'],
+  batchNo: ['batch', 'batch no', 'batchno', 'batch number'],
+  expiryDate: [
+    'expiry',
+    'expiry date',
+    'exp',
+    'exp date',
+    'expiry (yyyy-mm-dd)',
+    'expiry (yyyy mm dd)',
+  ],
+  unitsPerPack: [
+    'units per pack',
+    'unitsperpack',
+    'tabs per strip',
+    'tablets per strip',
+    'tablets per strip *',
+    'pack qty',
+  ],
+  looseQty: ['loose', 'loose qty', 'looseqty', 'open tabs', 'open tablets'],
+  reorderLevel: ['reorder', 'reorder level'],
+};
+
+function normalizeHeader(h) {
+  return String(h || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ');
+}
+
+function mapHeaders(headers) {
+  const map = {};
+  for (let i = 0; i < headers.length; i++) {
+    const norm = normalizeHeader(headers[i]);
+    for (const [field, aliases] of Object.entries(HEADER_ALIASES)) {
+      if (aliases.includes(norm)) {
+        if (map[field] == null) map[field] = i;
+        break;
+      }
+    }
+  }
+  return map;
+}
+
+/** Minimal RFC4180-style CSV parser. */
+export function parseCsvText(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\r' && next === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+      i++;
+    } else if (ch === '\n' || ch === '\r') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell);
+  if (row.some((c) => String(c).trim() !== '')) rows.push(row);
+  return rows;
+}
+
+function pickCell(cells, idx) {
+  if (idx == null || idx < 0) return '';
+  return String(cells[idx] ?? '').trim();
+}
+
+/** null = column missing or blank (leave unchanged on upsert). */
+function parseOptionalNumber(raw) {
+  const s = String(raw ?? '')
+    .trim()
+    .replace(/,/g, '');
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+function normalizeExpiry(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  const iso = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (iso) return iso[1];
+  // Ambiguous D/M/Y — prefer ISO in template; accept only when day > 12 (clearly D/M/Y).
+  const dmy = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
+  if (dmy) {
+    const a = Number(dmy[1]);
+    const b = Number(dmy[2]);
+    let y = Number(dmy[3]);
+    if (y < 100) y += 2000;
+    if (a > 12) {
+      return `${y}-${String(b).padStart(2, '0')}-${String(a).padStart(2, '0')}`;
+    }
+    if (b > 12) {
+      return `${y}-${String(a).padStart(2, '0')}-${String(b).padStart(2, '0')}`;
+    }
+    // Ambiguous — treat as D/M/Y (Pakistan common) but only if both <= 12
+    return `${y}-${String(b).padStart(2, '0')}-${String(a).padStart(2, '0')}`;
+  }
+  return null;
+}
+
+function isStripLikeUnit(unit) {
+  const u = String(unit || '').toLowerCase();
+  return u === 'strip' || u === 'tablet' || u === 'loose';
+}
+
+/** Parse tablet pack labels only (10's / 10s / 10) — never 100ml. */
+function parseTabletPackLabel(packSize) {
+  const s = String(packSize || '').trim();
+  const m = s.match(/^(\d+)\s*'?s?\s*$/i);
+  if (!m) return 0;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 1 ? Math.floor(n) : 0;
+}
+
+function resolveImportPack(row) {
+  if (row.unitsPerPack != null && row.unitsPerPack > 1) {
+    return Math.floor(row.unitsPerPack);
+  }
+  if (isStripLikeUnit(row.unit)) {
+    return parseTabletPackLabel(row.packSize);
+  }
+  return 0;
+}
+
+export function rowsFromCsvText(text) {
+  const grid = parseCsvText(text.replace(/^\uFEFF/, ''));
+  if (!grid.length) return { headers: [], rows: [] };
+  const headers = grid[0];
+  const colMap = mapHeaders(headers);
+  const has = (field) => colMap[field] != null;
+  const rows = [];
+  for (let r = 1; r < grid.length; r++) {
+    const cells = grid[r];
+    if (!cells.some((c) => String(c).trim())) continue;
+    const stockRaw = pickCell(cells, colMap.stock);
+    const costRaw = pickCell(cells, colMap.costPrice);
+    const sellRaw = pickCell(cells, colMap.sellingPrice);
+    const wholeRaw = pickCell(cells, colMap.wholesalePrice);
+    const looseRaw = pickCell(cells, colMap.looseQty);
+    const packRaw = pickCell(cells, colMap.unitsPerPack);
+    const expiryRaw = pickCell(cells, colMap.expiryDate);
+    rows.push({
+      rowNum: r + 1,
+      name: pickCell(cells, colMap.name),
+      sku: pickCell(cells, colMap.sku),
+      barcode: pickCell(cells, colMap.barcode),
+      barcodeAlt: pickCell(cells, colMap.barcodeAlt),
+      genericName: pickCell(cells, colMap.genericName),
+      company: pickCell(cells, colMap.company),
+      packSize: pickCell(cells, colMap.packSize),
+      unit: has('unit') ? pickCell(cells, colMap.unit) || 'Pcs' : '',
+      category: pickCell(cells, colMap.category),
+      costPrice: has('costPrice') ? parseOptionalNumber(costRaw) : null,
+      sellingPrice: has('sellingPrice') ? parseOptionalNumber(sellRaw) : null,
+      wholesalePrice: has('wholesalePrice') ? parseOptionalNumber(wholeRaw) : null,
+      stock: has('stock') ? parseOptionalNumber(stockRaw) ?? 0 : null,
+      unitsPerPack: has('unitsPerPack') ? parseOptionalNumber(packRaw) : null,
+      looseQty: has('looseQty') ? parseOptionalNumber(looseRaw) ?? 0 : null,
+      batchNo: pickCell(cells, colMap.batchNo),
+      expiryDate: expiryRaw ? normalizeExpiry(expiryRaw) : null,
+      expiryProvided: has('expiryDate') && Boolean(expiryRaw),
+      expiryInvalid: Boolean(expiryRaw) && !normalizeExpiry(expiryRaw),
+      reorderLevel: has('reorderLevel') ? parseOptionalNumber(pickCell(cells, colMap.reorderLevel)) : null,
+      present: {
+        barcode: has('barcode'),
+        barcodeAlt: has('barcodeAlt'),
+        genericName: has('genericName'),
+        company: has('company'),
+        packSize: has('packSize'),
+        unit: has('unit'),
+        category: has('category'),
+        batchNo: has('batchNo'),
+        expiryDate: has('expiryDate'),
+      },
+    });
+  }
+  return { headers, rows };
+}
+
+function nextImportSku(db, rowNum) {
+  const base = `MED-${String(rowNum).padStart(4, '0')}`;
+  let sku = base;
+  let n = 1;
+  while (db.prepare('SELECT id FROM products WHERE sku = ?').get(sku)) {
+    sku = `${base}-${n}`;
+    n++;
+  }
+  return sku;
+}
+
+function assertBarcodeUnique(db, barcode, excludeId) {
+  const code = String(barcode || '').trim();
+  if (!code) return;
+  const row = excludeId
+    ? db.prepare('SELECT id, sku FROM products WHERE (barcode = ? OR barcode_alt = ?) AND id != ?').get(code, code, excludeId)
+    : db.prepare('SELECT id, sku FROM products WHERE barcode = ? OR barcode_alt = ?').get(code, code);
+  if (row) {
+    throw new Error(`Barcode "${code}" already used by ${row.sku}`);
+  }
+}
+
+export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4, defaultReorder }) {
+  const batchMode = isBatchInventoryEnabled(db);
+  const result = { created: 0, updated: 0, skipped: 0, errors: [] };
+
+  const insertStmt = db.prepare(
+    `INSERT INTO products (
+      id, name, sku, barcode, barcode_alt, unit, company, generic_name, pack_size,
+      units_per_pack, loose_qty,
+      cost_price, selling_price, wholesale_price, stock, reorder_level, max_stock,
+      category, description, batch_no, expiry_date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
+  const updateStmt = db.prepare(
+    `UPDATE products SET
+      name = ?, barcode = ?, barcode_alt = ?, unit = ?, company = ?, generic_name = ?, pack_size = ?,
+      units_per_pack = ?, loose_qty = ?,
+      cost_price = ?, selling_price = ?, wholesale_price = ?, stock = ?, reorder_level = ?,
+      category = ?, batch_no = ?, expiry_date = ?, updated_at = datetime('now')
+     WHERE id = ?`
+  );
+
+  const run = db.transaction((rows) => {
+    for (const row of rows) {
+      try {
+        if (!row.name) {
+          result.errors.push({ rowNum: row.rowNum, message: 'Name is required' });
+          continue;
+        }
+        if (row.expiryInvalid) {
+          result.errors.push({
+            rowNum: row.rowNum,
+            message: 'Invalid expiry — use YYYY-MM-DD',
+          });
+          continue;
+        }
+
+        let sku = String(row.sku || '').trim().toUpperCase();
+        if (!sku) sku = nextImportSku(db, row.rowNum);
+        else sku = sku.toUpperCase();
+
+        const existing = db.prepare('SELECT * FROM products WHERE sku = ?').get(sku);
+        const reorderLevel =
+          row.reorderLevel != null
+            ? Math.max(0, Math.floor(row.reorderLevel))
+            : defaultReorder;
+
+        if (existing) {
+          if (mode === 'create') {
+            result.skipped++;
+            continue;
+          }
+
+          const mergeText = (present, next, prev) => (present ? String(next ?? '') : prev || '');
+          const unit = mergeText(row.present?.unit, row.unit || 'Pcs', existing.unit) || 'Pcs';
+          let unitsPerPack = resolveImportPack({ ...row, unit });
+          if (!row.present?.unit && row.unitsPerPack == null) {
+            unitsPerPack = Number(existing.units_per_pack) || resolveUnitsPerPack(existing) || 0;
+          }
+          if (isStripLikeUnit(unit) && unitsPerPack < 2) {
+            result.errors.push({
+              rowNum: row.rowNum,
+              message: 'Tablets per strip required for Strip/Tablet (e.g. 10)',
+            });
+            continue;
+          }
+          if (!isStripLikeUnit(unit)) unitsPerPack = 0;
+
+          const batchCount =
+            db.prepare('SELECT COUNT(*) AS c FROM product_batches WHERE product_id = ?').get(existing.id)
+              ?.c || 0;
+          const hasBatches = batchMode && batchCount > 0;
+          const prevStock = Number(existing.stock) || 0;
+          const prevLoose = Number(existing.loose_qty) || 0;
+
+          const newStock = row.stock != null ? Math.max(0, Math.floor(row.stock)) : prevStock;
+          const newLoose = row.looseQty != null ? Math.max(0, row.looseQty) : prevLoose;
+          const pack =
+            unitsPerPack > 1
+              ? unitsPerPack
+              : Number(existing.units_per_pack) || resolveUnitsPerPack(existing) || 0;
+
+          if (pack > 1 && newLoose >= pack) {
+            result.errors.push({
+              rowNum: row.rowNum,
+              message: `Loose tablets must be less than ${pack}`,
+            });
+            continue;
+          }
+
+          if (hasBatches && row.unitsPerPack != null && row.unitsPerPack > 1) {
+            const prevPack = Number(existing.units_per_pack) || 0;
+            if (prevPack > 1 && Math.floor(row.unitsPerPack) !== prevPack) {
+              result.errors.push({
+                rowNum: row.rowNum,
+                message: 'Cannot change tablets/strip while batch stock exists',
+              });
+              continue;
+            }
+          }
+
+          if (hasBatches && row.looseQty != null && Math.abs(newLoose - prevLoose) > 1e-9) {
+            result.errors.push({
+              rowNum: row.rowNum,
+              message: 'Cannot set loose qty via import while batches exist — use Stock Adjust',
+            });
+            continue;
+          }
+
+          const stockDelta = hasBatches ? Math.max(0, newStock - prevStock) : 0;
+          const needsExpiry =
+            (hasBatches && stockDelta > 0) ||
+            (!hasBatches && batchMode && (newStock > 0 || newLoose > 0) && batchCount === 0);
+          if (needsExpiry && !(row.expiryDate || existing.expiry_date)) {
+            result.errors.push({
+              rowNum: row.rowNum,
+              message: 'Expiry date required when adding stock (batch mode)',
+            });
+            continue;
+          }
+
+          assertBarcodeUnique(
+            db,
+            row.present?.barcode ? row.barcode : existing.barcode,
+            existing.id
+          );
+          assertBarcodeUnique(
+            db,
+            row.present?.barcodeAlt ? row.barcodeAlt : existing.barcode_alt,
+            existing.id
+          );
+
+          const stockToStore = hasBatches ? prevStock : newStock;
+          const looseToStore = hasBatches ? prevLoose : newLoose;
+          const packToStore = hasBatches
+            ? Number(existing.units_per_pack) || pack || 0
+            : pack > 1
+              ? pack
+              : 0;
+
+          updateStmt.run(
+            row.name,
+            mergeText(row.present?.barcode, row.barcode, existing.barcode),
+            mergeText(row.present?.barcodeAlt, row.barcodeAlt, existing.barcode_alt),
+            unit,
+            mergeText(row.present?.company, row.company, existing.company),
+            mergeText(row.present?.genericName, row.genericName, existing.generic_name),
+            mergeText(row.present?.packSize, row.packSize, existing.pack_size),
+            packToStore > 1 ? packToStore : 0,
+            looseToStore,
+            row.costPrice != null ? row.costPrice : existing.cost_price,
+            row.sellingPrice != null ? row.sellingPrice : existing.selling_price,
+            row.wholesalePrice != null ? row.wholesalePrice : existing.wholesale_price ?? 0,
+            stockToStore,
+            reorderLevel,
+            mergeText(row.present?.category, row.category, existing.category),
+            mergeText(row.present?.batchNo, row.batchNo, existing.batch_no),
+            row.present?.expiryDate ? row.expiryDate : existing.expiry_date ?? null,
+            existing.id
+          );
+
+          if (hasBatches && stockDelta > 0) {
+            addBatchStock(db, {
+              productId: existing.id,
+              batchNo: row.batchNo || existing.batch_no || '',
+              expiryDate: row.expiryDate || existing.expiry_date || null,
+              quantity: stockDelta,
+              looseQty: 0,
+              costPrice: row.costPrice != null ? row.costPrice : existing.cost_price,
+            });
+          } else if (!hasBatches && batchMode && (newStock > 0 || newLoose > 0)) {
+            addBatchStock(db, {
+              productId: existing.id,
+              batchNo: row.batchNo || '',
+              expiryDate: row.expiryDate || null,
+              quantity: newStock,
+              looseQty: newLoose,
+              costPrice: row.costPrice != null ? row.costPrice : existing.cost_price,
+            });
+          }
+
+          result.updated++;
+          continue;
+        }
+
+        const unit = row.unit || 'Pcs';
+        let unitsPerPack = resolveImportPack(row);
+        if (isStripLikeUnit(unit) && unitsPerPack < 2) {
+          result.errors.push({
+            rowNum: row.rowNum,
+            message: 'Tablets per strip required for Strip/Tablet (e.g. 10)',
+          });
+          continue;
+        }
+        if (!isStripLikeUnit(unit)) unitsPerPack = 0;
+
+        const id = uuidv4();
+        const stock = row.stock != null ? Math.max(0, Math.floor(row.stock)) : 0;
+        const looseQty = row.looseQty != null ? Math.max(0, row.looseQty) : 0;
+        if (unitsPerPack > 1 && looseQty >= unitsPerPack) {
+          result.errors.push({
+            rowNum: row.rowNum,
+            message: `Loose tablets must be less than ${unitsPerPack}`,
+          });
+          continue;
+        }
+        if (batchMode && (stock > 0 || looseQty > 0) && !row.expiryDate) {
+          result.errors.push({
+            rowNum: row.rowNum,
+            message: 'Expiry date required when opening stock is entered (batch mode)',
+          });
+          continue;
+        }
+
+        assertBarcodeUnique(db, row.barcode);
+        assertBarcodeUnique(db, row.barcodeAlt);
+
+        let packSize = row.packSize || '';
+        if (unitsPerPack > 1 && !packSize) packSize = `${unitsPerPack}'s`;
+
+        insertStmt.run(
+          id,
+          row.name,
+          sku,
+          row.barcode || '',
+          row.barcodeAlt || '',
+          unit || 'Pcs',
+          row.company || '',
+          row.genericName || '',
+          packSize,
+          unitsPerPack > 1 ? unitsPerPack : 0,
+          looseQty,
+          row.costPrice ?? 0,
+          row.sellingPrice ?? 0,
+          row.wholesalePrice ?? 0,
+          stock,
+          reorderLevel,
+          0,
+          row.category || '',
+          null,
+          row.batchNo || '',
+          row.expiryDate || null
+        );
+
+        if (batchMode && (stock > 0 || looseQty > 0)) {
+          addBatchStock(db, {
+            productId: id,
+            batchNo: row.batchNo || '',
+            expiryDate: row.expiryDate || null,
+            quantity: stock,
+            looseQty,
+            costPrice: row.costPrice ?? 0,
+          });
+        }
+        result.created++;
+      } catch (err) {
+        result.errors.push({ rowNum: row.rowNum, message: err.message || 'Import failed' });
+      }
+    }
+  });
+
+  run(parsedRows);
+  return result;
+}
+
+export function importProductsCsv(db, csvText, opts) {
+  const { rows } = rowsFromCsvText(csvText);
+  if (!rows.length) {
+    return { created: 0, updated: 0, skipped: 0, errors: [{ rowNum: 0, message: 'No data rows found' }] };
+  }
+  const defaultReorder = opts.defaultReorder ?? getDefaultReorderLevel(db);
+  const result = importProductsFromRows(db, rows, { ...opts, defaultReorder });
+  if (result.created + result.updated > 0) {
+    writeAudit(db, opts.req, {
+      action: 'import',
+      entity: 'product',
+      entityId: null,
+      summary: `Imported products: ${result.created} created, ${result.updated} updated`,
+      meta: { created: result.created, updated: result.updated, skipped: result.skipped },
+    });
+  }
+  return result;
+}

@@ -1,5 +1,5 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
@@ -14,13 +14,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -37,21 +30,46 @@ import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { SectionPanel } from '@/components/SectionPanel';
+import { ExpiredDisposalPanel } from '@/components/stock/ExpiredDisposalPanel';
+import { StockCountPanel } from '@/components/stock/StockCountPanel';
+import { AppSelect } from '@/components/AppSelect';
+import { stripBatchNoteToken } from '@/lib/batchDisplay';
+import {
+  formatLooseStockDisplay,
+  formatProductStockLabel,
+  resolvePackQty,
+} from '@/lib/looseStock';
 import { useShopLocale } from '@/hooks/useShopLocale';
-import type { Product, StockAdjustment } from '@/types/pos';
+import type { Product, ProductBatch, StockAdjustment } from '@/types/pos';
 
 const REASONS = [
   { value: 'damage', label: 'Damage' },
   { value: 'lost', label: 'Lost' },
   { value: 'opening', label: 'Opening' },
   { value: 'adjustment', label: 'Adjustment' },
+  { value: 'expired', label: 'Expired disposal' },
   { value: 'other', label: 'Other' },
 ] as const;
+
+const REASON_OPTIONS = REASONS.map((r) => ({ value: r.value, label: r.label }));
+
+const REASON_LABELS: Record<string, string> = Object.fromEntries(
+  REASONS.map((r) => [r.value, r.label])
+);
+
+function formatDeltaCell(r: StockAdjustment) {
+  const strip = Number(r.quantityDelta) || 0;
+  const loose = Number(r.looseQtyDelta) || 0;
+  const parts: string[] = [];
+  if (strip) parts.push(`${strip > 0 ? '+' : ''}${strip}`);
+  if (loose) parts.push(`${loose > 0 ? '+' : ''}${loose}t`);
+  return parts.length ? parts.join(' · ') : '0';
+}
 
 export default function StockAdjust() {
   const { mergeProducts, patchProductStock } = usePOS();
   const { can } = usePermissions();
-  const { formatDate } = useShopLocale();
+  const { formatDate, showBatchExpiry } = useShopLocale();
   const { toast } = useToast();
 
   const [rows, setRows] = useState<StockAdjustment[]>([]);
@@ -61,11 +79,18 @@ export default function StockAdjust() {
   const [matchesLoading, setMatchesLoading] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [qtyDelta, setQtyDelta] = useState('');
+  const [looseDelta, setLooseDelta] = useState('');
   const [reason, setReason] = useState<string>('adjustment');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<StockAdjustment | null>(null);
+  const [productBatches, setProductBatches] = useState<ProductBatch[]>([]);
+  const [batchId, setBatchId] = useState('');
+  const [batchesLoading, setBatchesLoading] = useState(false);
   const requestIdRef = useRef(0);
+
+  const packQty = selectedProduct ? resolvePackQty(selectedProduct) : null;
+  const stripMode = !!(packQty && packQty > 1);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -115,30 +140,106 @@ export default function StockAdjust() {
     setSelectedProduct(p);
     setSearchTerm(p.name);
     setMatches([]);
+    setBatchId('');
+    setLooseDelta('');
   };
+
+  useEffect(() => {
+    if (!selectedProduct || !showBatchExpiry) {
+      setProductBatches([]);
+      setBatchId('');
+      return;
+    }
+    let cancelled = false;
+    setBatchesLoading(true);
+    void api.getProductBatches(selectedProduct.id).then((list) => {
+      if (cancelled) return;
+      const rowsList = (list as ProductBatch[]).filter(
+        (b) => (Number(b.quantity) || 0) > 0 || (Number(b.looseQty) || 0) > 0
+      );
+      setProductBatches(rowsList);
+      setBatchId('');
+      setBatchesLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProduct, showBatchExpiry]);
+
+  const qtyDeltaNum = parseFloat(qtyDelta);
+  const looseDeltaNum = parseFloat(looseDelta);
+  const stripDeltaVal = !Number.isNaN(qtyDeltaNum) ? qtyDeltaNum : 0;
+  const looseDeltaVal =
+    stripMode && !Number.isNaN(looseDeltaNum) ? looseDeltaNum : 0;
+  const hasAnyDelta = stripDeltaVal !== 0 || looseDeltaVal !== 0;
+
+  const needsBatchPick =
+    showBatchExpiry &&
+    !!selectedProduct &&
+    hasAnyDelta &&
+    (stripDeltaVal < 0 || looseDeltaVal < 0) &&
+    productBatches.length > 0;
+
+  const batchOptions = useMemo(() => {
+    const pack = packQty && packQty > 1 ? packQty : 0;
+    return [
+      { value: '__pick__', label: batchesLoading ? 'Loading…' : 'Select batch' },
+      ...productBatches.map((b) => {
+        const qtyLabel =
+          pack > 1
+            ? formatLooseStockDisplay(b.quantity, Number(b.looseQty) || 0, pack, 'Tab')
+            : String(b.quantity);
+        const exp = b.expiryDate
+          ? formatDate(String(b.expiryDate).slice(0, 10), 'date')
+          : '—';
+        return {
+          value: b.id,
+          label: `${b.batchNo || '—'} · Exp ${exp} · ${qtyLabel}`,
+        };
+      }),
+    ];
+  }, [productBatches, packQty, batchesLoading, formatDate]);
 
   const handleSave = async () => {
     if (!can('stockAdjust.create')) return;
-    const delta = parseFloat(qtyDelta);
-    if (!selectedProduct || !delta || Number.isNaN(delta)) {
-      toast({ title: 'Select product and enter qty (+/−)', variant: 'destructive' });
+    if (!selectedProduct || !hasAnyDelta) {
+      toast({
+        title: stripMode
+          ? 'Select product and enter strips and/or tablets (+/−)'
+          : 'Select product and enter qty (+/−)',
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (needsBatchPick && !batchId) {
+      toast({ title: 'Select batch to deduct from', variant: 'destructive' });
       return;
     }
     setSaving(true);
     try {
       await api.createStockAdjustment({
         productId: selectedProduct.id,
-        quantityDelta: delta,
+        quantityDelta: stripDeltaVal || 0,
+        looseQtyDelta: stripMode ? looseDeltaVal || 0 : undefined,
         reason,
         notes: notes.trim() || undefined,
+        batchId: needsBatchPick ? batchId : undefined,
       });
-      patchProductStock([{ productId: selectedProduct.id, delta }]);
+      patchProductStock([
+        {
+          productId: selectedProduct.id,
+          delta: stripDeltaVal || 0,
+          looseDelta: stripMode ? looseDeltaVal || 0 : undefined,
+        },
+      ]);
       toast({ title: 'Stock adjusted' });
       setSelectedProduct(null);
       setQtyDelta('');
+      setLooseDelta('');
       setNotes('');
       setSearchTerm('');
       setReason('adjustment');
+      setBatchId('');
       await load();
     } catch (error: unknown) {
       toast({
@@ -155,7 +256,13 @@ export default function StockAdjust() {
     if (!deleteTarget || !can('stockAdjust.delete')) return;
     try {
       await api.deleteStockAdjustment(deleteTarget.id);
-      patchProductStock([{ productId: deleteTarget.productId, delta: -deleteTarget.quantityDelta }]);
+      patchProductStock([
+        {
+          productId: deleteTarget.productId,
+          delta: -deleteTarget.quantityDelta,
+          looseDelta: -(Number(deleteTarget.looseQtyDelta) || 0) || undefined,
+        },
+      ]);
       toast({ title: 'Adjustment deleted · stock reversed' });
       await load();
     } catch (error: unknown) {
@@ -180,14 +287,14 @@ export default function StockAdjust() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, selectedProduct, saving]);
+  }, [deleteTarget, selectedProduct, saving, qtyDelta, looseDelta, batchId]);
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Stock Adjustment"
         icon={SlidersHorizontal}
-        subtitle="Damage · Lost · Opening · Manual"
+        subtitle="Damage · Lost · Opening · Expired disposal · Strip / loose"
         actions={
           can('stockAdjust.create') ? (
             <Button
@@ -203,6 +310,23 @@ export default function StockAdjust() {
           ) : undefined
         }
       />
+
+      {showBatchExpiry && can('stockAdjust.create') && (
+        <ExpiredDisposalPanel
+          onDisposed={(productId, delta, looseDelta) => {
+            patchProductStock([{ productId, delta, looseDelta }]);
+            void load();
+          }}
+        />
+      )}
+
+      {can('stockAdjust.create') && (
+        <StockCountPanel
+          onPosted={() => {
+            void load();
+          }}
+        />
+      )}
 
       <SectionPanel
         tone="adjust"
@@ -239,7 +363,7 @@ export default function StockAdjust() {
                   >
                     <span className="font-medium">{p.name}</span>
                     <span className="text-xs text-muted-foreground ml-2">
-                      {p.sku} · Stock {p.stock}
+                      {p.sku} · {formatProductStockLabel(p)}
                     </span>
                   </button>
                 ))}
@@ -247,36 +371,55 @@ export default function StockAdjust() {
             )}
             {selectedProduct && (
               <p className="text-[10px] text-muted-foreground">
-                Selected · On hand <strong>{selectedProduct.stock}</strong>
+                Selected · On hand{' '}
+                <strong>{formatProductStockLabel(selectedProduct)}</strong>
+                {stripMode && packQty ? (
+                  <span className="ml-1">({packQty} tabs / strip)</span>
+                ) : null}
               </p>
             )}
           </div>
           <div className="flex flex-col gap-1">
-            <Label className="text-xs font-semibold">Qty delta (+/−)</Label>
+            <Label className="text-xs font-semibold">
+              {stripMode ? 'Strips (+/−)' : 'Qty delta (+/−)'}
+            </Label>
             <Input
               type="number"
               step="1"
               value={qtyDelta}
               onChange={(e) => setQtyDelta(e.target.value)}
-              placeholder="e.g. -2 or +5"
+              placeholder={stripMode ? 'e.g. -1 or +2' : 'e.g. -2 or +5'}
               className="h-9"
             />
           </div>
+          {stripMode && (
+            <div className="flex flex-col gap-1">
+              <Label className="text-xs font-semibold">Tablets (+/−)</Label>
+              <Input
+                type="number"
+                step="1"
+                value={looseDelta}
+                onChange={(e) => setLooseDelta(e.target.value)}
+                placeholder="e.g. -3 or +5"
+                className="h-9"
+              />
+            </div>
+          )}
           <div className="flex flex-col gap-1">
             <Label className="text-xs font-semibold">Reason</Label>
-            <Select value={reason} onValueChange={setReason}>
-              <SelectTrigger className="h-9">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {REASONS.map((r) => (
-                  <SelectItem key={r.value} value={r.value}>
-                    {r.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <AppSelect value={reason} onChange={setReason} options={REASON_OPTIONS} />
           </div>
+          {needsBatchPick && (
+            <div className="flex flex-col gap-1 col-span-2">
+              <Label className="text-xs font-semibold">Deduct from batch</Label>
+              <AppSelect
+                value={batchId || '__pick__'}
+                onChange={(v) => setBatchId(v === '__pick__' ? '' : v)}
+                options={batchOptions}
+                placeholder={batchesLoading ? 'Loading…' : 'Select batch'}
+              />
+            </div>
+          )}
           <div className="flex flex-col gap-1 col-span-2 md:col-span-4">
             <Label className="text-xs font-semibold">Notes</Label>
             <Input value={notes} onChange={(e) => setNotes(e.target.value)} className="h-9" placeholder="Optional" />
@@ -312,36 +455,48 @@ export default function StockAdjust() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  rows.map((r) => (
-                    <TableRow key={r.id} className="text-sm">
-                      <TableCell className="py-1.5 font-mono text-xs">{r.adjustmentNumber}</TableCell>
-                      <TableCell className="py-1.5 font-medium">{r.productName}</TableCell>
-                      <TableCell
-                        className={`py-1.5 text-center font-bold tabular-nums ${
-                          r.quantityDelta < 0 ? 'text-destructive' : 'text-emerald-700'
-                        }`}
-                      >
-                        {r.quantityDelta > 0 ? `+${r.quantityDelta}` : r.quantityDelta}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-xs capitalize">{r.reason}</TableCell>
-                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
-                        {formatDate(r.createdAt, 'short')}
-                      </TableCell>
-                      <TableCell className="py-1.5">
-                        {can('stockAdjust.delete') && (
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7 text-destructive"
-                            onClick={() => setDeleteTarget(r)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))
+                  rows.map((r) => {
+                    const strip = Number(r.quantityDelta) || 0;
+                    const loose = Number(r.looseQtyDelta) || 0;
+                    const neg = strip < 0 || loose < 0;
+                    return (
+                      <TableRow key={r.id} className="text-sm">
+                        <TableCell className="py-1.5 font-mono text-xs">{r.adjustmentNumber}</TableCell>
+                        <TableCell className="py-1.5 font-medium">{r.productName}</TableCell>
+                        <TableCell
+                          className={`py-1.5 text-center font-bold tabular-nums ${
+                            neg ? 'text-destructive' : 'text-emerald-700'
+                          }`}
+                        >
+                          {formatDeltaCell(r)}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-xs">
+                          {REASON_LABELS[r.reason] || r.reason}
+                          {r.notes && (
+                            <p className="text-[10px] text-muted-foreground truncate max-w-[180px]">
+                              {stripBatchNoteToken(r.notes)}
+                            </p>
+                          )}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
+                          {formatDate(r.createdAt, 'short')}
+                        </TableCell>
+                        <TableCell className="py-1.5">
+                          {can('stockAdjust.delete') && (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-destructive"
+                              onClick={() => setDeleteTarget(r)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
                 )}
               </TableBody>
             </Table>
@@ -359,7 +514,7 @@ export default function StockAdjust() {
             <AlertDialogTitle>Delete adjustment?</AlertDialogTitle>
             <AlertDialogDescription>
               Reverse stock for <strong>{deleteTarget?.adjustmentNumber}</strong> (
-              {deleteTarget?.quantityDelta})?
+              {deleteTarget ? formatDeltaCell(deleteTarget) : ''})?
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

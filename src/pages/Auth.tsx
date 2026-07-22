@@ -13,6 +13,8 @@ import { BRAND } from '@/lib/branding';
 import { getDefaultRoute } from '@/lib/permissions';
 import { notifyError } from '@/lib/notifyError';
 import { DEFAULT_CURRENCY, DEFAULT_TIMEZONE } from '@/lib/shopLocale';
+import { DEFAULT_SHOP_TYPE, type ShopType } from '@/lib/shopType';
+import { ShopTypeSelect } from '@/components/setup/ShopTypeSelect';
 import { z } from 'zod';
 import { cn } from '@/lib/utils';
 import { Switch } from '@/components/ui/switch';
@@ -135,6 +137,7 @@ export default function Auth() {
   const [fullName, setFullName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [shopPhone, setShopPhone] = useState('');
+  const [shopType, setShopType] = useState<ShopType>(DEFAULT_SHOP_TYPE);
   const [loadDemo, setLoadDemo] = useState(true);
   const [setupStep, setSetupStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -265,6 +268,7 @@ export default function Auth() {
         phone: shopPhone.trim(),
         currencySymbol: DEFAULT_CURRENCY,
         timezone: DEFAULT_TIMEZONE,
+        shopType,
         loadDemo,
       });
 
@@ -380,6 +384,12 @@ export default function Auth() {
                     className="h-8 text-sm"
                   />
                 </FormRow>
+                <div className="space-y-1.5 pt-1">
+                  <Label htmlFor="shopType" className="text-xs font-semibold text-foreground/85">
+                    Shop type
+                  </Label>
+                  <ShopTypeSelect id="shopType" value={shopType} onValueChange={setShopType} />
+                </div>
               </>
             )}
 

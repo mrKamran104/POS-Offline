@@ -26,8 +26,17 @@ export function resolveReorderLevel(reorderLevel, defaultReorder = DEFAULT_REORD
   return Math.max(1, Number.isFinite(fallback) ? fallback : DEFAULT_REORDER_LEVEL);
 }
 
-export function isProductLowStock(stock, reorderLevel, defaultReorder = DEFAULT_REORDER_LEVEL) {
-  const qty = Number(stock) || 0;
-  if (qty <= 0) return false;
-  return qty <= resolveReorderLevel(reorderLevel, defaultReorder);
+export function isProductLowStock(
+  stock,
+  reorderLevel,
+  defaultReorder = DEFAULT_REORDER_LEVEL,
+  looseQty = 0,
+  pack = 0
+) {
+  const strips = Number(stock) || 0;
+  const loose = Number(looseQty) || 0;
+  const p = Number(pack) || 0;
+  const effective = p > 1 ? strips + loose / p : strips;
+  if (effective <= 0) return false;
+  return effective <= resolveReorderLevel(reorderLevel, defaultReorder);
 }

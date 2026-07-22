@@ -1,4 +1,5 @@
 import { DEFAULT_LOW_STOCK_THRESHOLD } from '@/lib/print/types';
+import { productTabletsAvailable, resolvePackQty, usesStripLooseStock } from '@/lib/looseStock';
 
 /** Shop default from Settings — used when a product has no reorder level (0 or missing). */
 export function resolveReorderLevel(
@@ -11,13 +12,35 @@ export function resolveReorderLevel(
   return Math.max(1, Number.isFinite(fallback) ? fallback : DEFAULT_LOW_STOCK_THRESHOLD);
 }
 
+export function productOnHandUnits(product: {
+  stock?: number;
+  looseQty?: number;
+  reorderLevel?: number | null;
+  unit?: string;
+  packSize?: string;
+  unitsPerPack?: number;
+}): number {
+  const pack = resolvePackQty(product);
+  if (usesStripLooseStock(product) && pack) {
+    return productTabletsAvailable(product, pack) / pack;
+  }
+  return Number(product.stock) || 0;
+}
+
 export function isProductLowStock(
-  product: { stock?: number; reorderLevel?: number | null },
+  product: {
+    stock?: number;
+    looseQty?: number;
+    reorderLevel?: number | null;
+    unit?: string;
+    packSize?: string;
+    unitsPerPack?: number;
+  },
   defaultReorder = DEFAULT_LOW_STOCK_THRESHOLD
 ): boolean {
-  const stock = Number(product.stock) || 0;
-  if (stock <= 0) return false;
-  return stock <= resolveReorderLevel(product, defaultReorder);
+  const onHand = productOnHandUnits(product);
+  if (onHand <= 0) return false;
+  return onHand <= resolveReorderLevel(product, defaultReorder);
 }
 
 export function emptyProductForm(defaultReorder = DEFAULT_LOW_STOCK_THRESHOLD) {

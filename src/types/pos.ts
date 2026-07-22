@@ -7,6 +7,14 @@ export interface Product {
   barcodeAlt?: string;
   unit?: string;
   company?: string;
+  /** Generic / salt name (pharmacy) */
+  genericName?: string;
+  /** Pack e.g. 10's, 100ml */
+  packSize?: string;
+  /** Tablets per strip (persisted) */
+  unitsPerPack?: number;
+  /** Open / loose tablets on hand */
+  looseQty?: number;
   /** Trade / purchase price */
   costPrice: number;
   /** Retail / MRP */
@@ -52,15 +60,40 @@ export interface PurchaseItem {
   productId: string;
   productName: string;
   sku?: string;
-  /** Ordered quantity */
+  /** Ordered quantity (strips / pcs) */
   quantity: number;
   /** Qty received into stock (partial receive). Defaults to quantity. */
   receivedQty?: number;
+  /** Open tablets received (strip-capable items only). */
+  looseQty?: number;
   tradePrice: number;
   total: number;
   batchNo?: string;
   expiryDate?: string | null;
   updateTradePrice?: boolean;
+  /** Set when received into batch inventory */
+  batchId?: string;
+}
+
+export interface BatchAllocation {
+  batchId: string;
+  batchNo?: string;
+  expiryDate?: string | null;
+  qty: number;
+  costPrice: number;
+  saleUnit?: 'strip' | 'loose';
+}
+
+export interface ProductBatch {
+  id: string;
+  productId: string;
+  batchNo: string;
+  expiryDate?: string | null;
+  quantity: number;
+  looseQty?: number;
+  costPrice: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Purchase {
@@ -85,10 +118,16 @@ export interface InvoiceItem {
   productName: string;
   /** Optional — helps demo clear / reports match DEMO- skus */
   sku?: string;
+  /** loose = tablets; strip = full strips (when unitsPerPack set) */
+  saleUnit?: 'strip' | 'loose';
+  unitsPerPack?: number;
   quantity: number;
   costPrice: number;
   sellingPrice: number;
   total: number;
+  batchId?: string;
+  batchAllocations?: BatchAllocation[];
+  expiryOverride?: boolean;
 }
 
 export type PaymentMethod =
@@ -291,8 +330,15 @@ export interface StockAdjustment {
   productId: string;
   productName: string;
   quantityDelta: number;
+  /** Open tablets delta for strip-capable items (0 when unused). */
+  looseQtyDelta?: number;
   reason: string;
   notes?: string;
+  batchId?: string;
+  batchNo?: string;
+  expiryDate?: string | null;
+  unitCost?: number;
+  lossValue?: number;
   createdAt: string;
 }
 

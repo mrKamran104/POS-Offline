@@ -1,3 +1,5 @@
+import { normalizeShopType, defaultShowBatchExpiry, type ShopType } from '@/lib/shopType';
+
 export type ThermalPaperWidth = '58mm' | '80mm';
 
 export interface ThermalTemplateConfig {
@@ -20,6 +22,8 @@ export interface ThermalTemplateConfig {
   silentPrint: boolean;
   /** Send ESC/POS drawer kick after thermal print (Windows desktop). */
   openCashDrawer: boolean;
+  /** Print batch no. & expiry under each sold line (pharmacy). */
+  showBatchExpiry: boolean;
 }
 
 export interface A4TemplateConfig {
@@ -35,13 +39,21 @@ export interface A4TemplateConfig {
   showCustomer: boolean;
   showPayment: boolean;
   showSalesman: boolean;
+  /** Print batch no. & expiry under each sold line (pharmacy). */
+  showBatchExpiry: boolean;
 }
 
 export const DEFAULT_LOW_STOCK_THRESHOLD = 10;
 
+export type { ShopType };
+
 export interface PrintTemplateConfig {
   currencySymbol: string;
   timezone: string;
+  /** general · pharmacy — controls product fields & defaults */
+  shopType: ShopType;
+  /** When true, batch no. & expiry show in Item Master */
+  showBatchExpiry: boolean;
   /** Default reorder for new products (Settings → Inventory alerts). */
   lowStockThreshold: number;
   /** When false, Day Close is hidden from nav and POS ignores close status. */
@@ -54,6 +66,8 @@ export interface PrintTemplateConfig {
   taxLabel: string;
   /** POS / stock: warn when expiry within N days */
   expiryWarnDays: number;
+  /** True when a manager override PIN is stored (hash never sent to client). */
+  managerPinConfigured?: boolean;
   thermal: ThermalTemplateConfig;
   a4: A4TemplateConfig;
 }
@@ -61,6 +75,8 @@ export interface PrintTemplateConfig {
 export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   currencySymbol: 'Rs',
   timezone: 'Asia/Karachi',
+  shopType: 'general',
+  showBatchExpiry: false,
   lowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
   enableDayClose: true,
   taxEnabled: false,
@@ -84,6 +100,7 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
     printerName: '',
     silentPrint: true,
     openCashDrawer: false,
+    showBatchExpiry: false,
   },
   a4: {
     invoiceTitle: 'TAX INVOICE',
@@ -97,6 +114,7 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
     showCustomer: true,
     showPayment: true,
     showSalesman: true,
+    showBatchExpiry: false,
   },
 };
 
@@ -146,9 +164,17 @@ export function mergePrintTemplate(
         ? a4Partial.showLogo
         : DEFAULT_PRINT_TEMPLATE.a4.reportShowLogo;
 
+  const shopType = normalizeShopType(partial.shopType ?? DEFAULT_PRINT_TEMPLATE.shopType);
+  const showBatchExpiry =
+    typeof partial.showBatchExpiry === 'boolean'
+      ? partial.showBatchExpiry
+      : defaultShowBatchExpiry(shopType);
+
   return {
     currencySymbol: partial.currencySymbol ?? DEFAULT_PRINT_TEMPLATE.currencySymbol,
     timezone: partial.timezone ?? DEFAULT_PRINT_TEMPLATE.timezone,
+    shopType,
+    showBatchExpiry,
     lowStockThreshold,
     enableDayClose:
       typeof partial.enableDayClose === 'boolean'
@@ -161,11 +187,23 @@ export function mergePrintTemplate(
     taxRatePercent,
     taxLabel: (partial.taxLabel || DEFAULT_PRINT_TEMPLATE.taxLabel).trim() || 'VAT',
     expiryWarnDays,
-    thermal: { ...DEFAULT_PRINT_TEMPLATE.thermal, ...partial.thermal },
+    managerPinConfigured: Boolean(partial.managerPinConfigured),
+    thermal: {
+      ...DEFAULT_PRINT_TEMPLATE.thermal,
+      ...partial.thermal,
+      showBatchExpiry:
+        typeof partial.thermal?.showBatchExpiry === 'boolean'
+          ? partial.thermal.showBatchExpiry
+          : DEFAULT_PRINT_TEMPLATE.thermal.showBatchExpiry,
+    },
     a4: {
       ...DEFAULT_PRINT_TEMPLATE.a4,
       ...a4Partial,
       reportShowLogo,
+      showBatchExpiry:
+        typeof a4Partial.showBatchExpiry === 'boolean'
+          ? a4Partial.showBatchExpiry
+          : DEFAULT_PRINT_TEMPLATE.a4.showBatchExpiry,
     },
   };
 }

@@ -26,6 +26,8 @@ export const SETTINGS_FIELD_LIMITS = {
   expiryMax: 365,
   taxRateMin: 0,
   taxRateMax: 100,
+  genericNameMax: 80,
+  packSizeMax: 40,
 } as const;
 
 export type PrintFieldKey = keyof typeof PRINT_FIELD_LIMITS;

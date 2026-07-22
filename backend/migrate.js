@@ -3,7 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 /** Bump when adding a new migration below */
-export const CURRENT_SCHEMA_VERSION = 18;
+export const CURRENT_SCHEMA_VERSION = 24;
 
 function getSchemaVersion(db) {
   const table = db
@@ -526,6 +526,257 @@ function migrationV18(db) {
   }
 }
 
+function migrationV19(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS product_batches (
+      id TEXT PRIMARY KEY,
+      product_id TEXT NOT NULL,
+      batch_no TEXT NOT NULL DEFAULT '',
+      expiry_date TEXT,
+      quantity REAL NOT NULL DEFAULT 0,
+      cost_price REAL NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_product_batches_product ON product_batches(product_id);
+    CREATE INDEX IF NOT EXISTS idx_product_batches_expiry ON product_batches(product_id, expiry_date);
+  `);
+
+  const existing = db.prepare('SELECT COUNT(*) AS c FROM product_batches').get();
+  if ((existing?.c || 0) > 0) return;
+
+  const products = db
+    .prepare('SELECT id, stock, batch_no, expiry_date, cost_price FROM products WHERE stock > 0')
+    .all();
+  const insert = db.prepare(
+    `INSERT INTO product_batches (id, product_id, batch_no, expiry_date, quantity, cost_price)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  );
+  for (const p of products) {
+    insert.run(
+      uuidv4(),
+      p.id,
+      p.batch_no || '',
+      p.expiry_date || null,
+      p.stock,
+      p.cost_price || 0
+    );
+  }
+  console.log(`Migration v19: backfilled ${products.length} product batch row(s)`);
+}
+
+function migrationV20(db) {
+  const cols = db.prepare('PRAGMA table_info(products)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('generic_name')) {
+    db.exec(`ALTER TABLE products ADD COLUMN generic_name TEXT DEFAULT ''`);
+  }
+  if (!names.has('pack_size')) {
+    db.exec(`ALTER TABLE products ADD COLUMN pack_size TEXT DEFAULT ''`);
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_products_generic ON products(generic_name)`);
+  console.log('Migration v20: pharmacy product fields (generic_name, pack_size)');
+}
+
+function migrationV21(db) {
+  const cols = db.prepare('PRAGMA table_info(stock_adjustments)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('batch_id')) {
+    db.exec(`ALTER TABLE stock_adjustments ADD COLUMN batch_id TEXT`);
+  }
+  if (!names.has('batch_no')) {
+    db.exec(`ALTER TABLE stock_adjustments ADD COLUMN batch_no TEXT`);
+  }
+  if (!names.has('expiry_date')) {
+    db.exec(`ALTER TABLE stock_adjustments ADD COLUMN expiry_date TEXT`);
+  }
+  if (!names.has('unit_cost')) {
+    db.exec(`ALTER TABLE stock_adjustments ADD COLUMN unit_cost REAL DEFAULT 0`);
+  }
+  if (!names.has('loss_value')) {
+    db.exec(`ALTER TABLE stock_adjustments ADD COLUMN loss_value REAL DEFAULT 0`);
+  }
+
+  const noteRe = /\[batch:([^\]]+)\]/;
+  const expired = db
+    .prepare(`SELECT * FROM stock_adjustments WHERE reason = 'expired' AND quantity_delta < 0`)
+    .all();
+  for (const row of expired) {
+    const match = String(row.notes || '').match(noteRe);
+    const batchId = row.batch_id || (match ? match[1] : null);
+    if (!batchId) continue;
+    const batch = db.prepare('SELECT * FROM product_batches WHERE id = ?').get(batchId);
+    const qty = Math.abs(Number(row.quantity_delta) || 0);
+    const unitCost = Number(batch?.cost_price) || 0;
+    const lossValue = qty * unitCost;
+    db.prepare(
+      `UPDATE stock_adjustments
+       SET batch_id = ?, batch_no = ?, expiry_date = ?, unit_cost = ?, loss_value = ?
+       WHERE id = ?`
+    ).run(
+      batchId,
+      batch?.batch_no || null,
+      batch?.expiry_date || null,
+      unitCost,
+      lossValue,
+      row.id
+    );
+  }
+  console.log('Migration v21: stock_adjustments batch/cost columns for expiry loss report');
+}
+
+function migrationV22(db) {
+  const productCols = db.prepare('PRAGMA table_info(products)').all();
+  const pNames = new Set(productCols.map((c) => c.name));
+  if (!pNames.has('units_per_pack')) {
+    db.exec(`ALTER TABLE products ADD COLUMN units_per_pack INTEGER DEFAULT 0`);
+  }
+  if (!pNames.has('loose_qty')) {
+    db.exec(`ALTER TABLE products ADD COLUMN loose_qty REAL DEFAULT 0`);
+  }
+
+  const batchCols = db.prepare('PRAGMA table_info(product_batches)').all();
+  const bNames = new Set(batchCols.map((c) => c.name));
+  if (!bNames.has('loose_qty')) {
+    db.exec(`ALTER TABLE product_batches ADD COLUMN loose_qty REAL DEFAULT 0`);
+  }
+
+  const products = db.prepare('SELECT id, pack_size, unit, units_per_pack FROM products').all();
+  const upd = db.prepare(
+    `UPDATE products SET units_per_pack = ? WHERE id = ? AND (units_per_pack IS NULL OR units_per_pack <= 0)`
+  );
+  for (const p of products) {
+    const unit = String(p.unit || '').toLowerCase();
+    if (unit !== 'strip' && unit !== 'tablet' && unit !== 'loose') continue;
+    const m = String(p.pack_size || '').match(/(\d+)/);
+    if (!m) continue;
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n > 1) upd.run(Math.floor(n), p.id);
+  }
+  console.log('Migration v22: loose tablet stock (units_per_pack, loose_qty on products & batches)');
+}
+
+function migrationV23(db) {
+  const cols = db.prepare('PRAGMA table_info(stock_adjustments)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('loose_qty_delta')) {
+    db.exec(`ALTER TABLE stock_adjustments ADD COLUMN loose_qty_delta REAL DEFAULT 0`);
+  }
+  console.log('Migration v23: stock_adjustments.loose_qty_delta for strip/loose adjustments');
+}
+
+function migrationV24(db) {
+  // Merge leftover Stock Adjust ADJ/EXP-DIS/RTN batches into real named batches
+  const SYN = new Set(['ADJ', 'EXP-DIS', 'RTN']);
+  const productIds = db
+    .prepare('SELECT DISTINCT product_id AS id FROM product_batches')
+    .all()
+    .map((r) => r.id);
+
+  for (const pid of productIds) {
+    const batches = db
+      .prepare('SELECT * FROM product_batches WHERE product_id = ? ORDER BY created_at ASC')
+      .all(pid);
+    const isSynth = (bn) => {
+      const t = String(bn || '').trim().toUpperCase();
+      return !t || SYN.has(t);
+    };
+    const synth = batches.filter((b) => isSynth(b.batch_no));
+    const real = batches.filter((b) => !isSynth(b.batch_no));
+
+    for (const s of synth) {
+      const qty = Number(s.quantity) || 0;
+      const loose = Number(s.loose_qty) || 0;
+      if (qty <= 0 && loose <= 0) {
+        db.prepare('DELETE FROM product_batches WHERE id = ?').run(s.id);
+        continue;
+      }
+      const exp = s.expiry_date ? String(s.expiry_date).slice(0, 10) : null;
+      let target =
+        real.find((r) => {
+          const re = r.expiry_date ? String(r.expiry_date).slice(0, 10) : null;
+          return re === exp;
+        }) || null;
+      if (!target && real.length) {
+        target = [...real].sort((a, b) => {
+          const ea = a.expiry_date ? String(a.expiry_date).slice(0, 10) : '9999-12-31';
+          const eb = b.expiry_date ? String(b.expiry_date).slice(0, 10) : '9999-12-31';
+          return ea.localeCompare(eb);
+        })[0];
+      }
+      if (target && target.id !== s.id) {
+        db.prepare(
+          `UPDATE product_batches SET
+             quantity = quantity + ?,
+             loose_qty = COALESCE(loose_qty, 0) + ?,
+             updated_at = datetime('now')
+           WHERE id = ?`
+        ).run(qty, loose, target.id);
+        db.prepare('DELETE FROM product_batches WHERE id = ?').run(s.id);
+      } else {
+        const product = db.prepare('SELECT batch_no FROM products WHERE id = ?').get(pid);
+        const rename =
+          product?.batch_no && !isSynth(product.batch_no) ? product.batch_no : '';
+        db.prepare(
+          `UPDATE product_batches SET batch_no = ?, updated_at = datetime('now') WHERE id = ?`
+        ).run(rename, s.id);
+        if (rename) real.push({ ...s, batch_no: rename });
+      }
+    }
+
+    const left = db.prepare('SELECT * FROM product_batches WHERE product_id = ?').all(pid);
+    const seen = new Map();
+    for (const b of left) {
+      const key = `${String(b.batch_no || '').trim()}|${
+        b.expiry_date ? String(b.expiry_date).slice(0, 10) : ''
+      }`;
+      const prev = seen.get(key);
+      if (!prev) {
+        seen.set(key, b);
+        continue;
+      }
+      db.prepare(
+        `UPDATE product_batches SET
+           quantity = quantity + ?,
+           loose_qty = COALESCE(loose_qty, 0) + ?,
+           updated_at = datetime('now')
+         WHERE id = ?`
+      ).run(Number(b.quantity) || 0, Number(b.loose_qty) || 0, prev.id);
+      db.prepare('DELETE FROM product_batches WHERE id = ?').run(b.id);
+    }
+
+    // Resync product head batch from remaining batches
+    const head = db
+      .prepare(
+        `SELECT * FROM product_batches
+         WHERE product_id = ? AND (quantity > 0 OR COALESCE(loose_qty, 0) > 0)
+         ORDER BY
+           CASE WHEN expiry_date IS NULL OR expiry_date = '' THEN 1 ELSE 0 END,
+           expiry_date ASC,
+           created_at ASC
+         LIMIT 1`
+      )
+      .get(pid);
+    const sum = db
+      .prepare(
+        `SELECT COALESCE(SUM(quantity), 0) AS stock, COALESCE(SUM(loose_qty), 0) AS loose
+         FROM product_batches WHERE product_id = ?`
+      )
+      .get(pid);
+    db.prepare(
+      `UPDATE products SET stock = ?, loose_qty = ?, batch_no = ?, expiry_date = ?, updated_at = datetime('now') WHERE id = ?`
+    ).run(
+      Number(sum?.stock) || 0,
+      Number(sum?.loose) || 0,
+      head?.batch_no || '',
+      head?.expiry_date || null,
+      pid
+    );
+  }
+  console.log('Migration v24: consolidated synthetic ADJ/EXP-DIS/RTN batches into real batches');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -545,6 +796,12 @@ const MIGRATIONS = {
   16: migrationV16,
   17: migrationV17,
   18: migrationV18,
+  19: migrationV19,
+  20: migrationV20,
+  21: migrationV21,
+  22: migrationV22,
+  23: migrationV23,
+  24: migrationV24,
 };
 
 /**

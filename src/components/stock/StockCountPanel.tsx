@@ -1,0 +1,315 @@
+import { getErrorMessage } from '@/lib/errors';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '@/lib/api';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { Loader2, Save, Search, ClipboardList } from 'lucide-react';
+import { useToast } from '@/hooks/use-toast';
+import { SectionPanel } from '@/components/SectionPanel';
+import { usePermissions } from '@/hooks/usePermissions';
+import { formatLooseStockDisplay, resolvePackQty } from '@/lib/looseStock';
+import type { Product } from '@/types/pos';
+
+type Props = {
+  onPosted?: () => void;
+};
+
+type CountRow = Product & {
+  physicalStrips: string;
+  physicalLoose: string;
+};
+
+type Variance = {
+  product: CountRow;
+  stripDelta: number;
+  looseDelta: number;
+};
+
+function isStripCapable(p: Product): boolean {
+  const pack = resolvePackQty(p);
+  return !!(pack && pack > 1);
+}
+
+function formatVar(stripDelta: number, looseDelta: number, stripMode: boolean) {
+  if (!stripMode) {
+    if (!stripDelta) return '0';
+    return stripDelta > 0 ? `+${stripDelta}` : String(stripDelta);
+  }
+  const parts: string[] = [];
+  if (stripDelta) parts.push(`${stripDelta > 0 ? '+' : ''}${stripDelta}`);
+  if (looseDelta) parts.push(`${looseDelta > 0 ? '+' : ''}${looseDelta}t`);
+  return parts.length ? parts.join(' · ') : '0';
+}
+
+export function StockCountPanel({ onPosted }: Props) {
+  const { can } = usePermissions();
+  const { toast } = useToast();
+  const [loading, setLoading] = useState(true);
+  const [posting, setPosting] = useState(false);
+  const [search, setSearch] = useState('');
+  const [rows, setRows] = useState<CountRow[]>([]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const page = await api.getProductsPage({ limit: 5000, offset: 0 });
+      const items = (page.items || []) as Product[];
+      setRows(
+        items.map((p) => ({
+          ...p,
+          physicalStrips: String(p.stock ?? 0),
+          physicalLoose: String(p.looseQty ?? 0),
+        }))
+      );
+    } catch (error: unknown) {
+      toast({
+        title: 'Failed to load products',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        (r.sku || '').toLowerCase().includes(q) ||
+        (r.barcode || '').toLowerCase().includes(q)
+    );
+  }, [rows, search]);
+
+  const variances = useMemo(() => {
+    return filtered
+      .map((r) => {
+        const stripMode = isStripCapable(r);
+        const systemStrips = Number(r.stock) || 0;
+        const systemLoose = Number(r.looseQty) || 0;
+        const physicalStrips = Number(r.physicalStrips);
+        const physicalLoose = Number(r.physicalLoose);
+        if (!Number.isFinite(physicalStrips)) return null;
+        if (stripMode && !Number.isFinite(physicalLoose)) return null;
+        const stripDelta = physicalStrips - systemStrips;
+        const looseDelta = stripMode ? physicalLoose - systemLoose : 0;
+        if (stripDelta === 0 && looseDelta === 0) return null;
+        return { product: r, stripDelta, looseDelta } satisfies Variance;
+      })
+      .filter(Boolean) as Variance[];
+  }, [filtered]);
+
+  const setPhysicalStrips = (id: string, value: string) => {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, physicalStrips: value } : r)));
+  };
+
+  const setPhysicalLoose = (id: string, value: string) => {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, physicalLoose: value } : r)));
+  };
+
+  const formatSystemStock = (p: Product) => {
+    const pack = resolvePackQty(p);
+    if (pack && pack > 1) {
+      return formatLooseStockDisplay(p.stock, p.looseQty ?? 0, pack, p.unit || 'Strip');
+    }
+    return String(p.stock ?? 0);
+  };
+
+  const handlePost = async () => {
+    if (!can('stockAdjust.create')) return;
+    if (!variances.length) {
+      toast({ title: 'No variances to post', variant: 'destructive' });
+      return;
+    }
+    setPosting(true);
+    try {
+      for (const { product, stripDelta, looseDelta } of variances) {
+        await api.createStockAdjustment({
+          productId: product.id,
+          quantityDelta: stripDelta || 0,
+          looseQtyDelta: isStripCapable(product) ? looseDelta || 0 : undefined,
+          reason: 'adjustment',
+          notes: 'Physical stock count',
+        });
+      }
+      toast({
+        title: 'Count posted',
+        description: `${variances.length} adjustment(s) created.`,
+      });
+      await load();
+      onPosted?.();
+    } catch (error: unknown) {
+      toast({
+        title: 'Count post failed',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  const anyStripCapable = useMemo(() => filtered.some(isStripCapable), [filtered]);
+
+  return (
+    <SectionPanel
+      tone="neutral"
+      title="Physical Stock Count"
+      icon={ClipboardList}
+      bodyClassName="p-3 space-y-2.5"
+    >
+      <p className="text-xs text-muted-foreground">
+        Enter physical strips and tablets (for pack items). Post creates stock adjustments for
+        variances only.
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-col gap-1 flex-1 min-w-[180px]">
+          <Label className="text-xs font-semibold">Search</Label>
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Name / SKU / barcode…"
+              className="h-9 pl-9"
+            />
+          </div>
+        </div>
+        {can('stockAdjust.create') && (
+          <Button
+            type="button"
+            size="sm"
+            className="h-9 font-bold"
+            disabled={posting || !variances.length}
+            onClick={() => void handlePost()}
+          >
+            {posting ? (
+              <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5 mr-1" />
+            )}
+            Post {variances.length ? `${variances.length} variance(s)` : 'count'}
+          </Button>
+        )}
+      </div>
+      <div className="rounded-md border max-h-64 overflow-auto">
+        {loading ? (
+          <div className="flex h-24 items-center justify-center">
+            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-muted/40 hover:bg-muted/40">
+                <TableHead className="h-8 text-xs">Item</TableHead>
+                <TableHead className="h-8 text-xs text-center">System</TableHead>
+                <TableHead className="h-8 text-xs text-center w-20">
+                  {anyStripCapable ? 'Strips' : 'Physical'}
+                </TableHead>
+                {anyStripCapable && (
+                  <TableHead className="h-8 text-xs text-center w-20">Tabs</TableHead>
+                )}
+                <TableHead className="h-8 text-xs text-center">Var</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {!filtered.length ? (
+                <TableRow>
+                  <TableCell
+                    colSpan={anyStripCapable ? 5 : 4}
+                    className="h-16 text-center text-sm text-muted-foreground"
+                  >
+                    No products match.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                filtered.map((r) => {
+                  const stripMode = isStripCapable(r);
+                  const systemStrips = Number(r.stock) || 0;
+                  const systemLoose = Number(r.looseQty) || 0;
+                  const physicalStrips = Number(r.physicalStrips);
+                  const physicalLoose = Number(r.physicalLoose);
+                  const stripsValid = Number.isFinite(physicalStrips);
+                  const looseValid = !stripMode || Number.isFinite(physicalLoose);
+                  const valid = stripsValid && looseValid;
+                  const stripDelta = stripsValid ? physicalStrips - systemStrips : 0;
+                  const looseDelta =
+                    stripMode && looseValid ? physicalLoose - systemLoose : 0;
+                  const hasVar = stripDelta !== 0 || looseDelta !== 0;
+                  const neg = stripDelta < 0 || looseDelta < 0;
+                  return (
+                    <TableRow key={r.id} className="text-sm">
+                      <TableCell className="py-1.5">
+                        <p className="font-medium truncate max-w-[200px]">{r.name}</p>
+                        <p className="text-[10px] text-muted-foreground font-mono">{r.sku}</p>
+                      </TableCell>
+                      <TableCell className="py-1.5 text-center tabular-nums text-xs">
+                        {formatSystemStock(r)}
+                      </TableCell>
+                      <TableCell className="py-1.5">
+                        <Input
+                          type="number"
+                          step="1"
+                          min={0}
+                          className="h-8 text-center tabular-nums"
+                          value={r.physicalStrips}
+                          onChange={(e) => setPhysicalStrips(r.id, e.target.value)}
+                          disabled={!can('stockAdjust.create')}
+                          aria-label={stripMode ? 'Physical strips' : 'Physical qty'}
+                        />
+                      </TableCell>
+                      {anyStripCapable && (
+                        <TableCell className="py-1.5">
+                          {stripMode ? (
+                            <Input
+                              type="number"
+                              step="1"
+                              min={0}
+                              className="h-8 text-center tabular-nums"
+                              value={r.physicalLoose}
+                              onChange={(e) => setPhysicalLoose(r.id, e.target.value)}
+                              disabled={!can('stockAdjust.create')}
+                              aria-label="Physical tablets"
+                            />
+                          ) : (
+                            <span className="block text-center text-xs text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                      )}
+                      <TableCell
+                        className={`py-1.5 text-center font-bold tabular-nums text-xs ${
+                          !valid || !hasVar
+                            ? ''
+                            : neg
+                              ? 'text-destructive'
+                              : 'text-emerald-700'
+                        }`}
+                      >
+                        {valid ? formatVar(stripDelta, looseDelta, stripMode) : '—'}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        )}
+      </div>
+    </SectionPanel>
+  );
+}

@@ -17,13 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { AppSelect } from '@/components/AppSelect';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -55,14 +49,19 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { PurchaseReturnsPanel } from '@/components/purchases/PurchaseReturnsPanel';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { StockInsightsPanel } from '@/components/stock/StockInsightsPanel';
+import type { PurchaseSuggestion, StockInsights } from '@/lib/stockInsights';
 import { Product, Purchase, PurchaseItem } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
+import { formatProductStockLabel } from '@/lib/looseStock';
 
 type Line = PurchaseItem & {
   key: string;
   unit?: string;
+  unitsPerPack?: number;
   currentStock: number;
+  currentLooseQty?: number;
 };
 
 function Field({
@@ -91,7 +90,7 @@ export default function Purchases() {
   useEnsurePOSData('suppliers', 'purchases');
   const { suppliers, purchases, addPurchase, deletePurchase, mergeProducts } = usePOS();
   const { can, canAccessPage } = usePermissions();
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -112,6 +111,29 @@ export default function Purchases() {
     saving: boolean;
     onSave: () => void;
   } | null>(null);
+
+  const purchaseItemColSpan = showBatchExpiry ? 11 : 9;
+  const [stockInsights, setStockInsights] = useState<StockInsights | null>(null);
+  const [stockInsightsLoading, setStockInsightsLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setStockInsightsLoading(true);
+    api
+      .getStockInsights()
+      .then((res) => {
+        if (!cancelled) setStockInsights(res as StockInsights);
+      })
+      .catch(() => {
+        if (!cancelled) setStockInsights(null);
+      })
+      .finally(() => {
+        if (!cancelled) setStockInsightsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const clearReturnQuery = useCallback(() => {
     const next = new URLSearchParams(searchParams);
@@ -221,6 +243,17 @@ export default function Purchases() {
   const selectedSupplier = suppliers.find((s) => s.id === supplierId);
   const supplierName = selectedSupplier?.name || walkInName.trim() || 'Walk-in Supplier';
 
+  const supplierOptions = useMemo(
+    () => [
+      { value: '__walkin__', label: 'Walk-in / Other' },
+      ...suppliers.map((s) => ({
+        value: s.id,
+        label: s.company ? `${s.name} · ${s.company}` : s.name,
+      })),
+    ],
+    [suppliers],
+  );
+
   const subtotal = useMemo(
     () => lines.reduce((sum, l) => sum + l.quantity * l.tradePrice, 0),
     [lines]
@@ -300,13 +333,16 @@ export default function Purchases() {
             sku: product.sku,
             quantity: qty,
             receivedQty: qty,
+            looseQty: 0,
             tradePrice,
             total: qty * tradePrice,
             batchNo: product.batchNo || '',
             expiryDate: product.expiryDate || '',
             updateTradePrice: true,
             unit: product.unit,
+            unitsPerPack: product.unitsPerPack,
             currentStock: product.stock,
+            currentLooseQty: product.looseQty ?? 0,
           },
         ];
       });
@@ -314,6 +350,35 @@ export default function Purchases() {
       setTimeout(() => searchRef.current?.focus(), 40);
     },
     []
+  );
+
+  const handleAddSuggestion = useCallback(
+    async (s: PurchaseSuggestion) => {
+      if (!can('purchases.create')) {
+        toast({ title: 'Permission denied', variant: 'destructive' });
+        return;
+      }
+      try {
+        const product = (await api.getProduct(s.productId)) as Product;
+        if (!product?.id) {
+          toast({ title: 'Item not found', variant: 'destructive' });
+          return;
+        }
+        mergeProducts([product]);
+        addProductLine(product, s.suggestQty);
+        toast({
+          title: 'Added to purchase',
+          description: `${product.name} · qty ${s.suggestQty}`,
+        });
+      } catch (err) {
+        toast({
+          title: 'Could not add item',
+          description: getErrorMessage(err),
+          variant: 'destructive',
+        });
+      }
+    },
+    [can, toast, mergeProducts, addProductLine]
   );
 
   const resolveAndAdd = async () => {
@@ -394,6 +459,21 @@ export default function Purchases() {
       toast({ title: 'Add at least one item', variant: 'destructive' });
       return;
     }
+    if (showBatchExpiry) {
+      const missing = lines.find(
+        (line) =>
+          ((line.receivedQty ?? line.quantity) > 0 || (Number(line.looseQty) || 0) > 0) &&
+          !(line.expiryDate || '').trim()
+      );
+      if (missing) {
+        toast({
+          title: 'Expiry date required',
+          description: `${missing.productName} needs an expiry date on each purchase line.`,
+          variant: 'destructive',
+        });
+        return;
+      }
+    }
 
     setSaving(true);
     try {
@@ -404,6 +484,7 @@ export default function Purchases() {
           sku,
           quantity,
           receivedQty,
+          looseQty,
           tradePrice,
           total: lineTotal,
           batchNo,
@@ -415,6 +496,7 @@ export default function Purchases() {
           sku,
           quantity,
           receivedQty: receivedQty ?? quantity,
+          looseQty: Math.max(0, Number(looseQty) || 0) || undefined,
           tradePrice,
           total: lineTotal,
           batchNo: batchNo || undefined,
@@ -549,7 +631,11 @@ export default function Purchases() {
       <PageTitleBar
         title="Purchases"
         icon={PackagePlus}
-        subtitle="Buy stock · Update trade price · Batch / expiry"
+        subtitle={
+          showBatchExpiry
+            ? 'Buy stock · Update trade price · Batch / expiry'
+            : 'Buy stock · Update trade price'
+        }
         actions={
           <>
             {can('purchases.create') && (
@@ -598,6 +684,17 @@ export default function Purchases() {
         }
       />
 
+      {can('purchases.create') && (
+        <StockInsightsPanel
+          data={stockInsights}
+          loading={stockInsightsLoading}
+          mode="purchase"
+          layout="compact"
+          onAddSuggestion={(s) => void handleAddSuggestion(s)}
+          className="shrink-0"
+        />
+      )}
+
       <SectionPanel
         tone="inbound"
         title="Purchase Entry"
@@ -612,26 +709,15 @@ export default function Purchases() {
         bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5"
       >
           <Field label="Supplier" className="col-span-2 md:col-span-1">
-            <Select
+            <AppSelect
               value={supplierId || '__walkin__'}
-              onValueChange={(v) => {
+              onChange={(v) => {
                 if (v === '__walkin__') setSupplierId('');
                 else setSupplierId(v);
               }}
-            >
-              <SelectTrigger className="h-9">
-                <SelectValue placeholder="Select supplier" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__walkin__">Walk-in / Other</SelectItem>
-                {suppliers.map((s) => (
-                  <SelectItem key={s.id} value={s.id}>
-                    {s.name}
-                    {s.company ? ` · ${s.company}` : ''}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              options={supplierOptions}
+              placeholder="Select supplier"
+            />
           </Field>
           {!supplierId && (
             <Field label="Supplier Name" className="col-span-2 md:col-span-1">
@@ -711,7 +797,7 @@ export default function Purchases() {
                       </span>
                     </span>
                     <span className="text-xs tabular-nums text-muted-foreground shrink-0">
-                      Stock {p.stock} · TP {formatMoney(p.costPrice)}
+                      Stock {formatProductStockLabel(p)} · TP {formatMoney(p.costPrice)}
                     </span>
                   </button>
                 ))}
@@ -743,9 +829,14 @@ export default function Purchases() {
                 <TableHead className="h-8 text-xs">Item</TableHead>
                 <TableHead className="h-8 text-xs text-center w-28">Ordered</TableHead>
                 <TableHead className="h-8 text-xs text-center w-24">Received</TableHead>
+                <TableHead className="h-8 text-xs text-center w-20">Tabs</TableHead>
                 <TableHead className="h-8 text-xs text-right w-28">Trade</TableHead>
-                <TableHead className="h-8 text-xs hidden md:table-cell w-28">Batch</TableHead>
-                <TableHead className="h-8 text-xs hidden lg:table-cell w-32">Expiry</TableHead>
+                {showBatchExpiry && (
+                  <>
+                    <TableHead className="h-8 text-xs hidden md:table-cell w-28">Batch</TableHead>
+                    <TableHead className="h-8 text-xs hidden lg:table-cell w-32">Expiry</TableHead>
+                  </>
+                )}
                 <TableHead className="h-8 text-xs text-center hidden sm:table-cell w-16">TP↑</TableHead>
                 <TableHead className="h-8 text-xs text-right w-28">Amount</TableHead>
                 <TableHead className="h-8 text-xs w-10" />
@@ -754,7 +845,7 @@ export default function Purchases() {
             <TableBody>
               {lines.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={10} className="h-24 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={purchaseItemColSpan} className="h-24 text-center text-sm text-muted-foreground">
                     Scan or search items above to stock in.
                   </TableCell>
                 </TableRow>
@@ -766,7 +857,14 @@ export default function Purchases() {
                       <div className="font-medium leading-tight">{line.productName}</div>
                       <div className="text-[10px] text-muted-foreground">
                         {line.sku}
-                        {line.unit ? ` · ${line.unit}` : ''} · On hand {line.currentStock}
+                        {line.unit ? ` · ${line.unit}` : ''} · On hand{' '}
+                        {formatProductStockLabel({
+                          stock: line.currentStock,
+                          looseQty: line.currentLooseQty,
+                          unit: line.unit,
+                          unitsPerPack: line.unitsPerPack,
+                          packSize: undefined,
+                        })}
                       </div>
                     </TableCell>
                     <TableCell className="py-1.5">
@@ -820,6 +918,24 @@ export default function Purchases() {
                       />
                     </TableCell>
                     <TableCell className="py-1.5">
+                      {(Number(line.unitsPerPack) || 0) > 1 ? (
+                        <Input
+                          type="number"
+                          min={0}
+                          value={line.looseQty ?? 0}
+                          onChange={(e) =>
+                            updateLine(line.key, {
+                              looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
+                            })
+                          }
+                          className="h-7 w-14 text-center px-1 mx-auto"
+                          title="Loose tablets received"
+                        />
+                      ) : (
+                        <span className="block text-center text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="py-1.5">
                       <Input
                         type="number"
                         min={0}
@@ -833,22 +949,26 @@ export default function Purchases() {
                         className="h-7 text-right"
                       />
                     </TableCell>
-                    <TableCell className="py-1.5 hidden md:table-cell">
-                      <Input
-                        value={line.batchNo || ''}
-                        onChange={(e) => updateLine(line.key, { batchNo: e.target.value })}
-                        className="h-7"
-                        placeholder="—"
-                      />
-                    </TableCell>
-                    <TableCell className="py-1.5 hidden lg:table-cell">
-                      <Input
-                        type="date"
-                        value={line.expiryDate || ''}
-                        onChange={(e) => updateLine(line.key, { expiryDate: e.target.value })}
-                        className="h-7"
-                      />
-                    </TableCell>
+                    {showBatchExpiry && (
+                      <>
+                        <TableCell className="py-1.5 hidden md:table-cell">
+                          <Input
+                            value={line.batchNo || ''}
+                            onChange={(e) => updateLine(line.key, { batchNo: e.target.value })}
+                            className="h-7"
+                            placeholder="—"
+                          />
+                        </TableCell>
+                        <TableCell className="py-1.5 hidden lg:table-cell">
+                          <Input
+                            type="date"
+                            value={line.expiryDate || ''}
+                            onChange={(e) => updateLine(line.key, { expiryDate: e.target.value })}
+                            className="h-7"
+                          />
+                        </TableCell>
+                      </>
+                    )}
                     <TableCell className="py-1.5 text-center hidden sm:table-cell">
                       <Checkbox
                         checked={!!line.updateTradePrice}
@@ -1007,7 +1127,11 @@ export default function Purchases() {
                     {selectedPurchase.items.map((item, i) => (
                       <TableRow key={`${item.productId}-${i}`}>
                         <TableCell className="py-1 text-xs">{item.productName}</TableCell>
-                        <TableCell className="py-1 text-center tabular-nums">{item.quantity}</TableCell>
+                        <TableCell className="py-1 text-center tabular-nums">
+                          {(Number(item.looseQty) || 0) > 0
+                            ? `${item.receivedQty ?? item.quantity} Str + ${item.looseQty} Tab`
+                            : item.receivedQty ?? item.quantity}
+                        </TableCell>
                         <TableCell className="py-1 text-right tabular-nums">
                           {formatMoney(item.tradePrice)}
                         </TableCell>

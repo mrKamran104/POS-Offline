@@ -44,6 +44,34 @@ import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
 import type { DayClose, DayCloseSummary } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
+import { FormFieldTip } from '@/components/FormFieldTip';
+
+function CashField({
+  label,
+  tip,
+  trailing,
+  className,
+  children,
+}: {
+  label: string;
+  tip?: string;
+  trailing?: React.ReactNode;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={cn('flex flex-col gap-1', className)}>
+      <div className="flex items-center justify-between gap-2 min-h-[16px]">
+        <div className="flex items-center gap-1 min-w-0">
+          <Label className="text-xs font-semibold">{label}</Label>
+          {tip ? <FormFieldTip text={tip} /> : null}
+        </div>
+        {trailing}
+      </div>
+      {children}
+    </div>
+  );
+}
 
 function Stat({
   label,
@@ -58,9 +86,13 @@ function Stat({
 }) {
   return (
     <div className={cn('rounded-md border bg-card px-3 py-2.5', className)}>
-      <p className="text-[10px] uppercase tracking-wide text-muted-foreground font-semibold">{label}</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[10px] uppercase tracking-wide text-muted-foreground font-semibold">{label}</p>
+        {hint ? (
+          <span className="text-[10px] text-muted-foreground tabular-nums shrink-0">{hint}</span>
+        ) : null}
+      </div>
       <p className="text-lg font-bold tabular-nums leading-tight mt-0.5">{value}</p>
-      {hint && <p className="text-[11px] text-muted-foreground mt-0.5">{hint}</p>}
     </div>
   );
 }
@@ -237,6 +269,11 @@ export default function DayClosePage() {
     setClosingCash(String(Math.max(0, open + est)));
   };
 
+  const pickBusinessDate = (next: string) => {
+    setDate(next);
+    setClosingCash('');
+  };
+
   if (!enableDayClose) {
     return <Navigate to="/" replace />;
   }
@@ -249,48 +286,45 @@ export default function DayClosePage() {
         subtitle="End-of-day register · Cash drawer"
         actions={
           <>
-          <Input
-            type="date"
-            value={date}
-            onChange={(e) => {
-              setDate(e.target.value);
-              setClosingCash('');
-            }}
-            className="h-8 w-auto"
-          />
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void load()}>
-            <RefreshCw className="h-3.5 w-3.5 mr-1" />
-            Refresh
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-8"
-            disabled={!summary}
-            onClick={handlePrintDailySheet}
-          >
-            <Eye className="h-3.5 w-3.5 mr-1" />
-            Preview
-          </Button>
-          {can('dayClose.close') && !isClosed && (
+            <Input
+              type="date"
+              value={date}
+              onChange={(e) => pickBusinessDate(e.target.value)}
+              className="h-8 w-[10.5rem]"
+            />
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void load()}>
+              <RefreshCw className="h-3.5 w-3.5 mr-1" />
+              Refresh
+            </Button>
             <Button
               type="button"
               size="sm"
-              className="h-8 font-bold"
-              disabled={loading}
-              onClick={() => setConfirmClose(true)}
+              variant="outline"
+              className="h-8"
+              disabled={!summary}
+              onClick={handlePrintDailySheet}
             >
-              <Lock className="h-3.5 w-3.5 mr-1" />
-              Close & Preview
+              <Eye className="h-3.5 w-3.5 mr-1" />
+              Preview
             </Button>
-          )}
-          {isClosed && (
-            <Badge className="h-8 px-3" variant="secondary">
-              <CalendarCheck className="h-3.5 w-3.5 mr-1" />
-              Closed
-            </Badge>
-          )}
+            {can('dayClose.close') && !isClosed && (
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 font-bold"
+                disabled={loading}
+                onClick={() => setConfirmClose(true)}
+              >
+                <Lock className="h-3.5 w-3.5 mr-1" />
+                Close & Preview
+              </Button>
+            )}
+            {isClosed && (
+              <Badge className="h-8 px-3" variant="secondary">
+                <CalendarCheck className="h-3.5 w-3.5 mr-1" />
+                Closed
+              </Badge>
+            )}
           </>
         }
       />
@@ -380,8 +414,7 @@ export default function DayClosePage() {
             icon={Banknote}
             bodyClassName="p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3"
           >
-              <div className="flex flex-col gap-1">
-                <Label className="text-xs font-semibold">Opening cash</Label>
+              <CashField label="Opening cash" tip="Cash in drawer at start of business day.">
                 <Input
                   type="number"
                   min={0}
@@ -391,58 +424,64 @@ export default function DayClosePage() {
                   className="h-9"
                   disabled={isClosed}
                 />
-              </div>
-              <div className="flex flex-col gap-1">
-                <Label className="text-xs font-semibold">Est. cash movement</Label>
+              </CashField>
+              <CashField
+                label="Est. cash movement"
+                tip="Cash sales + credit collections − cash returns − cash expenses (today)."
+              >
                 <Input
                   value={formatMoney(summary?.estimatedCash || 0)}
                   readOnly
                   className="h-9 bg-muted/40"
                 />
-                <p className="text-[10px] text-muted-foreground">
-                  Cash sales + collections − returns − cash expenses
-                </p>
-              </div>
-              <div className="flex flex-col gap-1">
-                <Label className="text-xs font-semibold">Expected in drawer</Label>
+              </CashField>
+              <CashField label="Expected in drawer" tip="Opening cash plus estimated movement.">
                 <Input
                   value={formatMoney(expectedCash)}
                   readOnly
                   className="h-9 bg-muted/40 font-semibold tabular-nums"
                 />
-                <p className="text-[10px] text-muted-foreground">Opening + estimated movement</p>
-              </div>
-              <div className="flex flex-col gap-1">
-                <Label className="text-xs font-semibold">Closing cash (counted)</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={isClosed ? String(summary?.closed?.closingCash ?? 0) : closingCash}
-                  onChange={(e) => setClosingCash(e.target.value)}
-                  className="h-9"
-                  disabled={isClosed}
-                />
-                {!isClosed && (
-                  <button
-                    type="button"
-                    className="text-[10px] text-primary text-left hover:underline"
-                    onClick={syncClosingFromEstimate}
-                  >
-                    Use expected
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-col gap-1">
-                <Label className="text-xs font-semibold">
-                  {cashDifference == null
+              </CashField>
+              <CashField
+                label="Closing cash (counted)"
+                tip="Physical count in drawer. Expected fills opening + estimated movement."
+              >
+                <div className="flex gap-1">
+                  <Input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={isClosed ? String(summary?.closed?.closingCash ?? 0) : closingCash}
+                    onChange={(e) => setClosingCash(e.target.value)}
+                    className="h-9 min-w-0 flex-1 tabular-nums"
+                    disabled={isClosed}
+                  />
+                  {!isClosed && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-9 shrink-0 px-2 text-[11px]"
+                      onClick={syncClosingFromEstimate}
+                      title={`Fill ${formatMoney(expectedCash)}`}
+                    >
+                      Expected
+                    </Button>
+                  )}
+                </div>
+              </CashField>
+              <CashField
+                label={
+                  cashDifference == null
                     ? 'Variance'
                     : cashDifference === 0
                       ? 'Balanced'
                       : cashDifference > 0
                         ? 'Over'
-                        : 'Short'}
-                </Label>
+                        : 'Short'
+                }
+                tip="Counted closing minus expected in drawer."
+              >
                 <Input
                   readOnly
                   value={
@@ -461,10 +500,8 @@ export default function DayClosePage() {
                           : 'bg-destructive/10 text-destructive'
                   )}
                 />
-                <p className="text-[10px] text-muted-foreground">Counted − expected</p>
-              </div>
-              <div className="flex flex-col gap-1 col-span-2 md:col-span-3 lg:col-span-6">
-                <Label className="text-xs font-semibold">Close notes</Label>
+              </CashField>
+              <CashField label="Close notes" tip="Shortages, handover, or anything unusual for this close." className="col-span-2 md:col-span-3 lg:col-span-6">
                 <Input
                   value={isClosed ? summary?.closed?.notes || '' : notes}
                   onChange={(e) => setNotes(e.target.value)}
@@ -472,7 +509,7 @@ export default function DayClosePage() {
                   placeholder="Shortages, handover…"
                   disabled={isClosed}
                 />
-              </div>
+              </CashField>
           </SectionPanel>
 
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">

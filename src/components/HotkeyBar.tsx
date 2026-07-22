@@ -5,6 +5,8 @@ type Props = {
   className?: string;
   /** Trailing hint on the right (desktop) */
   hint?: React.ReactNode;
+  /** Right-side actions before hint (e.g. shortcuts help) */
+  actions?: React.ReactNode;
   /** Override in-flow spacer height (default h-8) */
   spacerClassName?: string;
 };
@@ -14,7 +16,7 @@ type Props = {
  * (offset for desktop sidebar). Includes an in-flow spacer so page
  * content is not hidden underneath.
  */
-export function HotkeyBar({ children, className, hint, spacerClassName }: Props) {
+export function HotkeyBar({ children, className, hint, actions, spacerClassName }: Props) {
   return (
     <>
       {/* In-flow spacer: h-7 + -mt-2 cancels typical page gap-2 above the fixed strip */}
@@ -30,8 +32,12 @@ export function HotkeyBar({ children, className, hint, spacerClassName }: Props)
       >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {children}
-          {hint ? (
+          {actions ? <span className="ml-auto flex shrink-0 items-center gap-1">{actions}</span> : null}
+          {hint && !actions ? (
             <span className="ml-auto hidden shrink-0 text-slate-400 sm:inline">{hint}</span>
+          ) : null}
+          {hint && actions ? (
+            <span className="hidden shrink-0 text-slate-400 lg:inline">{hint}</span>
           ) : null}
         </div>
       </div>

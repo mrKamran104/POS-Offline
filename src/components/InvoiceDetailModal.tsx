@@ -7,6 +7,7 @@ import { printA4Invoice, printThermalReceipt } from '@/lib/print';
 import { formatPaymentSplitLabel } from '@/lib/paymentSplit';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useToast } from '@/hooks/use-toast';
+import { BatchDetailLines } from '@/components/stock/BatchDetailLines';
 
 interface InvoiceDetailModalProps {
   invoice: Invoice | null;
@@ -23,7 +24,7 @@ export function InvoiceDetailModal({
   open,
   onOpenChange,
 }: InvoiceDetailModalProps) {
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
   const { toast } = useToast();
 
   if (!invoice) return null;
@@ -118,7 +119,16 @@ export function InvoiceDetailModal({
                 <tbody>
                   {invoice.items.map((item, index) => (
                     <tr key={index} className="border-t border-border/80">
-                      <td className="px-3 py-1.5">{item.productName}</td>
+                      <td className="px-3 py-1.5">
+                        <div>{item.productName}</div>
+                        {showBatchExpiry && item.batchAllocations?.length ? (
+                          <BatchDetailLines
+                            allocations={item.batchAllocations}
+                            formatDate={formatDate}
+                            className="mt-0.5"
+                          />
+                        ) : null}
+                      </td>
                       <td className="px-3 py-1.5 text-center tabular-nums">{item.quantity}</td>
                       <td className="px-3 py-1.5 text-right tabular-nums">{formatMoney(item.sellingPrice)}</td>
                       <td className="px-3 py-1.5 text-right font-medium tabular-nums">

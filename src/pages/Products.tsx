@@ -8,21 +8,17 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { HubTabBar } from '@/components/HubTabBar';
 import { PriceListPanel } from '@/components/products/PriceListPanel';
 import { LabelsPanel } from '@/components/products/LabelsPanel';
+import { ProductImportPanel } from '@/components/products/ProductImportPanel';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
-import { Product } from '@/types/pos';
+import { shopTypeLabel } from '@/lib/shopType';
+import { formatLooseStockDisplay, formatProductStockLabel, isProductOutOfStock, resolvePackQty } from '@/lib/looseStock';
+import { Product, type ProductBatch } from '@/types/pos';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   Table,
   TableBody,
@@ -53,6 +49,7 @@ import {
   RefreshCw,
   ListOrdered,
   Tags,
+  Upload,
 } from 'lucide-react';
 import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 import { createAfterDemoMutex } from '@/lib/demoCleared';
@@ -60,12 +57,14 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { SetupField } from '@/components/setup/SetupForm';
+import { FormFieldTip } from '@/components/FormFieldTip';
+import { CreatableCombobox } from '@/components/CreatableCombobox';
+import { AppSelect } from '@/components/AppSelect';
 import { getLowStockCounterProps } from '@/lib/fieldLimits';
-import { emptyProductForm } from '@/lib/stockAlerts';
 
 const PAGE_SIZE = 50;
 
-const UNITS = ['Pcs', 'Box', 'Pack', 'Dozen', 'Kg', 'Gram', 'Liter', 'Bottle', 'Strip', 'Carton'] as const;
+const UNITS = ['Pcs', 'Box', 'Pack', 'Dozen', 'Kg', 'Gram', 'Liter', 'Bottle', 'Strip', 'Tablet', 'Loose', 'Carton'] as const;
 
 type FormState = {
   name: string;
@@ -74,11 +73,15 @@ type FormState = {
   barcodeAlt: string;
   category: string;
   company: string;
+  genericName: string;
+  packSize: string;
+  unitsPerPack: string;
   unit: string;
   costPrice: string;
   sellingPrice: string;
   wholesalePrice: string;
   stock: string;
+  looseQty: string;
   reorderLevel: string;
   maxStock: string;
   batchNo: string;
@@ -93,11 +96,15 @@ const EMPTY_FORM: FormState = {
   barcodeAlt: '',
   category: '',
   company: '',
+  genericName: '',
+  packSize: '',
+  unitsPerPack: '',
   unit: 'Pcs',
   costPrice: '',
   sellingPrice: '',
   wholesalePrice: '',
   stock: '0',
+  looseQty: '0',
   reorderLevel: '10',
   maxStock: '0',
   batchNo: '',
@@ -105,7 +112,26 @@ const EMPTY_FORM: FormState = {
   description: '',
 };
 
+function isStripSaleUnit(unit: string): boolean {
+  const u = unit.toLowerCase();
+  return u === 'strip' || u === 'tablet' || u === 'loose';
+}
+
+/** List cell: shelf pack label + tabs/strip when known. */
+function formatPackListLabel(product: Product): string {
+  const pack = resolvePackQty(product);
+  const shelf = String(product.packSize || '').trim();
+  if (pack && pack > 1) {
+    if (shelf && shelf.toLowerCase() !== `${pack}'s`.toLowerCase()) {
+      return `${shelf} · ${pack}`;
+    }
+    return `${pack}'s`;
+  }
+  return shelf || '—';
+}
+
 function productToForm(p: Product, defaultReorder: number): FormState {
+  const pack = resolvePackQty(p);
   return {
     name: p.name,
     sku: p.sku,
@@ -113,11 +139,15 @@ function productToForm(p: Product, defaultReorder: number): FormState {
     barcodeAlt: p.barcodeAlt || '',
     category: p.category || '',
     company: p.company || '',
+    genericName: p.genericName || '',
+    packSize: p.packSize || '',
+    unitsPerPack: pack && pack > 1 ? String(pack) : '',
     unit: p.unit || 'Pcs',
     costPrice: String(p.costPrice ?? ''),
     sellingPrice: String(p.sellingPrice ?? ''),
     wholesalePrice: String(p.wholesalePrice ?? ''),
     stock: String(p.stock ?? 0),
+    looseQty: String(p.looseQty ?? 0),
     reorderLevel: String(p.reorderLevel ?? defaultReorder),
     maxStock: String(p.maxStock ?? 0),
     batchNo: p.batchNo || '',
@@ -159,16 +189,26 @@ function isExpired(expiryDate?: string | null) {
 
 function Field({
   label,
+  tip,
+  trailing,
   children,
   className,
 }: {
   label: string;
+  tip?: string;
+  trailing?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }) {
   return (
     <div className={cn('flex flex-col gap-1 min-w-0', className)}>
-      <Label className="text-xs font-semibold text-foreground/80 whitespace-nowrap">{label}</Label>
+      <div className="flex items-center justify-between gap-2 min-h-[16px]">
+        <div className="flex items-center gap-1 min-w-0">
+          <Label className="text-xs font-semibold text-foreground/80 whitespace-nowrap">{label}</Label>
+          {tip ? <FormFieldTip text={tip} /> : null}
+        </div>
+        {trailing}
+      </div>
       {children}
     </div>
   );
@@ -177,8 +217,9 @@ function Field({
 export default function Products() {
   const { mergeProducts, removeProduct } = usePOS();
   const { can, canViewCostPrice, canAccessPage } = usePermissions();
-  const { formatMoney, currency, defaultReorderLevel, isProductLowStock: isLowStockItem } =
+  const { formatMoney, currency, defaultReorderLevel, isProductLowStock: isLowStockItem, showBatchExpiry, shopType } =
     useShopLocale();
+  const isPharmacy = shopType === 'pharmacy';
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -186,25 +227,30 @@ export default function Products() {
   const showRates = canAccessPage('priceList');
   const showLabels = canAccessPage('labels');
 
-  const parseTab = (raw: string | null): 'items' | 'rates' | 'labels' => {
+  const showImport = showMaster && can('products.create');
+
+  const parseTab = (raw: string | null): 'items' | 'rates' | 'labels' | 'import' => {
     if (raw === 'rates' && showRates) return 'rates';
     if (raw === 'labels' && showLabels) return 'labels';
+    if (raw === 'import' && showImport) return 'import';
     if (raw === 'items' && showMaster) return 'items';
     if (showMaster) return 'items';
     if (showRates) return 'rates';
-    return 'labels';
+    if (showLabels) return 'labels';
+    if (showImport) return 'import';
+    return 'items';
   };
 
-  const [activeTab, setActiveTab] = useState<'items' | 'rates' | 'labels'>(() =>
+  const [activeTab, setActiveTab] = useState<'items' | 'rates' | 'labels' | 'import'>(() =>
     parseTab(searchParams.get('tab'))
   );
 
   useEffect(() => {
     setActiveTab(parseTab(searchParams.get('tab')));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, showMaster, showRates, showLabels]);
+  }, [searchParams, showMaster, showRates, showLabels, showImport]);
 
-  const setTab = (id: 'items' | 'rates' | 'labels') => {
+  const setTab = (id: 'items' | 'rates' | 'labels' | 'import') => {
     setActiveTab(id);
     const next = new URLSearchParams(searchParams);
     if (id === 'items') next.delete('tab');
@@ -225,24 +271,116 @@ export default function Products() {
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [categories, setCategories] = useState<string[]>([]);
+  const [companies, setCompanies] = useState<string[]>([]);
+  const [batches, setBatches] = useState<ProductBatch[]>([]);
+  const [batchesLoading, setBatchesLoading] = useState(false);
+  const [batchesLoadFailed, setBatchesLoadFailed] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const requestIdRef = useRef(0);
+  const defaultReorderAppliedRef = useRef(false);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
-  const companies = useMemo(
-    () => [...new Set(pageItems.map((p) => p.company).filter(Boolean))].sort() as string[],
-    [pageItems]
+
+  const categoryChoices = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of categories) {
+      const c = String(raw || '').trim();
+      if (!c) continue;
+      const key = c.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(c);
+    }
+    return out.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [categories]);
+
+  const categoryFilterOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All Categories' },
+      ...categories.map((c) => ({ value: c, label: c })),
+    ],
+    [categories],
   );
 
   const selected =
     selectedProduct ||
     (selectedId ? pageItems.find((p) => p.id === selectedId) || null : null);
+  const multiBatch = showBatchExpiry && batches.length > 1;
+  /** Any batch row exists — stock fields are read-only in item master. Fail closed on load error. */
+  const batchStockLocked =
+    showBatchExpiry && (batches.length > 0 || batchesLoadFailed || batchesLoading);
+  const batchesInStock = useMemo(
+    () => batches.filter((b) => b.quantity > 0 || (Number(b.looseQty) || 0) > 0),
+    [batches]
+  );
+
+  const loadBatches = useCallback(async (productId: string) => {
+    if (!showBatchExpiry) {
+      setBatches([]);
+      setBatchesLoadFailed(false);
+      return;
+    }
+    setBatchesLoading(true);
+    setBatchesLoadFailed(false);
+    try {
+      const rows = (await api.getProductBatches(productId)) as ProductBatch[];
+      const list = Array.isArray(rows) ? rows : [];
+      setBatches(list);
+      setBatchesLoadFailed(false);
+    } catch {
+      setBatchesLoadFailed(true);
+      toast({
+        title: 'Could not load batches',
+        description: 'Stock fields stay locked until batches load successfully.',
+        variant: 'destructive',
+      });
+    } finally {
+      setBatchesLoading(false);
+    }
+  }, [showBatchExpiry, toast]);
+
+  useEffect(() => {
+    if (defaultReorderAppliedRef.current) return;
+    defaultReorderAppliedRef.current = true;
+    setForm((prev) =>
+      selectedId ? prev : { ...prev, reorderLevel: String(defaultReorderLevel) }
+    );
+  }, [defaultReorderLevel, selectedId]);
+
+  useEffect(() => {
+    if (!selectedId || !showBatchExpiry) {
+      setBatches([]);
+      setBatchesLoadFailed(false);
+      return;
+    }
+    void loadBatches(selectedId);
+  }, [selectedId, showBatchExpiry, loadBatches]);
+
+  useEffect(() => {
+    if (!selectedProduct || !batchStockLocked) return;
+    setForm((prev) => ({
+      ...prev,
+      stock: String(selectedProduct.stock ?? 0),
+      looseQty: String(selectedProduct.looseQty ?? 0),
+      batchNo: selectedProduct.batchNo || '',
+      expiryDate: toDateInputValue(selectedProduct.expiryDate),
+    }));
+  }, [selectedProduct, batchStockLocked]);
 
   const loadCategories = useCallback(async () => {
     try {
       setCategories(await api.getProductCategories());
     } catch {
       /* keep previous categories */
+    }
+  }, []);
+
+  const loadCompanies = useCallback(async () => {
+    try {
+      setCompanies(await api.getProductCompanies());
+    } catch {
+      /* keep previous companies */
     }
   }, []);
 
@@ -278,7 +416,16 @@ export default function Products() {
 
   useEffect(() => {
     void loadCategories();
-  }, [loadCategories]);
+    void loadCompanies();
+  }, [loadCategories, loadCompanies]);
+
+  /** Keep filter label in sync when category casing differs from API list. */
+  useEffect(() => {
+    if (categoryFilter === 'all' || categories.length === 0) return;
+    if (categories.includes(categoryFilter)) return;
+    const match = categories.find((c) => c.toLowerCase() === categoryFilter.toLowerCase());
+    if (match) setCategoryFilter(match);
+  }, [categories, categoryFilter]);
 
   useEffect(() => {
     const delay = searchTerm.trim() ? 250 : 0;
@@ -295,18 +442,29 @@ export default function Products() {
   const handleClear = () => {
     setSelectedId(null);
     setSelectedProduct(null);
-    setForm({ ...EMPTY_FORM, reorderLevel: emptyProductForm(defaultReorderLevel) });
+    setBatches([]);
+    setBatchesLoadFailed(false);
+    setForm({ ...EMPTY_FORM, reorderLevel: String(defaultReorderLevel) });
     setTimeout(() => nameRef.current?.focus(), 50);
   };
 
-  const loadItem = (product: Product) => {
+  const loadItem = async (product: Product) => {
     setSelectedId(product.id);
     setSelectedProduct(product);
     setForm(productToForm(product, defaultReorderLevel));
+    try {
+      const fresh = (await api.getProduct(product.id)) as Product;
+      setSelectedProduct(fresh);
+      setForm(productToForm(fresh, defaultReorderLevel));
+      mergeProducts([fresh]);
+    } catch {
+      /* keep list row data */
+    }
   };
 
   const refreshList = () => {
     void loadCategories();
+    void loadCompanies();
     void loadPage(page, searchTerm, categoryFilter);
   };
 
@@ -327,31 +485,127 @@ export default function Products() {
       toast({ title: 'Prices cannot be negative', variant: 'destructive' });
       return null;
     }
-    if (Number.isNaN(stock) || stock < 0) {
-      toast({ title: 'Invalid Qty on Hand', variant: 'destructive' });
-      return null;
+
+    const stripMode = isStripSaleUnit(form.unit || 'Pcs');
+    let unitsPerPack: number | undefined;
+    let looseQty = 0;
+    let packSize = form.packSize.trim() || undefined;
+
+    if (!batchStockLocked) {
+      if (Number.isNaN(stock) || stock < 0) {
+        toast({ title: 'Invalid Qty on Hand', variant: 'destructive' });
+        return null;
+      }
     }
-    return {
+
+    if (stripMode) {
+      const parsedPack = parseInt(form.unitsPerPack, 10);
+      const fromLabel = resolvePackQty({
+        unit: form.unit,
+        packSize: form.packSize,
+        unitsPerPack: 0,
+      });
+      unitsPerPack =
+        Number.isFinite(parsedPack) && parsedPack > 1
+          ? parsedPack
+          : fromLabel && fromLabel > 1
+            ? fromLabel
+            : 0;
+
+      if (!unitsPerPack || unitsPerPack < 2) {
+        toast({
+          title: 'Tablets per strip required',
+          description: 'Enter tablets per strip (e.g. 10) for Strip / Tablet items.',
+          variant: 'destructive',
+        });
+        return null;
+      }
+
+      looseQty = Math.round((parseFloat(form.looseQty) || 0) * 100) / 100;
+      if (!batchStockLocked) {
+        if (looseQty < 0) {
+          toast({ title: 'Loose tablets cannot be negative', variant: 'destructive' });
+          return null;
+        }
+        if (looseQty >= unitsPerPack) {
+          toast({
+            title: 'Loose qty too high',
+            description: `Open tablets must be less than ${unitsPerPack}. Add full strips in Strips on hand.`,
+            variant: 'destructive',
+          });
+          return null;
+        }
+      }
+
+      if (!packSize) {
+        packSize = `${unitsPerPack}'s`;
+      }
+    }
+
+    if (!batchStockLocked && showBatchExpiry) {
+      const openingStock = stock > 0 || (stripMode && looseQty > 0);
+      if (openingStock && !toDateInputValue(form.expiryDate)) {
+        toast({
+          title: 'Expiry date required',
+          description: 'Enter expiry when batch tracking is on and opening stock is entered.',
+          variant: 'destructive',
+        });
+        return null;
+      }
+    }
+
+    if (batchStockLocked && selectedProduct) {
+      const lockedUnit = (selectedProduct.unit || 'Pcs').toLowerCase();
+      const nextUnit = (form.unit || 'Pcs').toLowerCase();
+      if (lockedUnit !== nextUnit) {
+        toast({
+          title: 'Unit locked',
+          description: 'This item has batch stock — change stock via Purchases or Stock Adjust.',
+          variant: 'destructive',
+        });
+        return null;
+      }
+    }
+    const catalog = {
       name,
-      sku,
-      barcode: form.barcode.trim() || sku,
-      barcodeAlt: form.barcodeAlt.trim() || undefined,
+      sku: sku.toUpperCase(),
+      barcode: form.barcode.trim() || sku.toUpperCase(),
+      barcodeAlt: form.barcodeAlt.trim(),
       unit: form.unit || 'Pcs',
       company: form.company.trim(),
+      genericName: form.genericName.trim(),
+      packSize,
+      ...(stripMode && unitsPerPack
+        ? {
+            unitsPerPack: batchStockLocked
+              ? selectedProduct?.unitsPerPack || unitsPerPack
+              : unitsPerPack,
+            ...(batchStockLocked ? {} : { looseQty }),
+          }
+        : { unitsPerPack: 0, ...(batchStockLocked ? {} : { looseQty: 0 }) }),
       costPrice: trade,
       sellingPrice: retail,
       wholesalePrice: wholesale,
-      stock,
       reorderLevel: Number.isNaN(reorder) ? defaultReorderLevel : Math.max(0, reorder),
       maxStock: Number.isNaN(maxStock) ? 0 : Math.max(0, maxStock),
       category: form.category.trim(),
       description: form.description.trim(),
+    };
+
+    if (batchStockLocked) {
+      return catalog;
+    }
+
+    return {
+      ...catalog,
+      stock,
       batchNo: form.batchNo.trim(),
       expiryDate: toDateInputValue(form.expiryDate) || null,
     };
   };
 
   const handleSave = async () => {
+    if (saving) return;
     if (!can(selectedId ? 'products.edit' : 'products.create')) {
       toast({ title: 'Permission denied', variant: 'destructive' });
       return;
@@ -364,11 +618,14 @@ export default function Products() {
       if (selectedId) {
         const updated = (await api.updateProduct(selectedId, payload)) as Product;
         mergeProducts([updated]);
+        setPageItems((prev) => prev.map((p) => (p.id === selectedId ? updated : p)));
         setSelectedProduct(updated);
         setForm(productToForm(updated, defaultReorderLevel));
         toast({ title: 'Item updated', description: payload.name });
         await loadPage(page, searchTerm, categoryFilter);
+        void loadBatches(selectedId);
         void loadCategories();
+        void loadCompanies();
       } else {
         const created = await createAfterDemoMutex(
           () => api.createProduct(payload) as Promise<Product>,
@@ -380,6 +637,7 @@ export default function Products() {
         if (page !== 0) setPage(0);
         else await loadPage(0, searchTerm, categoryFilter);
         void loadCategories();
+        void loadCompanies();
       }
     } catch (error: unknown) {
       toast({
@@ -406,6 +664,7 @@ export default function Products() {
       if (nextPage !== page) setPage(nextPage);
       else await loadPage(nextPage, searchTerm, categoryFilter);
       void loadCategories();
+      void loadCompanies();
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -420,6 +679,19 @@ export default function Products() {
   const trade = parseFloat(form.costPrice) || 0;
   const retail = parseFloat(form.sellingPrice) || 0;
   const gp = retail > 0 ? ((retail - trade) / retail) * 100 : 0;
+  const stripMode = isStripSaleUnit(form.unit);
+  const stripPackPreview = useMemo(() => {
+    const parsed = parseInt(form.unitsPerPack, 10);
+    if (Number.isFinite(parsed) && parsed > 1) return parsed;
+    return resolvePackQty({ unit: form.unit, packSize: form.packSize, unitsPerPack: 0 }) ?? 0;
+  }, [form.unitsPerPack, form.unit, form.packSize]);
+  const stripStockPreview = useMemo(() => {
+    if (!stripMode || stripPackPreview <= 1) return null;
+    const strips = parseInt(form.stock, 10) || 0;
+    const loose = parseFloat(form.looseQty) || 0;
+    return formatLooseStockDisplay(strips, loose, stripPackPreview, form.unit || 'Strip');
+  }, [stripMode, stripPackPreview, form.stock, form.looseQty, form.unit]);
+  const reorderCounter = getLowStockCounterProps(form.reorderLevel);
 
   useEffect(() => {
     if (activeTab !== 'items') return;
@@ -451,13 +723,22 @@ export default function Products() {
         }
       : activeTab === 'labels'
         ? {
-            subtitle: 'Select items · Print thermal barcode labels',
+            subtitle: 'Select items · Print shelf labels (batch, expiry, MRP)',
             icon: Tags,
           }
-        : {
-            subtitle: 'Item Master · Trade / Retail / Wholesale · Stock & Expiry',
+        : activeTab === 'import'
+          ? {
+              subtitle: 'CSV import · Starter medicine list for new shops',
+              icon: Upload,
+            }
+          : {
+            subtitle: showBatchExpiry
+              ? `${shopTypeLabel(shopType)} · Stock, batch & expiry`
+              : `${shopTypeLabel(shopType)} · Trade / Retail / Wholesale`,
             icon: Package,
           };
+
+  const tableColSpan = 9 + (canViewCostPrice ? 1 : 0) + (showBatchExpiry ? 1 : 0) + (isPharmacy ? 1 : 0);
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
@@ -468,7 +749,7 @@ export default function Products() {
         actions={
           activeTab === 'items' ? (
             <>
-              {(can('products.create') || can('products.edit')) && (
+              {(selectedId ? can('products.edit') : can('products.create')) && (
                 <Button type="button" size="sm" onClick={handleSave} disabled={saving}>
                   {saving ? (
                     <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
@@ -499,7 +780,7 @@ export default function Products() {
         }
       />
 
-      {(showMaster || showRates || showLabels) && (
+      {(showMaster || showRates || showLabels || showImport) && (
         <HubTabBar
           tabs={[
             ...(showMaster
@@ -509,6 +790,16 @@ export default function Products() {
                     label: 'Master',
                     icon: Package,
                     hint: 'Create / edit items · stock, expiry, trade & retail',
+                  },
+                ]
+              : []),
+            ...(showImport
+              ? [
+                  {
+                    id: 'import',
+                    label: 'Import',
+                    icon: Upload,
+                    hint: 'CSV bulk import · starter medicine list',
                   },
                 ]
               : []),
@@ -528,13 +819,13 @@ export default function Products() {
                     id: 'labels',
                     label: 'Labels',
                     icon: Tags,
-                    hint: 'Select items and print thermal barcode labels',
+                    hint: 'Shelf labels with batch, expiry & MRP',
                   },
                 ]
               : []),
           ]}
           value={activeTab}
-          onChange={(id) => setTab(id as 'items' | 'rates' | 'labels')}
+          onChange={(id) => setTab(id as 'items' | 'rates' | 'labels' | 'import')}
         />
       )}
 
@@ -542,6 +833,8 @@ export default function Products() {
         <PriceListPanel />
       ) : activeTab === 'labels' ? (
         <LabelsPanel />
+      ) : activeTab === 'import' ? (
+        <ProductImportPanel />
       ) : (
         <>
       {/* Entry form panel */}
@@ -569,6 +862,37 @@ export default function Products() {
                 className="h-9"
               />
             </Field>
+            {(isPharmacy || stripMode) && (
+              <>
+                {isPharmacy && (
+                  <Field label="Generic / salt name" className="col-span-2">
+                    <Input
+                      value={form.genericName}
+                      onChange={(e) => setField('genericName', e.target.value)}
+                      placeholder="e.g. Paracetamol"
+                      className="h-9"
+                      maxLength={80}
+                    />
+                  </Field>
+                )}
+                <Field
+                  label="Pack size"
+                  tip={
+                    isStripSaleUnit(form.unit)
+                      ? 'Shelf label only (e.g. 10\'s). Tablets per strip is set in the field below.'
+                      : 'Pack or bottle size for shelf labels and reports.'
+                  }
+                >
+                  <Input
+                    value={form.packSize}
+                    onChange={(e) => setField('packSize', e.target.value)}
+                    placeholder="e.g. 10's, 100ml"
+                    className="h-9"
+                    maxLength={40}
+                  />
+                </Field>
+              </>
+            )}
             <Field label="Item Code *">
               <Input
                 value={form.sku}
@@ -593,48 +917,64 @@ export default function Products() {
                 className="h-9 font-mono"
               />
             </Field>
-            <Field label="Category">
-              <Input
-                list="item-categories"
+            <Field
+              label="Category"
+              tip="Pick an existing category or type a new one — saved with the item."
+            >
+              <CreatableCombobox
                 value={form.category}
-                onChange={(e) => setField('category', e.target.value)}
-                placeholder="e.g. Grocery"
-                className="h-9"
+                onChange={(v) => setField('category', v)}
+                options={categoryChoices}
+                placeholder="Medicines, Grocery…"
+                clearOptionLabel="No category"
+                emptyHint="No categories yet — type a name and tap Add"
               />
-              <datalist id="item-categories">
-                {categories.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
             </Field>
-            <Field label="Company / Brand">
-              <Input
-                list="item-companies"
+            <Field label={isPharmacy ? 'Manufacturer' : 'Company / Brand'}>
+              <CreatableCombobox
                 value={form.company}
-                onChange={(e) => setField('company', e.target.value)}
-                placeholder="Company name"
-                className="h-9"
+                onChange={(v) => setField('company', v)}
+                options={companies}
+                placeholder={isPharmacy ? 'Manufacturer name' : 'Company name'}
+                clearOptionLabel={isPharmacy ? 'No manufacturer' : 'No company'}
+                emptyHint={
+                  isPharmacy
+                    ? 'No manufacturers yet — type a name and tap Create'
+                    : 'No companies yet — type a name and tap Create'
+                }
               />
-              <datalist id="item-companies">
-                {companies.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
             </Field>
-            <Field label="Unit">
-              <Select value={form.unit} onValueChange={(v) => setField('unit', v)}>
-                <SelectTrigger className="h-9">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {UNITS.map((u) => (
-                    <SelectItem key={u} value={u}>
-                      {u}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <Field label="Unit" tip={batchStockLocked ? 'Locked while batch stock exists.' : undefined}>
+              <AppSelect
+                value={form.unit || 'Pcs'}
+                onChange={(v) => setField('unit', v)}
+                options={[...UNITS]}
+                disabled={batchStockLocked || batchesLoading}
+              />
             </Field>
+
+            {stripMode && (
+              <Field
+                label="Tablets per strip *"
+                tip={
+                  batchStockLocked
+                    ? 'Locked while batch stock exists.'
+                    : 'Used for POS loose (tablet) sales. Retail price is entered per full strip.'
+                }
+              >
+                <Input
+                  type="number"
+                  min={2}
+                  max={500}
+                  step={1}
+                  value={form.unitsPerPack}
+                  onChange={(e) => setField('unitsPerPack', e.target.value)}
+                  placeholder="e.g. 10"
+                  className="h-9 tabular-nums"
+                  disabled={batchStockLocked || batchesLoading}
+                />
+              </Field>
+            )}
 
             {canViewCostPrice && (
               <Field label={`Trade Price (${currency})`}>
@@ -671,19 +1011,64 @@ export default function Products() {
                 className="h-9"
               />
             </Field>
-            <Field label="Qty on Hand">
+            <Field
+              label={
+                String(form.unit || '').toLowerCase() === 'strip'
+                  ? 'Strips on hand'
+                  : stripMode
+                    ? 'Packs on hand'
+                    : 'Qty on Hand'
+              }
+              tip={
+                batchStockLocked
+                  ? 'Read-only — stock changes via Purchases or Stock Adjust.'
+                  : stripMode
+                    ? 'Full sealed packs/strips only. Open tablets go in Loose tablets.'
+                    : undefined
+              }
+            >
               <Input
                 type="number"
                 min="0"
                 value={form.stock}
                 onChange={(e) => setField('stock', e.target.value)}
                 className="h-9"
+                disabled={batchStockLocked || batchesLoading}
               />
             </Field>
+            {stripMode && (
+              <Field
+                label="Loose tablets"
+                tip={
+                  batchStockLocked
+                    ? 'Read-only — tracked per batch. Use Purchases or Stock Adjust.'
+                    : stripPackPreview > 1
+                      ? `Open tablets only — less than ${stripPackPreview} per strip.`
+                      : 'Open tablets on the counter (not full strips).'
+                }
+                trailing={
+                  stripStockPreview ? (
+                    <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-normal tabular-nums">
+                      {stripStockPreview}
+                    </Badge>
+                  ) : null
+                }
+              >
+                <Input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={form.looseQty}
+                  onChange={(e) => setField('looseQty', e.target.value)}
+                  className="h-9 tabular-nums"
+                  disabled={batchStockLocked || batchesLoading}
+                />
+              </Field>
+            )}
             <SetupField
               label="Reorder level"
-              hint={`Alert when stock is at or below this — shop default ${defaultReorderLevel} units`}
-              {...getLowStockCounterProps(form.reorderLevel)}
+              hint={`Low-stock alert at or below this level. Shop default: ${defaultReorderLevel} units.`}
+              {...reorderCounter}
             >
               <Input
                 type="number"
@@ -694,7 +1079,7 @@ export default function Products() {
                 className="h-9"
               />
             </SetupField>
-            <Field label="Max stock">
+            <Field label="Max stock" tip="Optional ceiling for planning. 0 = not used.">
               <Input
                 type="number"
                 min="0"
@@ -704,23 +1089,96 @@ export default function Products() {
                 className="h-9"
               />
             </Field>
-            <Field label="Batch No.">
-              <Input
-                value={form.batchNo}
-                onChange={(e) => setField('batchNo', e.target.value)}
-                placeholder="Batch / Lot"
-                className="h-9"
-              />
-            </Field>
-            <Field label="Expiry Date">
-              <Input
-                type="date"
-                value={form.expiryDate}
-                onChange={(e) => setField('expiryDate', toDateInputValue(e.target.value))}
-                className="h-9"
-              />
-            </Field>
+            {showBatchExpiry && (
+              <>
+                <Field
+                  label={multiBatch ? 'FEFO batch (read-only head)' : 'Batch No.'}
+                  tip={batchStockLocked ? 'Read-only — edit batch via Purchases or Stock Adjust.' : undefined}
+                >
+                  <Input
+                    value={form.batchNo}
+                    onChange={(e) => setField('batchNo', e.target.value)}
+                    placeholder="Batch / Lot"
+                    className="h-9"
+                    disabled={batchStockLocked || batchesLoading}
+                  />
+                </Field>
+                <Field
+                  label={multiBatch ? 'FEFO expiry (read-only head)' : 'Expiry Date'}
+                  tip={batchStockLocked ? 'Read-only — edit batch via Purchases or Stock Adjust.' : undefined}
+                >
+                  <Input
+                    type="date"
+                    value={form.expiryDate}
+                    onChange={(e) => setField('expiryDate', toDateInputValue(e.target.value))}
+                    className="h-9"
+                    disabled={batchStockLocked || batchesLoading}
+                  />
+                </Field>
+              </>
+            )}
           </div>
+
+          {showBatchExpiry && selectedId && batchStockLocked && batchesInStock.length === 0 && !batchesLoading && (
+            <p className="text-[11px] text-muted-foreground rounded-md border bg-muted/20 px-2.5 py-2">
+              {batchesLoadFailed
+                ? 'Batch load failed — stock fields stay locked. Retry by re-selecting the item.'
+                : batches.length > 0
+                  ? `${batches.length} empty batch(es) — stock is locked. Add stock via Purchases or Stock Adjust.`
+                  : null}
+            </p>
+          )}
+
+          {showBatchExpiry && selectedId && batchesInStock.length > 0 && (
+            <div className="rounded-md border bg-muted/20 p-2.5 space-y-2">
+              <div className="flex items-center gap-1">
+                <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                  Batches in stock ({batchesInStock.length}
+                  {batches.length > batchesInStock.length
+                    ? ` · ${batches.length} total`
+                    : ''}
+                  )
+                </p>
+                <FormFieldTip text="POS sells oldest expiry first (FEFO). New batches: Purchases → receive line with batch & expiry." />
+              </div>
+              <div className="overflow-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-muted-foreground border-b">
+                      <th className="py-1 text-left font-semibold">Batch</th>
+                      <th className="py-1 text-left font-semibold">Expiry</th>
+                      <th className="py-1 text-right font-semibold">Stock</th>
+                      {canViewCostPrice && (
+                        <th className="py-1 text-right font-semibold hidden sm:table-cell">Cost</th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {batchesInStock.map((b) => (
+                      <tr key={b.id} className="border-b border-border/40 last:border-0">
+                        <td className="py-1 font-mono">{b.batchNo || '—'}</td>
+                        <td className="py-1 tabular-nums">{formatExpiry(b.expiryDate) || '—'}</td>
+                        <td className="py-1 text-right font-semibold tabular-nums text-[11px] whitespace-nowrap">
+                          {formatProductStockLabel({
+                            stock: b.quantity,
+                            looseQty: b.looseQty ?? 0,
+                            unitsPerPack: stripPackPreview > 1 ? stripPackPreview : selected?.unitsPerPack,
+                            unit: form.unit,
+                            packSize: form.packSize,
+                          })}
+                        </td>
+                        {canViewCostPrice && (
+                          <td className="py-1 text-right tabular-nums hidden sm:table-cell">
+                            {formatMoney(b.costPrice)}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 items-end">
             <Field label="Remarks">
@@ -746,7 +1204,7 @@ export default function Products() {
       </SectionPanel>
 
       {/* List toolbar */}
-      <div className="shrink-0 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+      <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
         <div className="relative flex-1">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
@@ -755,29 +1213,25 @@ export default function Products() {
               setSearchTerm(e.target.value);
               setPage(0);
             }}
-            placeholder="Search by name, item code, barcode, company..."
+            placeholder={
+              isPharmacy
+                ? 'Search by name, generic, item code, barcode, manufacturer...'
+                : 'Search by name, item code, barcode, company...'
+            }
             className="h-9 pl-9"
           />
         </div>
-        <Select
+        <AppSelect
+          className="h-9 w-full min-w-0 shrink-0 sm:w-[180px] sm:max-w-[180px]"
+          variant="filter"
           value={categoryFilter}
-          onValueChange={(value) => {
+          onChange={(value) => {
             setCategoryFilter(value);
             setPage(0);
           }}
-        >
-          <SelectTrigger className="h-9 w-full sm:w-[180px]">
-            <SelectValue placeholder="Category" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Categories</SelectItem>
-            {categories.map((c) => (
-              <SelectItem key={c} value={c}>
-                {c}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          options={categoryFilterOptions}
+          placeholder="Category"
+        />
         <Button
           type="button"
           variant="outline"
@@ -819,22 +1273,32 @@ export default function Products() {
               <TableRow className="bg-muted/60 hover:bg-muted/60">
                 <TableHead className="h-9 text-xs font-bold">Item Code</TableHead>
                 <TableHead className="h-9 text-xs font-bold">Item Name</TableHead>
-                <TableHead className="h-9 text-xs font-bold hidden lg:table-cell">Company</TableHead>
+                {isPharmacy && (
+                  <TableHead className="h-9 text-xs font-bold hidden xl:table-cell">Generic</TableHead>
+                )}
+                <TableHead className="h-9 text-xs font-bold hidden lg:table-cell">
+                  {isPharmacy ? 'Manufacturer' : 'Company'}
+                </TableHead>
                 <TableHead className="h-9 text-xs font-bold hidden md:table-cell">Category</TableHead>
                 <TableHead className="h-9 text-xs font-bold text-center">Unit</TableHead>
-                <TableHead className="h-9 text-xs font-bold text-right">Qty</TableHead>
+                <TableHead className="h-9 text-xs font-bold text-center hidden sm:table-cell min-w-[72px]">
+                  Pack
+                </TableHead>
+                <TableHead className="h-9 text-xs font-bold text-right min-w-[92px]">Stock</TableHead>
                 {canViewCostPrice && (
                   <TableHead className="h-9 text-xs font-bold text-right hidden sm:table-cell">Trade</TableHead>
                 )}
                 <TableHead className="h-9 text-xs font-bold text-right">Retail</TableHead>
                 <TableHead className="h-9 text-xs font-bold text-right hidden xl:table-cell">Wholesale</TableHead>
-                <TableHead className="h-9 text-xs font-bold hidden md:table-cell">Expiry</TableHead>
+                {showBatchExpiry && (
+                  <TableHead className="h-9 text-xs font-bold hidden md:table-cell">Expiry</TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
               {pageItems.length === 0 && !listLoading ? (
                 <ListEmptyRow
-                  colSpan={canViewCostPrice ? 10 : 9}
+                  colSpan={tableColSpan}
                   message={
                     listError
                       ? 'Could not load items.'
@@ -846,8 +1310,9 @@ export default function Products() {
               ) : (
                 pageItems.map((product) => {
                   const low = isLowStockItem(product);
-                  const out = product.stock === 0;
-                  const expired = isExpired(product.expiryDate);
+                  const out = isProductOutOfStock(product);
+                  const expired = showBatchExpiry && isExpired(product.expiryDate);
+                  const packQty = resolvePackQty(product);
                   return (
                     <TableRow
                       key={product.id}
@@ -880,18 +1345,29 @@ export default function Products() {
                           )}
                         </div>
                       </TableCell>
+                      {isPharmacy && (
+                        <TableCell className="py-1.5 text-muted-foreground hidden xl:table-cell">
+                          {product.genericName || '—'}
+                        </TableCell>
+                      )}
                       <TableCell className="py-1.5 text-muted-foreground hidden lg:table-cell">
                         {product.company || '—'}
                       </TableCell>
                       <TableCell className="py-1.5 hidden md:table-cell">{product.category || '—'}</TableCell>
                       <TableCell className="py-1.5 text-center text-xs">{product.unit || 'Pcs'}</TableCell>
                       <TableCell
+                        className="py-1.5 text-center text-[11px] tabular-nums text-muted-foreground hidden sm:table-cell"
+                        title={packQty && packQty > 1 ? `${packQty} tablets per strip` : undefined}
+                      >
+                        {formatPackListLabel(product)}
+                      </TableCell>
+                      <TableCell
                         className={cn(
-                          'py-1.5 text-right tabular-nums font-semibold',
+                          'py-1.5 text-right tabular-nums font-semibold text-[11px] leading-tight whitespace-nowrap min-w-[92px]',
                           (low || out) && 'text-destructive'
                         )}
                       >
-                        {product.stock}
+                        {formatProductStockLabel(product)}
                       </TableCell>
                       {canViewCostPrice && (
                         <TableCell className="py-1.5 text-right tabular-nums text-muted-foreground hidden sm:table-cell">
@@ -904,14 +1380,16 @@ export default function Products() {
                       <TableCell className="py-1.5 text-right tabular-nums text-muted-foreground hidden xl:table-cell">
                         {formatMoney(product.wholesalePrice ?? 0)}
                       </TableCell>
-                      <TableCell
-                        className={cn(
-                          'py-1.5 text-xs hidden md:table-cell',
-                          expired && 'text-destructive font-medium'
-                        )}
-                      >
-                        {formatExpiry(product.expiryDate)}
-                      </TableCell>
+                      {showBatchExpiry && (
+                        <TableCell
+                          className={cn(
+                            'py-1.5 text-xs hidden md:table-cell',
+                            expired && 'text-destructive font-medium'
+                          )}
+                        >
+                          {formatExpiry(product.expiryDate)}
+                        </TableCell>
+                      )}
                     </TableRow>
                   );
                 })

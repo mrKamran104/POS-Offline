@@ -1,0 +1,104 @@
+import { Info } from 'lucide-react';
+import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+
+type ShortcutRow = { keys: string; label: string };
+
+function HelpSection({ title, items }: { title: string; items: ShortcutRow[] }) {
+  if (!items.length) return null;
+  return (
+    <div className="space-y-1">
+      <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">{title}</p>
+      <div className="rounded-md border divide-y">
+        {items.map((item) => (
+          <div
+            key={`${item.keys}-${item.label}`}
+            className="flex items-center justify-between gap-4 px-2.5 py-2 text-sm"
+          >
+            <span className="text-foreground/90">{item.label}</span>
+            <kbd className="shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold text-foreground">
+              {item.keys}
+            </kbd>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type Props = {
+  pharmacyUx?: boolean;
+  canViewProfit?: boolean;
+};
+
+/** POS footer: daily keys visible + info popover for the rest. */
+export function PosHotkeyBar({ pharmacyUx, canViewProfit }: Props) {
+  const billItems: ShortcutRow[] = [
+    { keys: 'F3', label: 'New customer' },
+    { keys: 'F6', label: 'Recall held bill' },
+    { keys: 'F7', label: 'Customer picker' },
+    { keys: 'F10', label: 'Reprint last bill' },
+    { keys: 'Ctrl+D', label: 'Duplicate last bill' },
+    { keys: 'Del', label: 'Remove selected line' },
+    { keys: 'Esc', label: 'Close customer list' },
+  ];
+
+  const pharmacyItems: ShortcutRow[] = pharmacyUx
+    ? [
+        { keys: 'Ctrl+G', label: 'Generic-only search toggle' },
+        { keys: 'Ctrl+Shift+D', label: 'Duplicate selected line' },
+      ]
+    : [];
+
+  const managerItems: ShortcutRow[] = canViewProfit
+    ? [{ keys: 'Shift+V', label: 'Invoice margin (peek)' }]
+    : [];
+
+  return (
+    <HotkeyBar
+      actions={
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 shrink-0 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
+              title="All keyboard shortcuts"
+              aria-label="Keyboard shortcuts help"
+            >
+              <Info className="h-4 w-4" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            side="top"
+            align="end"
+            sideOffset={10}
+            className="w-[min(100vw-1.5rem,320px)] p-3 space-y-3"
+          >
+            <div>
+              <p className="text-sm font-semibold">Keyboard shortcuts</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Daily keys are shown in the bar below. Extra shortcuts:
+              </p>
+            </div>
+            <HelpSection title="Bill & customer" items={billItems} />
+            {pharmacyItems.length > 0 && <HelpSection title="Pharmacy" items={pharmacyItems} />}
+            {managerItems.length > 0 && <HelpSection title="Manager" items={managerItems} />}
+          </PopoverContent>
+        </Popover>
+      }
+    >
+      <Hotkey keys="Enter" label="Add / Save" />
+      <Hotkey keys="F2" label="Search" />
+      <Hotkey keys="F5" label="Hold" />
+      <Hotkey keys="F8" label="Clear" />
+      <Hotkey keys="F9" label="Save" />
+    </HotkeyBar>
+  );
+}

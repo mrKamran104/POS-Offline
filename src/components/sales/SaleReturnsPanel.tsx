@@ -41,6 +41,8 @@ import {
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { sectionPanelClass, sectionHeaderClass, sectionIconClass } from '@/components/SectionPanel';
+import { BatchDetailLines } from '@/components/stock/BatchDetailLines';
+import { sliceBatchAllocationsForReturn } from '@/lib/batchDisplay';
 
 interface ReturnCartItem extends ReturnItem {
   maxQuantity: number;
@@ -58,7 +60,7 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
   const { can } = usePermissions();
   const canCreate = can('returns.create');
   const canDeleteReturns = can('returns.delete');
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
   const { toast } = useToast();
 
   const [searchInvoice, setSearchInvoice] = useState('');
@@ -72,6 +74,7 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
   const [selectedReturnId, setSelectedReturnId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProductReturn | null>(null);
   const [lookupInvoices, setLookupInvoices] = useState<Invoice[]>([]);
+  const [returnInvoice, setReturnInvoice] = useState<Invoice | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   // Pre-load invoice from Sale Register bill detail (or URL deep link).
@@ -269,6 +272,34 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
     [filteredReturns, selectedReturnId]
   );
 
+  useEffect(() => {
+    if (!selectedReturn) {
+      setReturnInvoice(null);
+      return;
+    }
+    if (selectedInvoice?.id === selectedReturn.invoiceId) {
+      setReturnInvoice(selectedInvoice);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getInvoicesPage({ q: selectedReturn.invoiceNumber, limit: 10 })
+      .then((res) => {
+        if (cancelled) return;
+        const inv =
+          ((res.items as Invoice[]) || []).find((i) => i.id === selectedReturn.invoiceId) || null;
+        setReturnInvoice(inv);
+      })
+      .catch(() => {
+        if (!cancelled) setReturnInvoice(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedReturn, selectedInvoice]);
+
+  const batchSourceInvoice = selectedInvoice ?? returnInvoice;
+
   const historySummary = useMemo(() => {
     const count = filteredReturns.length;
     const refund = filteredReturns.reduce((s, r) => s + r.total, 0);
@@ -452,6 +483,9 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
                     <TableHead className="h-8 text-xs">Item</TableHead>
+                    {showBatchExpiry && (
+                      <TableHead className="h-8 text-xs hidden lg:table-cell">Batch / Expiry</TableHead>
+                    )}
                     <TableHead className="h-8 text-center text-xs">Sold</TableHead>
                     <TableHead className="h-8 text-center text-xs">Returned</TableHead>
                     <TableHead className="h-8 text-center text-xs">Max</TableHead>
@@ -481,6 +515,14 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
                             </Badge>
                           )}
                         </TableCell>
+                        {showBatchExpiry && (
+                          <TableCell className="py-1.5 hidden lg:table-cell align-top">
+                            <BatchDetailLines
+                              allocations={item.batchAllocations}
+                              formatDate={formatDate}
+                            />
+                          </TableCell>
+                        )}
                         <TableCell className="py-1.5 text-center tabular-nums">{item.quantity}</TableCell>
                         <TableCell className="py-1.5 text-center tabular-nums">{already}</TableCell>
                         <TableCell
@@ -567,6 +609,18 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
                         <p className="text-[11px] text-muted-foreground">
                           {formatMoney(item.sellingPrice)} × max {item.maxQuantity}
                         </p>
+                        {showBatchExpiry && selectedInvoice && (() => {
+                          const sold = selectedInvoice.items.find((s) => s.productId === item.productId);
+                          const slices = sliceBatchAllocationsForReturn(sold?.batchAllocations, item.quantity);
+                          if (!slices.length) return null;
+                          return (
+                            <BatchDetailLines
+                              allocations={slices}
+                              formatDate={formatDate}
+                              className="mt-0.5"
+                            />
+                          );
+                        })()}
                       </TableCell>
                       <TableCell className="py-1">
                         <div className="inline-flex w-full items-center justify-center gap-0.5 rounded border p-0.5">
@@ -803,15 +857,23 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {selectedReturn.items.map((item, idx) => (
+                    {selectedReturn.items.map((item, idx) => {
+                      const sold = batchSourceInvoice?.items.find((s) => s.productId === item.productId);
+                      const restore = sliceBatchAllocationsForReturn(sold?.batchAllocations, item.quantity);
+                      return (
                       <TableRow key={`${item.productId}-${idx}`} className="text-sm">
-                        <TableCell className="py-1 font-medium">{item.productName}</TableCell>
+                        <TableCell className="py-1">
+                          <p className="font-medium">{item.productName}</p>
+                          {showBatchExpiry && restore.length > 0 && (
+                            <BatchDetailLines allocations={restore} formatDate={formatDate} className="mt-0.5" />
+                          )}
+                        </TableCell>
                         <TableCell className="py-1 text-center tabular-nums">{item.quantity}</TableCell>
                         <TableCell className="py-1 text-right tabular-nums">
                           {formatMoney(item.total)}
                         </TableCell>
                       </TableRow>
-                    ))}
+                    );})}
                   </TableBody>
                 </Table>
               </div>

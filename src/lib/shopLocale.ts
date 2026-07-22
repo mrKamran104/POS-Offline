@@ -102,6 +102,11 @@ export function parseStoredTimestamp(date: Date | string): Date {
   if (s.includes('T')) {
     return new Date(`${s}Z`);
   }
+  // Calendar dates (expiry, due date) — noon UTC avoids timezone day shift
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const [y, m, d] = s.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  }
   // SQLite datetime('now') → "YYYY-MM-DD HH:MM:SS" (UTC, no suffix)
   return new Date(`${s.replace(' ', 'T')}Z`);
 }
@@ -195,7 +200,8 @@ export function isShopThisWeek(
 export type ShopDateStyle = 'short' | 'medium' | 'long' | 'date' | 'time' | 'datetime';
 
 const DATE_STYLE_PRESETS: Record<ShopDateStyle, Intl.DateTimeFormatOptions> = {
-  short: { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true },
+  /** Date only — expiry, due dates, list columns */
+  short: { day: '2-digit', month: 'short', year: 'numeric' },
   medium: { dateStyle: 'medium', timeStyle: 'short' },
   long: { dateStyle: 'full', timeStyle: 'medium' },
   date: { day: '2-digit', month: 'short', year: 'numeric' },

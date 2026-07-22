@@ -5,12 +5,14 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { printThermalReceipt } from '@/lib/print';
 import { computeBillTax } from '@/lib/tax';
-import { expiryWarnMessage } from '@/lib/expiry';
+import { checkPosExpirySaleForDate, findBlockedCartLines, posExpiryBlockMessage, posExpiryBlockTitle } from '@/lib/expiry';
 import { mergePrintTemplate } from '@/lib/print/types';
 import { HeldBillsDialog } from '@/components/pos/HeldBillsDialog';
 import { PosCustomerDialog } from '@/components/pos/PosCustomerDialog';
 import { VirtualProductLookup } from '@/components/pos/VirtualProductLookup';
 import { InventoryAlertMenu } from '@/components/pos/InventoryAlertMenu';
+import { BatchPickDialog } from '@/components/pos/BatchPickDialog';
+import { ManagerOverrideDialog } from '@/components/pos/ManagerOverrideDialog';
 import { SyncStatusBadge } from '@/components/SyncStatusBadge';
 import {
   drainLegacyLocalHeldBills,
@@ -19,6 +21,26 @@ import {
   type HeldBill,
 } from '@/lib/posHeldBills';
 import { saveLastInvoice, loadLastInvoice } from '@/lib/lastBill';
+import {
+  defaultSaleUnit,
+  stockCapForLine,
+  unitPriceForSale,
+  initialAddQty,
+  minLineQty,
+  convertSaleUnit,
+  getPack,
+  normalizePosQty,
+  qtyStep,
+} from '@/lib/posLooseCart';
+import { cartUnitsReserved, formatSaleQtyLabel, productAfterCartReservation, stripPriceToTabletPrice } from '@/lib/looseStock';
+import { formatStripQtyHint } from '@/lib/packQty';
+import {
+  isPharmacyPos,
+  pharmacySearchPlaceholder,
+  posExpiryChip,
+  filterGenericOnly,
+  sortPosLookupStockLast,
+} from '@/lib/posPharmacy';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -39,6 +61,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Table,
   TableBody,
@@ -77,9 +106,9 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
-import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
+import { PosHotkeyBar } from '@/components/pos/PosHotkeyBar';
 import { api } from '@/lib/api';
-import { Customer, Invoice, Product, type PaymentMethod } from '@/types/pos';
+import { Customer, Invoice, Product, type PaymentMethod, type ProductBatch } from '@/types/pos';
 import { buildSingleTenderAmounts, PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
@@ -104,6 +133,27 @@ function getUnitPrice(product: Product, mode: PriceMode) {
   return product.sellingPrice;
 }
 
+function newCartLineId() {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function sortFefoBatches(batches: ProductBatch[]) {
+  return [...batches]
+    .filter((b) => (Number(b.quantity) || 0) > 0 || (Number(b.looseQty) || 0) > 0)
+    .sort((a, b) => {
+      const ea = a.expiryDate ? String(a.expiryDate).slice(0, 10) : '9999-12-31';
+      const eb = b.expiryDate ? String(b.expiryDate).slice(0, 10) : '9999-12-31';
+      return ea.localeCompare(eb) || (a.batchNo || '').localeCompare(b.batchNo || '');
+    });
+}
+
+type PendingAdd = {
+  product: Product;
+  qty: number;
+  batch?: ProductBatch;
+  expiryOverride?: boolean;
+};
+
 export default function POS() {
   const {
     products,
@@ -113,12 +163,15 @@ export default function POS() {
     updateCustomer,
     loading: posLoading,
     mergeProducts,
+    clearSyncStatus,
   } = usePOS();
   const { user } = useAuth();
   /** Stamped on invoice from signed-in user (not shown on POS — sidebar already shows who is logged in). */
   const salesmanName = (user?.fullName || user?.email || '').trim();
   const { settings, logoUrl } = usePrintAssets();
-  const { formatMoney, currency, timezone, todayKey, enableDayClose } = useShopLocale();
+  const { formatMoney, currency, timezone, todayKey, enableDayClose, showBatchExpiry, shopType, formatDate } =
+    useShopLocale();
+  const pharmacyUx = isPharmacyPos(shopType, showBatchExpiry);
   const { toast } = useToast();
   const { can, canViewProfit } = usePermissions();
   const canApplyDiscount = can('discount.apply');
@@ -142,13 +195,13 @@ export default function POS() {
   });
   const [discount, setDiscount] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
-  const [qtyToAdd, setQtyToAdd] = useState('1');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [priceMode, setPriceMode] = useState<PriceMode>('retail');
   const [holdLabel, setHoldLabel] = useState('');
   const [activeLineId, setActiveLineId] = useState<string | null>(null);
   const [highlightProductId, setHighlightProductId] = useState<string | null>(null);
   const [remarks, setRemarks] = useState('');
+  const [genericOnly, setGenericOnly] = useState(false);
   const [amountReceived, setAmountReceived] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [printReceipt, setPrintReceipt] = useState(true);
@@ -167,9 +220,16 @@ export default function POS() {
   const [lookupProducts, setLookupProducts] = useState<Product[]>([]);
   const [lookupLoading, setLookupLoading] = useState(true);
   const [lookupTotal, setLookupTotal] = useState(0);
+  const [batchPick, setBatchPick] = useState<{ product: Product; qty: number; batches: ProductBatch[] } | null>(
+    null
+  );
+  const [addOverride, setAddOverride] = useState<PendingAdd | null>(null);
+  const [checkoutOverrideOpen, setCheckoutOverrideOpen] = useState(false);
+  const checkoutPinRef = useRef<string | undefined>();
+
+  const managerPinConfigured = Boolean(mergePrintTemplate(settings?.templateConfig).managerPinConfigured);
 
   const searchRef = useRef<HTMLInputElement>(null);
-  const qtyRef = useRef<HTMLInputElement>(null);
   const holdLabelRef = useRef<HTMLInputElement>(null);
   const receivedRef = useRef<HTMLInputElement>(null);
   const scanBusyRef = useRef(false);
@@ -267,6 +327,35 @@ export default function POS() {
     return lookupProducts.map((p) => products.find((x) => x.id === p.id) || p);
   }, [lookupProducts, products]);
 
+  const displayProducts = useMemo(() => {
+    let list = filteredProducts;
+    if (cart.length > 0) {
+      list = list.map((p) => {
+        const reserved = cartUnitsReserved(cart, p);
+        return reserved > 0 ? productAfterCartReservation(p, reserved) : p;
+      });
+    }
+    if (pharmacyUx && genericOnly && searchTerm.trim()) {
+      list = filterGenericOnly(list, searchTerm);
+    }
+    if (pharmacyUx && searchTerm.trim()) {
+      const q = searchTerm.trim().toLowerCase();
+      list = [...list].sort((a, b) => {
+        const score = (p: Product) => {
+          const gen = (p.genericName || '').toLowerCase();
+          const name = p.name.toLowerCase();
+          if (gen === q || name === q) return 0;
+          if (gen.startsWith(q)) return 1;
+          if (gen.includes(q)) return 2;
+          if (name.startsWith(q)) return 3;
+          return 4;
+        };
+        return score(a) - score(b);
+      });
+    }
+    return sortPosLookupStockLast(list);
+  }, [filteredProducts, cart, pharmacyUx, searchTerm, genericOnly]);
+
   useEffect(() => {
     void api
       .getProductCategories()
@@ -334,18 +423,40 @@ export default function POS() {
     async (term: string): Promise<Product | undefined> => {
       const q = term.trim().toLowerCase();
       if (!q) return undefined;
-      const fromCache = (list: Product[]) =>
-        list.find((p) => (p.barcode || '').toLowerCase() === q) ||
-        list.find((p) => (p.barcodeAlt || '').toLowerCase() === q) ||
-        list.find((p) => p.sku.toLowerCase() === q) ||
-        list.find((p) => p.name.toLowerCase() === q) ||
-        list.find(
-          (p) =>
-            p.name.toLowerCase().includes(q) ||
-            p.sku.toLowerCase().includes(q) ||
-            (p.barcode || '').toLowerCase().includes(q) ||
-            (p.barcodeAlt || '').toLowerCase().includes(q)
+      const fromCache = (list: Product[]) => {
+        if (pharmacyUx) {
+          return (
+            list.find((p) => (p.genericName || '').toLowerCase() === q) ||
+            list.find((p) => (p.barcode || '').toLowerCase() === q) ||
+            list.find((p) => (p.barcodeAlt || '').toLowerCase() === q) ||
+            list.find((p) => p.sku.toLowerCase() === q) ||
+            list.find((p) => p.name.toLowerCase() === q) ||
+            list.find((p) => (p.genericName || '').toLowerCase().includes(q)) ||
+            list.find(
+              (p) =>
+                p.name.toLowerCase().includes(q) ||
+                p.sku.toLowerCase().includes(q) ||
+                (p.barcode || '').toLowerCase().includes(q) ||
+                (p.barcodeAlt || '').toLowerCase().includes(q)
+            )
+          );
+        }
+        return (
+          list.find((p) => (p.barcode || '').toLowerCase() === q) ||
+          list.find((p) => (p.barcodeAlt || '').toLowerCase() === q) ||
+          list.find((p) => p.sku.toLowerCase() === q) ||
+          list.find((p) => p.name.toLowerCase() === q) ||
+          list.find((p) => (p.genericName || '').toLowerCase() === q) ||
+          list.find(
+            (p) =>
+              p.name.toLowerCase().includes(q) ||
+              (p.genericName || '').toLowerCase().includes(q) ||
+              p.sku.toLowerCase().includes(q) ||
+              (p.barcode || '').toLowerCase().includes(q) ||
+              (p.barcodeAlt || '').toLowerCase().includes(q)
+          )
         );
+      };
       const local = fromCache(lookupProducts) || fromCache(products);
       if (local) return local;
       try {
@@ -356,85 +467,218 @@ export default function POS() {
         return undefined;
       }
     },
-    [lookupProducts, products, mergeProducts]
+    [lookupProducts, products, mergeProducts, pharmacyUx]
   );
 
-  const addToCart = useCallback(
-    (productId: string, qty = 1, productHint?: Product) => {
-      const product =
-        productHint ||
-        products.find((p) => p.id === productId) ||
-        lookupProducts.find((p) => p.id === productId);
-      if (!product) return;
+  const resolveProductById = useCallback(
+    (productId: string) =>
+      products.find((p) => p.id === productId) || lookupProducts.find((p) => p.id === productId),
+    [products, lookupProducts]
+  );
 
-      if (product.stock < 1) {
+  const commitAddToCart = useCallback(
+    (product: Product, qty: number, opts?: { batch?: ProductBatch; expiryOverride?: boolean }) => {
+      const batch = opts?.batch;
+      const expiryOverride = opts?.expiryOverride === true;
+      const lineExpiryDate = batch ? batch.expiryDate : product.expiryDate;
+      const pack = getPack(product);
+      const saleUnit = defaultSaleUnit(product);
+      const stockCap = stockCapForLine(product, batch, pack);
+
+      if (stockCap < 1) {
         toast({ title: 'Out of stock', variant: 'destructive' });
         return;
       }
 
-      const warnDays = mergePrintTemplate(settings?.templateConfig).expiryWarnDays;
-      const expiryMsg = expiryWarnMessage(product.name, product.expiryDate, warnDays);
-      if (expiryMsg) {
-        toast({
-          title: 'Expiry / FEFO',
-          description: expiryMsg,
-          variant: 'destructive',
-        });
-      }
+      const stripPrice = getUnitPrice(product, priceMode);
+      const unitPrice = unitPriceForSale(stripPrice, saleUnit, pack);
+      const addQty = initialAddQty(qty, saleUnit, pack, stockCap);
+      if (addQty <= 0) return;
 
-      const addQty = Math.max(1, Math.floor(qty));
-      const unitPrice = getUnitPrice(product, priceMode);
+      const batchId = batch?.id;
+      const batchNo = batch?.batchNo;
 
       setCart((prev) => {
-        const existing = prev.find((item) => item.productId === productId);
+        const existing = prev.find(
+          (item) =>
+            item.productId === product.id &&
+            (item.selectedBatchId || '') === (batchId || '') &&
+            !!item.expiryOverride === expiryOverride &&
+            (item.saleUnit || defaultSaleUnit(product)) === saleUnit
+        );
         if (existing) {
           const nextQty = existing.quantity + addQty;
-          if (nextQty > product.stock) {
+          if (nextQty > stockCap) {
             toast({
               title: 'Insufficient stock',
-              description: `Available: ${product.stock}`,
+              description: pack && pack > 1 ? `Available: ${stockCap} tabs` : `Available: ${stockCap}`,
               variant: 'destructive',
             });
             return prev;
           }
-          // Keep custom rate if cashier locked the line
           const price = existing.rateLocked ? existing.sellingPrice : unitPrice;
+          setActiveLineId(existing.lineId || existing.productId);
           return prev.map((item) =>
-            item.productId === productId
-              ? { ...item, quantity: nextQty, sellingPrice: price, total: nextQty * price }
+            item.lineId === existing.lineId
+              ? {
+                  ...item,
+                  quantity: nextQty,
+                  sellingPrice: price,
+                  total: Math.round(nextQty * price * 100) / 100,
+                }
               : item
           );
         }
-        if (addQty > product.stock) {
+        if (addQty > stockCap) {
           toast({
             title: 'Insufficient stock',
-            description: `Available: ${product.stock}`,
+            description: pack && pack > 1 ? `Available: ${stockCap} tabs` : `Available: ${stockCap}`,
             variant: 'destructive',
           });
           return prev;
         }
+        const lineId = newCartLineId();
+        setActiveLineId(lineId);
         return [
           ...prev,
           {
+            lineId,
             productId: product.id,
             productName: product.name,
             sku: product.sku,
             quantity: addQty,
-            costPrice: product.costPrice,
+            costPrice:
+              pack && pack > 1 && saleUnit === 'loose'
+                ? product.costPrice / pack
+                : product.costPrice,
             sellingPrice: unitPrice,
-            total: addQty * unitPrice,
+            total: Math.round(addQty * unitPrice * 100) / 100,
             rateLocked: false,
+            selectedBatchId: batchId,
+            selectedBatchNo: batchNo,
+            lineExpiryDate,
+            expiryOverride: expiryOverride || undefined,
+            saleUnit,
+            unitsPerPack: pack && pack > 1 ? pack : undefined,
           },
         ];
       });
+
       if (!products.some((p) => p.id === product.id)) {
         mergeProducts([product]);
       }
-      setActiveLineId(productId);
-      setHighlightProductId(productId);
+      setHighlightProductId(product.id);
       window.setTimeout(() => setHighlightProductId(null), 600);
+
+      if (pharmacyUx && showBatchExpiry) {
+        const tpl = mergePrintTemplate(settings?.templateConfig);
+        const chip = posExpiryChip(lineExpiryDate, formatDate, tpl.expiryWarnDays);
+        const detail: string[] = [];
+        if (batch?.batchNo) detail.push(`Batch ${batch.batchNo}`);
+        if (chip) detail.push(`Exp ${chip.label}`);
+        detail.push(
+          pack && pack > 1
+            ? formatSaleQtyLabel(addQty, saleUnit, pack)
+            : `${addQty} × ${formatMoney(unitPrice)}`
+        );
+        toast({
+          title: (product.genericName || product.name).slice(0, 48),
+          description: detail.join(' · '),
+          duration: 2200,
+        });
+      }
     },
-    [products, lookupProducts, priceMode, toast, mergeProducts, settings]
+    [products, priceMode, toast, mergeProducts, pharmacyUx, showBatchExpiry, settings, formatDate, formatMoney]
+  );
+
+  const addToCart = useCallback(
+    (productId: string, qty = 1, productHint?: Product) => {
+      void (async () => {
+        const product =
+          productHint ||
+          products.find((p) => p.id === productId) ||
+          lookupProducts.find((p) => p.id === productId);
+        if (!product) return;
+
+        const pack = getPack(product);
+        const cap = stockCapForLine(product, undefined, pack);
+        if (cap < 1) {
+          toast({ title: 'Out of stock', variant: 'destructive' });
+          return;
+        }
+
+        const tpl = mergePrintTemplate(settings?.templateConfig);
+        let batch: ProductBatch | undefined;
+
+        if (showBatchExpiry) {
+          try {
+            const rows = sortFefoBatches((await api.getProductBatches(product.id)) as ProductBatch[]);
+            if (rows.length > 1) {
+              setBatchPick({ product, qty, batches: rows });
+              return;
+            }
+            if (rows.length === 1) batch = rows[0];
+          } catch {
+            // FEFO on server when batches unavailable
+          }
+        }
+
+        const expiryDate = batch ? batch.expiryDate : product.expiryDate;
+        const expiryCheck = checkPosExpirySaleForDate(product.name, expiryDate, {
+          enforceExpiry: showBatchExpiry,
+          expiryWarnDays: tpl.expiryWarnDays,
+        });
+
+        if (expiryCheck.block && !managerPinConfigured) {
+          toast({
+            title: posExpiryBlockTitle(expiryCheck.blockReason ?? 'expired'),
+            description: posExpiryBlockMessage(
+              product.name,
+              expiryDate,
+              expiryCheck.blockReason ?? 'expired'
+            ),
+            variant: 'destructive',
+          });
+          return;
+        }
+
+        if (expiryCheck.block && managerPinConfigured) {
+          setAddOverride({ product, qty, batch, expiryOverride: false });
+          return;
+        }
+
+        if (expiryCheck.warn) {
+          toast({
+            title: 'Expiry / FEFO',
+            description: expiryCheck.warn,
+            variant: 'destructive',
+          });
+        }
+
+        commitAddToCart(product, qty, { batch });
+      })();
+    },
+    [
+      products,
+      lookupProducts,
+      toast,
+      settings,
+      showBatchExpiry,
+      managerPinConfigured,
+      commitAddToCart,
+    ]
+  );
+
+  const handleAddOverrideVerified = useCallback(
+    (pin: string) => {
+      if (!addOverride) return;
+      const { product, qty, batch } = addOverride;
+      checkoutPinRef.current = pin;
+      setAddOverride(null);
+      commitAddToCart(product, qty, { batch, expiryOverride: true });
+      toast({ title: 'Manager override', description: `${product.name} added with override.` });
+    },
+    [addOverride, commitAddToCart, toast]
   );
 
   const handleScanAdd = () => {
@@ -452,10 +696,9 @@ export default function POS() {
           toast({ title: 'Item not found', description: term, variant: 'destructive' });
           return;
         }
-        const qty = parseInt(qtyToAdd, 10) || 1;
+        const qty = 1;
         addToCart(product.id, qty, product);
         setSearchTerm('');
-        setQtyToAdd('1');
         searchRef.current?.focus();
       } finally {
         scanBusyRef.current = false;
@@ -463,32 +706,66 @@ export default function POS() {
     })();
   };
 
-  const updateQuantity = (productId: string, nextQty: number) => {
+  const updateQuantity = (lineId: string, nextQty: number) => {
+    const line = cart.find((item) => (item.lineId || item.productId) === lineId);
+    if (!line) return;
     const product =
-      products.find((p) => p.id === productId) || lookupProducts.find((p) => p.id === productId);
+      products.find((p) => p.id === line.productId) ||
+      lookupProducts.find((p) => p.id === line.productId);
     if (!product) return;
-    const qty = Math.max(0, Math.min(product.stock, Math.floor(nextQty)));
-    if (qty <= 0) {
-      setCart((prev) => prev.filter((item) => item.productId !== productId));
+    const pack = getPack(product);
+    const saleUnit = line.saleUnit || defaultSaleUnit(product);
+    const stockCap = stockCapForLine(product, undefined, pack);
+    const minQ = minLineQty(saleUnit, pack);
+    const qty =
+      pack && pack > 1
+        ? normalizePosQty(nextQty, stockCap, saleUnit, pack)
+        : Math.max(0, Math.min(stockCap, Math.floor(nextQty)));
+    if (qty < minQ) {
+      setCart((prev) => prev.filter((item) => (item.lineId || item.productId) !== lineId));
+      if (activeLineId === lineId) setActiveLineId(null);
       return;
     }
     setCart((prev) =>
       prev.map((item) =>
-        item.productId === productId
-          ? { ...item, quantity: qty, total: qty * item.sellingPrice }
+        (item.lineId || item.productId) === lineId
+          ? { ...item, quantity: qty, total: Math.round(qty * item.sellingPrice * 100) / 100 }
           : item
       )
     );
   };
 
-  const updateLineRate = (productId: string, rate: number) => {
+  const toggleLineSaleUnit = (lineId: string) => {
+    const line = cart.find((item) => (item.lineId || item.productId) === lineId);
+    if (!line) return;
+    const product =
+      products.find((p) => p.id === line.productId) ||
+      lookupProducts.find((p) => p.id === line.productId);
+    const pack = getPack(product);
+    if (!pack || pack <= 1) return;
+    const from = line.saleUnit || 'loose';
+    const target = from === 'loose' ? 'strip' : 'loose';
+    const stripCatalog = getUnitPrice(product!, priceMode);
+    const converted = convertSaleUnit(line, product!, stripCatalog, target, pack);
+    setCart((prev) =>
+      prev.map((item) =>
+        (item.lineId || item.productId) === lineId ? { ...item, ...converted } : item
+      )
+    );
+  };
+
+  const updateLineRate = (lineId: string, rate: number) => {
     if (rate < 0 || Number.isNaN(rate)) return;
     setCart((prev) =>
       prev.map((item) => {
-        if (item.productId !== productId) return item;
-        const product = products.find((p) => p.id === productId);
-        const catalog = product ? getUnitPrice(product, priceMode) : rate;
-        // Manual edit locks the rate so retail/wholesale toggle won't overwrite it
+        if ((item.lineId || item.productId) !== lineId) return item;
+        const product = products.find((p) => p.id === item.productId);
+        const pack = getPack(product);
+        const stripCatalog = product ? getUnitPrice(product, priceMode) : rate;
+        const catalog =
+          pack && pack > 1 && item.saleUnit === 'loose'
+            ? stripCatalog / pack
+            : stripCatalog;
         const locked = Math.abs(rate - catalog) > 0.001;
         return {
           ...item,
@@ -500,9 +777,22 @@ export default function POS() {
     );
   };
 
-  const removeFromCart = (productId: string) => {
-    setCart((prev) => prev.filter((item) => item.productId !== productId));
-    if (activeLineId === productId) setActiveLineId(null);
+  const removeFromCart = (lineId: string) => {
+    setCart((prev) => prev.filter((item) => (item.lineId || item.productId) !== lineId));
+    if (activeLineId === lineId) setActiveLineId(null);
+  };
+
+  const duplicateActiveLine = () => {
+    if (!activeLineId) {
+      toast({ title: 'Select a line first', variant: 'destructive' });
+      return;
+    }
+    const line = cart.find((item) => (item.lineId || item.productId) === activeLineId);
+    if (!line) return;
+    const lineId = newCartLineId();
+    setCart((prev) => [...prev, { ...line, lineId }]);
+    setActiveLineId(lineId);
+    toast({ title: 'Line duplicated' });
   };
 
   const clearBill = () => {
@@ -514,13 +804,20 @@ export default function POS() {
     setCustomerQuery('');
     setDiscount('');
     setSearchTerm('');
-    setQtyToAdd('1');
     setActiveLineId(null);
     setPriceMode('retail');
     setHoldLabel('');
     setRemarks('');
     setAmountReceived('');
     setPaymentMethod('cash');
+    setGenericOnly(false);
+    setBatchPick(null);
+    setAddOverride(null);
+    setCheckoutOverrideOpen(false);
+    setConfirmPayOpen(false);
+    setCheckingOut(false);
+    clearSyncStatus();
+    checkoutPinRef.current = undefined;
     searchRef.current?.focus();
   };
 
@@ -648,8 +945,10 @@ export default function POS() {
     }
   }, [paymentMethod, total]);
 
-  const saveBill = async () => {
+  const saveBill = async (managerOverridePin?: string) => {
     if (checkingOut) return;
+    const effectivePin = managerOverridePin || checkoutPinRef.current;
+    const hasOverrideLines = cart.some((line) => line.expiryOverride);
     if (cart.length === 0) {
       toast({ title: 'Bill is empty', variant: 'destructive' });
       return;
@@ -681,6 +980,23 @@ export default function POS() {
       });
     }
 
+    const blockedLines = findBlockedCartLines(cart, resolveProductById, showBatchExpiry);
+    if (blockedLines.length > 0 || hasOverrideLines) {
+      if (managerPinConfigured && !effectivePin) {
+        setCheckoutOverrideOpen(true);
+        return;
+      }
+      if (blockedLines.length > 0 && !managerPinConfigured) {
+        const first = blockedLines[0];
+        toast({
+          title: posExpiryBlockTitle(first.blockReason),
+          description: posExpiryBlockMessage(first.productName, first.expiryDate, first.blockReason),
+          variant: 'destructive',
+        });
+        return;
+      }
+    }
+
     setCheckingOut(true);
     try {
       const netTotal = total;
@@ -698,7 +1014,7 @@ export default function POS() {
       const notes = noteParts.join(' · ');
       const tender = buildSingleTenderAmounts(paymentMethod, netTotal, receivedValue);
 
-      const { invoiceNumber, id } = await addInvoice({
+      const { invoiceNumber, id, items: savedItems } = await addInvoice({
         customerId: selectedCustomer !== 'walk-in' ? selectedCustomer : undefined,
         customerName,
         items: invoiceItems,
@@ -710,14 +1026,17 @@ export default function POS() {
         ...tender,
         salesman: invoiceSalesman,
         notes,
+        managerOverridePin: effectivePin,
       });
+
+      checkoutPinRef.current = undefined;
 
       const invoiceForPrint: Invoice = {
         id,
         invoiceNumber,
         customerId: selectedCustomer !== 'walk-in' ? selectedCustomer : undefined,
         customerName,
-        items: invoiceItems,
+        items: savedItems?.length ? savedItems : invoiceItems,
         subtotal,
         discount: discountValue,
         tax: taxAmount,
@@ -807,9 +1126,21 @@ export default function POS() {
     setLastInvoice(inv);
     const lines: CartLine[] = inv.items.map((item) => ({
       ...item,
+      lineId: newCartLineId(),
       rateLocked: true,
     }));
-    setCart(lines);
+    const blockedLines = findBlockedCartLines(lines, resolveProductById, showBatchExpiry);
+    const blockedIds = new Set(blockedLines.map((l) => l.productId));
+    const safeLines = blockedIds.size ? lines.filter((l) => !blockedIds.has(l.productId)) : lines;
+    if (safeLines.length === 0) {
+      toast({
+        title: 'Cannot duplicate bill',
+        description: 'Every line is expired or missing expiry date.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setCart(safeLines);
     if (inv.customerId) {
       setSelectedCustomer(inv.customerId);
       const found = customers.find((c) => c.id === inv.customerId) || null;
@@ -832,7 +1163,10 @@ export default function POS() {
     setAmountReceived('');
     toast({
       title: `Duplicated ${inv.invoiceNumber}`,
-      description: 'Review items, then save as a new sale',
+        description:
+          blockedLines.length > 0
+            ? `${blockedLines.length} blocked line(s) skipped (expired or no expiry)`
+            : 'Review items, then save as a new sale',
     });
     searchRef.current?.focus();
   };
@@ -878,19 +1212,34 @@ export default function POS() {
     try {
       await api.deleteHeldBill(bill.id);
       // Infer rateLocked for older held bills that predate the flag
-      setCart(
-        (bill.items || []).map((item) => {
-          if (item.rateLocked) return { ...item, rateLocked: true };
-          const product = products.find((p) => p.id === item.productId);
-          if (!product) return { ...item, rateLocked: false };
-          const retail = product.sellingPrice;
-          const wholesale = getUnitPrice(product, 'wholesale');
-          const matchesCatalog =
-            Math.abs(item.sellingPrice - retail) < 0.001 ||
-            Math.abs(item.sellingPrice - wholesale) < 0.001;
-          return { ...item, rateLocked: !matchesCatalog };
-        })
-      );
+      const recalled: CartLine[] = (bill.items || []).map((item) => {
+          const base =
+            item.rateLocked
+              ? { ...item, rateLocked: true as const }
+              : (() => {
+                  const product = products.find((p) => p.id === item.productId);
+                  if (!product) return { ...item, rateLocked: false as const };
+                  const retail = product.sellingPrice;
+                  const wholesale = getUnitPrice(product, 'wholesale');
+                  const matchesCatalog =
+                    Math.abs(item.sellingPrice - retail) < 0.001 ||
+                    Math.abs(item.sellingPrice - wholesale) < 0.001;
+                  return { ...item, rateLocked: !matchesCatalog };
+                })();
+          return { ...base, lineId: base.lineId || newCartLineId() };
+        });
+      const blockedLines = findBlockedCartLines(recalled, resolveProductById, showBatchExpiry);
+      const blockedIds = new Set(blockedLines.map((l) => l.productId));
+      const safeLines = blockedIds.size ? recalled.filter((l) => !blockedIds.has(l.productId)) : recalled;
+      if (safeLines.length === 0) {
+        toast({
+          title: 'Cannot recall bill',
+          description: 'Held bill had only expired or no-expiry items.',
+          variant: 'destructive',
+        });
+        return;
+      }
+      setCart(safeLines);
       const cid = bill.customerId || 'walk-in';
       setSelectedCustomer(cid);
       if (cid !== 'walk-in') {
@@ -920,7 +1269,13 @@ export default function POS() {
       setHoldLabel(bill.label || '');
       await refreshHeldBills();
       setHeldOpen(false);
-      toast({ title: 'Bill recalled' });
+      toast({
+        title: 'Bill recalled',
+        description:
+          blockedLines.length > 0
+            ? `${blockedLines.length} blocked line(s) removed (expired or no expiry)`
+            : undefined,
+      });
       searchRef.current?.focus();
     } catch (err) {
       toast({
@@ -1004,12 +1359,6 @@ export default function POS() {
         openNewCustomer();
         return;
       }
-      if (e.key === 'F4') {
-        e.preventDefault();
-        qtyRef.current?.focus();
-        qtyRef.current?.select();
-        return;
-      }
       if (e.key === 'F5') {
         e.preventDefault();
         void handleHoldBill();
@@ -1050,6 +1399,14 @@ export default function POS() {
       if (e.key === 'Delete' && !inInput && activeLineId) {
         e.preventDefault();
         removeFromCart(activeLineId);
+      }
+      if (pharmacyUx && (e.ctrlKey || e.metaKey) && e.key === 'g') {
+        e.preventDefault();
+        setGenericOnly((v) => !v);
+      }
+      if (pharmacyUx && (e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'd' || e.key === 'D')) {
+        e.preventDefault();
+        duplicateActiveLine();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1097,7 +1454,7 @@ export default function POS() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Sale Invoice"
+        title={pharmacyUx ? 'Pharmacy Sale' : 'Sale Invoice'}
         icon={ShoppingCart}
         subtitle={shopTime}
         notice={
@@ -1115,6 +1472,7 @@ export default function POS() {
             products={products}
             lowStockThreshold={taxTpl.lowStockThreshold}
             expiryWarnDays={taxTpl.expiryWarnDays}
+            trackExpiry={showBatchExpiry}
           />
           <div className="mr-0 flex items-center gap-0.5 rounded border p-0.5 sm:mr-1">
             <Button
@@ -1190,11 +1548,25 @@ export default function POS() {
       />
 
       {/* Scan + customer row */}
-      <div className="grid shrink-0 grid-cols-1 gap-2 lg:grid-cols-[1.2fr_90px_minmax(220px,1.1fr)_110px_100px]">
+      <div className="grid shrink-0 grid-cols-1 gap-2 lg:grid-cols-[1.1fr_minmax(200px,1fr)_minmax(220px,1.15fr)]">
         <div className="space-y-1">
-          <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
-            Item Code / Barcode / Name
-          </Label>
+          <div className="flex items-center gap-2 min-h-[16px]">
+            <Label className="text-[11px] font-semibold uppercase text-muted-foreground shrink-0">
+              {pharmacyUx ? 'Generic / Brand / Barcode' : 'Item Code / Barcode / Name'}
+            </Label>
+            {pharmacyUx && (
+              <Button
+                type="button"
+                size="sm"
+                variant={genericOnly ? 'default' : 'outline'}
+                className="h-6 px-2 text-[10px] font-semibold uppercase tracking-wide shrink-0"
+                onClick={() => setGenericOnly((v) => !v)}
+                title="Search generic/salt name only (Ctrl+G)"
+              >
+                Generic only
+              </Button>
+            )}
+          </div>
           <div className="relative">
             <Search className="absolute left-2.5 top-1/2 z-[1] h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -1207,28 +1579,11 @@ export default function POS() {
                   handleScanAdd();
                 }
               }}
-              placeholder="Scan barcode or type code / name, then Enter"
+              placeholder={pharmacySearchPlaceholder(pharmacyUx)}
               className="h-10 pl-9 font-medium"
               autoComplete="off"
             />
           </div>
-        </div>
-        <div className="space-y-1">
-          <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Qty</Label>
-          <Input
-            ref={qtyRef}
-            type="number"
-            min="1"
-            value={qtyToAdd}
-            onChange={(e) => setQtyToAdd(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleScanAdd();
-              }
-            }}
-            className="h-10"
-          />
         </div>
         <div className="min-w-0 space-y-1">
           <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
@@ -1434,14 +1789,14 @@ export default function POS() {
             </PopoverContent>
           </Popover>
         </div>
-        <div className="space-y-1">
+        <div className="space-y-1 min-w-0 lg:min-w-[220px]">
           <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Hold label</Label>
           <Input
             ref={holdLabelRef}
             value={holdLabel}
             onChange={(e) => setHoldLabel(e.target.value)}
             placeholder="Optional · F5 holds"
-            className="h-10"
+            className="h-10 w-full"
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
@@ -1450,34 +1805,35 @@ export default function POS() {
             }}
           />
         </div>
-        <div className="flex items-end">
-          <Button type="button" className="h-10 w-full" onClick={handleScanAdd}>
-            Add Item
-          </Button>
-        </div>
       </div>
 
       {/* Bill + items */}
       <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[1.35fr_1fr]">
         <div className="flex min-h-0 flex-col overflow-hidden rounded-md border bg-card">
-          <div className="flex items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+          <div className="flex items-center justify-between border-b bg-muted/50 px-3 py-1.5 gap-2">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
               Bill Detail
             </span>
-            <span className="text-xs text-muted-foreground">
-              Lines <b className="text-foreground">{cart.length}</b> · Qty{' '}
-              <b className="text-foreground">{totalQty}</b>
-            </span>
+            {cart.length > 0 && (
+              <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-normal tabular-nums">
+                {cart.length} line{cart.length === 1 ? '' : 's'} · {totalQty} qty
+              </Badge>
+            )}
           </div>
 
           <div className="app-h-scroll min-h-0 flex-1">
-            <Table className="min-w-[480px]">
+            <Table className={cn('min-w-[480px]', pharmacyUx && showBatchExpiry && 'min-w-[560px]')}>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="h-8 w-10 text-xs">#</TableHead>
-                  <TableHead className="h-8 text-xs">Item Name</TableHead>
+                  <TableHead className="h-8 text-xs">{pharmacyUx ? 'Medicine' : 'Item Name'}</TableHead>
+                  {pharmacyUx && showBatchExpiry && (
+                    <TableHead className="h-8 w-[72px] text-xs">Exp</TableHead>
+                  )}
                   <TableHead className="h-8 w-[88px] text-center text-xs">Qty</TableHead>
-                  <TableHead className="h-8 w-[100px] text-right text-xs">Rate</TableHead>
+                  <TableHead className="h-8 w-[100px] text-right text-xs">
+                    {pharmacyUx ? 'MRP' : 'Rate'}
+                  </TableHead>
                   <TableHead className="h-8 w-[100px] text-right text-xs">Amount</TableHead>
                   <TableHead className="h-8 w-10" />
                 </TableRow>
@@ -1485,27 +1841,86 @@ export default function POS() {
               <TableBody>
                 {cart.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="h-28 text-center text-sm text-muted-foreground">
-                      Scan item to start sale
+                    <TableCell
+                      colSpan={pharmacyUx && showBatchExpiry ? 7 : 6}
+                      className="h-28 text-center text-sm text-muted-foreground"
+                    >
+                      {pharmacyUx ? 'Scan medicine or search by generic name' : 'Scan item to start sale'}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  cart.map((item, index) => (
+                  cart.map((item, index) => {
+                    const lineKey = item.lineId || item.productId;
+                    const lineProduct =
+                      products.find((p) => p.id === item.productId) ||
+                      lookupProducts.find((p) => p.id === item.productId);
+                    const packQty = getPack(lineProduct);
+                    const saleUnit = item.saleUnit || (packQty ? 'loose' : 'strip');
+                    const step = packQty ? qtyStep(saleUnit, packQty) : 1;
+                    const expiryChip = showBatchExpiry
+                      ? posExpiryChip(item.lineExpiryDate, formatDate, taxTpl.expiryWarnDays)
+                      : null;
+                    return (
                     <TableRow
-                      key={item.productId}
-                      onClick={() => setActiveLineId(item.productId)}
+                      key={lineKey}
+                      onClick={() => setActiveLineId(lineKey)}
                       className={cn(
                         'cursor-pointer text-sm',
-                        activeLineId === item.productId && 'bg-primary/10'
+                        activeLineId === lineKey && 'bg-primary/10',
+                        expiryChip?.status === 'soon' && 'bg-amber-500/[0.03]',
+                        expiryChip?.status === 'expired' && 'bg-destructive/[0.03]'
                       )}
                     >
                       <TableCell className="py-1 text-xs text-muted-foreground">{index + 1}</TableCell>
-                      <TableCell className="py-1">
-                        <p className="font-medium leading-tight">{item.productName}</p>
-                        <p className="text-[11px] text-muted-foreground font-mono">
-                          {products.find((p) => p.id === item.productId)?.sku}
-                        </p>
+                      <TableCell className="py-1 max-w-0">
+                        <div className="flex items-start gap-1 min-w-0">
+                          <div className="min-w-0 flex-1">
+                            <p className="font-medium text-xs leading-tight truncate" title={item.productName}>
+                              {pharmacyUx && lineProduct?.genericName ? (
+                                <>
+                                  <span className="text-primary">{lineProduct.genericName}</span>
+                                  <span className="text-muted-foreground"> · </span>
+                                  {item.productName}
+                                </>
+                              ) : (
+                                item.productName
+                              )}
+                            </p>
+                            {(lineProduct?.sku || item.selectedBatchNo) && (
+                              <p className="text-[10px] text-muted-foreground font-mono truncate leading-tight">
+                                {[lineProduct?.sku, item.selectedBatchNo].filter(Boolean).join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                          {packQty ? (
+                            <Badge
+                              variant={saleUnit === 'loose' ? 'default' : 'secondary'}
+                              className="shrink-0 text-[9px] h-4 px-1 cursor-pointer"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleLineSaleUnit(lineKey);
+                              }}
+                            >
+                              {saleUnit === 'loose' ? 'Tab' : 'Str'}
+                            </Badge>
+                          ) : null}
+                          {item.expiryOverride && (
+                            <Badge
+                              variant="outline"
+                              className="shrink-0 text-[9px] h-4 px-1 border-amber-500 text-amber-700"
+                            >
+                              Ovr
+                            </Badge>
+                          )}
+                        </div>
                       </TableCell>
+                      {pharmacyUx && showBatchExpiry && (
+                        <TableCell className="py-1 text-[10px] tabular-nums">
+                          <span className={cn('block leading-tight', expiryChip?.className)}>
+                            {expiryChip?.label ?? '—'}
+                          </span>
+                        </TableCell>
+                      )}
                       <TableCell className="py-1">
                         <div className="inline-flex w-full items-center justify-center gap-0.5 rounded border p-0.5">
                           <Button
@@ -1515,18 +1930,19 @@ export default function POS() {
                             className="h-6 w-6"
                             onClick={(e) => {
                               e.stopPropagation();
-                              updateQuantity(item.productId, item.quantity - 1);
+                              updateQuantity(lineKey, item.quantity - step);
                             }}
                           >
                             <Minus className="h-3 w-3" />
                           </Button>
                           <Input
                             type="number"
-                            min="1"
+                            min={packQty ? (saleUnit === 'loose' ? 1 : 1) : 1}
+                            step={step}
                             value={item.quantity}
                             onClick={(e) => e.stopPropagation()}
                             onChange={(e) =>
-                              updateQuantity(item.productId, parseInt(e.target.value, 10) || 0)
+                              updateQuantity(lineKey, parseFloat(e.target.value) || 0)
                             }
                             className="h-6 w-12 border-0 p-0 text-center text-sm font-semibold shadow-none focus-visible:ring-0"
                           />
@@ -1537,12 +1953,17 @@ export default function POS() {
                             className="h-6 w-6"
                             onClick={(e) => {
                               e.stopPropagation();
-                              updateQuantity(item.productId, item.quantity + 1);
+                              updateQuantity(lineKey, item.quantity + step);
                             }}
                           >
                             <Plus className="h-3 w-3" />
                           </Button>
                         </div>
+                        {packQty && saleUnit === 'loose' ? (
+                          <p className="text-[9px] text-muted-foreground text-center mt-0.5 leading-tight tabular-nums">
+                            {formatStripQtyHint(item.quantity, packQty, 'loose')}
+                          </p>
+                        ) : null}
                       </TableCell>
                       <TableCell className="py-1 text-right">
                         <Input
@@ -1552,7 +1973,7 @@ export default function POS() {
                           value={item.sellingPrice}
                           onClick={(e) => e.stopPropagation()}
                           onChange={(e) =>
-                            updateLineRate(item.productId, parseFloat(e.target.value) || 0)
+                            updateLineRate(lineKey, parseFloat(e.target.value) || 0)
                           }
                           title={
                             item.rateLocked
@@ -1564,6 +1985,13 @@ export default function POS() {
                             item.rateLocked && 'border-amber-500/60 bg-amber-50 dark:bg-amber-950/30'
                           )}
                         />
+                        {pharmacyUx && packQty && packQty > 1 && item.sellingPrice > 0 && (
+                          <p className="text-[9px] text-muted-foreground text-right mt-0.5 tabular-nums leading-tight">
+                            {saleUnit === 'loose'
+                              ? `${formatMoney(item.sellingPrice)}/tab`
+                              : `${formatMoney(stripPriceToTabletPrice(item.sellingPrice, packQty))}/tab`}
+                          </p>
+                        )}
                       </TableCell>
                       <TableCell className="py-1 text-right font-semibold tabular-nums">
                         {formatMoney(item.total)}
@@ -1576,38 +2004,40 @@ export default function POS() {
                           className="h-7 w-7 text-muted-foreground hover:text-destructive"
                           onClick={(e) => {
                             e.stopPropagation();
-                            removeFromCart(item.productId);
+                            removeFromCart(lineKey);
                           }}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </TableCell>
                     </TableRow>
-                  ))
+                    );
+                  })
                 )}
               </TableBody>
             </Table>
           </div>
 
           <div className="border-t bg-muted/30 p-3 space-y-2">
-            <div className="space-y-1">
-              <Label className="text-[10px] uppercase text-muted-foreground">Payment</Label>
-              <div className="flex flex-wrap gap-1">
-                {PAYMENT_METHOD_OPTIONS.map((opt) => (
-                  <Button
-                    key={opt.id}
-                    type="button"
-                    size="sm"
-                    variant={paymentMethod === opt.id ? 'default' : 'outline'}
-                    className="h-7 px-2 text-xs"
-                    onClick={() => setPaymentMethod(opt.id)}
-                  >
-                    {opt.label}
-                  </Button>
-                ))}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+              <div className="rounded border bg-background px-2 py-1.5">
+                <p className="text-[10px] uppercase text-muted-foreground">Payment</p>
+                <Select
+                  value={paymentMethod}
+                  onValueChange={(v) => setPaymentMethod(v as PaymentMethod)}
+                >
+                  <SelectTrigger className="h-7 w-full border-0 bg-transparent p-0 text-sm font-semibold shadow-none focus:ring-0">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PAYMENT_METHOD_OPTIONS.map((opt) => (
+                      <SelectItem key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <div className="rounded border bg-background px-2 py-1.5">
                 <p className="text-[10px] uppercase text-muted-foreground">Subtotal</p>
                 <p className="text-sm font-semibold tabular-nums">{formatMoney(subtotal)}</p>
@@ -1679,10 +2109,8 @@ export default function POS() {
                   </div>
                 </>
               ) : (
-                <div className="rounded border bg-background px-2 py-1.5 col-span-2">
-                  <p className="text-[10px] uppercase text-muted-foreground">
-                    {PAYMENT_METHOD_OPTIONS.find((o) => o.id === paymentMethod)?.label || 'Paid'}
-                  </p>
+                <div className="rounded border bg-background px-2 py-1.5 sm:col-span-2">
+                  <p className="text-[10px] uppercase text-muted-foreground">Amount</p>
                   <p className="text-sm font-bold tabular-nums">{formatMoney(total)}</p>
                 </div>
               )}
@@ -1732,10 +2160,12 @@ export default function POS() {
         <div className="flex min-h-0 flex-col overflow-hidden rounded-md border bg-card">
           <div className="flex items-center justify-between gap-2 border-b bg-muted/50 px-3 py-1.5">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-              Item Master Lookup
+              {pharmacyUx ? 'Medicine Lookup' : 'Item Master Lookup'}
             </span>
             <span className="text-[10px] text-muted-foreground tabular-nums">
-              {lookupLoading ? 'Searching…' : `${filteredProducts.length}${lookupTotal > filteredProducts.length ? ` / ${lookupTotal}` : ''} items`}
+              {lookupLoading
+                ? 'Searching…'
+                : `${displayProducts.length}${lookupTotal > displayProducts.length ? ` / ${lookupTotal}` : ''} items`}
             </span>
           </div>
           <div className="flex gap-1 overflow-x-auto border-b px-2 py-1.5">
@@ -1753,36 +2183,32 @@ export default function POS() {
             ))}
           </div>
           <VirtualProductLookup
-            products={filteredProducts}
+            products={displayProducts}
             priceMode={priceMode}
             highlightProductId={highlightProductId}
             formatMoney={formatMoney}
             getUnitPrice={getUnitPrice}
-            emptyLabel={lookupLoading ? 'Loading items…' : 'No items found — try search'}
+            enforceExpiry={showBatchExpiry}
+            pharmacyMode={pharmacyUx}
+            expiryWarnDays={taxTpl.expiryWarnDays}
+            formatDate={formatDate}
+            emptyLabel={
+              lookupLoading
+                ? 'Loading items…'
+                : pharmacyUx
+                  ? 'No medicine found — try generic or brand name'
+                  : 'No items found — try search'
+            }
             onPick={(productId) => {
-              const p = filteredProducts.find((x) => x.id === productId);
-              addToCart(productId, parseInt(qtyToAdd, 10) || 1, p);
+              const p = displayProducts.find((x) => x.id === productId);
+              addToCart(productId, 1, p);
               searchRef.current?.focus();
             }}
           />
         </div>
       </div>
 
-      <HotkeyBar hint="Scan → Enter add · Received Enter = save · Esc closes customer">
-        <Hotkey keys="Enter" label="Add / Save" />
-        <Hotkey keys="F2" label="Search" />
-        <Hotkey keys="F3" label="New Customer" />
-        <Hotkey keys="F4" label="Qty" />
-        <Hotkey keys="F5" label="Hold" />
-        <Hotkey keys="F6" label="Recall" />
-        <Hotkey keys="F7" label="Customer" />
-        <Hotkey keys="F8" label="Clear" />
-        <Hotkey keys="F9" label="Save Bill" />
-        <Hotkey keys="F10" label="Reprint" />
-        <Hotkey keys="Ctrl+D" label="Duplicate" />
-        {canViewProfit && <Hotkey keys="Shift+V" label="Margin" />}
-        <Hotkey keys="Del" label="Remove Line" />
-      </HotkeyBar>
+      <PosHotkeyBar pharmacyUx={pharmacyUx} canViewProfit={canViewProfit} />
 
       {/* Abuzar-style temporary margin peek (Shift+V) */}
       <Dialog open={marginOpen} onOpenChange={setMarginOpen}>
@@ -1897,6 +2323,70 @@ export default function POS() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <BatchPickDialog
+        open={!!batchPick}
+        productName={batchPick?.product.name || ''}
+        product={batchPick?.product || null}
+        batches={batchPick?.batches || []}
+        formatDate={formatDate}
+        managerPinConfigured={managerPinConfigured}
+        onCancel={() => setBatchPick(null)}
+        onPick={(batch) => {
+          if (!batchPick) return;
+          const { product, qty } = batchPick;
+          setBatchPick(null);
+          const tpl = mergePrintTemplate(settings?.templateConfig);
+          const expiryCheck = checkPosExpirySaleForDate(product.name, batch.expiryDate, {
+            enforceExpiry: showBatchExpiry,
+            expiryWarnDays: tpl.expiryWarnDays,
+          });
+          if (expiryCheck.block && managerPinConfigured) {
+            setAddOverride({ product, qty, batch });
+            return;
+          }
+          if (expiryCheck.block) {
+            toast({
+              title: posExpiryBlockTitle(expiryCheck.blockReason ?? 'expired'),
+              description: posExpiryBlockMessage(
+                product.name,
+                batch.expiryDate,
+                expiryCheck.blockReason ?? 'expired'
+              ),
+              variant: 'destructive',
+            });
+            return;
+          }
+          if (expiryCheck.warn) {
+            toast({
+              title: 'Expiry / FEFO',
+              description: expiryCheck.warn,
+              variant: 'destructive',
+            });
+          }
+          commitAddToCart(product, qty, { batch });
+        }}
+      />
+
+      <ManagerOverrideDialog
+        open={!!addOverride}
+        onOpenChange={(open) => {
+          if (!open) setAddOverride(null);
+        }}
+        onVerified={handleAddOverrideVerified}
+      />
+
+      <ManagerOverrideDialog
+        open={checkoutOverrideOpen}
+        onOpenChange={setCheckoutOverrideOpen}
+        title="Manager override required"
+        description="Some items are expired or missing expiry. Enter manager PIN to complete this sale."
+        onVerified={(pin) => {
+          checkoutPinRef.current = pin;
+          setCheckoutOverrideOpen(false);
+          void saveBill(pin);
+        }}
+      />
     </PageShell>
   );
 }

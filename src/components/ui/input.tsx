@@ -7,11 +7,11 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
   ({ className, type, ...props }, ref) => {
     if (type === "date") {
       return (
-        <div className="relative w-full min-w-0">
+        <div className={cn("relative w-full min-w-0 shrink-0", className)}>
           <input
             type="date"
             className={cn(
-              "flex h-9 w-full rounded-md border border-input bg-background py-1.5 pl-3 pr-9 text-sm shadow-none",
+              "flex h-full w-full min-h-0 rounded-md border border-input bg-background py-1.5 pl-3 pr-9 text-sm shadow-none tabular-nums",
               "placeholder:text-muted-foreground",
               "focus-visible:outline-none focus-visible:border-primary/40 focus-visible:bg-primary/[0.04]",
               "focus-visible:ring-0 focus-visible:ring-offset-0",
@@ -24,7 +24,6 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
               "[&::-webkit-calendar-picker-indicator]:w-9",
               "[&::-webkit-calendar-picker-indicator]:cursor-pointer",
               "[&::-webkit-calendar-picker-indicator]:opacity-0",
-              className,
             )}
             ref={ref}
             {...props}

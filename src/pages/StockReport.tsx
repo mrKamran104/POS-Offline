@@ -22,7 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Loader2, Eye, RefreshCw, Package, Boxes, BookOpen, Download } from 'lucide-react';
+import { Loader2, Eye, RefreshCw, Package, Boxes, BookOpen, Download, Trash2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import { PageShell } from '@/components/PageShell';
@@ -31,16 +31,23 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
+import { StockInsightsPanel } from '@/components/stock/StockInsightsPanel';
+import { ExpiryLossReportPanel } from '@/components/stock/ExpiryLossReportPanel';
+import type { StockInsights } from '@/lib/stockInsights';
+import { formatLooseStockDisplay } from '@/lib/looseStock';
 import { cn } from '@/lib/utils';
 
 type StockRow = {
   id: string;
+  productId?: string;
   name: string;
   sku: string;
   barcode: string;
   category: string;
   unit: string;
   stock: number;
+  looseQty?: number;
+  unitsPerPack?: number;
   costPrice: number;
   sellingPrice: number;
   stockValue: number;
@@ -51,6 +58,7 @@ type StockRow = {
   expiryDate?: string | null;
   expired?: boolean;
   expiring?: boolean;
+  missingExpiry?: boolean;
   batchNo?: string;
 };
 
@@ -81,7 +89,9 @@ type LedgerData = {
   closingBalance: number;
 };
 
-type Mode = 'inventory' | 'ledger';
+const STOCK_FILTERS = ['all', 'low', 'out', 'expired', 'expiring', 'missingExpiry', 'dead'] as const;
+
+type Mode = 'inventory' | 'ledger' | 'expiryLoss';
 
 const TYPE_LABELS: Record<string, string> = {
   purchase: 'Purchase',
@@ -103,6 +113,7 @@ function monthStart() {
 function stockStatus(r: StockRow, filter: string): string {
   if (r.out) return 'Out';
   if (r.expired) return 'Expired';
+  if (r.missingExpiry || filter === 'missingExpiry') return 'Missing expiry';
   if (r.expiring || filter === 'expiring') return 'Expiring';
   if (r.low) return 'Low';
   if (filter === 'dead' || r.dead) return 'Dead';
@@ -111,15 +122,15 @@ function stockStatus(r: StockRow, filter: string): string {
 
 export default function StockReport() {
   const { canViewCostPrice } = usePermissions();
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [mode, setMode] = useState<Mode>('inventory');
   const [filter, setFilter] = useState(() => {
     const f = searchParams.get('filter') || 'all';
-    return ['all', 'low', 'out', 'expired', 'expiring', 'dead'].includes(f) ? f : 'all';
+    return STOCK_FILTERS.includes(f as (typeof STOCK_FILTERS)[number]) ? f : 'all';
   });
   const [deadDays, setDeadDays] = useState(90);
   const [expiryDays, setExpiryDays] = useState(30);
@@ -138,12 +149,39 @@ export default function StockReport() {
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
+  const [stockInsights, setStockInsights] = useState<StockInsights | null>(null);
+  const [stockInsightsLoading, setStockInsightsLoading] = useState(true);
+
+  const loadStockInsights = useCallback(async () => {
+    setStockInsightsLoading(true);
+    try {
+      const res = (await api.getStockInsights()) as StockInsights;
+      setStockInsights(res);
+    } catch {
+      setStockInsights(null);
+    } finally {
+      setStockInsightsLoading(false);
+    }
+  }, []);
+
+  const applyInventoryFilter = useCallback(
+    (f: string) => {
+      const next = STOCK_FILTERS.includes(f as (typeof STOCK_FILTERS)[number]) ? f : 'all';
+      setFilter(next);
+      setMode('inventory');
+      if (next === 'all') setSearchParams({}, { replace: true });
+      else setSearchParams({ filter: next }, { replace: true });
+    },
+    [setSearchParams]
+  );
 
   useEffect(() => {
     const f = searchParams.get('filter');
-    if (f && ['all', 'low', 'out', 'expired', 'expiring', 'dead'].includes(f)) {
+    if (f && STOCK_FILTERS.includes(f as (typeof STOCK_FILTERS)[number])) {
       setFilter(f);
       setMode('inventory');
+    } else if (!f) {
+      setFilter('all');
     }
   }, [searchParams]);
 
@@ -181,8 +219,11 @@ export default function StockReport() {
   }, [toast]);
 
   useEffect(() => {
-    if (mode === 'inventory') void loadInventory();
-  }, [mode, loadInventory]);
+    if (mode === 'inventory') {
+      void loadInventory();
+      void loadStockInsights();
+    }
+  }, [mode, loadInventory, loadStockInsights]);
 
   useEffect(() => {
     if (mode === 'ledger' && productCatalog.length === 0) void loadProductCatalog();
@@ -332,14 +373,14 @@ export default function StockReport() {
     setPreviewOpen(true);
   };
 
-  const canPreview = mode === 'inventory' ? !!data : !!ledger;
+  const canPreview = mode === 'inventory' ? !!data : mode === 'ledger' ? !!ledger : false;
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Stock Report"
         icon={Boxes}
-        subtitle="Inventory · Ledger · Dead stock"
+        subtitle="Inventory · Ledger · Expiry loss"
         actions={
           <>
             <div className="flex rounded-md border overflow-hidden">
@@ -363,13 +404,33 @@ export default function StockReport() {
                 <BookOpen className="h-3.5 w-3.5 mr-1" />
                 Ledger
               </Button>
+              {showBatchExpiry && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={mode === 'expiryLoss' ? 'default' : 'ghost'}
+                  className="h-8 rounded-none"
+                  onClick={() => setMode('expiryLoss')}
+                >
+                  <Trash2 className="h-3.5 w-3.5 mr-1" />
+                  Expiry loss
+                </Button>
+              )}
             </div>
             <Button
               type="button"
               size="sm"
               variant="outline"
               className="h-8"
-              onClick={() => void (mode === 'inventory' ? loadInventory() : loadLedger())}
+              disabled={mode === 'expiryLoss'}
+              onClick={() => {
+                if (mode === 'inventory') {
+                  void loadInventory();
+                  void loadStockInsights();
+                } else if (mode === 'ledger') {
+                  void loadLedger();
+                }
+              }}
             >
               <RefreshCw className="h-3.5 w-3.5 mr-1" />
               Refresh
@@ -390,7 +451,7 @@ export default function StockReport() {
               size="sm"
               variant="outline"
               className="h-8"
-              disabled={mode === 'inventory' ? !filteredInventory.length : !ledger?.rows?.length}
+              disabled={mode === 'inventory' ? !filteredInventory.length : mode === 'ledger' ? !ledger?.rows?.length : true}
               onClick={() => {
                 if (mode === 'inventory') {
                   const n = downloadCsv(
@@ -457,10 +518,11 @@ export default function StockReport() {
 
       {mode === 'inventory' && (
         <>
-          <div className="shrink-0 rounded-md border bg-card p-3 flex flex-wrap gap-2 items-end">
+          <div className="shrink-0 rounded-md border bg-card p-3 space-y-2">
+            <div className="flex flex-wrap gap-2 items-end">
             <div className="flex flex-col gap-1">
               <Label className="text-xs font-semibold">Filter</Label>
-              <Select value={filter} onValueChange={setFilter}>
+              <Select value={filter} onValueChange={applyInventoryFilter}>
                 <SelectTrigger className="h-9 w-[160px]">
                   <SelectValue />
                 </SelectTrigger>
@@ -470,6 +532,9 @@ export default function StockReport() {
                   <SelectItem value="out">Out of stock</SelectItem>
                   <SelectItem value="expired">Expired (in stock)</SelectItem>
                   <SelectItem value="expiring">Expiring soon (FEFO)</SelectItem>
+                  {showBatchExpiry && (
+                    <SelectItem value="missingExpiry">Missing expiry</SelectItem>
+                  )}
                   <SelectItem value="dead">Dead stock</SelectItem>
                 </SelectContent>
               </Select>
@@ -528,6 +593,16 @@ export default function StockReport() {
                 </SelectContent>
               </Select>
             </div>
+            </div>
+
+            <StockInsightsPanel
+              data={stockInsights}
+              loading={stockInsightsLoading}
+              mode="overview"
+              layout="inline"
+              activeFilter={filter}
+              onFilterSelect={applyInventoryFilter}
+            />
           </div>
 
           {data && (
@@ -574,6 +649,9 @@ export default function StockReport() {
                         </>
                       )}
                       <TableHead className="h-8 text-xs text-right">Retail</TableHead>
+                      {showBatchExpiry && (
+                        <TableHead className="h-8 text-xs hidden md:table-cell">Batch</TableHead>
+                      )}
                       <TableHead className="h-8 text-xs hidden sm:table-cell">Expiry</TableHead>
                       <TableHead className="h-8 text-xs">Status</TableHead>
                     </TableRow>
@@ -581,7 +659,7 @@ export default function StockReport() {
                   <TableBody>
                     {!filteredInventory.length ? (
                       <TableRow>
-                        <TableCell colSpan={8} className="h-20 text-center text-sm text-muted-foreground">
+                        <TableCell colSpan={showBatchExpiry ? 9 : 8} className="h-20 text-center text-sm text-muted-foreground">
                           No items for this filter.
                         </TableCell>
                       </TableRow>
@@ -590,14 +668,23 @@ export default function StockReport() {
                         <TableRow
                           key={r.id}
                           className="text-sm cursor-pointer hover:bg-muted/50"
-                          onClick={() => openLedgerForProduct(r.id)}
+                          onClick={() => openLedgerForProduct(r.productId || r.id)}
                         >
                           <TableCell className="py-1.5">
                             <div className="font-medium">{r.name}</div>
                             <div className="text-[10px] text-muted-foreground">{r.category || '—'}</div>
                           </TableCell>
                           <TableCell className="py-1.5 font-mono text-xs">{r.sku}</TableCell>
-                          <TableCell className="py-1.5 text-right font-semibold tabular-nums">{r.stock}</TableCell>
+                          <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                            {r.unitsPerPack && r.unitsPerPack > 1
+                              ? formatLooseStockDisplay(
+                                  r.stock,
+                                  r.looseQty ?? 0,
+                                  r.unitsPerPack,
+                                  'Tab'
+                                )
+                              : r.stock}
+                          </TableCell>
                           {canViewCostPrice && (
                             <>
                               <TableCell className="py-1.5 text-right tabular-nums hidden md:table-cell">
@@ -611,11 +698,17 @@ export default function StockReport() {
                           <TableCell className="py-1.5 text-right tabular-nums">
                             {formatMoney(r.sellingPrice)}
                           </TableCell>
+                          {showBatchExpiry && (
+                            <TableCell className="py-1.5 text-xs font-mono hidden md:table-cell">
+                              {r.batchNo || '—'}
+                            </TableCell>
+                          )}
                           <TableCell
                             className={cn(
                               'py-1.5 text-xs tabular-nums hidden sm:table-cell',
                               r.expired && 'text-destructive font-medium',
-                              r.expiring && !r.expired && 'text-amber-700 dark:text-amber-400'
+                              r.missingExpiry && !r.expired && 'text-destructive font-medium',
+                              r.expiring && !r.expired && !r.missingExpiry && 'text-amber-700 dark:text-amber-400'
                             )}
                           >
                             {r.expiryDate || '—'}
@@ -764,6 +857,12 @@ export default function StockReport() {
             </div>
           </div>
         </>
+      )}
+
+      {mode === 'expiryLoss' && (
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
+          <ExpiryLossReportPanel canViewCostPrice={canViewCostPrice} />
+        </div>
       )}
 
       <ReportPreviewDialog

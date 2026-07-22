@@ -4,6 +4,7 @@ import { isTaxInvoice } from '@/lib/tax';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
+import { formatSaleQtyLabel } from '@/lib/looseStock';
 
 function thermalCss(paperWidth: '58mm' | '80mm') {
   const is58 = paperWidth === '58mm';
@@ -98,6 +99,15 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       max-width: 100%;
     }
     .item-line { display: flex; justify-content: space-between; padding-left: 2px; font-size: ${small}px; }
+    .item-batch {
+      font-size: ${Math.max(8, small - 1)}px;
+      line-height: 1.25;
+      padding-left: 2px;
+      margin-top: 1px;
+      color: #222;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
     .total-row {
       display: flex;
       justify-content: space-between;
@@ -192,10 +202,14 @@ export function renderThermalReceiptHtml(
   lines.push('<div class="items-head"><span>Item</span><span>Amount</span></div>');
 
   invoice.items.forEach((item) => {
+    const qtyLabel =
+      item.saleUnit && item.unitsPerPack
+        ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
+        : String(item.quantity);
     lines.push('<div class="item">');
     lines.push(`<div class="item-name">${escapeHtml(item.productName)}</div>`);
     lines.push(
-      `<div class="item-line"><span>${item.quantity} x ${formatMoney(item.sellingPrice, sym)}</span><span>${formatMoney(item.total, sym)}</span></div>`
+      `<div class="item-line"><span>${escapeHtml(qtyLabel)} x ${formatMoney(item.sellingPrice, sym)}</span><span>${formatMoney(item.total, sym)}</span></div>`
     );
     lines.push('</div>');
   });

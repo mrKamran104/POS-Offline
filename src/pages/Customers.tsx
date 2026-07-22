@@ -6,7 +6,6 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import {
   Table,
@@ -647,12 +646,12 @@ export default function Customers() {
               />
             </Field>
             <Field label="Address" className="col-span-2 md:col-span-4">
-              <Textarea
+              <Input
                 value={form.address}
                 onChange={(e) => setField('address', e.target.value)}
                 placeholder="Street, area, city"
-                rows={2}
-                className="min-h-[60px] resize-none"
+                className="h-9"
+                maxLength={120}
               />
             </Field>
           </div>

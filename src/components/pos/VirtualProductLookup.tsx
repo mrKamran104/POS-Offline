@@ -1,6 +1,9 @@
 import { useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Product } from '@/types/pos';
+import { isExpiredProduct, isMissingExpiry } from '@/lib/expiry';
+import { formatPosStockLabel, isPosOutOfStock, posExpiryChip } from '@/lib/posPharmacy';
+import { resolvePackQty, stripPriceToTabletPrice } from '@/lib/looseStock';
 import { cn } from '@/lib/utils';
 
 type Props = {
@@ -11,9 +14,16 @@ type Props = {
   getUnitPrice: (product: Product, mode: 'retail' | 'wholesale') => number;
   onPick: (productId: string) => void;
   emptyLabel?: string;
+  /** When true, expired in-stock items are not selectable (pharmacy mode). */
+  enforceExpiry?: boolean;
+  /** Pharmacy layout: generic, expiry column, strip+tab stock. */
+  pharmacyMode?: boolean;
+  expiryWarnDays?: number;
+  formatDate?: (value: string, mode?: 'short' | 'long' | 'datetime') => string;
 };
 
-const ROW_H = 40;
+const ROW_H_DEFAULT = 40;
+const ROW_H_PHARMACY = 54;
 
 /** Virtualized item master rows for POS (smooth with thousands of matches). */
 export function VirtualProductLookup({
@@ -24,13 +34,18 @@ export function VirtualProductLookup({
   getUnitPrice,
   onPick,
   emptyLabel = 'No items found',
+  enforceExpiry = false,
+  pharmacyMode = false,
+  expiryWarnDays = 30,
+  formatDate,
 }: Props) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const rowH = pharmacyMode ? ROW_H_PHARMACY : ROW_H_DEFAULT;
 
   const virtualizer = useVirtualizer({
     count: products.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => ROW_H,
+    estimateSize: () => rowH,
     overscan: 12,
   });
 
@@ -42,33 +57,60 @@ export function VirtualProductLookup({
     );
   }
 
+  const gridCols = pharmacyMode
+    ? 'grid-cols-[72px_minmax(0,1fr)_64px_56px_68px]'
+    : 'grid-cols-[88px_1fr_56px_72px]';
+
   return (
     <div ref={parentRef} className="min-h-0 flex-1 overflow-auto">
-      <div className="sticky top-0 z-20 grid grid-cols-[88px_1fr_56px_72px] gap-1 border-b bg-muted px-2 py-1.5 text-[10px] font-bold uppercase tracking-wide text-muted-foreground shadow-sm">
-        <span>Code</span>
-        <span>Name</span>
-        <span className="text-right">Stock</span>
-        <span className="text-right">{priceMode === 'wholesale' ? 'W.Sale' : 'Retail'}</span>
-      </div>
       <div
-        className="relative w-full"
-        style={{ height: `${virtualizer.getTotalSize()}px` }}
+        className={cn(
+          'sticky top-0 z-20 grid gap-1 border-b bg-muted px-2 py-1.5 text-[10px] font-bold uppercase tracking-wide text-muted-foreground shadow-sm',
+          gridCols
+        )}
       >
+        <span>Code</span>
+        <span>{pharmacyMode ? 'Medicine' : 'Name'}</span>
+        <span className="text-right">Stock</span>
+        {pharmacyMode && <span className="text-right">Exp</span>}
+        <span className="text-right">{priceMode === 'wholesale' ? 'W.Sale' : pharmacyMode ? 'MRP' : 'Retail'}</span>
+      </div>
+      <div className="relative w-full" style={{ height: `${virtualizer.getTotalSize()}px` }}>
         {virtualizer.getVirtualItems().map((row) => {
           const product = products[row.index];
-          const out = product.stock < 1;
+          const out = isPosOutOfStock(product);
+          const expired = enforceExpiry && isExpiredProduct(product.expiryDate);
+          const missingExpiry = enforceExpiry && isMissingExpiry(product.expiryDate);
+          const blocked = out || expired || missingExpiry;
           const price = getUnitPrice(product, priceMode);
+          const pack = resolvePackQty(product);
+          const stockLabel = out
+            ? '0'
+            : expired
+              ? 'Exp'
+              : missingExpiry
+                ? 'NoExp'
+                : formatPosStockLabel(product);
+          const expiryChip =
+            pharmacyMode && formatDate
+              ? posExpiryChip(product.expiryDate, formatDate, expiryWarnDays)
+              : null;
+
           return (
             <button
               key={product.id}
               type="button"
               onClick={() => {
-                if (!out) onPick(product.id);
+                if (!blocked) onPick(product.id);
               }}
-              disabled={out}
+              disabled={blocked}
               className={cn(
-                'absolute left-0 top-0 w-full grid grid-cols-[88px_1fr_56px_72px] gap-1 items-center px-2 text-left text-sm border-b border-border/50',
-                out ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-accent/60',
+                'absolute left-0 top-0 w-full grid gap-1 items-center px-2 text-left text-sm border-b border-border/50',
+                gridCols,
+                blocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-accent/60',
+                expired && !out && 'bg-destructive/5',
+                missingExpiry && !out && !expired && 'bg-amber-500/5',
+                expiryChip?.status === 'soon' && !blocked && 'bg-amber-500/[0.04]',
                 highlightProductId === product.id && 'bg-primary/15'
               )}
               style={{
@@ -76,25 +118,57 @@ export function VirtualProductLookup({
                 transform: `translateY(${row.start}px)`,
               }}
             >
-              <span className="font-mono text-xs truncate">{product.sku}</span>
-              <span className="min-w-0">
-                <span className="block font-medium leading-tight truncate text-xs">{product.name}</span>
-                {product.company ? (
-                  <span className="block text-[10px] text-muted-foreground truncate">
-                    {product.company}
+              <span className="font-mono text-[10px] truncate leading-tight">{product.sku}</span>
+              <span className="min-w-0 py-0.5">
+                {pharmacyMode && product.genericName ? (
+                  <>
+                    <span className="block font-semibold leading-tight truncate text-xs text-primary">
+                      {product.genericName}
+                    </span>
+                    <span className="block text-[10px] text-foreground/90 truncate leading-tight">
+                      {product.name}
+                    </span>
+                  </>
+                ) : (
+                  <span className="block font-medium leading-tight truncate text-xs">{product.name}</span>
+                )}
+                {pharmacyMode ? (
+                  <span className="block text-[10px] text-muted-foreground truncate leading-tight">
+                    {[product.company, product.packSize].filter(Boolean).join(' · ') || product.genericName || '—'}
                   </span>
+                ) : product.genericName ? (
+                  <span className="block text-[10px] text-primary/80 truncate">{product.genericName}</span>
+                ) : product.company ? (
+                  <span className="block text-[10px] text-muted-foreground truncate">{product.company}</span>
                 ) : null}
               </span>
               <span
                 className={cn(
-                  'text-right tabular-nums text-xs font-semibold',
-                  out && 'text-destructive'
+                  'text-right tabular-nums text-[10px] font-semibold leading-tight',
+                  out && 'text-destructive',
+                  (expired || missingExpiry) && !out && 'text-destructive'
                 )}
               >
-                {product.stock}
+                {stockLabel}
               </span>
-              <span className="text-right font-semibold tabular-nums text-xs">
-                {formatMoney(price)}
+              {pharmacyMode && (
+                <span
+                  className={cn(
+                    'text-right tabular-nums text-[10px] leading-tight truncate',
+                    expiryChip?.className
+                  )}
+                  title={expiryChip?.label}
+                >
+                  {expiryChip?.label ?? '—'}
+                </span>
+              )}
+              <span className="text-right leading-tight">
+                <span className="block font-semibold tabular-nums text-xs">{formatMoney(price)}</span>
+                {pharmacyMode && pack && pack > 1 && (
+                  <span className="block text-[9px] text-muted-foreground tabular-nums">
+                    {formatMoney(stripPriceToTabletPrice(price, pack))}/tab
+                  </span>
+                )}
               </span>
             </button>
           );

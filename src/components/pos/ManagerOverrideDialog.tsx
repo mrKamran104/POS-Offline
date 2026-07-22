@@ -1,0 +1,99 @@
+import { useState } from 'react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Loader2, ShieldAlert } from 'lucide-react';
+import { api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/errors';
+
+type Props = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title?: string;
+  description?: string;
+  onVerified: (pin: string) => void;
+};
+
+export function ManagerOverrideDialog({
+  open,
+  onOpenChange,
+  title = 'Manager override',
+  description = 'Enter manager PIN to allow sale of expired or missing-expiry items.',
+  onVerified,
+}: Props) {
+  const [pin, setPin] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      await api.verifyManagerPin(pin);
+      onVerified(pin);
+      setPin('');
+      onOpenChange(false);
+    } catch (e: unknown) {
+      setError(getErrorMessage(e, 'Invalid PIN'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          setPin('');
+          setError('');
+        }
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <ShieldAlert className="h-5 w-5 text-amber-600" />
+            {title}
+          </DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 py-2">
+          <Label htmlFor="manager-pin">Manager PIN</Label>
+          <Input
+            id="manager-pin"
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={12}
+            value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submit();
+            }}
+            placeholder="4–12 digits"
+            className="font-mono tracking-widest"
+          />
+          {error && <p className="text-xs text-destructive">{error}</p>}
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button type="button" disabled={loading || pin.length < 4} onClick={() => void submit()}>
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Authorize'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

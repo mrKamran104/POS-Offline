@@ -15,13 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { AppSelect } from '@/components/AppSelect';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -37,14 +31,45 @@ import { useToast } from '@/hooks/use-toast';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
-import type { Product, Purchase, PurchaseItem, PurchaseReturn } from '@/types/pos';
+import { BatchPickDialog } from '@/components/pos/BatchPickDialog';
+import type { Product, ProductBatch, Purchase, PurchaseItem, PurchaseReturn } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
+import { formatProductStockLabel, resolvePackQty } from '@/lib/looseStock';
 
-type Line = PurchaseItem & { key: string; currentStock: number };
+type Line = PurchaseItem & {
+  key: string;
+  currentStock: number;
+  currentLooseQty?: number;
+  unitsPerPack?: number;
+  unit?: string;
+};
+
+function sortFefoBatches(batches: ProductBatch[]) {
+  return [...batches]
+    .filter((b) => (Number(b.quantity) || 0) > 0 || (Number(b.looseQty) || 0) > 0)
+    .sort((a, b) => {
+      const ea = a.expiryDate ? String(a.expiryDate).slice(0, 10) : '9999-12-31';
+      const eb = b.expiryDate ? String(b.expiryDate).slice(0, 10) : '9999-12-31';
+      return ea.localeCompare(eb) || (a.batchNo || '').localeCompare(b.batchNo || '');
+    });
+}
 
 function newKey() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function batchFromPurchaseItem(item: PurchaseItem): ProductBatch | undefined {
+  if (!item.batchId) return undefined;
+  return {
+    id: item.batchId,
+    productId: item.productId,
+    batchNo: item.batchNo || '',
+    expiryDate: item.expiryDate,
+    quantity: item.receivedQty ?? item.quantity,
+    looseQty: item.looseQty,
+    costPrice: item.tradePrice,
+  };
 }
 
 function purchaseItemToProduct(item: PurchaseItem): Product {
@@ -78,9 +103,9 @@ export function PurchaseReturnsPanel({
   onActionsChange,
 }: PurchaseReturnsPanelProps) {
   useEnsurePOSData('suppliers', 'purchases');
-  const { suppliers, purchases, mergeProducts, patchProductStock } = usePOS();
+  const { suppliers, purchases, products, mergeProducts, patchProductStock } = usePOS();
   const { can } = usePermissions();
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
   const { toast } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -98,6 +123,33 @@ export function PurchaseReturnsPanel({
   const [matchesLoading, setMatchesLoading] = useState(false);
   const requestIdRef = useRef(0);
   const seededPurchaseIdRef = useRef<string | null>(null);
+  const [batchPick, setBatchPick] = useState<{
+    product: Product;
+    qty: number;
+    batches: ProductBatch[];
+  } | null>(null);
+
+  const purchaseOptions = useMemo(() => {
+    const list =
+      initialPurchase && !purchases.some((p) => p.id === initialPurchase.id)
+        ? [initialPurchase, ...purchases]
+        : purchases;
+    return [
+      { value: '__none__', label: 'Manual / no bill' },
+      ...list.slice(0, 80).map((p) => ({
+        value: p.id,
+        label: `${p.purchaseNumber} · ${p.supplierName}`,
+      })),
+    ];
+  }, [purchases, initialPurchase]);
+
+  const supplierOptions = useMemo(
+    () => [
+      { value: '__walkin__', label: 'Other' },
+      ...suppliers.map((s) => ({ value: s.id, label: s.name })),
+    ],
+    [suppliers],
+  );
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
@@ -134,18 +186,29 @@ export function PurchaseReturnsPanel({
     setNotes('');
     setSearchTerm('');
     setLines(
-      p.items.map((item) => ({
-        key: newKey(),
-        productId: item.productId,
-        productName: item.productName,
-        sku: item.sku,
-        quantity: 1,
-        tradePrice: item.tradePrice,
-        total: item.tradePrice,
-        currentStock: 0,
-      }))
+      p.items.map((item) => {
+        const product = products.find((x) => x.id === item.productId);
+        const pack = resolvePackQty(product) || Number(product?.unitsPerPack) || 0;
+        return {
+          key: newKey(),
+          productId: item.productId,
+          productName: item.productName,
+          sku: item.sku,
+          quantity: 1,
+          looseQty: 0,
+          tradePrice: item.tradePrice,
+          total: item.tradePrice,
+          currentStock: product?.stock ?? 0,
+          currentLooseQty: product?.looseQty ?? 0,
+          unitsPerPack: pack || product?.unitsPerPack,
+          unit: product?.unit,
+          batchId: item.batchId,
+          batchNo: item.batchNo,
+          expiryDate: item.expiryDate,
+        };
+      })
     );
-  }, []);
+  }, [products]);
 
   // Pre-load purchase from Purchases bill detail (or URL deep link).
   useEffect(() => {
@@ -215,11 +278,18 @@ export function PurchaseReturnsPanel({
     return () => window.clearTimeout(handle);
   }, [searchTerm, selectedPurchase, mergeProducts]);
 
-  const addProductLine = (product: Product, qty = 1) => {
-    const fromPurchase = selectedPurchase?.items.find((i) => i.productId === product.id);
+  const addProductLine = (product: Product, qty = 1, batch?: ProductBatch) => {
+    const fromPurchase = selectedPurchase?.items.find(
+      (i) => i.productId === product.id && (!batch || i.batchId === batch.id)
+    );
     const tradePrice = fromPurchase?.tradePrice ?? product.costPrice ?? 0;
+    const batchId = batch?.id ?? fromPurchase?.batchId;
+    const batchNo = batch?.batchNo ?? fromPurchase?.batchNo;
+    const expiryDate = batch?.expiryDate ?? fromPurchase?.expiryDate;
     setLines((prev) => {
-      const existing = prev.find((l) => l.productId === product.id);
+      const existing = prev.find(
+        (l) => l.productId === product.id && (l.batchId || '') === (batchId || '')
+      );
       if (existing) {
         return prev.map((l) =>
           l.key === existing.key
@@ -239,14 +309,48 @@ export function PurchaseReturnsPanel({
           productName: product.name,
           sku: product.sku,
           quantity: qty,
+          looseQty: 0,
           tradePrice,
           total: qty * tradePrice,
           currentStock: product.stock,
+          currentLooseQty: product.looseQty ?? 0,
+          unitsPerPack: resolvePackQty(product) || product.unitsPerPack,
+          unit: product.unit,
+          batchId,
+          batchNo,
+          expiryDate,
         },
       ];
     });
     setSearchTerm('');
     setTimeout(() => searchRef.current?.focus(), 40);
+  };
+
+  const beginAddProduct = (product: Product, qty = 1) => {
+    void (async () => {
+      const purchaseItem = selectedPurchase?.items.find((i) => i.productId === product.id);
+      const purchaseBatch = purchaseItem ? batchFromPurchaseItem(purchaseItem) : undefined;
+      if (purchaseBatch) {
+        addProductLine(product, qty, purchaseBatch);
+        return;
+      }
+      if (showBatchExpiry) {
+        try {
+          const batches = sortFefoBatches((await api.getProductBatches(product.id)) as ProductBatch[]);
+          if (batches.length > 1) {
+            setBatchPick({ product, qty, batches });
+            return;
+          }
+          if (batches.length === 1) {
+            addProductLine(product, qty, batches[0]);
+            return;
+          }
+        } catch {
+          // fall through without batch
+        }
+      }
+      addProductLine(product, qty);
+    })();
   };
 
   const updateLine = (key: string, patch: Partial<Line>) => {
@@ -279,16 +383,33 @@ export function PurchaseReturnsPanel({
       toast({ title: 'Add at least one item', variant: 'destructive' });
       return;
     }
+    if (lines.every((l) => (Number(l.quantity) || 0) <= 0 && (Number(l.looseQty) || 0) <= 0)) {
+      toast({ title: 'Enter strips or tablets to return', variant: 'destructive' });
+      return;
+    }
     setSaving(true);
     try {
       const items: PurchaseItem[] = lines.map(
-        ({ productId, productName, sku, quantity, tradePrice, total }) => ({
+        ({
           productId,
           productName,
           sku,
           quantity,
+          looseQty,
           tradePrice,
           total,
+          batchId,
+          batchNo,
+          expiryDate,
+        }) => ({
+          productId,
+          productName,
+          sku,
+          quantity,
+          looseQty: Math.max(0, Number(looseQty) || 0) || undefined,
+          tradePrice,
+          total,
+          ...(batchId ? { batchId, batchNo, expiryDate } : {}),
         })
       );
       await api.createPurchaseReturn({
@@ -302,7 +423,13 @@ export function PurchaseReturnsPanel({
         total: subtotal,
         notes: notes.trim() || undefined,
       });
-      patchProductStock(lines.map((l) => ({ productId: l.productId, delta: -l.quantity })));
+      patchProductStock(
+        lines.map((l) => ({
+          productId: l.productId,
+          delta: -l.quantity,
+          looseDelta: -(Number(l.looseQty) || 0) || undefined,
+        }))
+      );
       toast({ title: 'Purchase return saved' });
       setPurchaseId('');
       setSupplierId('');
@@ -326,7 +453,11 @@ export function PurchaseReturnsPanel({
     try {
       await api.deletePurchaseReturn(deleteTarget.id);
       patchProductStock(
-        deleteTarget.items.map((item) => ({ productId: item.productId, delta: item.quantity }))
+        deleteTarget.items.map((item) => ({
+          productId: item.productId,
+          delta: item.quantity,
+          looseDelta: Number(item.looseQty) || 0 || undefined,
+        }))
       );
       toast({ title: 'Return deleted · stock restored' });
       await loadHistory();
@@ -405,46 +536,22 @@ export function PurchaseReturnsPanel({
       >
           <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
             <Label className="text-xs font-semibold">From purchase</Label>
-            <Select value={purchaseId || '__none__'} onValueChange={(v) => onPickPurchase(v === '__none__' ? '' : v)}>
-              <SelectTrigger className="h-9">
-                <SelectValue placeholder="Optional purchase" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none__">Manual / no bill</SelectItem>
-                {(
-                  initialPurchase && !purchases.some((p) => p.id === initialPurchase.id)
-                    ? [initialPurchase, ...purchases]
-                    : purchases
-                )
-                  .slice(0, 80)
-                  .map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.purchaseNumber} · {p.supplierName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <AppSelect
+              value={purchaseId || '__none__'}
+              onChange={(v) => onPickPurchase(v === '__none__' ? '' : v)}
+              options={purchaseOptions}
+              placeholder="Optional purchase"
+            />
           </div>
           {!purchaseId && (
             <>
               <div className="flex flex-col gap-1">
                 <Label className="text-xs font-semibold">Supplier</Label>
-                <Select
+                <AppSelect
                   value={supplierId || '__walkin__'}
-                  onValueChange={(v) => setSupplierId(v === '__walkin__' ? '' : v)}
-                >
-                  <SelectTrigger className="h-9">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__walkin__">Other</SelectItem>
-                    {suppliers.map((s) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        {s.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  onChange={(v) => setSupplierId(v === '__walkin__' ? '' : v)}
+                  options={supplierOptions}
+                />
               </div>
               {!supplierId && (
                 <div className="flex flex-col gap-1">
@@ -477,11 +584,11 @@ export function PurchaseReturnsPanel({
                     key={p.id}
                     type="button"
                     className="w-full text-left px-3 py-2 text-sm hover:bg-muted border-b last:border-0"
-                    onClick={() => addProductLine(p, 1)}
+                    onClick={() => beginAddProduct(p, 1)}
                   >
                     <span className="font-medium">{p.name}</span>
                     <span className="text-xs text-muted-foreground ml-2">
-                      {p.sku} · Stock {p.stock}
+                      {p.sku} · {formatProductStockLabel(p)}
                     </span>
                   </button>
                 ))}
@@ -505,7 +612,11 @@ export function PurchaseReturnsPanel({
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
                 <TableHead className="h-8 text-xs">Item</TableHead>
-                <TableHead className="h-8 text-xs text-center w-28">Qty</TableHead>
+                {showBatchExpiry && (
+                  <TableHead className="h-8 text-xs hidden md:table-cell">Batch / Exp</TableHead>
+                )}
+                <TableHead className="h-8 text-xs text-center w-28">Strips</TableHead>
+                <TableHead className="h-8 text-xs text-center w-20">Tabs</TableHead>
                 <TableHead className="h-8 text-xs text-right w-28">Trade</TableHead>
                 <TableHead className="h-8 text-xs text-right w-28">Amount</TableHead>
                 <TableHead className="h-8 w-10" />
@@ -514,7 +625,7 @@ export function PurchaseReturnsPanel({
             <TableBody>
               {lines.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={showBatchExpiry ? 7 : 6} className="h-20 text-center text-sm text-muted-foreground">
                     Select a purchase or search items to return.
                   </TableCell>
                 </TableRow>
@@ -524,9 +635,26 @@ export function PurchaseReturnsPanel({
                     <TableCell className="py-1.5">
                       <div className="font-medium">{line.productName}</div>
                       <div className="text-[10px] text-muted-foreground">
-                        {line.sku} · On hand {line.currentStock}
+                        {line.sku} · On hand{' '}
+                        {formatProductStockLabel({
+                          stock: line.currentStock,
+                          looseQty: line.currentLooseQty,
+                          unit: line.unit,
+                          unitsPerPack: line.unitsPerPack,
+                          packSize: undefined,
+                        })}
                       </div>
                     </TableCell>
+                    {showBatchExpiry && (
+                      <TableCell className="py-1.5 text-xs hidden md:table-cell">
+                        <div className="font-mono">{line.batchNo || 'FEFO'}</div>
+                        <div className="text-[10px] text-muted-foreground tabular-nums">
+                          {line.expiryDate
+                            ? formatDate(String(line.expiryDate).slice(0, 10), 'date')
+                            : '—'}
+                        </div>
+                      </TableCell>
+                    )}
                     <TableCell className="py-1.5">
                       <div className="flex items-center justify-center gap-0.5">
                         <Button
@@ -534,16 +662,16 @@ export function PurchaseReturnsPanel({
                           size="icon"
                           variant="outline"
                           className="h-7 w-7"
-                          onClick={() => updateLine(line.key, { quantity: Math.max(1, line.quantity - 1) })}
+                          onClick={() => updateLine(line.key, { quantity: Math.max(0, line.quantity - 1) })}
                         >
                           <Minus className="h-3 w-3" />
                         </Button>
                         <Input
                           type="number"
-                          min={1}
+                          min={0}
                           value={line.quantity}
                           onChange={(e) =>
-                            updateLine(line.key, { quantity: Math.max(1, parseInt(e.target.value, 10) || 1) })
+                            updateLine(line.key, { quantity: Math.max(0, parseInt(e.target.value, 10) || 0) })
                           }
                           className="h-7 w-14 text-center px-1"
                         />
@@ -557,6 +685,24 @@ export function PurchaseReturnsPanel({
                           <Plus className="h-3 w-3" />
                         </Button>
                       </div>
+                    </TableCell>
+                    <TableCell className="py-1.5">
+                      {(Number(line.unitsPerPack) || 0) > 1 ? (
+                        <Input
+                          type="number"
+                          min={0}
+                          value={line.looseQty ?? 0}
+                          onChange={(e) =>
+                            updateLine(line.key, {
+                              looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
+                            })
+                          }
+                          className="h-7 w-14 text-center px-1 mx-auto"
+                          title="Loose tablets to return"
+                        />
+                      ) : (
+                        <span className="block text-center text-muted-foreground">—</span>
+                      )}
                     </TableCell>
                     <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(line.tradePrice)}</TableCell>
                     <TableCell className="py-1.5 text-right font-semibold tabular-nums">
@@ -671,6 +817,20 @@ export function PurchaseReturnsPanel({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <BatchPickDialog
+        open={!!batchPick}
+        productName={batchPick?.product.name || ''}
+        product={batchPick?.product || null}
+        batches={batchPick?.batches || []}
+        formatDate={formatDate}
+        onCancel={() => setBatchPick(null)}
+        onPick={(batch) => {
+          if (!batchPick) return;
+          addProductLine(batchPick.product, batchPick.qty, batch);
+          setBatchPick(null);
+        }}
+      />
     </div>
   );
 }

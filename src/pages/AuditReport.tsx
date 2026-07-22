@@ -80,6 +80,7 @@ const ACTION_OPTIONS = [
   'convert',
   'close',
   'reopen',
+  'override',
 ];
 
 function todayKey() {

@@ -1,5 +1,5 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { api } from '@/lib/api';
@@ -15,14 +15,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Loader2, Eye, RefreshCw, ClipboardList, Download } from 'lucide-react';
+import { AppSelect } from '@/components/AppSelect';
+import { Loader2, Eye, RefreshCw, ClipboardList, Download, ShoppingCart } from 'lucide-react';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
@@ -32,6 +26,8 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { cn } from '@/lib/utils';
+import type { StockInsights } from '@/lib/stockInsights';
+import { purchaseSuggestionLabel } from '@/lib/stockInsights';
 
 type LineItem = {
   productName?: string;
@@ -39,6 +35,8 @@ type LineItem = {
   tradePrice?: number;
   total?: number;
   unit?: string;
+  batchNo?: string;
+  expiryDate?: string | null;
 };
 
 type PurchaseReportRow = {
@@ -81,7 +79,20 @@ type PurchaseReturnsData = {
   totals: { count: number; total: number };
 };
 
-type Tab = 'purchases' | 'returns';
+type Tab = 'purchases' | 'returns' | 'restock';
+
+function lineItemPrice(item: LineItem) {
+  return item.tradePrice ?? (item as { costPrice?: number }).costPrice ?? 0;
+}
+
+function lineItemTotal(item: LineItem) {
+  return item.total ?? (item.quantity || 0) * lineItemPrice(item);
+}
+
+function formatExpiry(formatDate: (v: string, m?: 'short' | 'date') => string, raw?: string | null) {
+  if (!raw) return '—';
+  return formatDate(String(raw).slice(0, 10), 'date');
+}
 
 function todayKey() {
   return new Date().toISOString().slice(0, 10);
@@ -95,7 +106,7 @@ function monthStart() {
 export default function PurchaseReport() {
   useEnsurePOSData('suppliers');
   const { suppliers } = usePOS();
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
 
@@ -105,10 +116,19 @@ export default function PurchaseReport() {
   const [supplierId, setSupplierId] = useState('');
   const [data, setData] = useState<PurchaseReportData | null>(null);
   const [returnsData, setReturnsData] = useState<PurchaseReturnsData | null>(null);
+  const [restockData, setRestockData] = useState<StockInsights | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
+
+  const supplierOptions = useMemo(
+    () => [
+      { value: '__all__', label: 'All suppliers' },
+      ...suppliers.map((s) => ({ value: s.id, label: s.name })),
+    ],
+    [suppliers],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -121,12 +141,14 @@ export default function PurchaseReport() {
       };
       if (tab === 'purchases') {
         setData((await api.getPurchaseReport(params)) as PurchaseReportData);
-      } else {
+      } else if (tab === 'returns') {
         setReturnsData((await api.getPurchaseReturnsReport(params)) as PurchaseReturnsData);
+      } else {
+        setRestockData((await api.getStockInsights()) as StockInsights);
       }
     } catch (error: unknown) {
       toast({
-        title: tab === 'purchases' ? 'Failed to load purchase report' : 'Failed to load purchase returns',
+        title: tab === 'purchases' ? 'Failed to load purchase report' : tab === 'returns' ? 'Failed to load purchase returns' : 'Failed to load restock suggestions',
         description: getErrorMessage(error),
         variant: 'destructive',
       });
@@ -144,8 +166,21 @@ export default function PurchaseReport() {
   const selectedItems =
     tab === 'purchases' ? selectedPurchase?.items ?? [] : selectedReturn?.items ?? [];
 
+  const lineColumns = [
+    { key: 'productName', label: 'Item' },
+    ...(showBatchExpiry
+      ? [
+          { key: 'batchNo', label: 'Batch' },
+          { key: 'expiryDate', label: 'Expiry' },
+        ]
+      : []),
+    { key: 'quantity', label: 'Qty', align: 'right' as const },
+    { key: 'price', label: 'Price', align: 'right' as const },
+    { key: 'total', label: 'Total', align: 'right' as const },
+  ];
+
   const lineItemSection =
-    selectedId && selectedItems.length
+    selectedId && selectedItems.length && tab !== 'restock'
       ? [
           {
             title: `Line Items · ${
@@ -153,29 +188,52 @@ export default function PurchaseReport() {
                 ? selectedPurchase?.purchaseNumber || ''
                 : selectedReturn?.returnNumber || ''
             }`,
-            columns: [
-              { key: 'productName', label: 'Item' },
-              { key: 'quantity', label: 'Qty', align: 'right' as const },
-              { key: 'price', label: 'Price', align: 'right' as const },
-              { key: 'total', label: 'Total', align: 'right' as const },
-            ],
-            rows: selectedItems.map((item) => {
-              const price =
-                item.tradePrice ?? (item as { costPrice?: number }).costPrice ?? 0;
-              const total =
-                item.total ?? (item.quantity || 0) * price;
-              return {
-                productName: item.productName || '—',
-                quantity: item.quantity ?? 0,
-                price: formatMoney(price),
-                total: formatMoney(total),
-              };
-            }),
+            columns: lineColumns,
+            rows: selectedItems.map((item) => ({
+              productName: item.productName || '—',
+              ...(showBatchExpiry
+                ? {
+                    batchNo: item.batchNo || '—',
+                    expiryDate: formatExpiry(formatDate, item.expiryDate),
+                  }
+                : {}),
+              quantity: item.quantity ?? 0,
+              price: formatMoney(lineItemPrice(item)),
+              total: formatMoney(lineItemTotal(item)),
+            })),
           },
         ]
       : undefined;
 
   const handlePreview = () => {
+    if (tab === 'restock') {
+      if (!restockData) return;
+      setPreviewHtml(
+        buildSimpleA4TableHtml({
+          title: 'Purchase Restock Suggestions',
+          subtitle: `${restockData.purchaseSuggestions.length} item(s) · low / out / expiring`,
+          shopName: settings?.companyName || 'Payilo POS',
+          columns: [
+            { key: 'name', label: 'Item' },
+            { key: 'sku', label: 'SKU' },
+            { key: 'stock', label: 'Stock', align: 'right' },
+            { key: 'reorderLevel', label: 'Reorder', align: 'right' },
+            { key: 'suggestQty', label: 'Suggest', align: 'right' },
+            { key: 'reason', label: 'Reason' },
+          ],
+          rows: restockData.purchaseSuggestions.map((s) => ({
+            name: s.name,
+            sku: s.sku || '—',
+            stock: s.stock,
+            reorderLevel: s.reorderLevel,
+            suggestQty: s.suggestQty,
+            reason: purchaseSuggestionLabel(s),
+          })),
+        })
+      );
+      setPreviewOpen(true);
+      return;
+    }
     if (tab === 'purchases') {
       if (!data) return;
       setPreviewHtml(
@@ -230,15 +288,61 @@ export default function PurchaseReport() {
     setPreviewOpen(true);
   };
 
-  const totals = tab === 'purchases' ? data?.totals : returnsData?.totals;
-  const canPreview = tab === 'purchases' ? !!data : !!returnsData;
+  const totals = tab === 'purchases' ? data?.totals : tab === 'returns' ? returnsData?.totals : undefined;
+  const canPreview = tab === 'purchases' ? !!data : tab === 'returns' ? !!returnsData : !!restockData;
+
+  const exportLineDetailCsv = () => {
+    const rows = tab === 'purchases' ? data?.rows : returnsData?.rows;
+    if (!rows?.length) return;
+    const flat: Record<string, string | number>[] = [];
+    for (const bill of rows) {
+      const billNo =
+        tab === 'purchases'
+          ? (bill as PurchaseReportRow).purchaseNumber
+          : (bill as PurchaseReturnRow).returnNumber;
+      for (const item of bill.items || []) {
+        flat.push({
+          billNo,
+          date: bill.createdAt || '',
+          supplier: bill.supplierName || '',
+          item: item.productName || '',
+          ...(showBatchExpiry
+            ? {
+                batch: item.batchNo || '',
+                expiry: item.expiryDate ? String(item.expiryDate).slice(0, 10) : '',
+              }
+            : {}),
+          qty: item.quantity ?? 0,
+          price: lineItemPrice(item),
+          total: lineItemTotal(item),
+        });
+      }
+    }
+    const cols = [
+      { key: 'billNo', label: tab === 'purchases' ? 'Purchase #' : 'Return #' },
+      { key: 'date', label: 'Date' },
+      { key: 'supplier', label: 'Supplier' },
+      { key: 'item', label: 'Item' },
+      ...(showBatchExpiry
+        ? [
+            { key: 'batch', label: 'Batch' },
+            { key: 'expiry', label: 'Expiry' },
+          ]
+        : []),
+      { key: 'qty', label: 'Qty' },
+      { key: 'price', label: 'Price' },
+      { key: 'total', label: 'Total' },
+    ];
+    const n = downloadCsv(`${tab}-lines-${from}_to_${to}.csv`, cols, flat);
+    toast({ title: 'Line detail CSV exported', description: `${n} row(s)` });
+  };
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Purchase Report"
         icon={ClipboardList}
-        subtitle="Purchases · Returns · Line detail"
+        subtitle="Purchases · Returns · Restock · Line detail"
         actions={
           <>
             <div className="flex rounded-md border overflow-hidden">
@@ -258,7 +362,16 @@ export default function PurchaseReport() {
                 className="h-8 rounded-none"
                 onClick={() => setTab('returns')}
               >
-                Purchase Returns
+                Returns
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={tab === 'restock' ? 'default' : 'ghost'}
+                className="h-8 rounded-none"
+                onClick={() => setTab('restock')}
+              >
+                Restock
               </Button>
             </div>
             <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void load()}>
@@ -283,6 +396,31 @@ export default function PurchaseReport() {
               className="h-8"
               disabled={!canPreview}
               onClick={() => {
+                if (tab === 'restock' && restockData) {
+                  const n = downloadCsv(
+                    `restock-suggestions-${todayCsvStamp()}.csv`,
+                    [
+                      { key: 'name', label: 'Item' },
+                      { key: 'sku', label: 'SKU' },
+                      { key: 'stock', label: 'Stock' },
+                      { key: 'reorderLevel', label: 'Reorder' },
+                      { key: 'suggestQty', label: 'Suggest Qty' },
+                      { key: 'reason', label: 'Reason' },
+                      { key: 'expiryDate', label: 'Nearest Expiry' },
+                    ],
+                    restockData.purchaseSuggestions.map((s) => ({
+                      name: s.name,
+                      sku: s.sku || '',
+                      stock: s.stock,
+                      reorderLevel: s.reorderLevel,
+                      suggestQty: s.suggestQty,
+                      reason: purchaseSuggestionLabel(s),
+                      expiryDate: s.expiryDate ? String(s.expiryDate).slice(0, 10) : '',
+                    }))
+                  );
+                  toast({ title: 'CSV exported', description: `${n} suggestion(s)` });
+                  return;
+                }
                 if (tab === 'purchases' && data) {
                   const n = downloadCsv(
                     `purchases-${from}_to_${to}.csv`,
@@ -329,10 +467,24 @@ export default function PurchaseReport() {
               <Download className="h-3.5 w-3.5 mr-1" />
               Export CSV
             </Button>
+            {tab !== 'restock' && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8"
+                disabled={!(tab === 'purchases' ? data?.rows.length : returnsData?.rows.length)}
+                onClick={exportLineDetailCsv}
+              >
+                <Download className="h-3.5 w-3.5 mr-1" />
+                Line CSV
+              </Button>
+            )}
           </>
         }
       />
 
+      {tab !== 'restock' && (
       <div className="shrink-0 rounded-md border bg-card p-3 grid grid-cols-2 md:grid-cols-4 gap-2">
         <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold">From</Label>
@@ -344,21 +496,15 @@ export default function PurchaseReport() {
         </div>
         <div className="flex flex-col gap-1 col-span-2">
           <Label className="text-xs font-semibold">Supplier</Label>
-          <Select value={supplierId || '__all__'} onValueChange={(v) => setSupplierId(v === '__all__' ? '' : v)}>
-            <SelectTrigger className="h-9">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all__">All suppliers</SelectItem>
-              {suppliers.map((s) => (
-                <SelectItem key={s.id} value={s.id}>
-                  {s.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <AppSelect
+            value={supplierId || '__all__'}
+            onChange={(v) => setSupplierId(v === '__all__' ? '' : v)}
+            options={supplierOptions}
+            placeholder="Supplier"
+          />
         </div>
       </div>
+      )}
 
       {totals && (
         <div className="flex flex-wrap gap-1.5 shrink-0">
@@ -371,6 +517,65 @@ export default function PurchaseReport() {
         </div>
       )}
 
+      {tab === 'restock' ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex items-center gap-2">
+            <ShoppingCart className="h-3.5 w-3.5" />
+            Restock suggestions
+            {restockData && (
+              <Badge variant="secondary" className="h-6 tabular-nums normal-case font-normal">
+                {restockData.purchaseSuggestions.length} item(s)
+              </Badge>
+            )}
+          </div>
+          <div className="app-h-scroll min-h-0 flex-1">
+            {loading ? (
+              <div className="flex h-24 items-center justify-center">
+                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableHead className="h-8 text-xs">Item</TableHead>
+                    <TableHead className="h-8 text-xs">SKU</TableHead>
+                    <TableHead className="h-8 text-xs text-center">Stock</TableHead>
+                    <TableHead className="h-8 text-xs text-center">Reorder</TableHead>
+                    <TableHead className="h-8 text-xs text-center">Suggest</TableHead>
+                    <TableHead className="h-8 text-xs">Reason</TableHead>
+                    <TableHead className="h-8 text-xs hidden sm:table-cell">Expiry</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {!restockData?.purchaseSuggestions.length ? (
+                    <TableRow>
+                      <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
+                        No restock suggestions — stock levels look OK.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    restockData.purchaseSuggestions.map((s) => (
+                      <TableRow key={s.productId} className="text-sm">
+                        <TableCell className="py-1.5 font-medium">{s.name}</TableCell>
+                        <TableCell className="py-1.5 font-mono text-xs">{s.sku || '—'}</TableCell>
+                        <TableCell className="py-1.5 text-center tabular-nums">{s.stock}</TableCell>
+                        <TableCell className="py-1.5 text-center tabular-nums">{s.reorderLevel}</TableCell>
+                        <TableCell className="py-1.5 text-center font-bold tabular-nums text-primary">
+                          {s.suggestQty}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-xs">{purchaseSuggestionLabel(s)}</TableCell>
+                        <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
+                          {s.expiryDate ? formatDate(String(s.expiryDate).slice(0, 10), 'date') : '—'}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            )}
+          </div>
+        </div>
+      ) : (
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.4fr_1fr]">
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
           <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
@@ -488,6 +693,12 @@ export default function PurchaseReport() {
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
                     <TableHead className="h-8 text-xs">Item</TableHead>
+                    {showBatchExpiry && (
+                      <>
+                        <TableHead className="h-8 text-xs">Batch</TableHead>
+                        <TableHead className="h-8 text-xs">Expiry</TableHead>
+                      </>
+                    )}
                     <TableHead className="h-8 text-xs text-center">Qty</TableHead>
                     <TableHead className="h-8 text-xs text-right">Price</TableHead>
                     <TableHead className="h-8 text-xs text-right">Total</TableHead>
@@ -496,7 +707,7 @@ export default function PurchaseReport() {
                 <TableBody>
                   {!selectedItems.length ? (
                     <TableRow>
-                      <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={showBatchExpiry ? 6 : 4} className="h-20 text-center text-sm text-muted-foreground">
                         No line items.
                       </TableCell>
                     </TableRow>
@@ -504,22 +715,20 @@ export default function PurchaseReport() {
                     selectedItems.map((item, i) => (
                       <TableRow key={`${item.productName}-${i}`} className="text-sm">
                         <TableCell className="py-1.5 font-medium">{item.productName || '—'}</TableCell>
+                        {showBatchExpiry && (
+                          <>
+                            <TableCell className="py-1.5 font-mono text-xs">{item.batchNo || '—'}</TableCell>
+                            <TableCell className="py-1.5 text-xs text-muted-foreground">
+                              {formatExpiry(formatDate, item.expiryDate)}
+                            </TableCell>
+                          </>
+                        )}
                         <TableCell className="py-1.5 text-center tabular-nums">{item.quantity ?? 0}</TableCell>
                         <TableCell className="py-1.5 text-right tabular-nums">
-                          {formatMoney(
-                            item.tradePrice ??
-                              (item as { costPrice?: number }).costPrice ??
-                              0
-                          )}
+                          {formatMoney(lineItemPrice(item))}
                         </TableCell>
                         <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                          {formatMoney(
-                            item.total ??
-                              (item.quantity || 0) *
-                                (item.tradePrice ??
-                                  (item as { costPrice?: number }).costPrice ??
-                                  0)
-                          )}
+                          {formatMoney(lineItemTotal(item))}
                         </TableCell>
                       </TableRow>
                     ))
@@ -562,11 +771,18 @@ export default function PurchaseReport() {
           )}
         </div>
       </div>
+      )}
 
       <ReportPreviewDialog
         open={previewOpen}
         onOpenChange={setPreviewOpen}
-        title={tab === 'purchases' ? 'Purchase Report' : 'Purchase Returns Report'}
+        title={
+          tab === 'purchases'
+            ? 'Purchase Report'
+            : tab === 'returns'
+              ? 'Purchase Returns Report'
+              : 'Restock Suggestions'
+        }
         html={previewHtml}
       />
     </PageShell>

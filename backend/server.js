@@ -21,6 +21,17 @@ import {
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createLicenseMiddleware } from './middleware/license.js';
 import { registerAbuzarRoutes } from './abuzarRoutes.js';
+import { importProductsCsv } from './productImport.js';
+import {
+  resolveUnitsPerPack,
+  isLooseCapableProduct,
+  saleQtyToTablets,
+  deductTabletsFefo,
+  deductTabletsFromBatch,
+  deductTabletsFromProduct,
+  restoreTabletsToProduct,
+  pickSaleUnit,
+} from './looseStock.js';
 import { writeAudit } from './audit.js';
 import {
   deleteLogoFile,
@@ -30,8 +41,32 @@ import {
   saveLogoFile,
   UPLOADED_LOGO_URL,
 } from './logoStorage.js';
-import { sanitizeInvoiceSettingsBody, sanitizeAboutSettingsBody } from './printLimits.js';
+import { sanitizeInvoiceSettingsBody, sanitizeAboutSettingsBody, sanitizeTemplateConfig } from './printLimits.js';
+import { getShopTypeDefaults, normalizeShopType } from './shopType.js';
+import { isExpiredProduct, expiryBlockMessage, expiryMissingBlockMessage, isMissingExpiry } from './expiry.js';
+import {
+  isBatchInventoryEnabled,
+  addBatchStock,
+  reduceBatchStock,
+  deductFefo,
+  deductFromBatch,
+  restoreBatchAllocations,
+  validateFefoSaleItem,
+  upsertProductOpeningBatch,
+  getProductBatches,
+  syncProductFromBatches,
+  readTemplateConfig,
+  restoreSaleReturn,
+  applyStockDeltaBatchMode,
+} from './batchInventory.js';
 import { getDefaultReorderLevel } from './stockAlerts.js';
+import {
+  verifyManagerPin,
+  publicTemplateConfig,
+  applyManagerPinToTemplate,
+  isManagerPinConfigured,
+} from './managerPin.js';
+import { validateSaleItemExpiry, describeExpiryOverrideItem } from './saleExpiry.js';
 import {
   clearDemoCatalog,
   refuseLiveCreateIfDemoLoaded,
@@ -298,6 +333,7 @@ app.post('/api/auth/setup', (req, res) => {
       address = '',
       currencySymbol = 'Rs',
       timezone = 'Asia/Karachi',
+      shopType = 'general',
       loadDemo = true,
     } = req.body || {};
 
@@ -334,8 +370,11 @@ app.post('/api/auth/setup', (req, res) => {
           templateConfig = {};
         }
       }
+      const type = normalizeShopType(shopType);
+      const typeDefaults = getShopTypeDefaults(type);
       templateConfig = {
         ...templateConfig,
+        ...typeDefaults,
         currencySymbol: String(currencySymbol || 'Rs').trim() || 'Rs',
         timezone: String(timezone || 'Asia/Karachi').trim() || 'Asia/Karachi',
       };
@@ -601,6 +640,16 @@ app.delete('/api/users/:id', attachUser, requireAdmin, (req, res) => {
 
 // ===================== PRODUCT ROUTES =====================
 
+function syncProductUnitsPerPack(db, productId) {
+  const row = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+  if (!row) return 0;
+  const pack = resolveUnitsPerPack(row);
+  if (pack > 0) {
+    db.prepare('UPDATE products SET units_per_pack = ? WHERE id = ?').run(pack, productId);
+  }
+  return pack;
+}
+
 function mapProduct(p) {
   return {
     id: p.id,
@@ -610,6 +659,10 @@ function mapProduct(p) {
     barcodeAlt: p.barcode_alt || '',
     unit: p.unit || 'Pcs',
     company: p.company || '',
+    genericName: p.generic_name || '',
+    packSize: p.pack_size || '',
+    unitsPerPack: Number(p.units_per_pack) || 0,
+    looseQty: Number(p.loose_qty) || 0,
     costPrice: p.cost_price,
     sellingPrice: p.selling_price,
     wholesalePrice: p.wholesale_price ?? 0,
@@ -623,6 +676,10 @@ function mapProduct(p) {
     createdAt: p.created_at,
     updatedAt: p.updated_at,
   };
+}
+
+function getMergedTemplateConfig() {
+  return readTemplateConfig(db);
 }
 
 // Distinct product categories (must be before /products/:id)
@@ -639,6 +696,25 @@ app.get('/api/products/categories', attachUser, (req, res) => {
       )
       .all();
     res.json(rows.map((r) => r.category));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Distinct manufacturers / companies (must be before /products/:id)
+app.get('/api/products/companies', attachUser, (req, res) => {
+  try {
+    if (!canReadProducts(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    const rows = db
+      .prepare(
+        `SELECT DISTINCT company AS company FROM products
+         WHERE company IS NOT NULL AND TRIM(company) != ''
+         ORDER BY company COLLATE NOCASE`
+      )
+      .all();
+    res.json(rows.map((r) => r.company));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -667,13 +743,15 @@ app.get('/api/products', attachUser, (req, res) => {
         `(name LIKE ? COLLATE NOCASE OR sku LIKE ? COLLATE NOCASE
           OR IFNULL(barcode,'') LIKE ? COLLATE NOCASE
           OR IFNULL(barcode_alt,'') LIKE ? COLLATE NOCASE
-          OR IFNULL(company,'') LIKE ? COLLATE NOCASE)`
+          OR IFNULL(company,'') LIKE ? COLLATE NOCASE
+          OR IFNULL(generic_name,'') LIKE ? COLLATE NOCASE
+          OR IFNULL(pack_size,'') LIKE ? COLLATE NOCASE)`
       );
       const like = `%${q}%`;
-      params.push(like, like, like, like, like);
+      params.push(like, like, like, like, like, like, like);
     }
     if (category && category !== 'all') {
-      where.push(`category = ?`);
+      where.push(`category = ? COLLATE NOCASE`);
       params.push(category);
     }
 
@@ -721,6 +799,10 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
       barcodeAlt,
       unit,
       company,
+      genericName,
+      packSize,
+      unitsPerPack,
+      looseQty,
       costPrice,
       sellingPrice,
       wholesalePrice,
@@ -733,52 +815,133 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
       expiryDate,
     } = req.body;
 
-    const existingSku = db.prepare('SELECT id FROM products WHERE sku = ?').get(sku);
+    const nameVal = String(name || '').trim();
+    const skuVal = String(sku || '').trim().toUpperCase();
+    if (!nameVal || !skuVal) {
+      return res.status(400).json({ error: 'Item name and item code are required' });
+    }
+
+    const looseQtyVal = Math.max(0, Number(looseQty) || 0);
+    const unitsPerPackVal = Math.floor(Number(unitsPerPack) || 0);
+    const stockVal = Math.max(0, Math.floor(Number(stock) || 0));
+    const costVal = Number(costPrice) || 0;
+    const sellVal = Number(sellingPrice) || 0;
+    const wholeVal = Number(wholesalePrice) || 0;
+    if (costVal < 0 || sellVal < 0 || wholeVal < 0) {
+      return res.status(400).json({ error: 'Prices cannot be negative' });
+    }
+
+    const unitVal = unit || 'Pcs';
+    const unitLower = String(unitVal).toLowerCase();
+    const stripLike = unitLower === 'strip' || unitLower === 'tablet' || unitLower === 'loose';
+    if (stripLike && unitsPerPackVal < 2) {
+      return res.status(400).json({
+        error: 'Tablets per strip is required for Strip / Tablet items (e.g. 10).',
+      });
+    }
+
+    if (unitsPerPackVal > 1 && looseQtyVal >= unitsPerPackVal) {
+      return res.status(400).json({
+        error: `Loose tablets must be less than ${unitsPerPackVal} (tablets per strip).`,
+      });
+    }
+
+    const batchMode = isBatchInventoryEnabled(db);
+    if (batchMode && (stockVal > 0 || looseQtyVal > 0) && !expiryDate) {
+      return res.status(400).json({
+        error: 'Expiry date is required when batch tracking is on and opening stock is entered.',
+      });
+    }
+
+    const existingSku = db.prepare('SELECT id FROM products WHERE sku = ?').get(skuVal);
     if (existingSku) {
       return res.status(400).json({ error: 'Item code already exists' });
     }
 
+    const barcodeVal = barcode || '';
+    const barcodeAltVal = barcodeAlt || '';
+    if (barcodeVal) {
+      const clash = db
+        .prepare('SELECT sku FROM products WHERE barcode = ? OR barcode_alt = ?')
+        .get(barcodeVal, barcodeVal);
+      if (clash) {
+        return res.status(400).json({ error: `Barcode already used by ${clash.sku}` });
+      }
+    }
+    if (barcodeAltVal) {
+      const clash = db
+        .prepare('SELECT sku FROM products WHERE barcode = ? OR barcode_alt = ?')
+        .get(barcodeAltVal, barcodeAltVal);
+      if (clash) {
+        return res.status(400).json({ error: `Alternate barcode already used by ${clash.sku}` });
+      }
+    }
+
     const demoBlock = refuseLiveCreateIfDemoLoaded(
       db,
-      isDemoProductPayload({ name, sku, description })
+      isDemoProductPayload({ name: nameVal, sku: skuVal, description })
     );
     if (demoBlock) {
       return res.status(409).json(demoBlock);
     }
 
     const id = uuidv4();
-    db.prepare(
-      `INSERT INTO products (
-        id, name, sku, barcode, barcode_alt, unit, company,
-        cost_price, selling_price, wholesale_price, stock, reorder_level, max_stock,
-        category, description, batch_no, expiry_date
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      name,
-      sku,
-      barcode || '',
-      barcodeAlt || '',
-      unit || 'Pcs',
-      company || '',
-      costPrice ?? 0,
-      sellingPrice ?? 0,
-      wholesalePrice ?? 0,
-      stock ?? 0,
-      reorderLevel ?? getDefaultReorderLevel(db),
-      maxStock ?? 0,
-      category || '',
-      description || null,
-      batchNo || '',
-      expiryDate || null
-    );
+    const packSizeVal =
+      packSize || (unitsPerPackVal > 1 ? `${unitsPerPackVal}'s` : '');
+
+    const tx = db.transaction(() => {
+      db.prepare(
+        `INSERT INTO products (
+          id, name, sku, barcode, barcode_alt, unit, company, generic_name, pack_size,
+          units_per_pack, loose_qty,
+          cost_price, selling_price, wholesale_price, stock, reorder_level, max_stock,
+          category, description, batch_no, expiry_date
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        id,
+        nameVal,
+        skuVal,
+        barcodeVal,
+        barcodeAltVal,
+        unitVal,
+        company || '',
+        genericName || '',
+        packSizeVal,
+        unitsPerPackVal > 1 ? unitsPerPackVal : 0,
+        looseQtyVal,
+        costVal,
+        sellVal,
+        wholeVal,
+        stockVal,
+        reorderLevel ?? getDefaultReorderLevel(db),
+        maxStock ?? 0,
+        category || '',
+        description || null,
+        batchNo || '',
+        expiryDate || null
+      );
+
+      if (batchMode && (stockVal > 0 || looseQtyVal > 0)) {
+        addBatchStock(db, {
+          productId: id,
+          batchNo: batchNo || '',
+          expiryDate: expiryDate || null,
+          quantity: stockVal,
+          looseQty: looseQtyVal,
+          costPrice: costVal,
+        });
+      }
+
+      syncProductUnitsPerPack(db, id);
+    });
+    tx();
 
     const product = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
     writeAudit(db, req, {
       action: 'create',
       entity: 'product',
       entityId: id,
-      summary: `Created product ${name} (${sku})`,
+      summary: `Created product ${nameVal} (${skuVal})`,
     });
 
     res.status(201).json(mapProduct(product));
@@ -799,23 +962,61 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
     const pick = (key, column = key) =>
       req.body[key] !== undefined ? req.body[key] : existing[column];
 
+    const batchMode = isBatchInventoryEnabled(db);
+    const hasBatches =
+      batchMode && getProductBatches(db, id).length > 0;
+
     const name = pick('name');
-    const sku = pick('sku');
+    const skuRaw = pick('sku');
+    const sku = skuRaw != null ? String(skuRaw).trim().toUpperCase() : existing.sku;
     const barcode = pick('barcode');
     const barcodeAlt = pick('barcodeAlt', 'barcode_alt');
     const unit = pick('unit');
     const company = pick('company');
+    const genericName = pick('genericName', 'generic_name');
+    const packSize = pick('packSize', 'pack_size');
+    let unitsPerPackPick =
+      req.body.unitsPerPack !== undefined
+        ? Math.floor(Number(req.body.unitsPerPack) || 0)
+        : Number(existing.units_per_pack) || 0;
+    if (hasBatches) {
+      unitsPerPackPick = Number(existing.units_per_pack) || 0;
+      if (
+        req.body.unitsPerPack !== undefined &&
+        Math.floor(Number(req.body.unitsPerPack) || 0) !== unitsPerPackPick &&
+        Math.floor(Number(req.body.unitsPerPack) || 0) > 1
+      ) {
+        return res.status(400).json({
+          error: 'Cannot change tablets per strip while batch stock exists. Use Stock Adjust.',
+        });
+      }
+      if (req.body.unit !== undefined && String(req.body.unit) !== String(existing.unit)) {
+        return res.status(400).json({
+          error: 'Cannot change unit while batch stock exists.',
+        });
+      }
+    }
     const costPrice = pick('costPrice', 'cost_price');
     const sellingPrice = pick('sellingPrice', 'selling_price');
     const wholesalePrice = pick('wholesalePrice', 'wholesale_price');
-    const stock = pick('stock');
     const reorderLevel = pick('reorderLevel', 'reorder_level');
     const maxStock = pick('maxStock', 'max_stock');
     const category = pick('category');
     const description = pick('description');
-    const batchNo = pick('batchNo', 'batch_no');
-    const expiryDate =
-      req.body.expiryDate !== undefined ? req.body.expiryDate || null : existing.expiry_date;
+
+    /** When batches exist, stock/batch qty is managed via Purchases & Stock Adjust — not item master. */
+    const looseQty = hasBatches
+      ? existing.loose_qty
+      : req.body.looseQty !== undefined
+        ? Math.max(0, Number(req.body.looseQty) || 0)
+        : existing.loose_qty;
+    const stock = hasBatches ? existing.stock : pick('stock');
+    const batchNo = hasBatches ? existing.batch_no : pick('batchNo', 'batch_no');
+    const expiryDate = hasBatches
+      ? existing.expiry_date
+      : req.body.expiryDate !== undefined
+        ? req.body.expiryDate || null
+        : existing.expiry_date;
 
     if (sku) {
       const existingSku = db.prepare('SELECT id FROM products WHERE sku = ? AND id != ?').get(sku, id);
@@ -824,9 +1025,35 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
       }
     }
 
+    const unitLower = String(unit || existing.unit || '').toLowerCase();
+    const stripLike = unitLower === 'strip' || unitLower === 'tablet' || unitLower === 'loose';
+    if (stripLike && unitsPerPackPick < 2) {
+      return res.status(400).json({
+        error: 'Tablets per strip is required for Strip / Tablet items (e.g. 10).',
+      });
+    }
+
+    if (unitsPerPackPick > 1 && looseQty >= unitsPerPackPick) {
+      return res.status(400).json({
+        error: `Loose tablets must be less than ${unitsPerPackPick} (tablets per strip).`,
+      });
+    }
+
+    for (const code of [barcode, barcodeAlt]) {
+      const c = String(code || '').trim();
+      if (!c) continue;
+      const clash = db
+        .prepare('SELECT sku FROM products WHERE (barcode = ? OR barcode_alt = ?) AND id != ?')
+        .get(c, c, id);
+      if (clash) {
+        return res.status(400).json({ error: `Barcode already used by ${clash.sku}` });
+      }
+    }
+
     db.prepare(
       `UPDATE products SET
         name = ?, sku = ?, barcode = ?, barcode_alt = ?, unit = ?, company = ?,
+        generic_name = ?, pack_size = ?, units_per_pack = ?, loose_qty = ?,
         cost_price = ?, selling_price = ?, wholesale_price = ?, stock = ?, reorder_level = ?, max_stock = ?,
         category = ?, description = ?, batch_no = ?, expiry_date = ?,
         updated_at = datetime('now')
@@ -838,6 +1065,10 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
       barcodeAlt || '',
       unit || 'Pcs',
       company || '',
+      genericName || '',
+      packSize || '',
+      unitsPerPackPick > 1 ? unitsPerPackPick : 0,
+      looseQty,
       costPrice,
       sellingPrice,
       wholesalePrice ?? 0,
@@ -851,6 +1082,19 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
       id
     );
 
+    if (batchMode && !hasBatches) {
+      upsertProductOpeningBatch(db, id, {
+        batchNo: batchNo || '',
+        expiryDate,
+        quantity: stock,
+        looseQty,
+        costPrice,
+      });
+    } else if (batchMode && hasBatches) {
+      syncProductFromBatches(db, id);
+    }
+
+    syncProductUnitsPerPack(db, id);
     const product = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
     writeAudit(db, req, {
       action: 'update',
@@ -864,10 +1108,48 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
   }
 });
 
+// Product batches (multi-batch inventory)
+app.get('/api/products/:id/batches', attachUser, (req, res) => {
+  try {
+    if (!canReadProducts(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    const product = db.prepare('SELECT id FROM products WHERE id = ?').get(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Item not found' });
+    res.json(getProductBatches(db, req.params.id));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Bulk import products from CSV (medicine master)
+app.post('/api/products/import', attachUser, requireAction('products.create'), (req, res) => {
+  try {
+    const csv = String(req.body?.csv || '');
+    if (!csv.trim()) {
+      return res.status(400).json({ error: 'CSV content is required' });
+    }
+    const mode = req.body?.mode === 'create' ? 'create' : 'upsert';
+    const result = importProductsCsv(db, csv, { mode, uuidv4, req });
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // Delete product
 app.delete('/api/products/:id', attachUser, requireAction('products.delete'), (req, res) => {
   try {
     const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Item not found' });
+    }
+    db.prepare('DELETE FROM product_batches WHERE product_id = ?').run(req.params.id);
+    try {
+      db.prepare('DELETE FROM stock_adjustments WHERE product_id = ?').run(req.params.id);
+    } catch {
+      /* table may not exist on very old DBs */
+    }
     db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
     writeAudit(db, req, {
       action: 'delete',
@@ -1074,31 +1356,17 @@ app.post('/api/purchases', attachUser, requireAction('purchases.create'), (req, 
     const countResult = db.prepare('SELECT COUNT(*) as count FROM purchases').get();
     const purchaseNumber = `PUR-${String(countResult.count + 1).padStart(6, '0')}`;
     const id = uuidv4();
+    const batchMode = isBatchInventoryEnabled(db);
+    const storedItems = [];
 
     const tx = db.transaction(() => {
-      db.prepare(
-        `INSERT INTO purchases (
-          id, purchase_number, supplier_id, supplier_name, items, subtotal, discount, total, notes,
-          paid_amount, due_date, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        id,
-        purchaseNumber,
-        supplierId || null,
-        supplierName || 'Walk-in Supplier',
-        JSON.stringify(normalizedItems),
-        subtotal || 0,
-        discount || 0,
-        billTotal,
-        notes || null,
-        paid,
-        due,
-        status
-      );
-
       for (const item of normalizedItems) {
         const qty = Number(item.receivedQty) || 0;
-        if (qty <= 0 || !item.productId) continue;
+        const looseQty = Math.max(0, Number(item.looseQty) || 0);
+        if ((qty <= 0 && looseQty <= 0) || !item.productId) {
+          storedItems.push(item);
+          continue;
+        }
 
         const product = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
         if (!product) {
@@ -1112,16 +1380,78 @@ app.post('/api/purchases', attachUser, requireAction('purchases.create'), (req, 
         const expiryDate =
           item.expiryDate != null && item.expiryDate !== '' ? item.expiryDate : product.expiry_date;
 
-        db.prepare(
-          `UPDATE products SET
-            stock = stock + ?,
-            cost_price = ?,
-            batch_no = ?,
-            expiry_date = ?,
-            updated_at = datetime('now')
-          WHERE id = ?`
-        ).run(qty, nextCost, batchNo || '', expiryDate || null, item.productId);
+        if (batchMode) {
+          const batchId = addBatchStock(db, {
+            productId: item.productId,
+            batchNo,
+            expiryDate,
+            quantity: qty,
+            looseQty,
+            costPrice: nextCost,
+          });
+          if (item.updateTradePrice && !Number.isNaN(tradePrice)) {
+            db.prepare(
+              `UPDATE products SET cost_price = ?, updated_at = datetime('now') WHERE id = ?`
+            ).run(tradePrice, item.productId);
+          }
+          storedItems.push({ ...item, batchId, looseQty });
+        } else {
+          const pack = resolveUnitsPerPack(product) || 0;
+          if (pack > 1 && looseQty > 0) {
+            db.prepare(
+              `UPDATE products SET
+                stock = stock + ?,
+                loose_qty = COALESCE(loose_qty, 0) + ?,
+                cost_price = ?,
+                batch_no = ?,
+                expiry_date = ?,
+                updated_at = datetime('now')
+              WHERE id = ?`
+            ).run(qty, looseQty, nextCost, batchNo || '', expiryDate || null, item.productId);
+            const fresh = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
+            let strips = Number(fresh.stock) || 0;
+            let loose = Number(fresh.loose_qty) || 0;
+            while (loose >= pack) {
+              loose -= pack;
+              strips += 1;
+            }
+            db.prepare(
+              `UPDATE products SET stock = ?, loose_qty = ?, updated_at = datetime('now') WHERE id = ?`
+            ).run(strips, loose, item.productId);
+          } else {
+            db.prepare(
+              `UPDATE products SET
+                stock = stock + ?,
+                cost_price = ?,
+                batch_no = ?,
+                expiry_date = ?,
+                updated_at = datetime('now')
+              WHERE id = ?`
+            ).run(qty, nextCost, batchNo || '', expiryDate || null, item.productId);
+          }
+          storedItems.push({ ...item, looseQty });
+        }
       }
+
+      db.prepare(
+        `INSERT INTO purchases (
+          id, purchase_number, supplier_id, supplier_name, items, subtotal, discount, total, notes,
+          paid_amount, due_date, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        id,
+        purchaseNumber,
+        supplierId || null,
+        supplierName || 'Walk-in Supplier',
+        JSON.stringify(storedItems),
+        subtotal || 0,
+        discount || 0,
+        billTotal,
+        notes || null,
+        paid,
+        due,
+        status
+      );
     });
 
     tx();
@@ -1145,14 +1475,29 @@ app.delete('/api/purchases/:id', attachUser, requireAction('purchases.delete'), 
     if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
 
     const items = JSON.parse(purchase.items || '[]');
+    const batchMode = isBatchInventoryEnabled(db);
     const tx = db.transaction(() => {
       for (const item of items) {
         const qty =
           item.receivedQty != null ? Number(item.receivedQty) || 0 : Number(item.quantity) || 0;
-        if (qty <= 0 || !item.productId) continue;
-        db.prepare(
-          `UPDATE products SET stock = MAX(0, stock - ?), updated_at = datetime('now') WHERE id = ?`
-        ).run(qty, item.productId);
+        const looseQty = Math.max(0, Number(item.looseQty) || 0);
+        if ((qty <= 0 && looseQty <= 0) || !item.productId) continue;
+        const product = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
+        const pack = resolveUnitsPerPack(product) || 0;
+        if (batchMode && item.batchId) {
+          if (pack > 1) {
+            deductTabletsFromBatch(db, item.batchId, qty * pack + looseQty, pack);
+            syncProductFromBatches(db, item.productId);
+          } else {
+            reduceBatchStock(db, item.batchId, qty);
+          }
+        } else if (pack > 1) {
+          deductTabletsFromProduct(db, product, qty * pack + looseQty, pack);
+        } else {
+          db.prepare(
+            `UPDATE products SET stock = MAX(0, stock - ?), updated_at = datetime('now') WHERE id = ?`
+          ).run(qty, item.productId);
+        }
       }
       db.prepare('DELETE FROM purchases WHERE id = ?').run(id);
     });
@@ -1690,42 +2035,139 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
       return res.status(400).json({ error: 'Select a customer for credit sales' });
     }
 
-    const id = uuidv4();
-    db.prepare(
-      `INSERT INTO invoices (
-        id, invoice_number, customer_id, customer_name, items,
-        subtotal, discount, tax, total, profit, payment_method,
-        cash_amount, card_amount, credit_amount,
-        bank_amount, cheque_amount, jazzcash_amount, easypaisa_amount,
-        notes, salesman
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      invoiceNumber,
-      customerId || null,
-      customerName,
-      JSON.stringify(items),
-      subtotal,
-      discount,
-      Math.max(0, Number(tax) || 0),
-      total,
-      profit,
-      method,
-      cash,
-      card,
-      credit,
-      bank,
-      cheque,
-      jazzcash,
-      easypaisa,
-      notes || null,
-      typeof salesman === 'string' ? salesman.trim() : ''
-    );
-
-    // Update product stock
-    for (const item of items) {
-      db.prepare("UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?").run(item.quantity, item.productId);
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'Bill must have at least one item' });
     }
+
+    const tpl = getMergedTemplateConfig();
+    const batchMode = Boolean(tpl.showBatchExpiry);
+    const managerOverridePin = req.body.managerOverridePin;
+    let overrideAuthorized = false;
+    const overrideLines = [];
+
+    if (batchMode) {
+      for (const item of items) {
+        const pid = item?.productId;
+        if (!pid) continue;
+        const product = db.prepare('SELECT name FROM products WHERE id = ?').get(pid);
+        const check = validateSaleItemExpiry(db, item, product?.name || item.productName, {
+          batchMode: true,
+          allowExpired: false,
+        });
+        if (!check.ok) {
+          if (managerOverridePin && !overrideAuthorized) {
+            overrideAuthorized = verifyManagerPin(db, readTemplateConfig, managerOverridePin);
+            if (!overrideAuthorized) {
+              return res.status(403).json({ error: 'Invalid manager PIN' });
+            }
+          }
+          if (!overrideAuthorized) {
+            return res.status(400).json({ error: check.error });
+          }
+          overrideLines.push(item);
+        }
+      }
+    }
+
+    const id = uuidv4();
+    const storedItems = [];
+
+    const tx = db.transaction(() => {
+      for (const item of items) {
+        const qty = Number(item.quantity) || 0;
+        if (qty <= 0 || !item.productId) {
+          storedItems.push(item);
+          continue;
+        }
+
+        if (batchMode) {
+          const productRow = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
+          const pack = resolveUnitsPerPack(productRow) || Number(item.unitsPerPack) || 0;
+          const saleUnit = pickSaleUnit(item, productRow);
+          const storedLine = {
+            ...item,
+            saleUnit,
+            unitsPerPack: pack > 0 ? pack : undefined,
+          };
+
+          if (pack > 1) {
+            const tablets = saleQtyToTablets(qty, saleUnit, pack);
+            const allocations = item.batchId
+              ? deductTabletsFromBatch(db, item.batchId, tablets, pack)
+              : deductTabletsFefo(db, item.productId, tablets, pack);
+            const lineCost = allocations.reduce((sum, a) => sum + a.qty * a.costPrice, 0);
+            const avgCost = tablets > 0 ? lineCost / tablets : Number(item.costPrice) || 0;
+            storedItems.push({
+              ...storedLine,
+              costPrice: avgCost,
+              batchAllocations: allocations,
+            });
+          } else {
+            const allocations = item.batchId
+              ? deductFromBatch(db, item.batchId, qty)
+              : deductFefo(db, item.productId, qty);
+            const lineCost = allocations.reduce((sum, a) => sum + a.qty * a.costPrice, 0);
+            const avgCost = qty > 0 ? lineCost / qty : Number(item.costPrice) || 0;
+            storedItems.push({
+              ...storedLine,
+              costPrice: avgCost,
+              batchAllocations: allocations,
+            });
+          }
+        } else {
+          const productRow = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
+          const pack = resolveUnitsPerPack(productRow) || Number(item.unitsPerPack) || 0;
+          const saleUnit = pickSaleUnit(item, productRow);
+          const storedLine = {
+            ...item,
+            saleUnit,
+            unitsPerPack: pack > 0 ? pack : undefined,
+          };
+          if (pack > 1) {
+            const tablets = saleQtyToTablets(qty, saleUnit, pack);
+            deductTabletsFromProduct(db, productRow, tablets, pack);
+          } else {
+            db.prepare(
+              "UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?"
+            ).run(qty, item.productId);
+          }
+          storedItems.push(storedLine);
+        }
+      }
+
+      db.prepare(
+        `INSERT INTO invoices (
+          id, invoice_number, customer_id, customer_name, items,
+          subtotal, discount, tax, total, profit, payment_method,
+          cash_amount, card_amount, credit_amount,
+          bank_amount, cheque_amount, jazzcash_amount, easypaisa_amount,
+          notes, salesman
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        id,
+        invoiceNumber,
+        customerId || null,
+        customerName,
+        JSON.stringify(storedItems),
+        subtotal,
+        discount,
+        Math.max(0, Number(tax) || 0),
+        total,
+        profit,
+        method,
+        cash,
+        card,
+        credit,
+        bank,
+        cheque,
+        jazzcash,
+        easypaisa,
+        notes || null,
+        typeof salesman === 'string' ? salesman.trim() : ''
+      );
+    });
+
+    tx();
 
     const invoice = db.prepare('SELECT * FROM invoices WHERE id = ?').get(id);
     writeAudit(db, req, {
@@ -1734,6 +2176,16 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
       entityId: id,
       summary: `Sale ${invoiceNumber}`,
     });
+    if (overrideLines.length > 0) {
+      writeAudit(db, req, {
+        action: 'override',
+        entity: 'invoice',
+        entityId: id,
+        summary: `Manager expiry override on ${invoiceNumber}: ${overrideLines
+          .map((item) => describeExpiryOverrideItem(db, item, batchMode))
+          .join('; ')}`,
+      });
+    }
     res.status(201).json(mapInvoice(invoice, req.perms));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1751,13 +2203,28 @@ app.delete('/api/invoices/:id', attachUser, requireAction('invoices.delete'), (r
     }
 
     const items = JSON.parse(invoice.items || '[]');
+    const batchMode = isBatchInventoryEnabled(db);
     const productIds = [];
     const tx = db.transaction(() => {
       for (const item of items) {
         if (!item.productId || !item.quantity) continue;
-        db.prepare(
-          "UPDATE products SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?"
-        ).run(item.quantity, item.productId);
+        if (batchMode && Array.isArray(item.batchAllocations) && item.batchAllocations.length > 0) {
+          restoreBatchAllocations(db, item.batchAllocations);
+        } else if (batchMode) {
+          restoreSaleReturn(db, item, item.quantity);
+        } else {
+          const productRow = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
+          const pack = resolveUnitsPerPack(productRow) || Number(item.unitsPerPack) || 0;
+          const saleUnit = pickSaleUnit(item, productRow);
+          if (pack > 1) {
+            const tablets = saleQtyToTablets(item.quantity, saleUnit, pack);
+            restoreTabletsToProduct(db, item.productId, tablets, pack);
+          } else {
+            db.prepare(
+              "UPDATE products SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?"
+            ).run(item.quantity, item.productId);
+          }
+        }
         productIds.push(item.productId);
       }
       db.prepare('DELETE FROM invoices WHERE id = ?').run(id);
@@ -1857,6 +2324,7 @@ app.post('/api/returns', attachUser, requireAction('returns.create'), (req, res)
     const soldItems = JSON.parse(invoice.items || '[]');
     const returnedMap = getReturnedQtyByInvoice(invoiceId);
     const returnItems = [];
+    const batchMode = isBatchInventoryEnabled(db);
 
     for (const item of items) {
       const sold = soldItems.find((s) => s.productId === item.productId);
@@ -1884,6 +2352,9 @@ app.post('/api/returns', attachUser, requireAction('returns.create'), (req, res)
         costPrice: sold.costPrice,
         sellingPrice: sold.sellingPrice,
         total: lineTotal,
+        saleUnit: sold.saleUnit,
+        unitsPerPack: sold.unitsPerPack,
+        batchAllocations: sold.batchAllocations,
       });
     }
 
@@ -1916,10 +2387,23 @@ app.post('/api/returns', attachUser, requireAction('returns.create'), (req, res)
     );
 
     for (const item of returnItems) {
-      db.prepare("UPDATE products SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?").run(
-        item.quantity,
-        item.productId
-      );
+      const sold = soldItems.find((s) => s.productId === item.productId);
+      if (batchMode && sold) {
+        restoreSaleReturn(db, sold, item.quantity);
+      } else {
+        const productRow = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
+        const pack = resolveUnitsPerPack(productRow) || Number(sold?.unitsPerPack) || 0;
+        const saleUnit = pickSaleUnit(sold || item, productRow);
+        if (pack > 1) {
+          const tablets = saleQtyToTablets(item.quantity, saleUnit, pack);
+          restoreTabletsToProduct(db, item.productId, tablets, pack);
+        } else {
+          db.prepare("UPDATE products SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?").run(
+            item.quantity,
+            item.productId
+          );
+        }
+      }
     }
 
     const row = db.prepare('SELECT * FROM returns WHERE id = ?').get(id);
@@ -1945,11 +2429,38 @@ app.delete('/api/returns/:id', attachUser, requireAction('returns.delete'), (req
     }
 
     const items = JSON.parse(row.items || '[]');
+    const batchMode = isBatchInventoryEnabled(db);
     for (const item of items) {
-      db.prepare("UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?").run(
-        item.quantity,
-        item.productId
-      );
+      const productRow = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
+      const pack = resolveUnitsPerPack(productRow) || Number(item.unitsPerPack) || 0;
+      const saleUnit = pickSaleUnit(item, productRow);
+      if (pack > 1) {
+        const tablets = saleQtyToTablets(item.quantity, saleUnit, pack);
+        if (batchMode) {
+          try {
+            deductTabletsFefo(db, item.productId, tablets, pack);
+            syncProductFromBatches(db, item.productId);
+          } catch {
+            deductTabletsFromProduct(db, productRow, tablets, pack);
+          }
+        } else {
+          deductTabletsFromProduct(db, productRow, tablets, pack);
+        }
+      } else if (batchMode) {
+        try {
+          deductFefo(db, item.productId, item.quantity);
+        } catch {
+          db.prepare("UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?").run(
+            item.quantity,
+            item.productId
+          );
+        }
+      } else {
+        db.prepare("UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?").run(
+          item.quantity,
+          item.productId
+        );
+      }
     }
 
     db.prepare('DELETE FROM returns WHERE id = ?').run(id);
@@ -1986,8 +2497,23 @@ app.get('/api/settings/invoice', attachUser, (req, res) => {
       phone: settings.phone,
       email: settings.email,
       footerText: settings.footer_text,
-      templateConfig,
+      templateConfig: publicTemplateConfig(templateConfig),
     });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Verify manager PIN (expired / missing expiry override at POS)
+app.post('/api/auth/verify-manager-pin', attachUser, (req, res) => {
+  try {
+    if (!isManagerPinConfigured(db, readTemplateConfig)) {
+      return res.status(400).json({ error: 'Manager PIN is not configured in Settings' });
+    }
+    if (!verifyManagerPin(db, readTemplateConfig, req.body?.pin)) {
+      return res.status(403).json({ error: 'Invalid manager PIN' });
+    }
+    res.json({ ok: true });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -2006,8 +2532,27 @@ app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templa
       templateConfig,
     } = sanitizeInvoiceSettingsBody(req.body);
 
-    const templateJson =
-      templateConfig !== undefined ? JSON.stringify(templateConfig) : undefined;
+    let templateJson;
+    if (templateConfig !== undefined) {
+      const existingRow = db.prepare('SELECT template_config FROM invoice_settings WHERE id = ?').get(id);
+      let existingTpl = {};
+      if (existingRow?.template_config) {
+        try {
+          existingTpl = JSON.parse(existingRow.template_config);
+        } catch {
+          existingTpl = {};
+        }
+      }
+      const sanitized = sanitizeTemplateConfig(templateConfig) || {};
+      const merged = applyManagerPinToTemplate(
+        { ...existingTpl, ...sanitized },
+        {
+          managerPin: templateConfig?.managerPin,
+          clearManagerPin: templateConfig?.clearManagerPin,
+        }
+      );
+      templateJson = JSON.stringify(merged);
+    }
 
     if (templateJson !== undefined) {
       db.prepare(
@@ -2041,7 +2586,7 @@ app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templa
       phone: settings.phone,
       email: settings.email,
       footerText: settings.footer_text,
-      templateConfig: parsedTemplate,
+      templateConfig: publicTemplateConfig(parsedTemplate),
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
