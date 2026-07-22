@@ -63,6 +63,10 @@ export function useShopLocale() {
         isShopDateInRange(date, startKey, endKey, timezone),
       dateKey: (date: Date | string) => toShopDateKey(date, timezone),
       todayKey: () => toShopDateKey(new Date(), timezone),
+      monthStartKey: () => {
+        const { year, month } = getShopNowParts(timezone);
+        return `${year}-${String(month).padStart(2, '0')}-01`;
+      },
       weekStartKey: () => getShopWeekStartKey(timezone),
       subDaysFromKey: (key: string, days: number) => subShopDateKey(key, days),
       nowParts: () => getShopNowParts(timezone),

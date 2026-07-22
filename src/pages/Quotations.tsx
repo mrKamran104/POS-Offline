@@ -17,13 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { AppSelect } from '@/components/AppSelect';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -34,7 +28,21 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Search, Save, Trash2, Loader2, FileText, ArrowRightLeft, Minus, Plus, FilePenLine } from 'lucide-react';
+import {
+  Search,
+  Save,
+  Trash2,
+  Loader2,
+  FileText,
+  ArrowRightLeft,
+  Minus,
+  Plus,
+  FilePenLine,
+  Printer,
+  Pencil,
+  Ban,
+  Eraser,
+} from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
@@ -44,12 +52,27 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { computeBillTax } from '@/lib/tax';
 import { mergePrintTemplate } from '@/lib/print/types';
+import { printSimpleA4Table } from '@/lib/print';
+import {
+  formatProductStockLabel,
+  resolvePackQty,
+  stripPriceToTabletPrice,
+  type SaleUnit,
+} from '@/lib/looseStock';
 import type { Product, Quotation, QuotationItem } from '@/types/pos';
+import { cn } from '@/lib/utils';
 
-type Line = QuotationItem & { key: string };
+type Line = QuotationItem & { key: string; unit?: string; pack?: number | null };
 
 function newKey() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function unitPrice(stripPrice: number, saleUnit: SaleUnit, pack: number | null | undefined) {
+  if (pack && pack > 1 && saleUnit === 'loose') {
+    return stripPriceToTabletPrice(stripPrice, pack);
+  }
+  return stripPrice;
 }
 
 export default function Quotations() {
@@ -64,6 +87,8 @@ export default function Quotations() {
 
   const [list, setList] = useState<Quotation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingNumber, setEditingNumber] = useState<string | null>(null);
   const [customerId, setCustomerId] = useState('');
   const [walkInName, setWalkInName] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
@@ -74,7 +99,10 @@ export default function Quotations() {
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Quotation | null>(null);
-  const [convertingId, setConvertingId] = useState<string | null>(null);
+  const [convertTarget, setConvertTarget] = useState<Quotation | null>(null);
+  const [convertPay, setConvertPay] = useState<'cash' | 'card' | 'credit'>('cash');
+  const [converting, setConverting] = useState(false);
+  const [selectedQuote, setSelectedQuote] = useState<Quotation | null>(null);
   const requestIdRef = useRef(0);
 
   const load = useCallback(async () => {
@@ -99,7 +127,7 @@ export default function Quotations() {
   const customerName =
     customers.find((c) => c.id === customerId)?.name || walkInName.trim() || 'Walk-in';
   const subtotal = useMemo(() => lines.reduce((s, l) => s + l.total, 0), [lines]);
-  const discountNum = Math.max(0, parseFloat(discount) || 0);
+  const discountNum = Math.min(Math.max(0, parseFloat(discount) || 0), Math.max(0, subtotal));
   const taxTpl = mergePrintTemplate(settings?.templateConfig);
   const billTax = computeBillTax({
     subtotal,
@@ -137,8 +165,19 @@ export default function Quotations() {
   }, [searchTerm, mergeProducts]);
 
   const addProduct = (product: Product, qty = 1) => {
+    const pack = resolvePackQty(product);
+    const saleUnit: SaleUnit = 'strip';
+    const stripCatalog = product.sellingPrice;
+    const price = unitPrice(stripCatalog, saleUnit, pack);
+    const cost =
+      pack && pack > 1 && saleUnit === 'loose'
+        ? (product.costPrice || 0) / pack
+        : product.costPrice || 0;
+
     setLines((prev) => {
-      const existing = prev.find((l) => l.productId === product.id);
+      const existing = prev.find(
+        (l) => l.productId === product.id && (l.saleUnit || 'strip') === saleUnit
+      );
       if (existing) {
         return prev.map((l) =>
           l.key === existing.key
@@ -157,9 +196,13 @@ export default function Quotations() {
           productId: product.id,
           productName: product.name,
           quantity: qty,
-          sellingPrice: product.sellingPrice,
-          costPrice: product.costPrice,
-          total: qty * product.sellingPrice,
+          sellingPrice: price,
+          costPrice: cost,
+          total: qty * price,
+          saleUnit,
+          unitsPerPack: pack && pack > 1 ? pack : undefined,
+          unit: product.unit,
+          pack,
         },
       ];
     });
@@ -178,7 +221,64 @@ export default function Quotations() {
     );
   };
 
+  const toggleSaleUnit = (line: Line) => {
+    const pack = line.pack || line.unitsPerPack || null;
+    if (!pack || pack <= 1) return;
+    const from = (line.saleUnit || 'strip') as SaleUnit;
+    const to: SaleUnit = from === 'strip' ? 'loose' : 'strip';
+    const stripPrice = from === 'loose' ? line.sellingPrice * pack : line.sellingPrice;
+    const newPrice = unitPrice(stripPrice, to, pack);
+    const tablets = from === 'strip' ? line.quantity * pack : line.quantity;
+    const stripCost = from === 'loose' ? (line.costPrice || 0) * pack : line.costPrice || 0;
+    const newCost = to === 'loose' ? stripCost / pack : stripCost;
+
+    if (to === 'loose') {
+      updateLine(line.key, {
+        saleUnit: to,
+        sellingPrice: newPrice,
+        quantity: Math.max(1, tablets),
+        costPrice: newCost,
+      });
+      return;
+    }
+
+    // loose → strip: keep remainder tabs as a separate loose line (never drop)
+    const strips = Math.floor(tablets / pack);
+    const rem = tablets % pack;
+    if (strips <= 0) {
+      toast({ title: 'Need a full strip worth of tablets to switch', variant: 'destructive' });
+      return;
+    }
+    updateLine(line.key, {
+      saleUnit: 'strip',
+      sellingPrice: newPrice,
+      quantity: strips,
+      costPrice: newCost,
+    });
+    if (rem > 0) {
+      const tabPrice = unitPrice(stripPrice, 'loose', pack);
+      const tabCost = stripCost / pack;
+      setLines((prev) => [
+        ...prev,
+        {
+          key: newKey(),
+          productId: line.productId,
+          productName: line.productName,
+          quantity: rem,
+          sellingPrice: tabPrice,
+          costPrice: tabCost,
+          total: rem * tabPrice,
+          saleUnit: 'loose' as SaleUnit,
+          pack,
+          unitsPerPack: pack,
+        },
+      ]);
+    }
+  };
+
   const clearForm = () => {
+    setEditingId(null);
+    setEditingNumber(null);
     setCustomerId('');
     setWalkInName('');
     setLines([]);
@@ -187,34 +287,81 @@ export default function Quotations() {
     setSearchTerm('');
   };
 
+  const loadQuoteIntoForm = (q: Quotation) => {
+    if (q.status === 'converted' || q.status === 'cancelled') {
+      toast({ title: 'Only open quotes can be edited', variant: 'destructive' });
+      return;
+    }
+    setEditingId(q.id);
+    setEditingNumber(q.quotationNumber);
+    setCustomerId(q.customerId || '');
+    setWalkInName(q.customerId ? '' : q.customerName === 'Walk-in' ? '' : q.customerName);
+    setDiscount(String(q.discount || 0));
+    setNotes(q.notes || '');
+    setLines(
+      q.items.map((item) => ({
+        key: newKey(),
+        ...item,
+        saleUnit: item.saleUnit || 'strip',
+        pack: item.unitsPerPack || null,
+      }))
+    );
+    setSelectedQuote(q);
+    setTimeout(() => searchRef.current?.focus(), 40);
+  };
+
+  const buildItemsPayload = (): QuotationItem[] =>
+    lines.map(
+      ({
+        productId,
+        productName,
+        quantity,
+        sellingPrice,
+        costPrice,
+        total: lineTotal,
+        saleUnit,
+        unitsPerPack,
+      }) => ({
+        productId,
+        productName,
+        quantity,
+        sellingPrice,
+        costPrice,
+        total: lineTotal,
+        saleUnit: saleUnit || 'strip',
+        unitsPerPack,
+      })
+    );
+
   const handleSave = async () => {
-    if (!can('quotations.create')) return;
+    if (editingId ? !can('quotations.edit') : !can('quotations.create')) return;
     if (lines.length === 0) {
       toast({ title: 'Add at least one item', variant: 'destructive' });
       return;
     }
+    if (lines.some((l) => l.quantity <= 0 || l.sellingPrice < 0)) {
+      toast({ title: 'Invalid qty or price on a line', variant: 'destructive' });
+      return;
+    }
     setSaving(true);
     try {
-      const items: QuotationItem[] = lines.map(
-        ({ productId, productName, quantity, sellingPrice, costPrice, total: lineTotal }) => ({
-          productId,
-          productName,
-          quantity,
-          sellingPrice,
-          costPrice,
-          total: lineTotal,
-        })
-      );
-      await api.createQuotation({
+      const payload = {
         customerId: customerId || undefined,
         customerName,
-        items,
+        items: buildItemsPayload(),
         subtotal,
         discount: discountNum,
+        tax: taxAmount,
         total,
         notes: notes.trim() || undefined,
-      });
-      toast({ title: 'Quotation saved' });
+      };
+      if (editingId) {
+        await api.updateQuotation(editingId, payload);
+        toast({ title: `Updated ${editingNumber || 'quote'}` });
+      } else {
+        await api.createQuotation(payload);
+        toast({ title: 'Quotation saved' });
+      }
       clearForm();
       await load();
     } catch (error: unknown) {
@@ -228,19 +375,34 @@ export default function Quotations() {
     }
   };
 
-  const handleConvert = async (id: string) => {
-    if (!can('quotations.convert')) return;
-    setConvertingId(id);
+  const handleConvert = async () => {
+    if (!convertTarget || !can('quotations.convert')) return;
+    if (convertPay === 'credit' && !convertTarget.customerId) {
+      toast({
+        title: 'Credit needs a customer',
+        description: 'Edit the quote and pick a customer first.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setConverting(true);
     try {
-      const result = await api.convertQuotation(id);
+      const result = await api.convertQuotation(convertTarget.id, {
+        paymentMethod: convertPay,
+      });
       toast({
         title: 'Converted to sale',
         description: result?.invoice?.invoiceNumber
           ? `Invoice ${result.invoice.invoiceNumber}`
           : undefined,
       });
+      setConvertTarget(null);
       await Promise.all([load(), refreshData()]);
-      navigate('/invoices');
+      if (result?.invoice?.id) {
+        navigate(`/invoices?id=${result.invoice.id}`);
+      } else {
+        navigate('/invoices');
+      }
     } catch (error: unknown) {
       toast({
         title: 'Convert failed',
@@ -248,7 +410,7 @@ export default function Quotations() {
         variant: 'destructive',
       });
     } finally {
-      setConvertingId(null);
+      setConverting(false);
     }
   };
 
@@ -257,6 +419,8 @@ export default function Quotations() {
     try {
       await api.deleteQuotation(deleteTarget.id);
       toast({ title: 'Quotation deleted' });
+      if (selectedQuote?.id === deleteTarget.id) setSelectedQuote(null);
+      if (editingId === deleteTarget.id) clearForm();
       await load();
     } catch (error: unknown) {
       toast({
@@ -269,9 +433,60 @@ export default function Quotations() {
     }
   };
 
+  const handleCancel = async (q: Quotation) => {
+    if (!can('quotations.edit')) return;
+    try {
+      await api.updateQuotation(q.id, { status: 'cancelled' });
+      toast({ title: 'Quote cancelled' });
+      await load();
+    } catch (error: unknown) {
+      toast({
+        title: 'Cancel failed',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    }
+  };
+
+  const printQuote = (q: Quotation) => {
+    const taxable = Math.max(0, (Number(q.subtotal) || 0) - (Number(q.discount) || 0));
+    const qTax =
+      Number(q.tax) > 0
+        ? Number(q.tax)
+        : Math.max(0, Math.round(((Number(q.total) || 0) - taxable) * 100) / 100);
+    printSimpleA4Table({
+      title: `Quotation ${q.quotationNumber}`,
+      shopName: settings?.companyName?.trim() || 'Payilo POS',
+      subtitle: `${q.customerName} · ${formatDate(q.createdAt, 'short')} · ${q.status}`,
+      columns: [
+        { key: 'item', label: 'Item' },
+        { key: 'qty', label: 'Qty', align: 'center' },
+        { key: 'price', label: 'Price', align: 'right' },
+        { key: 'amount', label: 'Amount', align: 'right' },
+      ],
+      rows: q.items.map((item) => ({
+        item: `${item.productName}${
+          item.saleUnit === 'loose' ? ' (Tab)' : item.saleUnit === 'strip' ? ' (Str)' : ''
+        }`,
+        qty: item.quantity,
+        price: formatMoney(item.sellingPrice),
+        amount: formatMoney(item.total),
+      })),
+      footerNote: [
+        `Subtotal ${formatMoney(q.subtotal)}`,
+        q.discount ? `Discount −${formatMoney(q.discount)}` : '',
+        qTax > 0 ? `${taxLabel} ${formatMoney(qTax)}` : '',
+        `Total ${formatMoney(q.total)}`,
+        q.notes ? `Notes: ${q.notes}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    });
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (deleteTarget) return;
+      if (deleteTarget || convertTarget) return;
       if (e.key === 'F2') {
         e.preventDefault();
         searchRef.current?.focus();
@@ -281,37 +496,61 @@ export default function Quotations() {
         e.preventDefault();
         void handleSave();
       }
+      if (e.key === 'Enter' && document.activeElement === searchRef.current) {
+        const term = searchTerm.trim();
+        if (!term || productMatches.length === 0) return;
+        e.preventDefault();
+        addProduct(productMatches[0], 1);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, lines, saving]);
+  }, [deleteTarget, convertTarget, lines, saving, searchTerm, productMatches, editingId]);
+
+  const canSave = editingId ? can('quotations.edit') : can('quotations.create');
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Quotations"
         icon={FilePenLine}
-        subtitle="Estimate · Convert to sale"
+        subtitle={
+          editingId
+            ? `Editing ${editingNumber}`
+            : 'Estimate · Edit · Print · Convert to sale'
+        }
         actions={
-          can('quotations.create') ? (
-            <Button
-              type="button"
-              size="sm"
-              className="h-8 font-bold"
-              disabled={saving || lines.length === 0}
-              onClick={() => void handleSave()}
-            >
-              {saving ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
-              Save Quote
-            </Button>
-          ) : undefined
+          <div className="flex flex-wrap gap-1.5">
+            {(editingId || lines.length > 0) && (
+              <Button type="button" size="sm" variant="outline" className="h-8" onClick={clearForm}>
+                <Eraser className="h-3.5 w-3.5 mr-1" />
+                Clear
+              </Button>
+            )}
+            {canSave && (
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 font-bold"
+                disabled={saving || lines.length === 0}
+                onClick={() => void handleSave()}
+              >
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5 mr-1" />
+                )}
+                {editingId ? 'Update Quote' : 'Save Quote'}
+              </Button>
+            )}
+          </div>
         }
       />
 
       <SectionPanel
         tone="inbound"
-        title="Build Quote"
+        title={editingId ? `Edit ${editingNumber}` : 'Build Quote'}
         icon={FileText}
         headerRight={
           lines.length > 0 ? (
@@ -324,22 +563,16 @@ export default function Quotations() {
         <div className="p-3 grid grid-cols-2 md:grid-cols-4 gap-2.5">
           <div className="flex flex-col gap-1">
             <Label className="text-xs font-semibold">Customer</Label>
-            <Select
+            <AppSelect
               value={customerId || '__walkin__'}
-              onValueChange={(v) => setCustomerId(v === '__walkin__' ? '' : v)}
-            >
-              <SelectTrigger className="h-9">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__walkin__">Walk-in</SelectItem>
-                {customers.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              onChange={(v) => setCustomerId(v === '__walkin__' ? '' : v)}
+              options={[
+                { value: '__walkin__', label: 'Walk-in' },
+                ...customers.map((c) => ({ value: c.id, label: c.name })),
+              ]}
+              className="h-9"
+              isSearchable
+            />
           </div>
           {!customerId && (
             <div className="flex flex-col gap-1">
@@ -359,6 +592,15 @@ export default function Quotations() {
               disabled={!can('discount.apply')}
             />
           </div>
+          <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
+            <Label className="text-xs font-semibold">Notes</Label>
+            <Input
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="h-9"
+              placeholder="Optional"
+            />
+          </div>
           <div className="flex flex-col gap-1 col-span-2 relative">
             <Label className="text-xs font-semibold">Add item</Label>
             <div className="relative">
@@ -367,7 +609,7 @@ export default function Quotations() {
                 ref={searchRef}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Scan / search…"
+                placeholder="Scan / search… (Enter to add)"
                 className="h-9 pl-9"
               />
               {matchesLoading && (
@@ -385,7 +627,7 @@ export default function Quotations() {
                   >
                     <span className="font-medium">{p.name}</span>
                     <span className="text-xs text-muted-foreground ml-2">
-                      {formatMoney(p.sellingPrice)}
+                      {formatMoney(p.sellingPrice)} · {formatProductStockLabel(p)}
                     </span>
                   </button>
                 ))}
@@ -394,51 +636,108 @@ export default function Quotations() {
           </div>
         </div>
         {lines.length > 0 && (
-          <div className="border-t overflow-auto max-h-48">
+          <div className="border-t overflow-auto max-h-56">
             <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/30 hover:bg-muted/30">
+                  <TableHead className="h-7 text-xs">Item</TableHead>
+                  <TableHead className="h-7 text-xs text-center w-16">Unit</TableHead>
+                  <TableHead className="h-7 text-xs text-center w-28">Qty</TableHead>
+                  <TableHead className="h-7 text-xs text-right w-24">Price</TableHead>
+                  <TableHead className="h-7 text-xs text-right w-24">Amount</TableHead>
+                  <TableHead className="h-7 w-8" />
+                </TableRow>
+              </TableHeader>
               <TableBody>
-                {lines.map((line) => (
-                  <TableRow key={line.key} className="text-sm">
-                    <TableCell className="py-1 font-medium">{line.productName}</TableCell>
-                    <TableCell className="py-1 w-28">
-                      <div className="flex items-center gap-0.5 justify-center">
+                {lines.map((line) => {
+                  const pack = line.pack || line.unitsPerPack || 0;
+                  const looseOk = pack > 1;
+                  const saleUnit = line.saleUnit || 'strip';
+                  return (
+                    <TableRow key={line.key} className="text-sm">
+                      <TableCell className="py-1 font-medium">{line.productName}</TableCell>
+                      <TableCell className="py-1 text-center">
+                        {looseOk ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={saleUnit === 'loose' ? 'default' : 'secondary'}
+                            className="h-6 px-2 text-[10px]"
+                            onClick={() => toggleSaleUnit(line)}
+                            title="Toggle Strip / Tablet"
+                          >
+                            {saleUnit === 'loose' ? 'Tab' : 'Str'}
+                          </Button>
+                        ) : (
+                          <span className="text-[10px] text-muted-foreground">{line.unit || '—'}</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="py-1 w-28">
+                        <div className="flex items-center gap-0.5 justify-center">
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="outline"
+                            className="h-6 w-6"
+                            onClick={() =>
+                              updateLine(line.key, { quantity: Math.max(1, line.quantity - 1) })
+                            }
+                          >
+                            <Minus className="h-3 w-3" />
+                          </Button>
+                          <Input
+                            type="number"
+                            min={1}
+                            value={line.quantity}
+                            onChange={(e) =>
+                              updateLine(line.key, {
+                                quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
+                              })
+                            }
+                            className="h-6 w-12 text-center px-0.5 text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="outline"
+                            className="h-6 w-6"
+                            onClick={() => updateLine(line.key, { quantity: line.quantity + 1 })}
+                          >
+                            <Plus className="h-3 w-3" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                      <TableCell className="py-1">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={line.sellingPrice}
+                          onChange={(e) =>
+                            updateLine(line.key, {
+                              sellingPrice: Math.max(0, parseFloat(e.target.value) || 0),
+                            })
+                          }
+                          className="h-6 text-right text-xs"
+                        />
+                      </TableCell>
+                      <TableCell className="py-1 text-right tabular-nums font-semibold">
+                        {formatMoney(line.total)}
+                      </TableCell>
+                      <TableCell className="py-1 w-8">
                         <Button
                           type="button"
                           size="icon"
-                          variant="outline"
-                          className="h-6 w-6"
-                          onClick={() => updateLine(line.key, { quantity: Math.max(1, line.quantity - 1) })}
+                          variant="ghost"
+                          className="h-6 w-6 text-destructive"
+                          onClick={() => setLines((prev) => prev.filter((l) => l.key !== line.key))}
                         >
-                          <Minus className="h-3 w-3" />
+                          <Trash2 className="h-3 w-3" />
                         </Button>
-                        <span className="w-8 text-center tabular-nums text-xs">{line.quantity}</span>
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="outline"
-                          className="h-6 w-6"
-                          onClick={() => updateLine(line.key, { quantity: line.quantity + 1 })}
-                        >
-                          <Plus className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                    <TableCell className="py-1 text-right tabular-nums w-24">
-                      {formatMoney(line.total)}
-                    </TableCell>
-                    <TableCell className="py-1 w-8">
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-6 w-6 text-destructive"
-                        onClick={() => setLines((prev) => prev.filter((l) => l.key !== line.key))}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>
@@ -471,97 +770,211 @@ export default function Quotations() {
         )}
       </SectionPanel>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
-          Saved Quotes · {list.length}
-        </div>
-        <div className="app-h-scroll min-h-0 flex-1">
-          {loading ? (
-            <div className="flex h-24 items-center justify-center">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="h-8 text-xs">Quote #</TableHead>
-                  <TableHead className="h-8 text-xs">Customer</TableHead>
-                  <TableHead className="h-8 text-xs text-right">Total</TableHead>
-                  <TableHead className="h-8 text-xs">Status</TableHead>
-                  <TableHead className="h-8 text-xs hidden sm:table-cell">Date</TableHead>
-                  <TableHead className="h-8 w-24" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {list.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="h-20 text-center text-sm text-muted-foreground">
-                      No quotations yet.
-                    </TableCell>
+      <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
+        <div className="flex min-h-0 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
+            Saved Quotes · {list.length}
+          </div>
+          <div className="app-h-scroll min-h-0 flex-1">
+            {loading ? (
+              <div className="flex h-24 items-center justify-center">
+                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableHead className="h-8 text-xs">Quote #</TableHead>
+                    <TableHead className="h-8 text-xs">Customer</TableHead>
+                    <TableHead className="h-8 text-xs text-right">Total</TableHead>
+                    <TableHead className="h-8 text-xs">Status</TableHead>
+                    <TableHead className="h-8 text-xs hidden sm:table-cell">Date</TableHead>
+                    <TableHead className="h-8 w-36" />
                   </TableRow>
-                ) : (
-                  list.map((q) => (
-                    <TableRow key={q.id} className="text-sm">
-                      <TableCell className="py-1.5 font-mono text-xs">{q.quotationNumber}</TableCell>
-                      <TableCell className="py-1.5">{q.customerName}</TableCell>
-                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                        {formatMoney(q.total)}
+                </TableHeader>
+                <TableBody>
+                  {list.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={6} className="h-20 text-center text-sm text-muted-foreground">
+                        No quotations yet.
                       </TableCell>
-                      <TableCell className="py-1.5">
-                        <Badge
-                          variant={q.status === 'converted' ? 'secondary' : 'outline'}
-                          className="h-5 text-[10px] capitalize"
-                        >
-                          {q.status}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
-                        {formatDate(q.createdAt, 'short')}
-                      </TableCell>
-                      <TableCell className="py-1.5">
-                        <div className="flex gap-0.5 justify-end">
-                          {q.status !== 'converted' && can('quotations.convert') && (
+                    </TableRow>
+                  ) : (
+                    list.map((q) => (
+                      <TableRow
+                        key={q.id}
+                        className={cn(
+                          'text-sm cursor-pointer',
+                          selectedQuote?.id === q.id && 'bg-primary/5'
+                        )}
+                        onClick={() => setSelectedQuote(q)}
+                      >
+                        <TableCell className="py-1.5 font-mono text-xs">{q.quotationNumber}</TableCell>
+                        <TableCell className="py-1.5">{q.customerName}</TableCell>
+                        <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                          {formatMoney(q.total)}
+                        </TableCell>
+                        <TableCell className="py-1.5">
+                          <Badge
+                            variant={
+                              q.status === 'converted'
+                                ? 'secondary'
+                                : q.status === 'cancelled'
+                                  ? 'outline'
+                                  : 'default'
+                            }
+                            className="h-5 text-[10px] capitalize"
+                          >
+                            {q.status}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
+                          {formatDate(q.createdAt, 'short')}
+                        </TableCell>
+                        <TableCell className="py-1.5" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex gap-0.5 justify-end">
                             <Button
                               type="button"
                               size="icon"
                               variant="ghost"
                               className="h-7 w-7"
-                              title="Convert to sale"
-                              disabled={convertingId === q.id}
-                              onClick={() => void handleConvert(q.id)}
+                              title="Print"
+                              onClick={() => printQuote(q)}
                             >
-                              {convertingId === q.id ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
+                              <Printer className="h-3.5 w-3.5" />
+                            </Button>
+                            {q.status === 'open' && can('quotations.edit') && (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                title="Edit"
+                                onClick={() => loadQuoteIntoForm(q)}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            {q.status === 'open' && can('quotations.convert') && (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                title="Convert to sale"
+                                onClick={() => {
+                                  setConvertPay('cash');
+                                  setConvertTarget(q);
+                                }}
+                              >
                                 <ArrowRightLeft className="h-3.5 w-3.5" />
-                              )}
-                            </Button>
-                          )}
-                          {can('quotations.delete') && (
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7 text-destructive"
-                              onClick={() => setDeleteTarget(q)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
+                              </Button>
+                            )}
+                            {q.status === 'open' && can('quotations.edit') && (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                title="Cancel quote"
+                                onClick={() => void handleCancel(q)}
+                              >
+                                <Ban className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            {q.status !== 'converted' && can('quotations.delete') && (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7 text-destructive"
+                                onClick={() => setDeleteTarget(q)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            )}
+          </div>
+        </div>
+
+        <div className="flex min-h-0 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
+            Quote detail
+          </div>
+          <div className="app-h-scroll min-h-0 flex-1 p-3 text-sm">
+            {!selectedQuote ? (
+              <p className="text-muted-foreground text-center py-10">Select a quote to preview.</p>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex justify-between gap-2">
+                  <div>
+                    <p className="font-bold font-mono">{selectedQuote.quotationNumber}</p>
+                    <p className="text-xs text-muted-foreground">{selectedQuote.customerName}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-bold tabular-nums">{formatMoney(selectedQuote.total)}</p>
+                    <p className="text-xs text-muted-foreground capitalize">{selectedQuote.status}</p>
+                  </div>
+                </div>
+                {selectedQuote.convertedInvoiceId && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={() => navigate(`/invoices?id=${selectedQuote.convertedInvoiceId}`)}
+                  >
+                    Open invoice
+                  </Button>
                 )}
-              </TableBody>
-            </Table>
-          )}
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/30 hover:bg-muted/30">
+                      <TableHead className="h-7 text-xs">Item</TableHead>
+                      <TableHead className="h-7 text-xs text-center">Qty</TableHead>
+                      <TableHead className="h-7 text-xs text-right">Amt</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {selectedQuote.items.map((item, i) => (
+                      <TableRow key={`${item.productId}-${i}`}>
+                        <TableCell className="py-1 text-xs">
+                          {item.productName}
+                          {item.saleUnit === 'loose'
+                            ? ' · Tab'
+                            : item.saleUnit === 'strip'
+                              ? ' · Str'
+                              : ''}
+                        </TableCell>
+                        <TableCell className="py-1 text-center tabular-nums text-xs">
+                          {item.quantity}
+                        </TableCell>
+                        <TableCell className="py-1 text-right tabular-nums text-xs">
+                          {formatMoney(item.total)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+                {selectedQuote.notes && (
+                  <p className="text-xs text-muted-foreground">Notes: {selectedQuote.notes}</p>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
       <HotkeyBar hint="Quotations">
         <Hotkey keys="F2" label="Item Search" />
-        <Hotkey keys="F9" label="Save Quote" />
+        <Hotkey keys="F9" label={editingId ? 'Update' : 'Save Quote'} />
         <Hotkey keys="Enter" label="Add Item" />
       </HotkeyBar>
 
@@ -580,6 +993,56 @@ export default function Quotations() {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={!!convertTarget} onOpenChange={(o) => !o && setConvertTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Convert to sale?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3 text-sm text-muted-foreground">
+                <p>
+                  Convert <strong className="text-foreground">{convertTarget?.quotationNumber}</strong>{' '}
+                  ({formatMoney(convertTarget?.total || 0)}) into an invoice. Stock will be deducted
+                  (FEFO).
+                </p>
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold text-foreground">Payment</Label>
+                  <AppSelect
+                    value={convertPay}
+                    onChange={(v) => setConvertPay(v as 'cash' | 'card' | 'credit')}
+                    options={[
+                      { value: 'cash', label: 'Cash' },
+                      { value: 'card', label: 'Card' },
+                      {
+                        value: 'credit',
+                        label: convertTarget?.customerId ? 'Credit' : 'Credit (needs customer)',
+                      },
+                    ]}
+                  />
+                </div>
+                {convertTarget && (
+                  <ul className="text-xs max-h-28 overflow-auto border rounded-md p-2 space-y-0.5">
+                    {convertTarget.items.map((item, i) => (
+                      <li key={`${item.productId}-${i}`}>
+                        {item.productName} × {item.quantity}
+                        {item.saleUnit === 'loose' ? ' Tab' : item.saleUnit === 'strip' ? ' Str' : ''}{' '}
+                        · {formatMoney(item.total)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={converting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={converting} onClick={() => void handleConvert()}>
+              {converting ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              Convert
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -210,9 +210,10 @@ export function rowsFromCsvText(text) {
       costPrice: has('costPrice') ? parseOptionalNumber(costRaw) : null,
       sellingPrice: has('sellingPrice') ? parseOptionalNumber(sellRaw) : null,
       wholesalePrice: has('wholesalePrice') ? parseOptionalNumber(wholeRaw) : null,
-      stock: has('stock') ? parseOptionalNumber(stockRaw) ?? 0 : null,
+      // blank cell → null (leave unchanged on upsert); explicit 0 stays 0
+      stock: has('stock') ? parseOptionalNumber(stockRaw) : null,
       unitsPerPack: has('unitsPerPack') ? parseOptionalNumber(packRaw) : null,
-      looseQty: has('looseQty') ? parseOptionalNumber(looseRaw) ?? 0 : null,
+      looseQty: has('looseQty') ? parseOptionalNumber(looseRaw) : null,
       batchNo: pickCell(cells, colMap.batchNo),
       expiryDate: expiryRaw ? normalizeExpiry(expiryRaw) : null,
       expiryProvided: has('expiryDate') && Boolean(expiryRaw),
@@ -361,6 +362,14 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
             result.errors.push({
               rowNum: row.rowNum,
               message: 'Cannot set loose qty via import while batches exist — use Stock Adjust',
+            });
+            continue;
+          }
+
+          if (hasBatches && row.stock != null && newStock < prevStock) {
+            result.errors.push({
+              rowNum: row.rowNum,
+              message: `Cannot reduce stock via import while batches exist (${prevStock} → ${newStock}) — use Stock Adjust`,
             });
             continue;
           }

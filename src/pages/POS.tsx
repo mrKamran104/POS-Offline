@@ -3,6 +3,7 @@ import { usePOS } from '@/contexts/POSContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { printThermalReceipt } from '@/lib/print';
 import { computeBillTax } from '@/lib/tax';
 import { checkPosExpirySaleForDate, findBlockedCartLines, posExpiryBlockMessage, posExpiryBlockTitle } from '@/lib/expiry';
@@ -169,6 +170,7 @@ export default function POS() {
   /** Stamped on invoice from signed-in user (not shown on POS — sidebar already shows who is logged in). */
   const salesmanName = (user?.fullName || user?.email || '').trim();
   const { settings, logoUrl } = usePrintAssets();
+  const { dayClosed } = useDayClosedStatus();
   const { formatMoney, currency, timezone, todayKey, enableDayClose, showBatchExpiry, shopType, formatDate } =
     useShopLocale();
   const pharmacyUx = isPharmacyPos(shopType, showBatchExpiry);
@@ -208,7 +210,6 @@ export default function POS() {
   const [checkingOut, setCheckingOut] = useState(false);
   const [heldOpen, setHeldOpen] = useState(false);
   const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
-  const [dayClosed, setDayClosed] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
   /** Abuzar-style: Shift+V temporary invoice margin (not always on screen) */
   const [marginOpen, setMarginOpen] = useState(false);
@@ -242,18 +243,6 @@ export default function POS() {
       setHeldBills([]);
     }
   }, []);
-
-  useEffect(() => {
-    if (!enableDayClose) {
-      setDayClosed(false);
-      return;
-    }
-    const key = todayKey();
-    api
-      .getDayCloseStatus(key)
-      .then((res) => setDayClosed(!!res?.closed))
-      .catch(() => setDayClosed(false));
-  }, [todayKey, timezone, enableDayClose]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 30_000);

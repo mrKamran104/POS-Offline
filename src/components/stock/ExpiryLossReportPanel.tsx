@@ -25,6 +25,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { getErrorMessage } from '@/lib/errors';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
+import { formatLooseStockDisplay } from '@/lib/looseStock';
 
 export type ExpiryLossRow = {
   id: string;
@@ -36,6 +37,8 @@ export type ExpiryLossRow = {
   batchNo?: string;
   expiryDate?: string | null;
   qty: number;
+  stripQty?: number;
+  looseQty?: number;
   unitCost: number;
   value: number;
   supplierName?: string;
@@ -56,30 +59,31 @@ export type ExpiryLossData = {
   };
 };
 
-function monthStart() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-}
-
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 const SOURCE_LABELS: Record<string, string> = {
   all: 'All events',
   disposal: 'Expired disposal',
   supplier_return: 'Supplier return',
 };
 
+function formatExpiryLossQty(r: ExpiryLossRow): string {
+  const strips = Number(r.stripQty) || 0;
+  const loose = Number(r.looseQty) || 0;
+  if (strips > 0 || loose > 0) {
+    // pack only gates Str+Tab formatting; strip/loose already broken out
+    return formatLooseStockDisplay(strips, loose, 2, 'Tab');
+  }
+  return String(r.qty ?? 0);
+}
+
 type Props = {
   canViewCostPrice: boolean;
 };
 
 export function ExpiryLossReportPanel({ canViewCostPrice }: Props) {
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatMoney, formatDate, todayKey, monthStartKey, timezone } = useShopLocale();
   const { toast } = useToast();
-  const [from, setFrom] = useState(monthStart);
-  const [to, setTo] = useState(todayKey);
+  const [from, setFrom] = useState(() => monthStartKey());
+  const [to, setTo] = useState(() => todayKey());
   const [source, setSource] = useState<'all' | 'disposal' | 'supplier_return'>('all');
   const [data, setData] = useState<ExpiryLossData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,6 +95,7 @@ export function ExpiryLossReportPanel({ canViewCostPrice }: Props) {
         from: from || undefined,
         to: to || undefined,
         source: source === 'all' ? undefined : source,
+        tz: timezone,
       })) as ExpiryLossData;
       setData(res);
     } catch (error: unknown) {
@@ -103,7 +108,7 @@ export function ExpiryLossReportPanel({ canViewCostPrice }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [from, to, source, toast]);
+  }, [from, to, source, timezone, toast]);
 
   useEffect(() => {
     void load();
@@ -139,7 +144,7 @@ export function ExpiryLossReportPanel({ canViewCostPrice }: Props) {
         productName: r.productName,
         batchNo: r.batchNo || '',
         expiryDate: r.expiryDate ? String(r.expiryDate).slice(0, 10) : '',
-        qty: r.qty,
+        qty: formatExpiryLossQty(r),
         unitCost: canViewCostPrice ? r.unitCost : '',
         value: canViewCostPrice ? r.value : '',
         supplierName: r.supplierName || '',
@@ -276,7 +281,9 @@ export function ExpiryLossReportPanel({ canViewCostPrice }: Props) {
                           ? formatDate(String(r.expiryDate).slice(0, 10), 'date')
                           : '—'}
                       </TableCell>
-                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">{r.qty}</TableCell>
+                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                        {formatExpiryLossQty(r)}
+                      </TableCell>
                       {canViewCostPrice && (
                         <TableCell className="py-1.5 text-right tabular-nums">
                           {formatMoney(r.value)}

@@ -9,6 +9,16 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Loader2, Trash2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useShopLocale } from '@/hooks/useShopLocale';
@@ -28,7 +38,12 @@ type ExpiredRow = {
 };
 
 type Props = {
-  onDisposed?: (productId: string, quantityDelta: number, looseDelta?: number) => void;
+  onDisposed?: (
+    productId: string,
+    quantityDelta: number,
+    looseDelta?: number,
+    product?: { id: string; stock: number; looseQty?: number }
+  ) => void;
 };
 
 export function ExpiredDisposalPanel({ onDisposed }: Props) {
@@ -37,6 +52,7 @@ export function ExpiredDisposalPanel({ onDisposed }: Props) {
   const [rows, setRows] = useState<ExpiredRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [disposingId, setDisposingId] = useState<string | null>(null);
+  const [confirmRow, setConfirmRow] = useState<ExpiredRow | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -70,23 +86,23 @@ export function ExpiredDisposalPanel({ onDisposed }: Props) {
     const productId = row.productId || row.id;
     const batchId = row.productId && row.id !== row.productId ? row.id : undefined;
     setDisposingId(row.id);
+    setConfirmRow(null);
     try {
-      await api.createStockAdjustment({
+      const created = (await api.createStockDisposal({
         productId,
         quantityDelta: strips ? -strips : 0,
         looseQtyDelta: loose ? -loose : undefined,
-        reason: 'expired',
         batchId,
         notes: batchId
           ? `Expired disposal · ${row.batchNo || '—'} · ${row.expiryDate?.slice(0, 10) || '—'}`
           : `Expired disposal · ${row.expiryDate?.slice(0, 10) || '—'}`,
-      });
+      })) as { product?: { id: string; stock: number; looseQty?: number } };
       toast({
         title: 'Expired stock removed',
         description: `${row.name} · −${qtyLabel(row)}`,
       });
       await load();
-      onDisposed?.(productId, -strips, loose ? -loose : undefined);
+      onDisposed?.(productId, -strips, loose ? -loose : undefined, created.product);
     } catch (error: unknown) {
       toast({
         title: 'Disposal failed',
@@ -151,7 +167,7 @@ export function ExpiredDisposalPanel({ onDisposed }: Props) {
                     variant="destructive"
                     className="h-7 px-2 text-[11px]"
                     disabled={disposingId === row.id}
-                    onClick={() => void dispose(row)}
+                    onClick={() => setConfirmRow(row)}
                   >
                     {disposingId === row.id ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -168,6 +184,29 @@ export function ExpiredDisposalPanel({ onDisposed }: Props) {
           </TableBody>
         </Table>
       </div>
+
+      <AlertDialog open={!!confirmRow} onOpenChange={(o) => !o && setConfirmRow(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Dispose expired stock?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Remove <strong>{confirmRow ? qtyLabel(confirmRow) : ''}</strong> of{' '}
+              <strong>{confirmRow?.name}</strong>
+              {confirmRow?.batchNo ? ` (batch ${confirmRow.batchNo})` : ''} from stock? This posts
+              an expired disposal adjustment.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => confirmRow && void dispose(confirmRow)}
+            >
+              Dispose
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

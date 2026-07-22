@@ -239,7 +239,6 @@ export function syncProductLooseFromBatches(db, productId, pack) {
 
 export function pickSaleUnit(item, product) {
   if (item?.saleUnit === 'strip' || item?.saleUnit === 'loose') return item.saleUnit;
-  const pack = resolveUnitsPerPack(product);
-  if (pack > 1) return 'loose';
+  // Default strip when unset — safer for quoted catalog (strip) prices
   return 'strip';
 }

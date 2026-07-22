@@ -1,4 +1,5 @@
 import { toExpiryKey, isMissingExpiry } from './expiry.js';
+import { shopTodayKey, calendarDateKey, readShopTimezone, toDateKeyInTz } from './dateKey.js';
 import { getDefaultReorderLevel, isProductLowStock } from './stockAlerts.js';
 import { isBatchInventoryEnabled } from './batchInventory.js';
 import { resolveUnitsPerPack, productTabletsAvailable } from './looseStock.js';
@@ -85,27 +86,27 @@ function mapBatchRow(r, { defaultReorder, filter, soldRecently, todayKey, soonKe
   };
 }
 
-/** Product-level filters use products.stock; batch-level filters use in-stock batch rows. */
-const PRODUCT_LEVEL_FILTERS = new Set(['out', 'low', 'dead']);
+/** Product-level: all / out / low / dead. Batch-level: expiry views. */
+const BATCH_LEVEL_FILTERS = new Set(['expired', 'expiring', 'missingExpiry']);
 
 export function buildStockReport(db, { filter = 'all', deadDays = 90, expiryDays = 30 } = {}) {
   const defaultReorder = getDefaultReorderLevel(db);
   const batchMode = isBatchInventoryEnabled(db);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const todayKey = today.toISOString().slice(0, 10);
+  const tz = readShopTimezone(db);
+  const todayKey = shopTodayKey(db);
+  const today = new Date(`${todayKey}T12:00:00`);
   const soonLimit = new Date(today);
   soonLimit.setDate(soonLimit.getDate() + expiryDays);
-  const soonKey = soonLimit.toISOString().slice(0, 10);
+  const soonKey = calendarDateKey(soonLimit, tz);
 
   let soldRecently = new Set();
   if (filter === 'dead') {
-    const since = new Date();
+    const since = new Date(today);
     since.setDate(since.getDate() - deadDays);
-    const sinceKey = since.toISOString().slice(0, 10);
+    const sinceKey = calendarDateKey(since, tz);
     const invoices = db.prepare('SELECT items, created_at FROM invoices').all();
     for (const inv of invoices) {
-      if (String(inv.created_at).slice(0, 10) < sinceKey) continue;
+      if (toDateKeyInTz(inv.created_at, tz) < sinceKey) continue;
       for (const item of JSON.parse(inv.items || '[]')) {
         if (item.productId) soldRecently.add(item.productId);
       }
@@ -115,7 +116,7 @@ export function buildStockReport(db, { filter = 'all', deadDays = 90, expiryDays
   const ctx = { defaultReorder, filter, soldRecently, todayKey, soonKey };
   let rows;
 
-  if (batchMode && !PRODUCT_LEVEL_FILTERS.has(filter)) {
+  if (batchMode && BATCH_LEVEL_FILTERS.has(filter)) {
     const batchRows = db
       .prepare(
         `SELECT b.id AS batch_id, b.batch_no, b.expiry_date, b.quantity, b.loose_qty, b.cost_price,

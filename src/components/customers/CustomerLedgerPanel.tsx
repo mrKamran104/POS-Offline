@@ -35,6 +35,7 @@ import { useToast } from '@/hooks/use-toast';
 import { SectionPanel } from '@/components/SectionPanel';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import type { CreditLedger, CreditPaymentMethod } from '@/types/pos';
@@ -55,6 +56,7 @@ export function CustomerLedgerPanel({
 }: CustomerLedgerPanelProps) {
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
+  const { dayClosed } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
 
@@ -128,6 +130,20 @@ export function CustomerLedgerPanel({
     if (!amount || amount <= 0) {
       toast({ title: 'Enter a valid amount', variant: 'destructive' });
       return;
+    }
+    if (ledger && amount > ledger.balance + 0.001) {
+      toast({
+        title: 'Amount exceeds balance',
+        description: `Due is ${formatMoney(ledger.balance)}`,
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (dayClosed) {
+      toast({
+        title: 'Day already closed',
+        description: 'Collection will still save — reopen the day from Day Close if needed.',
+      });
     }
     setPaying(true);
     try {
@@ -242,6 +258,9 @@ export function CustomerLedgerPanel({
                 <SelectItem value="cash">Cash</SelectItem>
                 <SelectItem value="card">Card</SelectItem>
                 <SelectItem value="bank">Bank</SelectItem>
+                <SelectItem value="cheque">Cheque</SelectItem>
+                <SelectItem value="jazzcash">JazzCash</SelectItem>
+                <SelectItem value="easypaisa">EasyPaisa</SelectItem>
               </SelectContent>
             </Select>
           </div>

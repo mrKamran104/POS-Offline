@@ -3,7 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 /** Bump when adding a new migration below */
-export const CURRENT_SCHEMA_VERSION = 24;
+export const CURRENT_SCHEMA_VERSION = 29;
 
 function getSchemaVersion(db) {
   const table = db
@@ -386,6 +386,7 @@ function migrationV11(db) {
       items TEXT NOT NULL DEFAULT '[]',
       subtotal REAL DEFAULT 0,
       discount REAL DEFAULT 0,
+      tax REAL DEFAULT 0,
       total REAL DEFAULT 0,
       notes TEXT,
       status TEXT NOT NULL DEFAULT 'open',
@@ -777,6 +778,129 @@ function migrationV24(db) {
   console.log('Migration v24: consolidated synthetic ADJ/EXP-DIS/RTN batches into real batches');
 }
 
+function migrationV25(db) {
+  const supplierCols = db.prepare('PRAGMA table_info(suppliers)').all();
+  const supplierNames = new Set(supplierCols.map((c) => c.name));
+  if (!supplierNames.has('opening_balance')) {
+    db.exec(`ALTER TABLE suppliers ADD COLUMN opening_balance REAL DEFAULT 0`);
+  }
+
+  const payCols = db.prepare('PRAGMA table_info(supplier_payments)').all();
+  const payNames = new Set(payCols.map((c) => c.name));
+  if (!payNames.has('allocations')) {
+    db.exec(`ALTER TABLE supplier_payments ADD COLUMN allocations TEXT`);
+  }
+
+  // One-time: FIFO-allocate historical payments into purchases.paid_amount so bill status matches payables
+  const payments = db
+    .prepare(
+      `SELECT * FROM supplier_payments
+       WHERE allocations IS NULL OR allocations = '' OR allocations = '[]'
+       ORDER BY created_at ASC, payment_number ASC`
+    )
+    .all();
+
+  function payStatus(paid, total) {
+    const p = Number(paid) || 0;
+    const t = Number(total) || 0;
+    if (p <= 0) return 'unpaid';
+    if (p + 0.001 >= t) return 'paid';
+    return 'partial';
+  }
+
+  function allocate(supplierId, amount) {
+    let remaining = Number(amount) || 0;
+    const purchases = db
+      .prepare(
+        `SELECT id, purchase_number, total, paid_amount FROM purchases
+         WHERE supplier_id = ? ORDER BY created_at ASC, purchase_number ASC`
+      )
+      .all(supplierId);
+    const allocations = [];
+    for (const p of purchases) {
+      if (remaining <= 0.001) break;
+      const total = Number(p.total) || 0;
+      const paid = Number(p.paid_amount) || 0;
+      const unpaid = Math.max(0, total - paid);
+      if (unpaid <= 0.001) continue;
+      const take = Math.min(remaining, unpaid);
+      const nextPaid = paid + take;
+      db.prepare(`UPDATE purchases SET paid_amount = ?, status = ? WHERE id = ?`).run(
+        nextPaid,
+        payStatus(nextPaid, total),
+        p.id
+      );
+      allocations.push({
+        purchaseId: p.id,
+        purchaseNumber: p.purchase_number || undefined,
+        amount: take,
+      });
+      remaining -= take;
+    }
+    return allocations;
+  }
+
+  for (const pay of payments) {
+    const allocations = allocate(pay.supplier_id, pay.amount);
+    db.prepare(`UPDATE supplier_payments SET allocations = ? WHERE id = ?`).run(
+      JSON.stringify(allocations),
+      pay.id
+    );
+  }
+
+  console.log(
+    `Migration v25: suppliers.opening_balance, supplier_payments.allocations; allocated ${payments.length} payment(s)`
+  );
+}
+
+function migrationV26(db) {
+  const cols = db.prepare('PRAGMA table_info(customers)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('opening_balance')) {
+    db.exec(`ALTER TABLE customers ADD COLUMN opening_balance REAL DEFAULT 0`);
+  }
+  if (!names.has('notes')) {
+    db.exec(`ALTER TABLE customers ADD COLUMN notes TEXT`);
+  }
+  console.log('Migration v26: customers.opening_balance + notes');
+}
+
+function migrationV27(db) {
+  const cols = db.prepare('PRAGMA table_info(purchases)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('pay_method')) {
+    db.exec(`ALTER TABLE purchases ADD COLUMN pay_method TEXT DEFAULT 'cash'`);
+  }
+  console.log('Migration v27: purchases.pay_method');
+}
+
+function migrationV28(db) {
+  const cols = db.prepare('PRAGMA table_info(quotations)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('tax')) {
+    db.exec(`ALTER TABLE quotations ADD COLUMN tax REAL DEFAULT 0`);
+  }
+  // Backfill tax from stored totals where exclusive tax was baked into total
+  const rows = db.prepare('SELECT id, subtotal, discount, total, tax FROM quotations').all();
+  const upd = db.prepare('UPDATE quotations SET tax = ? WHERE id = ?');
+  for (const r of rows) {
+    if (Number(r.tax) > 0) continue;
+    const taxable = Math.max(0, (Number(r.subtotal) || 0) - (Number(r.discount) || 0));
+    const tax = Math.max(0, Math.round(((Number(r.total) || 0) - taxable) * 100) / 100);
+    if (tax > 0) upd.run(tax, r.id);
+  }
+  console.log('Migration v28: quotations.tax');
+}
+
+function migrationV29(db) {
+  const cols = db.prepare('PRAGMA table_info(returns)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('tax')) {
+    db.exec(`ALTER TABLE returns ADD COLUMN tax REAL DEFAULT 0`);
+  }
+  console.log('Migration v29: returns.tax');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -802,6 +926,11 @@ const MIGRATIONS = {
   22: migrationV22,
   23: migrationV23,
   24: migrationV24,
+  25: migrationV25,
+  26: migrationV26,
+  27: migrationV27,
+  28: migrationV28,
+  29: migrationV29,
 };
 
 /**

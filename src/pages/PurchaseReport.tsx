@@ -28,10 +28,14 @@ import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { cn } from '@/lib/utils';
 import type { StockInsights } from '@/lib/stockInsights';
 import { purchaseSuggestionLabel } from '@/lib/stockInsights';
+import { formatLooseStockDisplay } from '@/lib/looseStock';
 
 type LineItem = {
   productName?: string;
   quantity?: number;
+  receivedQty?: number;
+  looseQty?: number;
+  unitsPerPack?: number;
   tradePrice?: number;
   total?: number;
   unit?: string;
@@ -81,12 +85,42 @@ type PurchaseReturnsData = {
 
 type Tab = 'purchases' | 'returns' | 'restock';
 
+function lineItemQty(item: LineItem) {
+  const received = Number(item.receivedQty ?? item.quantity) || 0;
+  const loose = Math.max(0, Number(item.looseQty) || 0);
+  const pack = Number(item.unitsPerPack) || 0;
+  if (pack > 1) return formatLooseStockDisplay(received, loose, pack, 'Tab');
+  if (loose > 0) return received > 0 ? `${received} + ${loose} Tab` : `${loose} Tab`;
+  return String(received);
+}
+
+function suggestionStockLabel(s: {
+  stock: number;
+  looseQty?: number;
+  unitsPerPack?: number;
+}) {
+  const pack = Number(s.unitsPerPack) || 0;
+  const loose = Number(s.looseQty) || 0;
+  if (pack > 1) return formatLooseStockDisplay(Number(s.stock) || 0, loose, pack, 'Tab');
+  if (loose > 0) {
+    const strips = Number(s.stock) || 0;
+    return strips > 0 ? `${strips} + ${loose} Tab` : `${loose} Tab`;
+  }
+  return String(Number(s.stock) || 0);
+}
+
 function lineItemPrice(item: LineItem) {
   return item.tradePrice ?? (item as { costPrice?: number }).costPrice ?? 0;
 }
 
 function lineItemTotal(item: LineItem) {
-  return item.total ?? (item.quantity || 0) * lineItemPrice(item);
+  const qty = Number(item.receivedQty ?? item.quantity) || 0;
+  const loose = Math.max(0, Number(item.looseQty) || 0);
+  const pack = Number(item.unitsPerPack) || 0;
+  const price = lineItemPrice(item);
+  if (item.total != null) return item.total;
+  if (pack > 1 && loose > 0) return (qty + loose / pack) * price;
+  return qty * price;
 }
 
 function formatExpiry(formatDate: (v: string, m?: 'short' | 'date') => string, raw?: string | null) {
@@ -94,25 +128,17 @@ function formatExpiry(formatDate: (v: string, m?: 'short' | 'date') => string, r
   return formatDate(String(raw).slice(0, 10), 'date');
 }
 
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function monthStart() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-}
-
 export default function PurchaseReport() {
   useEnsurePOSData('suppliers');
   const { suppliers } = usePOS();
-  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
+  const { formatMoney, formatDate, showBatchExpiry, todayKey, monthStartKey, timezone } =
+    useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
 
   const [tab, setTab] = useState<Tab>('purchases');
-  const [from, setFrom] = useState(monthStart);
-  const [to, setTo] = useState(todayKey);
+  const [from, setFrom] = useState(() => monthStartKey());
+  const [to, setTo] = useState(() => todayKey());
   const [supplierId, setSupplierId] = useState('');
   const [data, setData] = useState<PurchaseReportData | null>(null);
   const [returnsData, setReturnsData] = useState<PurchaseReturnsData | null>(null);
@@ -138,13 +164,14 @@ export default function PurchaseReport() {
         from: from || undefined,
         to: to || undefined,
         supplierId: supplierId || undefined,
+        tz: timezone,
       };
       if (tab === 'purchases') {
         setData((await api.getPurchaseReport(params)) as PurchaseReportData);
       } else if (tab === 'returns') {
         setReturnsData((await api.getPurchaseReturnsReport(params)) as PurchaseReturnsData);
       } else {
-        setRestockData((await api.getStockInsights()) as StockInsights);
+        setRestockData((await api.getStockInsights({ limit: 200 })) as StockInsights);
       }
     } catch (error: unknown) {
       toast({
@@ -155,7 +182,7 @@ export default function PurchaseReport() {
     } finally {
       setLoading(false);
     }
-  }, [from, to, supplierId, tab, toast]);
+  }, [from, to, supplierId, tab, timezone, toast]);
 
   useEffect(() => {
     void load();
@@ -197,7 +224,7 @@ export default function PurchaseReport() {
                     expiryDate: formatExpiry(formatDate, item.expiryDate),
                   }
                 : {}),
-              quantity: item.quantity ?? 0,
+              quantity: lineItemQty(item),
               price: formatMoney(lineItemPrice(item)),
               total: formatMoney(lineItemTotal(item)),
             })),
@@ -224,7 +251,7 @@ export default function PurchaseReport() {
           rows: restockData.purchaseSuggestions.map((s) => ({
             name: s.name,
             sku: s.sku || '—',
-            stock: s.stock,
+            stock: suggestionStockLabel(s),
             reorderLevel: s.reorderLevel,
             suggestQty: s.suggestQty,
             reason: purchaseSuggestionLabel(s),
@@ -312,7 +339,7 @@ export default function PurchaseReport() {
                 expiry: item.expiryDate ? String(item.expiryDate).slice(0, 10) : '',
               }
             : {}),
-          qty: item.quantity ?? 0,
+          qty: lineItemQty(item),
           price: lineItemPrice(item),
           total: lineItemTotal(item),
         });
@@ -411,7 +438,7 @@ export default function PurchaseReport() {
                     restockData.purchaseSuggestions.map((s) => ({
                       name: s.name,
                       sku: s.sku || '',
-                      stock: s.stock,
+                      stock: suggestionStockLabel(s),
                       reorderLevel: s.reorderLevel,
                       suggestQty: s.suggestQty,
                       reason: purchaseSuggestionLabel(s),
@@ -558,7 +585,9 @@ export default function PurchaseReport() {
                       <TableRow key={s.productId} className="text-sm">
                         <TableCell className="py-1.5 font-medium">{s.name}</TableCell>
                         <TableCell className="py-1.5 font-mono text-xs">{s.sku || '—'}</TableCell>
-                        <TableCell className="py-1.5 text-center tabular-nums">{s.stock}</TableCell>
+                        <TableCell className="py-1.5 text-center tabular-nums">
+                          {suggestionStockLabel(s)}
+                        </TableCell>
                         <TableCell className="py-1.5 text-center tabular-nums">{s.reorderLevel}</TableCell>
                         <TableCell className="py-1.5 text-center font-bold tabular-nums text-primary">
                           {s.suggestQty}
@@ -723,7 +752,7 @@ export default function PurchaseReport() {
                             </TableCell>
                           </>
                         )}
-                        <TableCell className="py-1.5 text-center tabular-nums">{item.quantity ?? 0}</TableCell>
+                        <TableCell className="py-1.5 text-center tabular-nums">{lineItemQty(item)}</TableCell>
                         <TableCell className="py-1.5 text-right tabular-nums">
                           {formatMoney(lineItemPrice(item))}
                         </TableCell>

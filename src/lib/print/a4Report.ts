@@ -143,13 +143,21 @@ export function renderA4ReportHtml(
       <table class="summary">
         <tr>
           <td><span class="label">Net Revenue</span><span class="value">${formatMoney(report.totalRevenue, sym)}</span></td>
-          <td><span class="label">Net Profit</span><span class="value">${formatMoney(report.totalProfit, sym)}</span></td>
+          ${
+            report.showProfit !== false
+              ? `<td><span class="label">Net Profit</span><span class="value">${formatMoney(report.totalProfit, sym)}</span></td>`
+              : `<td><span class="label">Refunds</span><span class="value">${formatMoney(report.totalRefunds, sym)} (${report.totalReturns})</span></td>`
+          }
           <td><span class="label">Transactions</span><span class="value">${report.totalTransactions}</span></td>
         </tr>
         <tr>
           <td><span class="label">Gross Sales</span><span class="value">${formatMoney(report.grossRevenue, sym)}</span></td>
-          <td><span class="label">Refunds</span><span class="value">${formatMoney(report.totalRefunds, sym)} (${report.totalReturns})</span></td>
-          <td><span class="label">Items Sold</span><span class="value">${report.itemsSold}</span></td>
+          ${
+            report.showProfit !== false
+              ? `<td><span class="label">Refunds</span><span class="value">${formatMoney(report.totalRefunds, sym)} (${report.totalReturns})</span></td>`
+              : `<td><span class="label">Items Sold</span><span class="value">${report.itemsSold}</span></td>`
+          }
+          <td><span class="label">${report.showProfit !== false ? 'Items Sold' : 'Bills listed'}</span><span class="value">${report.showProfit !== false ? report.itemsSold : report.invoices.length}</span></td>
         </tr>
       </table>
 
@@ -159,7 +167,7 @@ export function renderA4ReportHtml(
         <tbody>${topProductsRows}</tbody>
       </table>
 
-      <h2>Invoices (${report.invoices.length})</h2>
+      <h2>Invoices (${report.invoices.length}${report.billsNote ? ` · ${escapeHtml(report.billsNote)}` : ''})</h2>
       <table>
         <thead>
           <tr><th>Invoice #</th><th>Date</th><th>Customer</th><th class="num">Items</th><th class="num">Total</th></tr>

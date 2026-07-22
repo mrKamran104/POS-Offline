@@ -160,20 +160,39 @@ export function addBatchStock(db, { productId, batchNo, expiryDate, quantity, lo
     return existing.id;
   }
   const id = uuidv4();
+  let strips = qty;
+  let lo = loose;
+  const product = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+  const pack = resolveUnitsPerPack(product) || 0;
+  if (pack > 1) {
+    while (lo >= pack) {
+      lo -= pack;
+      strips += 1;
+    }
+  }
   db.prepare(
     `INSERT INTO product_batches (id, product_id, batch_no, expiry_date, quantity, loose_qty, cost_price)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, productId, bn, exp, qty, loose, cost);
+  ).run(id, productId, bn, exp, strips, lo, cost);
   syncProductFromBatches(db, productId);
   return id;
 }
 
-export function reduceBatchStock(db, batchId, quantity) {
+export function reduceBatchStock(db, batchId, quantity, { exact = false } = {}) {
   const qty = Math.max(0, Number(quantity) || 0);
   if (qty <= 0 || !batchId) return 0;
   const batch = db.prepare('SELECT * FROM product_batches WHERE id = ?').get(batchId);
-  if (!batch) return 0;
-  const take = Math.min(qty, Number(batch.quantity) || 0);
+  if (!batch) {
+    if (exact) throw new Error('Batch not found for stock reverse');
+    return 0;
+  }
+  const available = Number(batch.quantity) || 0;
+  if (exact && available + 0.001 < qty) {
+    throw new Error(
+      `Cannot reverse purchase: batch has ${available}, need ${qty}`
+    );
+  }
+  const take = Math.min(qty, available);
   if (take <= 0) return 0;
   db.prepare(
     `UPDATE product_batches SET quantity = quantity - ?, updated_at = datetime('now') WHERE id = ?`

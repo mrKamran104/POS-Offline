@@ -4,6 +4,7 @@ import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { printThermalReceipt, printA4Invoice } from '@/lib/print';
 import { formatPaymentSplitLabel } from '@/lib/paymentSplit';
 import { api } from '@/lib/api';
@@ -70,7 +71,9 @@ export default function Invoices() {
   const { deleteInvoice } = usePOS();
   const { can, canViewProfit, canAccessPage } = usePermissions();
   const { settings, logoUrl } = usePrintAssets();
-  const { formatMoney, formatDate, dateKey, todayKey, subDaysFromKey, nowParts } = useShopLocale();
+  const { formatMoney, formatDate, dateKey, todayKey, subDaysFromKey, nowParts, timezone } =
+    useShopLocale();
+  const { dayClosed } = useDayClosedStatus();
   const { toast } = useToast();
 
   const showRegister = canAccessPage('invoices');
@@ -100,7 +103,7 @@ export default function Invoices() {
   });
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('id'));
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [deleteDialog, setDeleteDialog] = useState<Invoice | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -200,10 +203,9 @@ export default function Invoices() {
         return;
       }
       try {
-        const items = (await api.getInvoices()) as Invoice[];
-        const found = items.find((i) => i.id === invoiceId) || null;
+        const found = (await api.getInvoice(invoiceId)) as Invoice;
         if (!cancelled) {
-          setReturnInvoice(found);
+          setReturnInvoice(found || null);
           returnInvoiceIdRef.current = found?.id ?? null;
         }
       } catch {
@@ -240,7 +242,7 @@ export default function Invoices() {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
   const loadPage = useCallback(
-    async (nextPage: number, q: string, from?: string, to?: string) => {
+    async (nextPage: number, q: string, from?: string, to?: string, tz?: string) => {
       const reqId = ++requestIdRef.current;
       setListLoading(true);
       setListError(null);
@@ -249,6 +251,7 @@ export default function Invoices() {
           q: q.trim() || undefined,
           from,
           to,
+          tz,
           limit: PAGE_SIZE,
           offset: nextPage * PAGE_SIZE,
         });
@@ -281,10 +284,19 @@ export default function Invoices() {
     if (returnMode || !showRegister) return;
     const delay = searchTerm.trim() ? 250 : 0;
     const handle = window.setTimeout(() => {
-      void loadPage(page, searchTerm, dateRange.from, dateRange.to);
+      void loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone);
     }, delay);
     return () => window.clearTimeout(handle);
-  }, [returnMode, showRegister, page, searchTerm, dateRange.from, dateRange.to, loadPage]);
+  }, [
+    returnMode,
+    showRegister,
+    page,
+    searchTerm,
+    dateRange.from,
+    dateRange.to,
+    timezone,
+    loadPage,
+  ]);
 
   const selected =
     selectedInvoice ||
@@ -296,7 +308,24 @@ export default function Invoices() {
       return;
     }
     const onPage = pageItems.find((i) => i.id === selectedId);
-    if (onPage) setSelectedInvoice(onPage);
+    if (onPage) {
+      setSelectedInvoice(onPage);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getInvoice(selectedId)
+      .then((raw) => {
+        if (cancelled) return;
+        const inv = raw as Invoice;
+        if (inv?.id) setSelectedInvoice(inv);
+      })
+      .catch(() => {
+        if (!cancelled) setSelectedInvoice(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [pageItems, selectedId]);
 
   const handleExportCsv = async () => {
@@ -307,6 +336,7 @@ export default function Invoices() {
         q: searchTerm.trim() || undefined,
         from: dateRange.from,
         to: dateRange.to,
+        tz: timezone,
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -356,7 +386,7 @@ export default function Invoices() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await loadPage(page, searchTerm, dateRange.from, dateRange.to);
+      await loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone);
       toast({ title: 'Sale register refreshed' });
     } finally {
       setRefreshing(false);
@@ -365,6 +395,12 @@ export default function Invoices() {
 
   const handleDelete = async () => {
     if (!deleteDialog) return;
+    if (dayClosed) {
+      toast({
+        title: 'Day already closed',
+        description: 'Delete will still run — reopen the day from Day Close if needed.',
+      });
+    }
     setDeleting(true);
     try {
       await deleteInvoice(deleteDialog.id);
@@ -374,7 +410,7 @@ export default function Invoices() {
         setSelectedInvoice(null);
       }
       setDeleteDialog(null);
-      await loadPage(page, searchTerm, dateRange.from, dateRange.to);
+      await loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone);
     } catch {
       toast({ title: 'Failed to delete invoice', variant: 'destructive' });
     } finally {
@@ -561,7 +597,7 @@ export default function Invoices() {
           <p className="text-lg font-bold tabular-nums">{summary.count}</p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
-          <p className="text-[10px] uppercase text-muted-foreground">Net Sales</p>
+          <p className="text-[10px] uppercase text-muted-foreground">Bill sales</p>
           <p className="text-lg font-bold tabular-nums text-primary">
             {formatMoney(summary.sales)}
           </p>

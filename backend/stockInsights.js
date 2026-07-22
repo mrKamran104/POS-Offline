@@ -1,5 +1,6 @@
 import { isBatchInventoryEnabled, readTemplateConfig } from './batchInventory.js';
 import { toExpiryKey } from './expiry.js';
+import { shopTodayKey, calendarDateKey, readShopTimezone } from './dateKey.js';
 import { getDefaultReorderLevel, resolveReorderLevel, isProductLowStock } from './stockAlerts.js';
 import { resolveUnitsPerPack, productTabletsAvailable } from './looseStock.js';
 
@@ -14,6 +15,7 @@ function mapInsightRow(base) {
     sku: base.sku || '',
     stock: Number(base.stock) || 0,
     looseQty: Number(base.looseQty) || 0,
+    unitsPerPack: Number(base.unitsPerPack) || undefined,
     batchNo: base.batchNo || '',
     expiryDate: base.expiryDate || null,
     daysUntilExpiry: base.daysUntilExpiry ?? null,
@@ -23,22 +25,22 @@ function mapInsightRow(base) {
 /**
  * Stock dashboard counts, expiry highlights, and purchase restock suggestions.
  */
-export function computeStockInsights(db) {
+export function computeStockInsights(db, { suggestionLimit = 100 } = {}) {
   const tpl = readTemplateConfig(db);
   const trackExpiry = Boolean(tpl.showBatchExpiry);
   const expiryWarnDays = Math.max(0, Number(tpl.expiryWarnDays) || 30);
   const defaultReorder = getDefaultReorderLevel(db);
   const batchMode = isBatchInventoryEnabled(db);
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const todayKey = today.toISOString().slice(0, 10);
+  const tz = readShopTimezone(db);
+  const todayKey = shopTodayKey(db);
+  const today = new Date(`${todayKey}T12:00:00`);
   const weekEnd = new Date(today);
   weekEnd.setDate(weekEnd.getDate() + 7);
-  const weekKey = weekEnd.toISOString().slice(0, 10);
+  const weekKey = calendarDateKey(weekEnd, tz);
   const warnEnd = new Date(today);
   warnEnd.setDate(warnEnd.getDate() + expiryWarnDays);
-  const warnKey = warnEnd.toISOString().slice(0, 10);
+  const warnKey = calendarDateKey(warnEnd, tz);
 
   const counts = {
     low: 0,
@@ -82,6 +84,7 @@ export function computeStockInsights(db) {
         sku: row.sku,
         stock: strips,
         looseQty: loose,
+        unitsPerPack: pack > 1 ? pack : undefined,
         batchNo: row.batch_no,
         expiryDate: key,
         daysUntilExpiry: days,
@@ -114,12 +117,14 @@ export function computeStockInsights(db) {
       }
       const expiry = new Date(`${key}T00:00:00`);
       const days = Math.round((expiry.getTime() - today.getTime()) / 86400000);
+      const pack = resolveUnitsPerPack(p) || 0;
       const base = mapInsightRow({
         productId: p.id,
         name: p.name,
         sku: p.sku,
         stock: p.stock,
         looseQty: p.loose_qty,
+        unitsPerPack: pack > 1 ? pack : undefined,
         batchNo: p.batch_no,
         expiryDate: key,
         daysUntilExpiry: days,
@@ -166,6 +171,7 @@ export function computeStockInsights(db) {
       sku: p.sku || '',
       stock: strips,
       looseQty: loose,
+      unitsPerPack: pack > 1 ? pack : undefined,
       reorderLevel: reorder,
       suggestQty,
       reason: tablets <= 0 ? 'out' : hasExpiring ? 'low_expiring' : 'low',
@@ -195,6 +201,10 @@ export function computeStockInsights(db) {
     counts,
     expiredRows,
     expiringRows,
-    purchaseSuggestions: purchaseSuggestions.slice(0, 30),
+    purchaseSuggestions: purchaseSuggestions.slice(
+      0,
+      Math.min(500, Math.max(1, Number(suggestionLimit) || 100))
+    ),
+    purchaseSuggestionsTotal: purchaseSuggestions.length,
   };
 }

@@ -91,6 +91,9 @@ interface AnalyticsSummaryResponse {
   trend: AnalyticsTrendRow[];
   topProducts: AnalyticsTopProduct[];
   bills: AnalyticsBill[];
+  billsTotal?: number;
+  billsTruncated?: boolean;
+  billLimit?: number;
 }
 
 interface SaleReturnItem {
@@ -257,7 +260,7 @@ export default function Analytics() {
     setLoading(true);
     setSelectedBillId(null);
     api
-      .getAnalyticsSummary(range)
+      .getAnalyticsSummary({ ...range, tz: timezone, billLimit: 2000 })
       .then((res: AnalyticsSummaryResponse) => {
         if (!cancelled) setData(res);
       })
@@ -273,14 +276,14 @@ export default function Analytics() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range.from, range.to, range.prevFrom, range.prevTo, refreshKey]);
+  }, [range.from, range.to, range.prevFrom, range.prevTo, refreshKey, timezone]);
 
   useEffect(() => {
     let cancelled = false;
     setReturnsLoading(true);
     setSelectedReturnId(null);
     api
-      .getSaleReturnsReport({ from: range.from, to: range.to })
+      .getSaleReturnsReport({ from: range.from, to: range.to, tz: timezone })
       .then((res: SaleReturnsData) => {
         if (!cancelled) setSaleReturns(res);
       })
@@ -300,14 +303,14 @@ export default function Analytics() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range.from, range.to, refreshKey]);
+  }, [range.from, range.to, refreshKey, timezone]);
 
   useEffect(() => {
     if (activeTab !== 'compare') return;
     let cancelled = false;
     setCompareLoading(true);
     api
-      .getSalePurchaseReport({ from: range.from, to: range.to })
+      .getSalePurchaseReport({ from: range.from, to: range.to, tz: timezone })
       .then((res: CompareData) => {
         if (!cancelled) setCompare(res);
       })
@@ -327,7 +330,7 @@ export default function Analytics() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, range.from, range.to, refreshKey]);
+  }, [activeTab, range.from, range.to, refreshKey, timezone]);
 
   const showProfit = canViewProfit && (data ? data.showProfit : true);
   const metrics = data?.metrics ?? EMPTY_METRICS;
@@ -458,7 +461,7 @@ export default function Analytics() {
       generatedAt: formatDate(new Date(), 'long'),
       grossRevenue: metrics.grossRevenue,
       totalRevenue: metrics.totalRevenue,
-      totalProfit: metrics.totalProfit,
+      totalProfit: showProfit ? metrics.totalProfit : 0,
       totalRefunds: metrics.totalRefunds,
       totalTransactions: metrics.totalTransactions,
       totalReturns: metrics.totalReturns,
@@ -471,6 +474,10 @@ export default function Analytics() {
         total: inv.total,
       })),
       topProducts: topProducts.slice(0, 10),
+      showProfit,
+      billsNote: data?.billsTruncated
+        ? `showing ${periodBills.length} of ${data.billsTotal ?? periodBills.length} (totals use full period)`
+        : undefined,
     };
     setPreviewTitle('Sales Report');
     setPreviewHtml(renderA4ReportHtml(report, settings, logoUrl));
@@ -791,6 +798,11 @@ export default function Analytics() {
         {activeTab === 'bills' && (
           <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden lg:grid-cols-[1.4fr_1fr]">
             <div className="app-h-scroll min-h-0 flex-1 border-b lg:border-b-0 lg:border-r">
+              {data?.billsTruncated ? (
+                <p className="border-b bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground">
+                  Showing {periodBills.length} of {data.billsTotal} bills — metric totals still use the full period.
+                </p>
+              ) : null}
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">

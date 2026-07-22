@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
+import { usePOS } from '@/contexts/POSContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -36,8 +37,10 @@ import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { SectionPanel } from '@/components/SectionPanel';
+import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import type { PayableBalanceRow, SupplierPaymentMethod } from '@/types/pos';
@@ -66,8 +69,11 @@ type PayableLedger = {
 
 export default function Payables() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { can } = usePermissions();
+  const { ensureLoaded } = usePOS();
   const { formatMoney, formatDate } = useShopLocale();
+  const { dayClosed } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
 
@@ -75,6 +81,7 @@ export default function Payables() {
   const [ledger, setLedger] = useState<PayableLedger | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [withBalanceOnly, setWithBalanceOnly] = useState(true);
   const [loading, setLoading] = useState(true);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [payAmount, setPayAmount] = useState('');
@@ -88,7 +95,11 @@ export default function Payables() {
   const loadBalances = useCallback(async () => {
     setLoading(true);
     try {
-      setBalances(await api.getPayableBalances());
+      setBalances(
+        (await api.getPayableBalances(
+          withBalanceOnly ? { withBalance: true } : undefined
+        )) as PayableBalanceRow[]
+      );
     } catch (error: unknown) {
       toast({
         title: 'Failed to load payables',
@@ -98,7 +109,7 @@ export default function Payables() {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, withBalanceOnly]);
 
   const loadLedger = useCallback(
     async (supplierId: string) => {
@@ -123,6 +134,11 @@ export default function Payables() {
   }, [loadBalances]);
 
   useEffect(() => {
+    const fromUrl = searchParams.get('supplierId');
+    if (fromUrl) setSelectedId(fromUrl);
+  }, [searchParams]);
+
+  useEffect(() => {
     if (selectedId) void loadLedger(selectedId);
     else setLedger(null);
   }, [selectedId, loadLedger]);
@@ -138,6 +154,10 @@ export default function Payables() {
   }, [balances, searchTerm]);
 
   const totalOutstanding = useMemo(() => balances.reduce((s, b) => s + b.balance, 0), [balances]);
+  const totalOverdue = useMemo(
+    () => balances.reduce((s, b) => s + (Number(b.overdue) || 0), 0),
+    [balances]
+  );
 
   const selectSupplier = (id: string) => {
     setSelectedId(id);
@@ -146,12 +166,30 @@ export default function Payables() {
     setPayMethod('cash');
   };
 
-  const handlePay = async () => {
-    if (!selectedId || !can('payables.pay')) return;
+  const handlePay = useCallback(async () => {
+    if (!selectedId || !can('payables.pay') || !ledger || paying) return;
     const amount = parseFloat(payAmount);
     if (!amount || amount <= 0) {
       toast({ title: 'Enter a valid amount', variant: 'destructive' });
       return;
+    }
+    if (!(ledger.balance > 0.001)) {
+      toast({ title: 'No outstanding balance', variant: 'destructive' });
+      return;
+    }
+    if (amount > ledger.balance + 0.001) {
+      toast({
+        title: 'Amount exceeds balance',
+        description: `Due is ${formatMoney(ledger.balance)}`,
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (dayClosed) {
+      toast({
+        title: 'Day already closed',
+        description: 'Payment will still save — reopen day close if needed.',
+      });
     }
     setPaying(true);
     try {
@@ -161,10 +199,14 @@ export default function Payables() {
         method: payMethod,
         notes: payNotes.trim() || undefined,
       });
-      toast({ title: 'Supplier payment recorded' });
+      toast({ title: 'Supplier payment recorded · bills updated' });
       setPayAmount('');
       setPayNotes('');
-      await Promise.all([loadBalances(), loadLedger(selectedId)]);
+      await Promise.all([
+        loadBalances(),
+        loadLedger(selectedId),
+        ensureLoaded(['purchases', 'suppliers'], true),
+      ]);
     } catch (error: unknown) {
       toast({
         title: 'Payment failed',
@@ -174,14 +216,32 @@ export default function Payables() {
     } finally {
       setPaying(false);
     }
-  };
+  }, [
+    selectedId,
+    can,
+    ledger,
+    payAmount,
+    payMethod,
+    payNotes,
+    paying,
+    dayClosed,
+    toast,
+    formatMoney,
+    loadBalances,
+    loadLedger,
+    ensureLoaded,
+  ]);
 
   const handleDeletePayment = async () => {
     if (!deletePaymentId || !can('payables.deletePayment')) return;
     try {
       await api.deleteSupplierPayment(deletePaymentId);
-      toast({ title: 'Payment deleted' });
-      await Promise.all([loadBalances(), selectedId ? loadLedger(selectedId) : Promise.resolve()]);
+      toast({ title: 'Payment deleted · bills reversed' });
+      await Promise.all([
+        loadBalances(),
+        selectedId ? loadLedger(selectedId) : Promise.resolve(),
+        ensureLoaded(['purchases', 'suppliers'], true),
+      ]);
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -192,6 +252,18 @@ export default function Payables() {
       setDeletePaymentId(null);
     }
   };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (deletePaymentId || paying) return;
+      if (e.key === 'F9') {
+        e.preventDefault();
+        void handlePay();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [deletePaymentId, paying, handlePay]);
 
   const handlePreviewStatement = () => {
     if (!ledger) return;
@@ -224,15 +296,25 @@ export default function Payables() {
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
+      {dayClosed && (
+        <div className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+          Today is day-closed — payments still save; reopen Day Close if needed.
+        </div>
+      )}
       <PageTitleBar
         title="Supplier Payables"
         icon={HandCoins}
-        subtitle="Purchases · Returns · Payments"
+        subtitle="Payments update purchase bill status · FIFO allocation"
         actions={
           <>
           <Badge variant="secondary" className="h-8 px-3 font-semibold tabular-nums">
             Payable {formatMoney(totalOutstanding)}
           </Badge>
+          {totalOverdue > 0 && (
+            <Badge variant="destructive" className="h-8 px-3 font-semibold tabular-nums">
+              Overdue {formatMoney(totalOverdue)}
+            </Badge>
+          )}
           <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void loadBalances()}>
             <RefreshCw className="h-3.5 w-3.5 mr-1" />
             Refresh
@@ -253,7 +335,7 @@ export default function Payables() {
               Creditors · {filtered.length}
             </span>
           </div>
-          <div className="shrink-0 p-2 border-b">
+          <div className="shrink-0 p-2 border-b space-y-2">
             <div className="relative">
               <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -263,6 +345,15 @@ export default function Payables() {
                 className="h-8 pl-7 text-sm"
               />
             </div>
+            <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                className="rounded border"
+                checked={withBalanceOnly}
+                onChange={(e) => setWithBalanceOnly(e.target.checked)}
+              />
+              With balance only
+            </label>
           </div>
           <div className="app-h-scroll min-h-0 flex-1">
             {loading ? (
@@ -274,13 +365,14 @@ export default function Payables() {
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
                     <TableHead className="h-8 text-xs">Supplier</TableHead>
+                    <TableHead className="h-8 text-right text-xs hidden sm:table-cell">Overdue</TableHead>
                     <TableHead className="h-8 text-right text-xs">Balance</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {filtered.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={2} className="h-20 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={3} className="h-20 text-center text-sm text-muted-foreground">
                         No supplier activity yet.
                       </TableCell>
                     </TableRow>
@@ -298,6 +390,15 @@ export default function Payables() {
                           <div className="font-medium">{row.supplierName}</div>
                           <div className="text-[10px] text-muted-foreground font-mono">{row.phone}</div>
                         </TableCell>
+                        <TableCell className="py-1.5 text-right tabular-nums text-xs hidden sm:table-cell">
+                          {(row.overdue || 0) > 0 ? (
+                            <span className="text-destructive font-semibold">
+                              {formatMoney(row.overdue || 0)}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </TableCell>
                         <TableCell className="py-1.5 text-right font-bold tabular-nums">
                           {formatMoney(row.balance)}
                         </TableCell>
@@ -311,7 +412,7 @@ export default function Payables() {
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden">
-          {ledger && can('payables.pay') && ledger.balance > 0 ? (
+          {ledger && can('payables.pay') && ledger.balance > 0.001 ? (
             <SectionPanel
               tone="money"
               title={`Pay · ${ledger.supplierName}`}
@@ -384,20 +485,18 @@ export default function Payables() {
                   </Button>
                 </div>
             </SectionPanel>
+          ) : ledger ? (
+            <div className="shrink-0 rounded-md border bg-card px-3 py-2 text-sm">
+              <p className="font-semibold">{ledger.supplierName}</p>
+              <p className="text-xs text-muted-foreground">
+                {ledger.balance < -0.001
+                  ? `Supplier credit ${formatMoney(Math.abs(ledger.balance))} (returns/payments above dues)`
+                  : 'Settled — no outstanding payable'}
+              </p>
+            </div>
           ) : (
-            <div className="shrink-0 rounded-md border bg-card">
-              <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
-                {ledger ? (
-                  <>
-                    Ledger · {ledger.supplierName}
-                    <Badge variant="outline" className="ml-2 normal-case font-semibold tabular-nums">
-                      Due {formatMoney(ledger.balance)}
-                    </Badge>
-                  </>
-                ) : (
-                  'Select a supplier'
-                )}
-              </div>
+            <div className="shrink-0 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              Select a supplier to pay or view statement.
             </div>
           )}
 
@@ -482,12 +581,16 @@ export default function Payables() {
         </div>
       </div>
 
+      <HotkeyBar hint="Supplier Payables">
+        <Hotkey keys="F9" label="Pay supplier" />
+      </HotkeyBar>
+
       <AlertDialog open={!!deletePaymentId} onOpenChange={(o) => !o && setDeletePaymentId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete supplier payment?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will increase the supplier&apos;s payable balance again.
+              Reverses FIFO allocation on purchase bills and increases payable balance again.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

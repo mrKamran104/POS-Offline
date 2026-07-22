@@ -4,6 +4,7 @@ export type StockInsightRow = {
   sku: string;
   stock: number;
   looseQty?: number;
+  unitsPerPack?: number;
   batchNo?: string;
   expiryDate?: string | null;
   daysUntilExpiry?: number | null;
@@ -15,6 +16,7 @@ export type PurchaseSuggestion = {
   sku: string;
   stock: number;
   looseQty?: number;
+  unitsPerPack?: number;
   reorderLevel: number;
   suggestQty: number;
   reason: 'out' | 'low' | 'low_expiring';

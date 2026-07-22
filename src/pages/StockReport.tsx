@@ -82,11 +82,12 @@ type LedgerMovement = {
 };
 
 type LedgerData = {
-  product: { id: string; name: string; sku: string; stock: number };
+  product: { id: string; name: string; sku: string; stock: number; looseQty?: number };
   from: string | null;
   to: string | null;
   rows: LedgerMovement[];
   closingBalance: number;
+  openingBalance?: number;
 };
 
 const STOCK_FILTERS = ['all', 'low', 'out', 'expired', 'expiring', 'missingExpiry', 'dead'] as const;
@@ -99,16 +100,8 @@ const TYPE_LABELS: Record<string, string> = {
   sale: 'Sale',
   sale_return: 'Sale return',
   adjustment: 'Adjustment',
+  opening: 'Opening',
 };
-
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function monthStart() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-}
 
 function stockStatus(r: StockRow, filter: string): string {
   if (r.out) return 'Out';
@@ -120,9 +113,24 @@ function stockStatus(r: StockRow, filter: string): string {
   return 'OK';
 }
 
+function formatStockQty(r: StockRow): string {
+  const strips = Number(r.stock) || 0;
+  const loose = Number(r.looseQty) || 0;
+  const pack = Number(r.unitsPerPack) || 0;
+  if (pack > 1) {
+    return formatLooseStockDisplay(strips, loose, pack, 'Tab');
+  }
+  if (loose > 0) {
+    if (strips > 0) return `${strips} + ${loose} Tab`;
+    return `${loose} Tab`;
+  }
+  return String(strips);
+}
+
 export default function StockReport() {
   const { canViewCostPrice } = usePermissions();
-  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
+  const { formatMoney, formatDate, showBatchExpiry, todayKey, monthStartKey, timezone } =
+    useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -142,8 +150,8 @@ export default function StockReport() {
   const [productCatalog, setProductCatalog] = useState<StockRow[]>([]);
   const [productSearch, setProductSearch] = useState('');
   const [selectedProductId, setSelectedProductId] = useState('');
-  const [ledgerFrom, setLedgerFrom] = useState(monthStart);
-  const [ledgerTo, setLedgerTo] = useState(todayKey);
+  const [ledgerFrom, setLedgerFrom] = useState(() => monthStartKey());
+  const [ledgerTo, setLedgerTo] = useState(() => todayKey());
   const [ledger, setLedger] = useState<LedgerData | null>(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
 
@@ -282,6 +290,7 @@ export default function StockReport() {
         productId: selectedProductId,
         from: ledgerFrom || undefined,
         to: ledgerTo || undefined,
+        tz: timezone,
       })) as LedgerData;
       setLedger(res);
     } catch (error: unknown) {
@@ -293,11 +302,26 @@ export default function StockReport() {
     } finally {
       setLedgerLoading(false);
     }
-  }, [selectedProductId, ledgerFrom, ledgerTo, toast]);
+  }, [selectedProductId, ledgerFrom, ledgerTo, timezone, toast]);
 
   useEffect(() => {
     if (mode === 'ledger') void loadLedger();
   }, [mode, loadLedger]);
+
+  const filteredTotals = useMemo(() => {
+    return filteredInventory.reduce(
+      (acc, r) => {
+        acc.qty += Number(r.stock) || 0;
+        if (Number(r.unitsPerPack) > 1 && Number(r.looseQty) > 0) {
+          acc.qty += Number(r.looseQty) / Number(r.unitsPerPack);
+        }
+        acc.stockValue += Number(r.stockValue) || 0;
+        acc.retailValue += Number(r.retailValue) || 0;
+        return acc;
+      },
+      { qty: 0, stockValue: 0, retailValue: 0 }
+    );
+  }, [filteredInventory]);
 
   const handlePreview = () => {
     if (mode === 'inventory') {
@@ -316,6 +340,9 @@ export default function StockReport() {
         { key: 'expiry', label: 'Expiry' },
         { key: 'status', label: 'Status' },
       ];
+      const hasLoose = filteredInventory.some(
+        (r) => (Number(r.unitsPerPack) || 0) > 1 || (Number(r.looseQty) || 0) > 0
+      );
       setPreviewHtml(
         buildSimpleA4TableHtml({
           title: 'Stock Report',
@@ -327,16 +354,20 @@ export default function StockReport() {
           rows: filteredInventory.map((r) => ({
             name: r.name,
             sku: r.sku,
-            stock: r.stock,
+            stock: formatStockQty(r),
             costPrice: formatMoney(r.costPrice),
             stockValue: formatMoney(r.stockValue),
             sellingPrice: formatMoney(r.sellingPrice),
             expiry: r.expiryDate || '—',
             status: stockStatus(r, filter),
           })),
-          footerNote: `Total qty ${data.totals.qty}${
-            canViewCostPrice ? ` · Stock value ${formatMoney(data.totals.stockValue)}` : ''
-          } · Retail ${formatMoney(data.totals.retailValue)}`,
+          footerNote: hasLoose
+            ? `Qty shown as Str + Tab · ${filteredInventory.length} line(s)${
+                canViewCostPrice ? ` · Stock value ${formatMoney(filteredTotals.stockValue)}` : ''
+              } · Retail ${formatMoney(filteredTotals.retailValue)}`
+            : `Total qty ${Math.round(filteredTotals.qty * 1000) / 1000}${
+                canViewCostPrice ? ` · Stock value ${formatMoney(filteredTotals.stockValue)}` : ''
+              } · Retail ${formatMoney(filteredTotals.retailValue)}`,
         })
       );
       setPreviewOpen(true);
@@ -367,7 +398,11 @@ export default function StockReport() {
           balance: r.balance,
           note: r.note || '',
         })),
-        footerNote: `Closing balance ${ledger.closingBalance} · On hand ${ledger.product.stock}`,
+        footerNote: `Closing balance ${ledger.closingBalance} · On hand ${
+          Number(ledger.product.looseQty) > 0
+            ? `${ledger.product.stock} Str + ${ledger.product.looseQty} Tab`
+            : ledger.product.stock
+        }`,
       })
     );
     setPreviewOpen(true);
@@ -474,7 +509,7 @@ export default function StockReport() {
                       sku: r.sku || '',
                       name: r.name,
                       category: r.category || '',
-                      stock: r.stock,
+                      stock: formatStockQty(r),
                       expiry: r.expiryDate || '',
                       status: stockStatus(r, filter),
                       costPrice: r.costPrice ?? '',
@@ -612,15 +647,15 @@ export default function StockReport() {
                 {filteredInventory.length !== data.count ? ` / ${data.count}` : ''}
               </Badge>
               <Badge variant="outline" className="h-7 tabular-nums">
-                Qty {data.totals.qty}
+                Qty {Math.round(filteredTotals.qty * 1000) / 1000}
               </Badge>
               {canViewCostPrice && (
                 <Badge variant="outline" className="h-7 tabular-nums">
-                  Cost value {formatMoney(data.totals.stockValue)}
+                  Cost value {formatMoney(filteredTotals.stockValue)}
                 </Badge>
               )}
               <Badge variant="outline" className="h-7 tabular-nums">
-                Retail {formatMoney(data.totals.retailValue)}
+                Retail {formatMoney(filteredTotals.retailValue)}
               </Badge>
             </div>
           )}
@@ -676,14 +711,7 @@ export default function StockReport() {
                           </TableCell>
                           <TableCell className="py-1.5 font-mono text-xs">{r.sku}</TableCell>
                           <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                            {r.unitsPerPack && r.unitsPerPack > 1
-                              ? formatLooseStockDisplay(
-                                  r.stock,
-                                  r.looseQty ?? 0,
-                                  r.unitsPerPack,
-                                  'Tab'
-                                )
-                              : r.stock}
+                            {formatStockQty(r)}
                           </TableCell>
                           {canViewCostPrice && (
                             <>

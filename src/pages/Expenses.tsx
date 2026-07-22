@@ -1,10 +1,11 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
 import {
   Table,
   TableBody,
@@ -30,14 +31,19 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Save, Trash2, Loader2, Receipt } from 'lucide-react';
+import { Save, Trash2, Loader2, Receipt, Eye, Download, Pencil, RefreshCw } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
+import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { ListLoadingOverlay, ListEmptyRow } from '@/components/list';
+import { buildSimpleA4TableHtml } from '@/lib/print';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
+import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import type { Expense } from '@/types/pos';
 
 const CATEGORIES = [
@@ -49,29 +55,101 @@ const CATEGORIES = [
   { value: 'other', label: 'Other' },
 ] as const;
 
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
+const METHODS = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'card', label: 'Card' },
+  { value: 'bank', label: 'Bank' },
+] as const;
+
+type ExpenseTotals = {
+  count: number;
+  total: number;
+  cashTotal: number;
+  cardTotal: number;
+  bankTotal: number;
+  byCategory: { category: string; amount: number }[];
+};
+
+type ExpenseListResponse = {
+  from: string | null;
+  to: string | null;
+  rows: Expense[];
+  totals: ExpenseTotals;
+};
+
+function categoryLabel(value: string) {
+  return CATEGORIES.find((c) => c.value === value)?.label || value;
+}
+
+function round2(n: number) {
+  return Math.round(n * 100) / 100;
 }
 
 export default function Expenses() {
   const { can } = usePermissions();
-  const { formatMoney } = useShopLocale();
+  const { formatMoney, formatDate, todayKey, monthStartKey } = useShopLocale();
+  const { dayClosed } = useDayClosedStatus();
+  const { settings } = usePrintAssets();
   const { toast } = useToast();
 
   const [rows, setRows] = useState<Expense[]>([]);
+  const [totals, setTotals] = useState<ExpenseTotals | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const [from, setFrom] = useState(() => monthStartKey());
+  const [to, setTo] = useState(() => todayKey());
+  const [filterCategory, setFilterCategory] = useState('all');
+  const [filterMethod, setFilterMethod] = useState('all');
+
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [category, setCategory] = useState('misc');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('cash');
-  const [expenseDate, setExpenseDate] = useState(todayKey);
+  const [expenseDate, setExpenseDate] = useState(() => todayKey());
+  const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
+
+  const resetForm = useCallback(() => {
+    setEditingId(null);
+    setCategory('misc');
+    setDescription('');
+    setAmount('');
+    setMethod('cash');
+    setExpenseDate(todayKey());
+    setNotes('');
+  }, [todayKey]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setRows(await api.getExpenses());
+      const res = (await api.getExpenses({
+        from: from || undefined,
+        to: to || undefined,
+        category: filterCategory !== 'all' ? filterCategory : undefined,
+        method: filterMethod !== 'all' ? filterMethod : undefined,
+      })) as ExpenseListResponse | Expense[];
+      // Back-compat if server still returns a bare array
+      if (Array.isArray(res)) {
+        setRows(res);
+        const cash = res
+          .filter((r) => (r.method || 'cash') === 'cash')
+          .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+        setTotals({
+          count: res.length,
+          total: round2(res.reduce((s, r) => s + (Number(r.amount) || 0), 0)),
+          cashTotal: round2(cash),
+          cardTotal: 0,
+          bankTotal: 0,
+          byCategory: [],
+        });
+      } else {
+        setRows(res.rows || []);
+        setTotals(res.totals || null);
+      }
     } catch (error: unknown) {
       toast({
         title: 'Failed to load expenses',
@@ -81,51 +159,93 @@ export default function Expenses() {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [from, to, filterCategory, filterMethod, toast]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const handleSave = async () => {
+  const startEdit = (r: Expense) => {
+    setEditingId(r.id);
+    setCategory(r.category || 'misc');
+    setDescription(r.description || '');
+    setAmount(String(r.amount ?? ''));
+    setMethod(r.method || 'cash');
+    setExpenseDate(r.expenseDate || todayKey());
+    setNotes(r.notes || '');
+  };
+
+  const handleSave = useCallback(async () => {
     if (!can('expenses.create')) return;
-    const amt = parseFloat(amount);
+    const amt = round2(parseFloat(amount));
     if (!(amt > 0)) {
       toast({ title: 'Enter a valid amount', variant: 'destructive' });
       return;
     }
+    if (dayClosed && expenseDate === todayKey()) {
+      toast({
+        title: 'Day already closed',
+        description: editingId
+          ? 'Edit will still save — Day Close drawer may be stale until reopen.'
+          : 'Expense will still save — reopen the day from Day Close if needed.',
+      });
+    }
     setSaving(true);
     try {
-      await api.createExpense({
+      const payload = {
         category,
         description: description.trim(),
         amount: amt,
         method,
         expenseDate,
-      });
-      toast({ title: 'Expense saved' });
-      setDescription('');
-      setAmount('');
-      setCategory('misc');
-      setMethod('cash');
-      setExpenseDate(todayKey());
+        notes: notes.trim() || undefined,
+      };
+      if (editingId) {
+        await api.updateExpense(editingId, payload);
+        toast({ title: 'Expense updated' });
+      } else {
+        await api.createExpense(payload);
+        toast({ title: 'Expense saved' });
+      }
+      resetForm();
       await load();
     } catch (error: unknown) {
       toast({
-        title: 'Save failed',
+        title: editingId ? 'Update failed' : 'Save failed',
         description: getErrorMessage(error),
         variant: 'destructive',
       });
     } finally {
       setSaving(false);
     }
-  };
+  }, [
+    can,
+    amount,
+    dayClosed,
+    expenseDate,
+    todayKey,
+    editingId,
+    category,
+    description,
+    method,
+    notes,
+    toast,
+    resetForm,
+    load,
+  ]);
 
   const handleDelete = async () => {
     if (!deleteTarget || !can('expenses.delete')) return;
+    if (dayClosed && deleteTarget.expenseDate === todayKey()) {
+      toast({
+        title: 'Day already closed',
+        description: 'Deleting this expense may drift Day Close cash totals until reopen.',
+      });
+    }
     try {
       await api.deleteExpense(deleteTarget.id);
       toast({ title: 'Expense deleted' });
+      if (editingId === deleteTarget.id) resetForm();
       await load();
     } catch (error: unknown) {
       toast({
@@ -140,108 +260,313 @@ export default function Expenses() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (deleteTarget) return;
+      if (deleteTarget || previewOpen) return;
       if (e.key === 'F9') {
         e.preventDefault();
-        void handleSave();
+        if (!saving) void handleSave();
+      }
+      if (e.key === 'Escape' && editingId) {
+        e.preventDefault();
+        resetForm();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, saving]);
+  }, [deleteTarget, previewOpen, saving, handleSave, editingId, resetForm]);
+
+  const periodLabel = useMemo(
+    () => `${from || '…'} → ${to || '…'}`,
+    [from, to]
+  );
+
+  const handlePreview = () => {
+    setPreviewHtml(
+      buildSimpleA4TableHtml({
+        title: 'Expense Register',
+        subtitle: `${periodLabel} · ${totals?.count ?? rows.length} entries · Total ${formatMoney(totals?.total ?? 0)} · Cash ${formatMoney(totals?.cashTotal ?? 0)}`,
+        shopName: settings?.companyName || 'Payilo POS',
+        columns: [
+          { key: 'expenseNumber', label: '#' },
+          { key: 'expenseDate', label: 'Date' },
+          { key: 'category', label: 'Category' },
+          { key: 'description', label: 'Description' },
+          { key: 'amount', label: 'Amount', align: 'right' },
+          { key: 'method', label: 'Method' },
+          { key: 'notes', label: 'Notes' },
+        ],
+        rows: rows.map((r) => ({
+          expenseNumber: r.expenseNumber,
+          expenseDate: r.expenseDate,
+          category: categoryLabel(r.category),
+          description: r.description || '—',
+          amount: formatMoney(r.amount),
+          method: r.method || 'cash',
+          notes: r.notes || '—',
+        })),
+        footerNote: `Cash ${formatMoney(totals?.cashTotal ?? 0)} · Card ${formatMoney(totals?.cardTotal ?? 0)} · Bank ${formatMoney(totals?.bankTotal ?? 0)}`,
+        sections: totals?.byCategory?.length
+          ? [
+              {
+                title: 'By category',
+                columns: [
+                  { key: 'category', label: 'Category' },
+                  { key: 'amount', label: 'Amount', align: 'right' as const },
+                ],
+                rows: totals.byCategory.map((c) => ({
+                  category: categoryLabel(c.category),
+                  amount: formatMoney(c.amount),
+                })),
+              },
+            ]
+          : undefined,
+      })
+    );
+    setPreviewOpen(true);
+  };
+
+  const handleCsv = () => {
+    if (!rows.length) return;
+    const n = downloadCsv(
+      `expenses-${from || 'all'}_to_${to || 'all'}-${todayCsvStamp()}.csv`,
+      [
+        { key: 'expenseNumber', label: 'Expense #' },
+        { key: 'expenseDate', label: 'Date' },
+        { key: 'category', label: 'Category' },
+        { key: 'description', label: 'Description' },
+        { key: 'amount', label: 'Amount' },
+        { key: 'method', label: 'Method' },
+        { key: 'notes', label: 'Notes' },
+      ],
+      rows.map((r) => ({
+        expenseNumber: r.expenseNumber,
+        expenseDate: r.expenseDate,
+        category: r.category,
+        description: r.description || '',
+        amount: r.amount,
+        method: r.method || 'cash',
+        notes: r.notes || '',
+      }))
+    );
+    toast({ title: 'CSV exported', description: `${n} expense(s)` });
+  };
+
+  const canSave = can('expenses.create');
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Cash Book / Expenses"
         icon={Receipt}
-        subtitle="Shop expenses · Day-close aware"
+        subtitle="Expense register (cash out) · Day-close aware"
         actions={
-          can('expenses.create') ? (
+          <>
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void load()}>
+              <RefreshCw className="h-3.5 w-3.5 mr-1" />
+              Refresh
+            </Button>
             <Button
               type="button"
               size="sm"
-              className="h-8 font-bold"
-              disabled={saving}
-              onClick={() => void handleSave()}
+              variant="outline"
+              className="h-8"
+              disabled={!rows.length}
+              onClick={handlePreview}
             >
-              {saving ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
-              Save Expense
+              <Eye className="h-3.5 w-3.5 mr-1" />
+              Print
             </Button>
-          ) : undefined
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              disabled={!rows.length}
+              onClick={handleCsv}
+            >
+              <Download className="h-3.5 w-3.5 mr-1" />
+              CSV
+            </Button>
+            {canSave ? (
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 font-bold"
+                disabled={saving}
+                onClick={() => void handleSave()}
+              >
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5 mr-1" />
+                )}
+                {editingId ? 'Update Expense' : 'Save Expense'}
+              </Button>
+            ) : undefined}
+          </>
         }
       />
 
+      <div className="shrink-0 flex flex-wrap gap-2 items-end rounded-md border bg-card p-2.5">
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">From</Label>
+          <Input
+            type="date"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+            className="h-9 w-[150px]"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">To</Label>
+          <Input
+            type="date"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            className="h-9 w-[150px]"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">Category</Label>
+          <Select value={filterCategory} onValueChange={setFilterCategory}>
+            <SelectTrigger className="h-9 w-[140px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All</SelectItem>
+              {CATEGORIES.map((c) => (
+                <SelectItem key={c.value} value={c.value}>
+                  {c.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">Method</Label>
+          <Select value={filterMethod} onValueChange={setFilterMethod}>
+            <SelectTrigger className="h-9 w-[120px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All</SelectItem>
+              {METHODS.map((m) => (
+                <SelectItem key={m.value} value={m.value}>
+                  {m.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        {totals && (
+          <div className="flex flex-wrap gap-1.5 ml-auto">
+            <Badge variant="secondary" className="h-7 tabular-nums">
+              {totals.count} · {formatMoney(totals.total)}
+            </Badge>
+            <Badge variant="outline" className="h-7 tabular-nums">
+              Cash {formatMoney(totals.cashTotal)}
+            </Badge>
+            <Badge variant="outline" className="h-7 tabular-nums hidden sm:inline-flex">
+              Card {formatMoney(totals.cardTotal)}
+            </Badge>
+            <Badge variant="outline" className="h-7 tabular-nums hidden sm:inline-flex">
+              Bank {formatMoney(totals.bankTotal)}
+            </Badge>
+          </div>
+        )}
+      </div>
+
       <SectionPanel
         tone="expense"
-        title="New Expense"
+        title={editingId ? 'Edit Expense' : 'New Expense'}
         icon={Receipt}
-        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-5 gap-2.5"
+        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-6 gap-2.5"
       >
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs font-semibold">Category</Label>
-            <Select value={category} onValueChange={setCategory}>
-              <SelectTrigger className="h-9">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {CATEGORIES.map((c) => (
-                  <SelectItem key={c.value} value={c.value}>
-                    {c.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">Category</Label>
+          <Select value={category} onValueChange={setCategory} disabled={!canSave}>
+            <SelectTrigger className="h-9">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {CATEGORIES.map((c) => (
+                <SelectItem key={c.value} value={c.value}>
+                  {c.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex flex-col gap-1 col-span-2">
+          <Label className="text-xs font-semibold">Description</Label>
+          <Input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="h-9"
+            placeholder="What was paid…"
+            disabled={!canSave}
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">Amount</Label>
+          <Input
+            type="number"
+            min={0}
+            step="0.01"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            className="h-9"
+            disabled={!canSave}
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">Method</Label>
+          <Select value={method} onValueChange={setMethod} disabled={!canSave}>
+            <SelectTrigger className="h-9">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {METHODS.map((m) => (
+                <SelectItem key={m.value} value={m.value}>
+                  {m.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">Date</Label>
+          <Input
+            type="date"
+            value={expenseDate}
+            onChange={(e) => setExpenseDate(e.target.value)}
+            className="h-9"
+            disabled={!canSave}
+          />
+        </div>
+        <div className="flex flex-col gap-1 col-span-2 md:col-span-3">
+          <Label className="text-xs font-semibold">Notes</Label>
+          <Input
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            className="h-9"
+            placeholder="Optional note…"
+            disabled={!canSave}
+          />
+        </div>
+        {editingId && (
+          <div className="col-span-2 md:col-span-3 flex items-end gap-2">
+            <Button type="button" size="sm" variant="outline" className="h-9" onClick={resetForm}>
+              Cancel edit
+            </Button>
+            <span className="text-xs text-muted-foreground">Editing {editingId.slice(0, 8)}…</span>
           </div>
-          <div className="flex flex-col gap-1 col-span-2">
-            <Label className="text-xs font-semibold">Description</Label>
-            <Input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="h-9"
-              placeholder="What was paid…"
-              disabled={!can('expenses.create')}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs font-semibold">Amount</Label>
-            <Input
-              type="number"
-              min={0}
-              step="0.01"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="h-9"
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs font-semibold">Method</Label>
-            <Select value={method} onValueChange={setMethod}>
-              <SelectTrigger className="h-9">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="cash">Cash</SelectItem>
-                <SelectItem value="card">Card</SelectItem>
-                <SelectItem value="bank">Bank</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs font-semibold">Date</Label>
-            <Input
-              type="date"
-              value={expenseDate}
-              onChange={(e) => setExpenseDate(e.target.value)}
-              className="h-9"
-            />
-          </div>
+        )}
       </SectionPanel>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
           Expense Register · {rows.length}
+          {totals ? ` · ${periodLabel}` : ''}
         </div>
         <div className="app-h-scroll relative min-h-0 flex-1">
           {loading && <ListLoadingOverlay />}
@@ -254,35 +579,61 @@ export default function Expenses() {
                 <TableHead className="h-8 text-xs">Description</TableHead>
                 <TableHead className="h-8 text-xs text-right">Amount</TableHead>
                 <TableHead className="h-8 text-xs hidden sm:table-cell">Method</TableHead>
-                <TableHead className="h-8 w-10" />
+                <TableHead className="h-8 text-xs hidden md:table-cell">Notes</TableHead>
+                <TableHead className="h-8 w-16" />
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.length === 0 && !loading ? (
-                <ListEmptyRow colSpan={7} message="No expenses yet." />
+                <ListEmptyRow colSpan={8} message="No expenses in this range." />
               ) : (
                 rows.map((r) => (
-                  <TableRow key={r.id} className="text-sm">
+                  <TableRow
+                    key={r.id}
+                    className={`text-sm ${editingId === r.id ? 'bg-muted/40' : ''}`}
+                  >
                     <TableCell className="py-1.5 font-mono text-xs">{r.expenseNumber}</TableCell>
-                    <TableCell className="py-1.5 text-xs tabular-nums">{r.expenseDate}</TableCell>
-                    <TableCell className="py-1.5 capitalize text-xs">{r.category}</TableCell>
+                    <TableCell className="py-1.5 text-xs tabular-nums">
+                      {formatDate(r.expenseDate, 'date')}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-xs">{categoryLabel(r.category)}</TableCell>
                     <TableCell className="py-1.5">{r.description || '—'}</TableCell>
                     <TableCell className="py-1.5 text-right font-semibold tabular-nums">
                       {formatMoney(r.amount)}
                     </TableCell>
-                    <TableCell className="py-1.5 capitalize text-xs hidden sm:table-cell">{r.method}</TableCell>
+                    <TableCell className="py-1.5 capitalize text-xs hidden sm:table-cell">
+                      {r.method}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-xs text-muted-foreground hidden md:table-cell max-w-[160px] truncate">
+                      {r.notes || '—'}
+                    </TableCell>
                     <TableCell className="py-1.5">
-                      {can('expenses.delete') && (
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          className="h-7 w-7 text-destructive"
-                          onClick={() => setDeleteTarget(r)}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
+                      <div className="flex gap-0.5">
+                        {canSave && (
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7"
+                            onClick={() => startEdit(r)}
+                            aria-label="Edit"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {can('expenses.delete') && (
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7 text-destructive"
+                            onClick={() => setDeleteTarget(r)}
+                            aria-label="Delete"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))
@@ -292,8 +643,9 @@ export default function Expenses() {
         </div>
       </div>
 
-      <HotkeyBar hint="Cash Book / Expenses">
-        <Hotkey keys="F9" label="Save Expense" />
+      <HotkeyBar hint="Expense register · cash out only (full drawer on Day Close)">
+        <Hotkey keys="F9" label={editingId ? 'Update' : 'Save'} />
+        {editingId ? <Hotkey keys="Esc" label="Cancel edit" /> : null}
       </HotkeyBar>
 
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
@@ -303,6 +655,9 @@ export default function Expenses() {
             <AlertDialogDescription>
               Delete <strong>{deleteTarget?.expenseNumber}</strong> (
               {deleteTarget ? formatMoney(deleteTarget.amount) : ''})?
+              {dayClosed && deleteTarget?.expenseDate === todayKey()
+                ? ' This day is closed — Day Close cash totals may drift.'
+                : ''}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -316,6 +671,13 @@ export default function Expenses() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title="Expense Register"
+        html={previewHtml}
+      />
     </PageShell>
   );
 }

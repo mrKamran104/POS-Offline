@@ -48,15 +48,6 @@ type ItemProfitData = {
   showProfit: boolean;
 };
 
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function monthStart() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-}
-
 function marginPct(profit: number | undefined, revenue: number): string {
   if (profit == null || !revenue) return '—';
   return `${((profit / revenue) * 100).toFixed(1)}%`;
@@ -64,11 +55,11 @@ function marginPct(profit: number | undefined, revenue: number): string {
 
 export default function ItemProfit() {
   const { canViewProfit } = usePermissions();
-  const { formatMoney } = useShopLocale();
+  const { formatMoney, todayKey: shopToday, monthStartKey, timezone } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
-  const [from, setFrom] = useState(monthStart);
-  const [to, setTo] = useState(todayKey);
+  const [from, setFrom] = useState(() => monthStartKey());
+  const [to, setTo] = useState(() => shopToday());
   const [categoryFilter, setCategoryFilter] = useState('');
   const [data, setData] = useState<ItemProfitData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,7 +69,7 @@ export default function ItemProfit() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setData(await api.getItemProfitReport({ from, to }));
+      setData(await api.getItemProfitReport({ from, to, tz: timezone }));
     } catch (error: unknown) {
       toast({
         title: 'Failed to load item profit',
@@ -88,7 +79,7 @@ export default function ItemProfit() {
     } finally {
       setLoading(false);
     }
-  }, [from, to, toast]);
+  }, [from, to, timezone, toast]);
 
   useEffect(() => {
     void load();

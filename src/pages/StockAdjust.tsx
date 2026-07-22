@@ -47,15 +47,21 @@ const REASONS = [
   { value: 'lost', label: 'Lost' },
   { value: 'opening', label: 'Opening' },
   { value: 'adjustment', label: 'Adjustment' },
-  { value: 'expired', label: 'Expired disposal' },
   { value: 'other', label: 'Other' },
 ] as const;
 
 const REASON_OPTIONS = REASONS.map((r) => ({ value: r.value, label: r.label }));
 
-const REASON_LABELS: Record<string, string> = Object.fromEntries(
-  REASONS.map((r) => [r.value, r.label])
-);
+const REASON_LABELS: Record<string, string> = {
+  ...Object.fromEntries(REASONS.map((r) => [r.value, r.label])),
+  expired: 'Expired disposal',
+};
+
+const HISTORY_REASON_OPTIONS = [
+  { value: '', label: 'All reasons' },
+  ...REASON_OPTIONS,
+  { value: 'expired', label: 'Expired disposal' },
+];
 
 function formatDeltaCell(r: StockAdjustment) {
   const strip = Number(r.quantityDelta) || 0;
@@ -66,14 +72,25 @@ function formatDeltaCell(r: StockAdjustment) {
   return parts.length ? parts.join(' · ') : '0';
 }
 
+function isWholeNumber(n: number) {
+  return Number.isFinite(n) && Number.isInteger(n);
+}
+
+type AdjResponse = StockAdjustment & {
+  product?: { id: string; stock: number; looseQty?: number };
+};
+
 export default function StockAdjust() {
-  const { mergeProducts, patchProductStock } = usePOS();
+  const { mergeProducts, patchProductStock, applyProductStocks } = usePOS();
   const { can } = usePermissions();
   const { formatDate, showBatchExpiry } = useShopLocale();
   const { toast } = useToast();
 
   const [rows, setRows] = useState<StockAdjustment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [logSearch, setLogSearch] = useState('');
+  const [logSearchDebounced, setLogSearchDebounced] = useState('');
+  const [logReason, setLogReason] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [matches, setMatches] = useState<Product[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(false);
@@ -91,11 +108,17 @@ export default function StockAdjust() {
 
   const packQty = selectedProduct ? resolvePackQty(selectedProduct) : null;
   const stripMode = !!(packQty && packQty > 1);
+  const canCreate = can('stockAdjust.create');
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setRows(await api.getStockAdjustments());
+      setRows(
+        (await api.getStockAdjustments({
+          q: logSearchDebounced.trim() || undefined,
+          reason: logReason || undefined,
+        })) as StockAdjustment[]
+      );
     } catch (error: unknown) {
       toast({
         title: 'Failed to load adjustments',
@@ -105,7 +128,12 @@ export default function StockAdjust() {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, logSearchDebounced, logReason]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setLogSearchDebounced(logSearch), 250);
+    return () => window.clearTimeout(t);
+  }, [logSearch]);
 
   useEffect(() => {
     void load();
@@ -173,17 +201,22 @@ export default function StockAdjust() {
     stripMode && !Number.isNaN(looseDeltaNum) ? looseDeltaNum : 0;
   const hasAnyDelta = stripDeltaVal !== 0 || looseDeltaVal !== 0;
 
+  const showBatchPicker =
+    showBatchExpiry && !!selectedProduct && hasAnyDelta && productBatches.length > 0;
   const needsBatchPick =
-    showBatchExpiry &&
-    !!selectedProduct &&
-    hasAnyDelta &&
-    (stripDeltaVal < 0 || looseDeltaVal < 0) &&
-    productBatches.length > 0;
+    showBatchPicker && (stripDeltaVal < 0 || looseDeltaVal < 0);
 
   const batchOptions = useMemo(() => {
     const pack = packQty && packQty > 1 ? packQty : 0;
     return [
-      { value: '__pick__', label: batchesLoading ? 'Loading…' : 'Select batch' },
+      {
+        value: '__pick__',
+        label: batchesLoading
+          ? 'Loading…'
+          : needsBatchPick
+            ? 'Select batch'
+            : 'FEFO head (default)',
+      },
       ...productBatches.map((b) => {
         const qtyLabel =
           pack > 1
@@ -198,10 +231,10 @@ export default function StockAdjust() {
         };
       }),
     ];
-  }, [productBatches, packQty, batchesLoading, formatDate]);
+  }, [productBatches, packQty, batchesLoading, formatDate, needsBatchPick]);
 
-  const handleSave = async () => {
-    if (!can('stockAdjust.create')) return;
+  const handleSave = useCallback(async () => {
+    if (!canCreate) return;
     if (!selectedProduct || !hasAnyDelta) {
       toast({
         title: stripMode
@@ -211,27 +244,36 @@ export default function StockAdjust() {
       });
       return;
     }
+    if (!isWholeNumber(stripDeltaVal) || (stripMode && !isWholeNumber(looseDeltaVal))) {
+      toast({ title: 'Use whole numbers only', variant: 'destructive' });
+      return;
+    }
     if (needsBatchPick && !batchId) {
       toast({ title: 'Select batch to deduct from', variant: 'destructive' });
       return;
     }
     setSaving(true);
     try {
-      await api.createStockAdjustment({
+      const created = (await api.createStockAdjustment({
         productId: selectedProduct.id,
         quantityDelta: stripDeltaVal || 0,
         looseQtyDelta: stripMode ? looseDeltaVal || 0 : undefined,
         reason,
         notes: notes.trim() || undefined,
-        batchId: needsBatchPick ? batchId : undefined,
-      });
-      patchProductStock([
-        {
-          productId: selectedProduct.id,
-          delta: stripDeltaVal || 0,
-          looseDelta: stripMode ? looseDeltaVal || 0 : undefined,
-        },
-      ]);
+        batchId: showBatchPicker && batchId ? batchId : undefined,
+      })) as AdjResponse;
+
+      if (created.product) {
+        applyProductStocks([created.product]);
+      } else {
+        patchProductStock([
+          {
+            productId: selectedProduct.id,
+            delta: stripDeltaVal || 0,
+            looseDelta: stripMode ? looseDeltaVal || 0 : undefined,
+          },
+        ]);
+      }
       toast({ title: 'Stock adjusted' });
       setSelectedProduct(null);
       setQtyDelta('');
@@ -250,19 +292,41 @@ export default function StockAdjust() {
     } finally {
       setSaving(false);
     }
-  };
+  }, [
+    canCreate,
+    selectedProduct,
+    hasAnyDelta,
+    stripMode,
+    stripDeltaVal,
+    looseDeltaVal,
+    needsBatchPick,
+    batchId,
+    showBatchPicker,
+    reason,
+    notes,
+    toast,
+    applyProductStocks,
+    patchProductStock,
+    load,
+  ]);
 
   const handleDelete = async () => {
     if (!deleteTarget || !can('stockAdjust.delete')) return;
     try {
-      await api.deleteStockAdjustment(deleteTarget.id);
-      patchProductStock([
-        {
-          productId: deleteTarget.productId,
-          delta: -deleteTarget.quantityDelta,
-          looseDelta: -(Number(deleteTarget.looseQtyDelta) || 0) || undefined,
-        },
-      ]);
+      const res = (await api.deleteStockAdjustment(deleteTarget.id)) as {
+        product?: { id: string; stock: number; looseQty?: number };
+      };
+      if (res?.product) {
+        applyProductStocks([res.product]);
+      } else {
+        patchProductStock([
+          {
+            productId: deleteTarget.productId,
+            delta: -deleteTarget.quantityDelta,
+            looseDelta: -(Number(deleteTarget.looseQtyDelta) || 0) || undefined,
+          },
+        ]);
+      }
       toast({ title: 'Adjustment deleted · stock reversed' });
       await load();
     } catch (error: unknown) {
@@ -278,7 +342,7 @@ export default function StockAdjust() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (deleteTarget) return;
+      if (deleteTarget || saving || !canCreate) return;
       if (e.key === 'F9') {
         e.preventDefault();
         void handleSave();
@@ -286,8 +350,7 @@ export default function StockAdjust() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, selectedProduct, saving, qtyDelta, looseDelta, batchId]);
+  }, [deleteTarget, saving, canCreate, handleSave]);
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
@@ -296,12 +359,12 @@ export default function StockAdjust() {
         icon={SlidersHorizontal}
         subtitle="Damage · Lost · Opening · Expired disposal · Strip / loose"
         actions={
-          can('stockAdjust.create') ? (
+          canCreate ? (
             <Button
               type="button"
               size="sm"
               className="h-8 font-bold"
-              disabled={saving || !selectedProduct}
+              disabled={saving || !selectedProduct || !hasAnyDelta}
               onClick={() => void handleSave()}
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
@@ -311,18 +374,20 @@ export default function StockAdjust() {
         }
       />
 
-      {showBatchExpiry && can('stockAdjust.create') && (
+      {showBatchExpiry && canCreate && (
         <ExpiredDisposalPanel
-          onDisposed={(productId, delta, looseDelta) => {
-            patchProductStock([{ productId, delta, looseDelta }]);
+          onDisposed={(productId, delta, looseDelta, product) => {
+            if (product) applyProductStocks([product]);
+            else patchProductStock([{ productId, delta, looseDelta }]);
             void load();
           }}
         />
       )}
 
-      {can('stockAdjust.create') && (
+      {canCreate && (
         <StockCountPanel
-          onPosted={() => {
+          onPosted={(products) => {
+            if (products?.length) applyProductStocks(products);
             void load();
           }}
         />
@@ -334,101 +399,135 @@ export default function StockAdjust() {
         icon={SlidersHorizontal}
         bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-2.5"
       >
-          <div className="flex flex-col gap-1 col-span-2 relative">
-            <Label className="text-xs font-semibold">Product</Label>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={searchTerm}
-                onChange={(e) => {
-                  setSearchTerm(e.target.value);
-                  setSelectedProduct(null);
-                }}
-                placeholder="Search name / SKU / barcode…"
-                className="h-9 pl-9"
-                disabled={!can('stockAdjust.create')}
-              />
-              {matchesLoading && (
-                <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
-              )}
-            </div>
-            {searchTerm.trim() && !selectedProduct && matches.length > 0 && (
-              <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-48 overflow-auto">
-                {matches.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="w-full text-left px-3 py-2 text-sm hover:bg-muted border-b last:border-0"
-                    onClick={() => pickProduct(p)}
-                  >
-                    <span className="font-medium">{p.name}</span>
-                    <span className="text-xs text-muted-foreground ml-2">
-                      {p.sku} · {formatProductStockLabel(p)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {selectedProduct && (
-              <p className="text-[10px] text-muted-foreground">
-                Selected · On hand{' '}
-                <strong>{formatProductStockLabel(selectedProduct)}</strong>
-                {stripMode && packQty ? (
-                  <span className="ml-1">({packQty} tabs / strip)</span>
-                ) : null}
-              </p>
+        <div className="flex flex-col gap-1 col-span-2 relative">
+          <Label className="text-xs font-semibold">Product</Label>
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={searchTerm}
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                setSelectedProduct(null);
+              }}
+              placeholder="Search name / SKU / barcode…"
+              className="h-9 pl-9"
+              disabled={!canCreate}
+            />
+            {matchesLoading && (
+              <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
             )}
           </div>
+          {searchTerm.trim() && !selectedProduct && matches.length > 0 && (
+            <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-48 overflow-auto">
+              {matches.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="w-full text-left px-3 py-2 text-sm hover:bg-muted border-b last:border-0"
+                  onClick={() => pickProduct(p)}
+                >
+                  <span className="font-medium">{p.name}</span>
+                  <span className="text-xs text-muted-foreground ml-2">
+                    {p.sku} · {formatProductStockLabel(p)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {selectedProduct && (
+            <p className="text-[10px] text-muted-foreground">
+              Selected · On hand{' '}
+              <strong>{formatProductStockLabel(selectedProduct)}</strong>
+              {stripMode && packQty ? (
+                <span className="ml-1">({packQty} tabs / strip)</span>
+              ) : null}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">
+            {stripMode ? 'Strips (+/−)' : 'Qty delta (+/−)'}
+          </Label>
+          <Input
+            type="number"
+            step="1"
+            value={qtyDelta}
+            onChange={(e) => setQtyDelta(e.target.value)}
+            placeholder={stripMode ? 'e.g. -1 or +2' : 'e.g. -2 or +5'}
+            className="h-9"
+            disabled={!canCreate}
+          />
+        </div>
+        {stripMode && (
           <div className="flex flex-col gap-1">
-            <Label className="text-xs font-semibold">
-              {stripMode ? 'Strips (+/−)' : 'Qty delta (+/−)'}
-            </Label>
+            <Label className="text-xs font-semibold">Tablets (+/−)</Label>
             <Input
               type="number"
               step="1"
-              value={qtyDelta}
-              onChange={(e) => setQtyDelta(e.target.value)}
-              placeholder={stripMode ? 'e.g. -1 or +2' : 'e.g. -2 or +5'}
+              value={looseDelta}
+              onChange={(e) => setLooseDelta(e.target.value)}
+              placeholder="e.g. -3 or +5"
               className="h-9"
+              disabled={!canCreate}
             />
           </div>
-          {stripMode && (
-            <div className="flex flex-col gap-1">
-              <Label className="text-xs font-semibold">Tablets (+/−)</Label>
-              <Input
-                type="number"
-                step="1"
-                value={looseDelta}
-                onChange={(e) => setLooseDelta(e.target.value)}
-                placeholder="e.g. -3 or +5"
-                className="h-9"
-              />
-            </div>
-          )}
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs font-semibold">Reason</Label>
-            <AppSelect value={reason} onChange={setReason} options={REASON_OPTIONS} />
+        )}
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs font-semibold">Reason</Label>
+          <AppSelect
+            value={reason}
+            onChange={setReason}
+            options={REASON_OPTIONS}
+            disabled={!canCreate}
+          />
+        </div>
+        {showBatchPicker && (
+          <div className="flex flex-col gap-1 col-span-2">
+            <Label className="text-xs font-semibold">
+              {needsBatchPick ? 'Deduct from batch' : 'Apply to batch (optional)'}
+            </Label>
+            <AppSelect
+              value={batchId || '__pick__'}
+              onChange={(v) => setBatchId(v === '__pick__' ? '' : v)}
+              options={batchOptions}
+              placeholder={batchesLoading ? 'Loading…' : 'Select batch'}
+              disabled={!canCreate}
+            />
           </div>
-          {needsBatchPick && (
-            <div className="flex flex-col gap-1 col-span-2">
-              <Label className="text-xs font-semibold">Deduct from batch</Label>
-              <AppSelect
-                value={batchId || '__pick__'}
-                onChange={(v) => setBatchId(v === '__pick__' ? '' : v)}
-                options={batchOptions}
-                placeholder={batchesLoading ? 'Loading…' : 'Select batch'}
-              />
-            </div>
-          )}
-          <div className="flex flex-col gap-1 col-span-2 md:col-span-4">
-            <Label className="text-xs font-semibold">Notes</Label>
-            <Input value={notes} onChange={(e) => setNotes(e.target.value)} className="h-9" placeholder="Optional" />
-          </div>
+        )}
+        <div className="flex flex-col gap-1 col-span-2 md:col-span-4">
+          <Label className="text-xs font-semibold">Notes</Label>
+          <Input
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            className="h-9"
+            placeholder="Optional"
+            disabled={!canCreate}
+          />
+        </div>
       </SectionPanel>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
-          Adjustment Log · {rows.length}
+        <div className="border-b bg-muted/50 px-3 py-1.5 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold uppercase text-muted-foreground">
+            Adjustment Log · {rows.length}
+          </span>
+          <div className="relative flex-1 min-w-[140px] max-w-[220px]">
+            <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={logSearch}
+              onChange={(e) => setLogSearch(e.target.value)}
+              placeholder="Filter log…"
+              className="h-7 pl-7 text-xs"
+            />
+          </div>
+          <div className="w-[160px]">
+            <AppSelect
+              value={logReason || ''}
+              onChange={setLogReason}
+              options={HISTORY_REASON_OPTIONS}
+            />
+          </div>
         </div>
         <div className="app-h-scroll min-h-0 flex-1">
           {loading ? (
@@ -442,7 +541,9 @@ export default function StockAdjust() {
                   <TableHead className="h-8 text-xs">#</TableHead>
                   <TableHead className="h-8 text-xs">Item</TableHead>
                   <TableHead className="h-8 text-xs text-center">Delta</TableHead>
+                  <TableHead className="h-8 text-xs hidden md:table-cell">Batch</TableHead>
                   <TableHead className="h-8 text-xs">Reason</TableHead>
+                  <TableHead className="h-8 text-xs hidden sm:table-cell">Loss</TableHead>
                   <TableHead className="h-8 text-xs hidden sm:table-cell">Date</TableHead>
                   <TableHead className="h-8 w-10" />
                 </TableRow>
@@ -450,7 +551,7 @@ export default function StockAdjust() {
               <TableBody>
                 {rows.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="h-20 text-center text-sm text-muted-foreground">
+                    <TableCell colSpan={8} className="h-20 text-center text-sm text-muted-foreground">
                       No adjustments yet.
                     </TableCell>
                   </TableRow>
@@ -459,6 +560,7 @@ export default function StockAdjust() {
                     const strip = Number(r.quantityDelta) || 0;
                     const loose = Number(r.looseQtyDelta) || 0;
                     const neg = strip < 0 || loose < 0;
+                    const loss = Number(r.lossValue) || 0;
                     return (
                       <TableRow key={r.id} className="text-sm">
                         <TableCell className="py-1.5 font-mono text-xs">{r.adjustmentNumber}</TableCell>
@@ -470,6 +572,9 @@ export default function StockAdjust() {
                         >
                           {formatDeltaCell(r)}
                         </TableCell>
+                        <TableCell className="py-1.5 text-xs font-mono hidden md:table-cell">
+                          {r.batchNo || '—'}
+                        </TableCell>
                         <TableCell className="py-1.5 text-xs">
                           {REASON_LABELS[r.reason] || r.reason}
                           {r.notes && (
@@ -477,6 +582,9 @@ export default function StockAdjust() {
                               {stripBatchNoteToken(r.notes)}
                             </p>
                           )}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-xs tabular-nums hidden sm:table-cell">
+                          {loss > 0 ? loss.toFixed(2) : '—'}
                         </TableCell>
                         <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
                           {formatDate(r.createdAt, 'short')}

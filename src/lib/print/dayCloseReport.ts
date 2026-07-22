@@ -105,9 +105,17 @@ export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
         ${section('Other movements')}
         ${row('Purchases / stock-in', money(summary.purchasesTotal || 0, currency))}
         ${row('Purchase bills', String(summary.purchasesCount || 0))}
-        ${row('Credit collected', money(summary.creditCollected || 0, currency))}
+        ${row('Credit collected (all)', money(summary.creditCollected || 0, currency))}
+        ${row('Credit collected (cash)', money(summary.creditCashCollected || 0, currency))}
         ${row('Credit receipts', String(summary.creditPaymentsCount || 0))}
+        ${row('Returns cash out', money(summary.returnsCashTotal || 0, currency))}
+        ${row(
+          'Supplier cash out',
+          money((summary.supplierCashPaid || 0) + (summary.purchaseCashPaid || 0), currency)
+        )}
+        ${row('Supplier payments', String(summary.supplierPaymentsCount || 0))}
         ${row('Expenses', money(summary.expensesTotal || 0, currency))}
+        ${row('Cash expenses', money(summary.cashExpenses || 0, currency))}
         ${row('Expense entries', String(summary.expensesCount || 0))}
 
         ${section('Cash drawer')}
@@ -129,7 +137,8 @@ export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
         : ''
     }
     <p style="margin-top:12px;font-size:10px;color:#666">
-      Sales cash + credit collected − expenses − purchases (cash impact per shop rules). Printed ${escapeHtml(new Date().toLocaleString())}.
+      Drawer = cash sales + cash credit collect − cash-portion returns − cash expenses − supplier/purchase cash.
+      Mixed bill gross is info only — do not add to tenders. Printed ${escapeHtml(new Date().toLocaleString())}.
     </p>
   `;
 

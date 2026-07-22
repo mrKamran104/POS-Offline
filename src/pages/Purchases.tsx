@@ -41,6 +41,9 @@ import {
   PackagePlus,
   RotateCcw,
   ArrowLeft,
+  Printer,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
@@ -49,12 +52,17 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { PurchaseReturnsPanel } from '@/components/purchases/PurchaseReturnsPanel';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
+import { usePrintAssets } from '@/hooks/usePrintAssets';
+import { printSimpleA4Table } from '@/lib/print';
 import { StockInsightsPanel } from '@/components/stock/StockInsightsPanel';
 import type { PurchaseSuggestion, StockInsights } from '@/lib/stockInsights';
 import { Product, Purchase, PurchaseItem } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { formatProductStockLabel } from '@/lib/looseStock';
+
+const HISTORY_PAGE_SIZE = 50;
 
 type Line = PurchaseItem & {
   key: string;
@@ -63,6 +71,18 @@ type Line = PurchaseItem & {
   currentStock: number;
   currentLooseQty?: number;
 };
+
+function lineBillAmount(
+  line: Pick<Line, 'receivedQty' | 'quantity' | 'looseQty' | 'tradePrice' | 'unitsPerPack'>
+) {
+  const pack = Number(line.unitsPerPack) || 0;
+  const recv = Number(line.receivedQty ?? line.quantity) || 0;
+  const loose = Math.max(0, Number(line.looseQty) || 0);
+  const trade = Number(line.tradePrice) || 0;
+  let amt = recv * trade;
+  if (pack > 1 && loose > 0) amt += loose * (trade / pack);
+  return Math.round(amt * 1000) / 1000;
+}
 
 function Field({
   label,
@@ -91,6 +111,8 @@ export default function Purchases() {
   const { suppliers, purchases, addPurchase, deletePurchase, mergeProducts } = usePOS();
   const { can, canAccessPage } = usePermissions();
   const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
+  const { dayClosed } = useDayClosedStatus();
+  const { settings: printSettings } = usePrintAssets();
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -228,17 +250,28 @@ export default function Purchases() {
   const [lines, setLines] = useState<Line[]>([]);
   const [discount, setDiscount] = useState('0');
   const [paidAmount, setPaidAmount] = useState('');
+  const [payMethod, setPayMethod] = useState<'cash' | 'card' | 'bank'>('cash');
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
+  const savingRef = useRef(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [historySearch, setHistorySearch] = useState('');
+  const [historyStatus, setHistoryStatus] = useState('all');
+  const [historyFrom, setHistoryFrom] = useState('');
+  const [historyTo, setHistoryTo] = useState('');
+  const [historyPage, setHistoryPage] = useState(0);
+  const [historyItems, setHistoryItems] = useState<Purchase[]>([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<Purchase | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Purchase | null>(null);
   const [productMatches, setProductMatches] = useState<Product[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const requestIdRef = useRef(0);
+  const historyReqRef = useRef(0);
 
   const selectedSupplier = suppliers.find((s) => s.id === supplierId);
   const supplierName = selectedSupplier?.name || walkInName.trim() || 'Walk-in Supplier';
@@ -254,12 +287,10 @@ export default function Purchases() {
     [suppliers],
   );
 
-  const subtotal = useMemo(
-    () => lines.reduce((sum, l) => sum + l.quantity * l.tradePrice, 0),
-    [lines]
-  );
+  const subtotal = useMemo(() => lines.reduce((sum, l) => sum + lineBillAmount(l), 0), [lines]);
   const discountNum = Math.max(0, parseFloat(discount) || 0);
   const total = Math.max(0, subtotal - discountNum);
+  const historyPageCount = Math.max(1, Math.ceil(historyTotal / HISTORY_PAGE_SIZE));
 
   useEffect(() => {
     const term = searchTerm.trim();
@@ -286,65 +317,110 @@ export default function Purchases() {
     return () => window.clearTimeout(handle);
   }, [searchTerm, mergeProducts]);
 
-  const filteredHistory = useMemo(() => {
-    const term = historySearch.trim().toLowerCase();
-    return purchases
-      .filter(
-        (p) =>
-          !term ||
-          p.purchaseNumber.toLowerCase().includes(term) ||
-          p.supplierName.toLowerCase().includes(term) ||
-          p.items.some((i) => i.productName.toLowerCase().includes(term))
-      )
-      .slice(0, 80);
-  }, [purchases, historySearch]);
-
-  const selectedPurchase = selectedId ? purchases.find((p) => p.id === selectedId) : null;
+  const loadHistory = useCallback(async () => {
+    const reqId = ++historyReqRef.current;
+    setHistoryLoading(true);
+    try {
+      const page = await api.getPurchasesPage({
+        q: historySearch.trim() || undefined,
+        status: historyStatus === 'all' ? undefined : historyStatus,
+        from: historyFrom || undefined,
+        to: historyTo || undefined,
+        limit: HISTORY_PAGE_SIZE,
+        offset: historyPage * HISTORY_PAGE_SIZE,
+      });
+      if (reqId !== historyReqRef.current) return;
+      setHistoryItems(page.items as Purchase[]);
+      setHistoryTotal(page.total);
+    } catch {
+      if (reqId === historyReqRef.current) {
+        setHistoryItems([]);
+        setHistoryTotal(0);
+      }
+    } finally {
+      if (reqId === historyReqRef.current) setHistoryLoading(false);
+    }
+  }, [historySearch, historyStatus, historyFrom, historyTo, historyPage]);
 
   useEffect(() => {
-    if (selectedId && !purchases.some((p) => p.id === selectedId)) {
-      setSelectedId(null);
+    const handle = window.setTimeout(() => void loadHistory(), 220);
+    return () => window.clearTimeout(handle);
+  }, [loadHistory]);
+
+  useEffect(() => {
+    setHistoryPage(0);
+  }, [historySearch, historyStatus, historyFrom, historyTo]);
+
+  const selectedPurchase =
+    selectedDetail?.id === selectedId
+      ? selectedDetail
+      : historyItems.find((p) => p.id === selectedId) ||
+        purchases.find((p) => p.id === selectedId) ||
+        null;
+
+  useEffect(() => {
+    if (!selectedId) {
+      setSelectedDetail(null);
+      return;
     }
-  }, [purchases, selectedId]);
+    const fromPage = historyItems.find((p) => p.id === selectedId);
+    if (fromPage) {
+      setSelectedDetail(fromPage);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getPurchase(selectedId)
+      .then((p) => {
+        if (!cancelled) setSelectedDetail(p as Purchase);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSelectedDetail(null);
+          setSelectedId(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, historyItems]);
 
   const addProductLine = useCallback(
     (product: Product, qty = 1) => {
       setLines((prev) => {
         const existing = prev.find((l) => l.productId === product.id);
         if (existing) {
-          return prev.map((l) =>
-            l.key === existing.key
-              ? {
-                  ...l,
-                  quantity: l.quantity + qty,
-                  receivedQty: (l.receivedQty ?? l.quantity) + qty,
-                  total: (l.quantity + qty) * l.tradePrice,
-                }
-              : l
-          );
+          return prev.map((l) => {
+            if (l.key !== existing.key) return l;
+            const next = {
+              ...l,
+              quantity: l.quantity + qty,
+              receivedQty: (l.receivedQty ?? l.quantity) + qty,
+            };
+            return { ...next, total: lineBillAmount(next) };
+          });
         }
         const tradePrice = product.costPrice || 0;
-        return [
-          ...prev,
-          {
-            key: newKey(),
-            productId: product.id,
-            productName: product.name,
-            sku: product.sku,
-            quantity: qty,
-            receivedQty: qty,
-            looseQty: 0,
-            tradePrice,
-            total: qty * tradePrice,
-            batchNo: product.batchNo || '',
-            expiryDate: product.expiryDate || '',
-            updateTradePrice: true,
-            unit: product.unit,
-            unitsPerPack: product.unitsPerPack,
-            currentStock: product.stock,
-            currentLooseQty: product.looseQty ?? 0,
-          },
-        ];
+        const draft: Line = {
+          key: newKey(),
+          productId: product.id,
+          productName: product.name,
+          sku: product.sku,
+          quantity: qty,
+          receivedQty: qty,
+          looseQty: 0,
+          tradePrice,
+          total: 0,
+          batchNo: product.batchNo || '',
+          expiryDate: product.expiryDate || '',
+          updateTradePrice: true,
+          unit: product.unit,
+          unitsPerPack: product.unitsPerPack,
+          currentStock: product.stock,
+          currentLooseQty: product.looseQty ?? 0,
+        };
+        draft.total = lineBillAmount(draft);
+        return [...prev, draft];
       });
       setSearchTerm('');
       setTimeout(() => searchRef.current?.focus(), 40);
@@ -427,7 +503,11 @@ export default function Purchases() {
       prev.map((l) => {
         if (l.key !== key) return l;
         const next = { ...l, ...patch };
-        next.total = next.quantity * next.tradePrice;
+        if (patch.quantity != null && patch.receivedQty === undefined) {
+          const prevRecv = l.receivedQty ?? l.quantity;
+          if (prevRecv === l.quantity) next.receivedQty = patch.quantity;
+        }
+        next.total = lineBillAmount(next);
         return next;
       })
     );
@@ -443,6 +523,7 @@ export default function Purchases() {
     setLines([]);
     setDiscount('0');
     setPaidAmount('');
+    setPayMethod('cash');
     setDueDate('');
     setNotes('');
     setSearchTerm('');
@@ -455,9 +536,16 @@ export default function Purchases() {
       toast({ title: 'Permission denied', variant: 'destructive' });
       return;
     }
+    if (savingRef.current) return;
     if (lines.length === 0) {
       toast({ title: 'Add at least one item', variant: 'destructive' });
       return;
+    }
+    if (dayClosed) {
+      toast({
+        title: 'Day already closed',
+        description: 'Purchase will still save — reopen day close if this date should stay open.',
+      });
     }
     if (showBatchExpiry) {
       const missing = lines.find(
@@ -475,6 +563,21 @@ export default function Purchases() {
       }
     }
 
+    const badLoose = lines.find((line) => {
+      const pack = Number(line.unitsPerPack) || 0;
+      const loose = Number(line.looseQty) || 0;
+      return pack > 1 && loose >= pack;
+    });
+    if (badLoose) {
+      toast({
+        title: 'Loose qty too high',
+        description: `${badLoose.productName}: loose tablets must be less than pack size (${badLoose.unitsPerPack}).`,
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    savingRef.current = true;
     setSaving(true);
     try {
       const items: PurchaseItem[] = lines.map(
@@ -505,10 +608,22 @@ export default function Purchases() {
         })
       );
 
+      // Empty paid: walk-in → full pay; supplier credit bill → unpaid (0)
       const paid =
         paidAmount.trim() === ''
-          ? total
+          ? supplierId
+            ? 0
+            : total
           : Math.max(0, Math.min(total, parseFloat(paidAmount) || 0));
+
+      if (!supplierId && paid + 0.001 < total) {
+        toast({
+          title: 'Supplier required',
+          description: 'Credit / unpaid purchases need a supplier from Supplier Master (not walk-in).',
+          variant: 'destructive',
+        });
+        return;
+      }
 
       const result = await addPurchase({
         supplierId: supplierId || undefined,
@@ -518,11 +633,13 @@ export default function Purchases() {
         discount: discountNum,
         total,
         paidAmount: paid,
+        payMethod: paid > 0.001 ? payMethod : undefined,
         dueDate: dueDate.trim() || undefined,
         notes: notes.trim() || undefined,
       });
 
       handleNew();
+      void loadHistory();
       toast({
         title: `Saved ${result.purchaseNumber}`,
         description: `Stock updated · ${formatMoney(total)}`,
@@ -534,6 +651,7 @@ export default function Purchases() {
         variant: 'destructive',
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -543,7 +661,11 @@ export default function Purchases() {
     try {
       await deletePurchase(deleteTarget.id);
       toast({ title: 'Purchase deleted · stock reversed' });
-      if (selectedId === deleteTarget.id) setSelectedId(null);
+      if (selectedId === deleteTarget.id) {
+        setSelectedId(null);
+        setSelectedDetail(null);
+      }
+      void loadHistory();
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -553,6 +675,33 @@ export default function Purchases() {
     } finally {
       setDeleteTarget(null);
     }
+  };
+
+  const handlePrintPurchase = (p: Purchase) => {
+    const status = (p.status || 'paid').toLowerCase();
+    const paid = p.paidAmount ?? 0;
+    const balance = p.balanceDue ?? Math.max(0, p.total - paid);
+    printSimpleA4Table({
+      title: `Purchase ${p.purchaseNumber}`,
+      subtitle: `${p.supplierName} · ${formatDate(p.createdAt, 'short')} · ${status}`,
+      shopName: printSettings?.companyName || 'Payilo POS',
+      columns: [
+        { key: 'item', label: 'Item' },
+        { key: 'qty', label: 'Received', align: 'center' },
+        { key: 'trade', label: 'Trade', align: 'right' },
+        { key: 'amt', label: 'Amount', align: 'right' },
+      ],
+      rows: p.items.map((item) => ({
+        item: item.productName,
+        qty:
+          (Number(item.looseQty) || 0) > 0
+            ? `${item.receivedQty ?? item.quantity} Str + ${item.looseQty} Tab`
+            : String(item.receivedQty ?? item.quantity),
+        trade: formatMoney(item.tradePrice),
+        amt: formatMoney(item.total),
+      })),
+      footerNote: `Subtotal ${formatMoney(p.subtotal)} · Discount ${formatMoney(p.discount || 0)} · Total ${formatMoney(p.total)} · Paid ${formatMoney(paid)} · Balance ${formatMoney(balance)}${p.dueDate ? ` · Due ${formatDate(p.dueDate, 'short')}` : ''}${p.notes ? ` · ${p.notes}` : ''}`,
+    });
   };
 
   useEffect(() => {
@@ -628,6 +777,11 @@ export default function Purchases() {
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
+      {dayClosed && (
+        <div className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+          Today is day-closed — new purchases still save; reopen Day Close if this date should stay open.
+        </div>
+      )}
       <PageTitleBar
         title="Purchases"
         icon={PackagePlus}
@@ -712,8 +866,15 @@ export default function Purchases() {
             <AppSelect
               value={supplierId || '__walkin__'}
               onChange={(v) => {
-                if (v === '__walkin__') setSupplierId('');
-                else setSupplierId(v);
+                if (v === '__walkin__') {
+                  setSupplierId('');
+                  // Walk-in defaults to full cash pay (empty = bill total on save)
+                  if (paidAmount === '0') setPaidAmount('');
+                } else {
+                  setSupplierId(v);
+                  // Credit supplier bill: empty paid means unpaid, not silently paid
+                  if (paidAmount.trim() === '') setPaidAmount('0');
+                }
               }}
               options={supplierOptions}
               placeholder="Select supplier"
@@ -747,8 +908,23 @@ export default function Purchases() {
               step="0.01"
               value={paidAmount}
               onChange={(e) => setPaidAmount(e.target.value)}
-              placeholder={String(total || 0)}
+              placeholder={supplierId ? '0 (credit / unpaid)' : String(total || 0)}
               className="h-9"
+            />
+          </Field>
+          <Field label="Pay method">
+            <AppSelect
+              value={payMethod}
+              onChange={(v) => setPayMethod((v as 'cash' | 'card' | 'bank') || 'cash')}
+              options={[
+                { value: 'cash', label: 'Cash' },
+                { value: 'card', label: 'Card' },
+                { value: 'bank', label: 'Bank' },
+              ]}
+              disabled={
+                (paidAmount.trim() === '' ? (supplierId ? 0 : total) : parseFloat(paidAmount) || 0) <=
+                0
+              }
             />
           </Field>
           <Field label="Due date">
@@ -999,105 +1175,167 @@ export default function Purchases() {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-          <span className="text-xs font-bold uppercase text-muted-foreground">
-            Purchase Register · {filteredHistory.length}
-          </span>
-          <div className="relative w-full sm:w-64">
-            <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={historySearch}
-              onChange={(e) => setHistorySearch(e.target.value)}
-              placeholder="Search purchases…"
-              className="h-7 pl-7 text-xs"
-            />
+        <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+            <span className="text-xs font-bold uppercase text-muted-foreground">
+              Purchase Register · {historyTotal}
+              {historyLoading ? ' · …' : ''}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="relative w-full sm:w-44">
+                <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={historySearch}
+                  onChange={(e) => setHistorySearch(e.target.value)}
+                  placeholder="Search purchases…"
+                  className="h-7 pl-7 text-xs"
+                />
+              </div>
+              <AppSelect
+                value={historyStatus}
+                onChange={setHistoryStatus}
+                options={[
+                  { value: 'all', label: 'All status' },
+                  { value: 'unpaid', label: 'Unpaid' },
+                  { value: 'partial', label: 'Partial' },
+                  { value: 'paid', label: 'Paid' },
+                ]}
+                className="w-[8.5rem]"
+                variant="filter"
+              />
+              <Input
+                type="date"
+                value={historyFrom}
+                onChange={(e) => setHistoryFrom(e.target.value)}
+                className="h-7 w-[8.5rem] text-xs"
+                title="From date"
+              />
+              <Input
+                type="date"
+                value={historyTo}
+                onChange={(e) => setHistoryTo(e.target.value)}
+                className="h-7 w-[8.5rem] text-xs"
+                title="To date"
+              />
+            </div>
           </div>
         </div>
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden md:grid-cols-2">
-          <div className="min-h-0 overflow-auto border-b md:border-b-0 md:border-r">
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="h-8 text-xs">Bill #</TableHead>
-                  <TableHead className="h-8 text-xs">Supplier</TableHead>
-                  <TableHead className="h-8 text-right text-xs">Total</TableHead>
-                  <TableHead className="h-8 text-xs">Status</TableHead>
-                  <TableHead className="h-8 text-right text-xs hidden md:table-cell">Balance</TableHead>
-                  <TableHead className="h-8 text-xs hidden lg:table-cell">Due</TableHead>
-                  <TableHead className="h-8 text-xs hidden sm:table-cell">Date</TableHead>
-                  <TableHead className="h-8 w-10" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredHistory.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={8} className="h-20 text-center text-sm text-muted-foreground">
-                      No purchases yet.
-                    </TableCell>
+          <div className="min-h-0 flex flex-col overflow-hidden border-b md:border-b-0 md:border-r">
+            <div className="min-h-0 flex-1 overflow-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableHead className="h-8 text-xs">Bill #</TableHead>
+                    <TableHead className="h-8 text-xs">Supplier</TableHead>
+                    <TableHead className="h-8 text-right text-xs">Total</TableHead>
+                    <TableHead className="h-8 text-xs">Status</TableHead>
+                    <TableHead className="h-8 text-right text-xs hidden md:table-cell">Balance</TableHead>
+                    <TableHead className="h-8 text-xs hidden lg:table-cell">Due</TableHead>
+                    <TableHead className="h-8 text-xs hidden sm:table-cell">Date</TableHead>
+                    <TableHead className="h-8 w-10" />
                   </TableRow>
-                ) : (
-                  filteredHistory.map((p) => {
-                    const status = (p.status || 'paid').toLowerCase();
-                    const balance = p.balanceDue ?? Math.max(0, p.total - (p.paidAmount ?? p.total));
-                    return (
-                    <TableRow
-                      key={p.id}
-                      onClick={() => setSelectedId(p.id)}
-                      className={cn(
-                        'cursor-pointer text-sm',
-                        selectedId === p.id && 'bg-primary/10 hover:bg-primary/15'
-                      )}
-                    >
-                      <TableCell className="py-1.5 font-mono text-xs">{p.purchaseNumber}</TableCell>
-                      <TableCell className="py-1.5">{p.supplierName}</TableCell>
-                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                        {formatMoney(p.total)}
-                      </TableCell>
-                      <TableCell className="py-1.5">
-                        <Badge
-                          variant={
-                            status === 'paid'
-                              ? 'secondary'
-                              : status === 'partial'
-                                ? 'outline'
-                                : 'destructive'
-                          }
-                          className="text-[10px] px-1.5 py-0 h-5 capitalize"
-                        >
-                          {status}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="py-1.5 text-right tabular-nums text-xs hidden md:table-cell">
-                        {formatMoney(balance)}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden lg:table-cell">
-                        {p.dueDate ? formatDate(p.dueDate, 'short') : '—'}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
-                        {formatDate(p.createdAt, 'short')}
-                      </TableCell>
-                      <TableCell className="py-1.5">
-                        {can('purchases.delete') && (
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7 text-destructive"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeleteTarget(p);
-                            }}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
+                </TableHeader>
+                <TableBody>
+                  {historyItems.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={8} className="h-20 text-center text-sm text-muted-foreground">
+                        {historyLoading ? 'Loading…' : 'No purchases yet.'}
                       </TableCell>
                     </TableRow>
-                    );
-                  })
-                )}
-              </TableBody>
-            </Table>
+                  ) : (
+                    historyItems.map((p) => {
+                      const status = (p.status || 'paid').toLowerCase();
+                      const balance = p.balanceDue ?? Math.max(0, p.total - (p.paidAmount ?? p.total));
+                      return (
+                        <TableRow
+                          key={p.id}
+                          onClick={() => setSelectedId(p.id)}
+                          className={cn(
+                            'cursor-pointer text-sm',
+                            selectedId === p.id && 'bg-primary/10 hover:bg-primary/15'
+                          )}
+                        >
+                          <TableCell className="py-1.5 font-mono text-xs">{p.purchaseNumber}</TableCell>
+                          <TableCell className="py-1.5">{p.supplierName}</TableCell>
+                          <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                            {formatMoney(p.total)}
+                          </TableCell>
+                          <TableCell className="py-1.5">
+                            <Badge
+                              variant={
+                                status === 'paid'
+                                  ? 'secondary'
+                                  : status === 'partial'
+                                    ? 'outline'
+                                    : 'destructive'
+                              }
+                              className="text-[10px] px-1.5 py-0 h-5 capitalize"
+                            >
+                              {status}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="py-1.5 text-right tabular-nums text-xs hidden md:table-cell">
+                            {formatMoney(balance)}
+                          </TableCell>
+                          <TableCell className="py-1.5 text-xs text-muted-foreground hidden lg:table-cell">
+                            {p.dueDate ? formatDate(p.dueDate, 'short') : '—'}
+                          </TableCell>
+                          <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
+                            {formatDate(p.createdAt, 'short')}
+                          </TableCell>
+                          <TableCell className="py-1.5">
+                            {can('purchases.delete') && (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7 text-destructive"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeleteTarget(p);
+                                }}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+            {historyTotal > HISTORY_PAGE_SIZE && (
+              <div className="shrink-0 flex items-center justify-between gap-2 border-t px-2 py-1 text-xs text-muted-foreground">
+                <span>
+                  Page {historyPage + 1} / {historyPageCount}
+                </span>
+                <div className="flex gap-1">
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7"
+                    disabled={historyPage <= 0}
+                    onClick={() => setHistoryPage((p) => Math.max(0, p - 1))}
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7"
+                    disabled={historyPage + 1 >= historyPageCount}
+                    onClick={() => setHistoryPage((p) => p + 1)}
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
           <div className="min-h-0 overflow-auto p-3 text-sm">
             {selectedPurchase ? (
@@ -1114,6 +1352,65 @@ export default function Purchases() {
                     </p>
                   </div>
                 </div>
+                <div className="mb-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs sm:grid-cols-4">
+                  <div>
+                    <span className="text-muted-foreground">Status</span>
+                    <p className="font-semibold capitalize">{selectedPurchase.status || 'paid'}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Paid</span>
+                    <p className="font-semibold tabular-nums">
+                      {formatMoney(selectedPurchase.paidAmount ?? 0)}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Bill balance</span>
+                    <p className="font-semibold tabular-nums">
+                      {formatMoney(
+                        selectedPurchase.balanceDue ??
+                          Math.max(
+                            0,
+                            selectedPurchase.total - (selectedPurchase.paidAmount ?? 0)
+                          )
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Due</span>
+                    <p className="font-semibold">
+                      {selectedPurchase.dueDate
+                        ? formatDate(selectedPurchase.dueDate, 'short')
+                        : '—'}
+                    </p>
+                  </div>
+                </div>
+                {((selectedPurchase.returnCredit || 0) > 0.001 ||
+                  selectedPurchase.payMethod) && (
+                  <p className="mb-2 text-[11px] text-muted-foreground">
+                    {(selectedPurchase.returnCredit || 0) > 0.001 && (
+                      <>
+                        Returns on bill {formatMoney(selectedPurchase.returnCredit || 0)}
+                        {' · '}
+                        Net after returns{' '}
+                        {formatMoney(
+                          selectedPurchase.netAfterReturns ??
+                            Math.max(
+                              0,
+                              (selectedPurchase.balanceDue ?? 0) -
+                                (selectedPurchase.returnCredit || 0)
+                            )
+                        )}
+                        . Payables uses full return credit.
+                      </>
+                    )}
+                    {selectedPurchase.payMethod && (selectedPurchase.paidAmount || 0) > 0 && (
+                      <>
+                        {(selectedPurchase.returnCredit || 0) > 0.001 ? ' · ' : ''}
+                        Paid via {selectedPurchase.payMethod}
+                      </>
+                    )}
+                  </p>
+                )}
                 <Table>
                   <TableHeader>
                     <TableRow className="bg-muted/30 hover:bg-muted/30">
@@ -1146,6 +1443,15 @@ export default function Purchases() {
                   <p className="mt-2 text-xs text-muted-foreground">{selectedPurchase.notes}</p>
                 )}
                 <div className="flex flex-wrap gap-1.5 pt-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8"
+                    onClick={() => handlePrintPurchase(selectedPurchase)}
+                  >
+                    <Printer className="h-3.5 w-3.5 mr-1" />
+                    Print
+                  </Button>
                   {can('purchaseReturns.create') && showReturns && (
                     <Button
                       size="sm"
@@ -1190,9 +1496,18 @@ export default function Purchases() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete purchase?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete <strong>{deleteTarget?.purchaseNumber}</strong> and reverse stock quantities?
-              Trade prices will not be reverted.
+            <AlertDialogDescription asChild>
+              <div className="text-sm text-muted-foreground space-y-2">
+                <p>
+                  Delete <strong>{deleteTarget?.purchaseNumber}</strong> and reverse stock?
+                  Trade prices will not be reverted.
+                </p>
+                <ul className="list-disc pl-4 space-y-1 text-xs">
+                  <li>Blocked if this bill has purchase returns.</li>
+                  <li>Blocked if supplier payments are allocated to this bill.</li>
+                  <li>Fails if stock was already sold (cannot reverse batches / tablets).</li>
+                </ul>
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

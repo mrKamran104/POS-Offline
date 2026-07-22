@@ -31,6 +31,7 @@ import { useToast } from '@/hooks/use-toast';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { BatchPickDialog } from '@/components/pos/BatchPickDialog';
 import type { Product, ProductBatch, Purchase, PurchaseItem, PurchaseReturn } from '@/types/pos';
 import { cn } from '@/lib/utils';
@@ -57,6 +58,18 @@ function sortFefoBatches(batches: ProductBatch[]) {
 
 function newKey() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function lineReturnAmount(
+  line: Pick<Line, 'quantity' | 'looseQty' | 'tradePrice' | 'unitsPerPack'>
+) {
+  const pack = Number(line.unitsPerPack) || 0;
+  const qty = Number(line.quantity) || 0;
+  const loose = Math.max(0, Number(line.looseQty) || 0);
+  const trade = Number(line.tradePrice) || 0;
+  let amt = qty * trade;
+  if (pack > 1 && loose > 0) amt += loose * (trade / pack);
+  return Math.round(amt * 1000) / 1000;
 }
 
 function batchFromPurchaseItem(item: PurchaseItem): ProductBatch | undefined {
@@ -103,11 +116,14 @@ export function PurchaseReturnsPanel({
   onActionsChange,
 }: PurchaseReturnsPanelProps) {
   useEnsurePOSData('suppliers', 'purchases');
-  const { suppliers, purchases, products, mergeProducts, patchProductStock } = usePOS();
+  const { suppliers, purchases, products, mergeProducts, patchProductStock, ensureLoaded } =
+    usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
+  const { dayClosed } = useDayClosedStatus();
   const { toast } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
+  const savingRef = useRef(false);
 
   const [history, setHistory] = useState<PurchaseReturn[]>([]);
   const [loading, setLoading] = useState(true);
@@ -121,7 +137,10 @@ export function PurchaseReturnsPanel({
   const [deleteTarget, setDeleteTarget] = useState<PurchaseReturn | null>(null);
   const [apiMatches, setApiMatches] = useState<Product[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(false);
+  const [purchaseSearch, setPurchaseSearch] = useState('');
+  const [purchaseHits, setPurchaseHits] = useState<Purchase[]>([]);
   const requestIdRef = useRef(0);
+  const purchaseSearchReqRef = useRef(0);
   const seededPurchaseIdRef = useRef<string | null>(null);
   const [batchPick, setBatchPick] = useState<{
     product: Product;
@@ -129,19 +148,41 @@ export function PurchaseReturnsPanel({
     batches: ProductBatch[];
   } | null>(null);
 
+  useEffect(() => {
+    const term = purchaseSearch.trim();
+    const reqId = ++purchaseSearchReqRef.current;
+    const handle = window.setTimeout(async () => {
+      try {
+        const page = await api.getPurchasesPage({
+          q: term || undefined,
+          limit: 40,
+          offset: 0,
+        });
+        if (reqId !== purchaseSearchReqRef.current) return;
+        setPurchaseHits(page.items as Purchase[]);
+      } catch {
+        if (reqId === purchaseSearchReqRef.current) setPurchaseHits([]);
+      }
+    }, 220);
+    return () => window.clearTimeout(handle);
+  }, [purchaseSearch]);
+
   const purchaseOptions = useMemo(() => {
-    const list =
-      initialPurchase && !purchases.some((p) => p.id === initialPurchase.id)
-        ? [initialPurchase, ...purchases]
-        : purchases;
+    const byId = new Map<string, Purchase>();
+    for (const p of purchaseHits) byId.set(p.id, p);
+    for (const p of purchases.slice(0, 20)) byId.set(p.id, p);
+    if (initialPurchase) byId.set(initialPurchase.id, initialPurchase);
+    const list = [...byId.values()].sort((a, b) =>
+      String(b.createdAt).localeCompare(String(a.createdAt))
+    );
     return [
       { value: '__none__', label: 'Manual / no bill' },
-      ...list.slice(0, 80).map((p) => ({
+      ...list.map((p) => ({
         value: p.id,
         label: `${p.purchaseNumber} · ${p.supplierName}`,
       })),
     ];
-  }, [purchases, initialPurchase]);
+  }, [purchaseHits, purchases, initialPurchase]);
 
   const supplierOptions = useMemo(
     () => [
@@ -185,19 +226,20 @@ export function PurchaseReturnsPanel({
     setWalkInName('');
     setNotes('');
     setSearchTerm('');
+    // Prefill lines at qty 0 — user enters return qty (avoids accidental full return)
     setLines(
       p.items.map((item) => {
         const product = products.find((x) => x.id === item.productId);
-        const pack = resolvePackQty(product) || Number(product?.unitsPerPack) || 0;
-        return {
+        const pack = resolvePackQty(product) || Number(product?.unitsPerPack) || Number(item.unitsPerPack) || 0;
+        const draft: Line = {
           key: newKey(),
           productId: item.productId,
           productName: item.productName,
           sku: item.sku,
-          quantity: 1,
+          quantity: 0,
           looseQty: 0,
           tradePrice: item.tradePrice,
-          total: item.tradePrice,
+          total: 0,
           currentStock: product?.stock ?? 0,
           currentLooseQty: product?.looseQty ?? 0,
           unitsPerPack: pack || product?.unitsPerPack,
@@ -206,6 +248,7 @@ export function PurchaseReturnsPanel({
           batchNo: item.batchNo,
           expiryDate: item.expiryDate,
         };
+        return draft;
       })
     );
   }, [products]);
@@ -226,6 +269,7 @@ export function PurchaseReturnsPanel({
 
   const selectedPurchase: Purchase | undefined =
     purchases.find((p) => p.id === purchaseId) ||
+    purchaseHits.find((p) => p.id === purchaseId) ||
     (initialPurchase?.id === purchaseId ? initialPurchase : undefined);
   const supplierName =
     selectedPurchase?.supplierName ||
@@ -233,10 +277,7 @@ export function PurchaseReturnsPanel({
     walkInName.trim() ||
     'Supplier';
 
-  const subtotal = useMemo(
-    () => lines.reduce((s, l) => s + l.quantity * l.tradePrice, 0),
-    [lines]
-  );
+  const subtotal = useMemo(() => lines.reduce((s, l) => s + lineReturnAmount(l), 0), [lines]);
 
   const purchaseItemMatches = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -291,36 +332,31 @@ export function PurchaseReturnsPanel({
         (l) => l.productId === product.id && (l.batchId || '') === (batchId || '')
       );
       if (existing) {
-        return prev.map((l) =>
-          l.key === existing.key
-            ? {
-                ...l,
-                quantity: l.quantity + qty,
-                total: (l.quantity + qty) * l.tradePrice,
-              }
-            : l
-        );
+        return prev.map((l) => {
+          if (l.key !== existing.key) return l;
+          const next = { ...l, quantity: l.quantity + qty };
+          return { ...next, total: lineReturnAmount(next) };
+        });
       }
-      return [
-        ...prev,
-        {
-          key: newKey(),
-          productId: product.id,
-          productName: product.name,
-          sku: product.sku,
-          quantity: qty,
-          looseQty: 0,
-          tradePrice,
-          total: qty * tradePrice,
-          currentStock: product.stock,
-          currentLooseQty: product.looseQty ?? 0,
-          unitsPerPack: resolvePackQty(product) || product.unitsPerPack,
-          unit: product.unit,
-          batchId,
-          batchNo,
-          expiryDate,
-        },
-      ];
+      const draft: Line = {
+        key: newKey(),
+        productId: product.id,
+        productName: product.name,
+        sku: product.sku,
+        quantity: qty,
+        looseQty: 0,
+        tradePrice,
+        total: 0,
+        currentStock: product.stock,
+        currentLooseQty: product.looseQty ?? 0,
+        unitsPerPack: resolvePackQty(product) || product.unitsPerPack,
+        unit: product.unit,
+        batchId,
+        batchNo,
+        expiryDate,
+      };
+      draft.total = lineReturnAmount(draft);
+      return [...prev, draft];
     });
     setSearchTerm('');
     setTimeout(() => searchRef.current?.focus(), 40);
@@ -328,10 +364,17 @@ export function PurchaseReturnsPanel({
 
   const beginAddProduct = (product: Product, qty = 1) => {
     void (async () => {
-      const purchaseItem = selectedPurchase?.items.find((i) => i.productId === product.id);
-      const purchaseBatch = purchaseItem ? batchFromPurchaseItem(purchaseItem) : undefined;
-      if (purchaseBatch) {
-        addProductLine(product, qty, purchaseBatch);
+      const purchaseItems =
+        selectedPurchase?.items.filter((i) => i.productId === product.id) || [];
+      const purchaseBatches = purchaseItems
+        .map((i) => batchFromPurchaseItem(i))
+        .filter(Boolean) as ProductBatch[];
+      if (purchaseBatches.length > 1) {
+        setBatchPick({ product, qty, batches: purchaseBatches });
+        return;
+      }
+      if (purchaseBatches.length === 1) {
+        addProductLine(product, qty, purchaseBatches[0]);
         return;
       }
       if (showBatchExpiry) {
@@ -358,7 +401,7 @@ export function PurchaseReturnsPanel({
       prev.map((l) => {
         if (l.key !== key) return l;
         const next = { ...l, ...patch };
-        next.total = next.quantity * next.tradePrice;
+        next.total = lineReturnAmount(next);
         return next;
       })
     );
@@ -372,13 +415,23 @@ export function PurchaseReturnsPanel({
     }
     const p =
       purchases.find((x) => x.id === id) ||
+      purchaseHits.find((x) => x.id === id) ||
       (initialPurchase?.id === id ? initialPurchase : undefined);
-    if (!p) return;
-    applyPurchase(p);
+    if (p) {
+      applyPurchase(p);
+      return;
+    }
+    void api
+      .getPurchase(id)
+      .then((raw) => applyPurchase(raw as Purchase))
+      .catch((err) =>
+        toast({ title: 'Purchase not found', description: getErrorMessage(err), variant: 'destructive' })
+      );
   };
 
   const handleSave = async () => {
     if (!can('purchaseReturns.create')) return;
+    if (savingRef.current) return;
     if (lines.length === 0) {
       toast({ title: 'Add at least one item', variant: 'destructive' });
       return;
@@ -387,31 +440,52 @@ export function PurchaseReturnsPanel({
       toast({ title: 'Enter strips or tablets to return', variant: 'destructive' });
       return;
     }
+    const badLoose = lines.find((l) => {
+      const pack = Number(l.unitsPerPack) || 0;
+      return pack > 1 && (Number(l.looseQty) || 0) >= pack;
+    });
+    if (badLoose) {
+      toast({
+        title: 'Loose qty too high',
+        description: `${badLoose.productName}: tablets must be less than pack (${badLoose.unitsPerPack}).`,
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (dayClosed) {
+      toast({
+        title: 'Day already closed',
+        description: 'Return will still save — reopen the day from Day Close if needed.',
+      });
+    }
+    savingRef.current = true;
     setSaving(true);
     try {
-      const items: PurchaseItem[] = lines.map(
-        ({
-          productId,
-          productName,
-          sku,
-          quantity,
-          looseQty,
-          tradePrice,
-          total,
-          batchId,
-          batchNo,
-          expiryDate,
-        }) => ({
-          productId,
-          productName,
-          sku,
-          quantity,
-          looseQty: Math.max(0, Number(looseQty) || 0) || undefined,
-          tradePrice,
-          total,
-          ...(batchId ? { batchId, batchNo, expiryDate } : {}),
-        })
-      );
+      const items: PurchaseItem[] = lines
+        .filter((l) => (Number(l.quantity) || 0) > 0 || (Number(l.looseQty) || 0) > 0)
+        .map(
+          ({
+            productId,
+            productName,
+            sku,
+            quantity,
+            looseQty,
+            tradePrice,
+            total,
+            batchId,
+            batchNo,
+            expiryDate,
+          }) => ({
+            productId,
+            productName,
+            sku,
+            quantity,
+            looseQty: Math.max(0, Number(looseQty) || 0) || undefined,
+            tradePrice,
+            total,
+            ...(batchId ? { batchId, batchNo, expiryDate } : {}),
+          })
+        );
       await api.createPurchaseReturn({
         purchaseId: purchaseId || undefined,
         purchaseNumber: selectedPurchase?.purchaseNumber,
@@ -436,7 +510,7 @@ export function PurchaseReturnsPanel({
       setWalkInName('');
       setLines([]);
       setNotes('');
-      await loadHistory();
+      await Promise.all([loadHistory(), ensureLoaded(['purchases', 'suppliers'], true)]);
     } catch (error: unknown) {
       toast({
         title: 'Return failed',
@@ -444,6 +518,7 @@ export function PurchaseReturnsPanel({
         variant: 'destructive',
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -460,7 +535,7 @@ export function PurchaseReturnsPanel({
         }))
       );
       toast({ title: 'Return deleted · stock restored' });
-      await loadHistory();
+      await Promise.all([loadHistory(), ensureLoaded(['purchases', 'suppliers'], true)]);
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -536,11 +611,18 @@ export function PurchaseReturnsPanel({
       >
           <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
             <Label className="text-xs font-semibold">From purchase</Label>
+            <Input
+              value={purchaseSearch}
+              onChange={(e) => setPurchaseSearch(e.target.value)}
+              placeholder="Search bill # / supplier…"
+              className="h-8 mb-1 text-xs"
+            />
             <AppSelect
               value={purchaseId || '__none__'}
               onChange={(v) => onPickPurchase(v === '__none__' ? '' : v)}
               options={purchaseOptions}
               placeholder="Optional purchase"
+              isSearchable
             />
           </div>
           {!purchaseId && (

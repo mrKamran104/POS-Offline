@@ -78,19 +78,8 @@ const ACTION_OPTIONS = [
   'delete',
   'login',
   'convert',
-  'close',
-  'reopen',
   'override',
 ];
-
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function monthStart() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-}
 
 function formatMeta(meta: unknown): string {
   if (meta == null || meta === '') return '—';
@@ -102,11 +91,11 @@ function formatMeta(meta: unknown): string {
 }
 
 export default function AuditReport() {
-  const { formatDate } = useShopLocale();
+  const { formatDate, todayKey, monthStartKey, timezone } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
-  const [from, setFrom] = useState(monthStart);
-  const [to, setTo] = useState(todayKey);
+  const [from, setFrom] = useState(() => monthStartKey());
+  const [to, setTo] = useState(() => todayKey());
   const [entity, setEntity] = useState('');
   const [action, setAction] = useState('');
   const [userFilter, setUserFilter] = useState('');
@@ -129,7 +118,8 @@ export default function AuditReport() {
           entity: entity || undefined,
           action: action || undefined,
           q: q.trim() || undefined,
-          limit: 200,
+          limit: 500,
+          tz: timezone,
         })) as AuditData
       );
     } catch (error: unknown) {
@@ -141,7 +131,7 @@ export default function AuditReport() {
     } finally {
       setLoading(false);
     }
-  }, [from, to, entity, action, q, toast]);
+  }, [from, to, entity, action, q, timezone, toast]);
 
   useEffect(() => {
     void load();

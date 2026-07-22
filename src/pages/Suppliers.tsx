@@ -25,7 +25,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Save, Trash2, Eraser, Search, Loader2, PackagePlus, Truck } from 'lucide-react';
+import { Save, Trash2, Eraser, Search, Loader2, PackagePlus, Truck, HandCoins, Download } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
@@ -36,6 +36,7 @@ import { Supplier } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { ListEmptyRow } from '@/components/list';
+import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 
 type FormState = {
   name: string;
@@ -44,6 +45,7 @@ type FormState = {
   company: string;
   address: string;
   notes: string;
+  openingBalance: string;
 };
 
 const EMPTY: FormState = {
@@ -53,6 +55,7 @@ const EMPTY: FormState = {
   company: '',
   address: '',
   notes: '',
+  openingBalance: '0',
 };
 
 function Field({
@@ -74,12 +77,13 @@ function Field({
 
 export default function Suppliers() {
   const navigate = useNavigate();
-  useEnsurePOSData('suppliers', 'purchases');
-  const { suppliers, purchases, addSupplier, updateSupplier, deleteSupplier } = usePOS();
+  useEnsurePOSData('suppliers');
+  const { suppliers, addSupplier, updateSupplier, deleteSupplier } = usePOS();
   const { can } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
 
+  const canEdit = can('suppliers.create') || can('suppliers.edit');
   const [form, setForm] = useState<FormState>(EMPTY);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -88,22 +92,7 @@ export default function Suppliers() {
   const nameRef = useRef<HTMLInputElement>(null);
 
   const selected = selectedId ? suppliers.find((s) => s.id === selectedId) : null;
-
-  const statsMap = useMemo(() => {
-    const map = new Map<string, { bills: number; amount: number; lastAt?: string }>();
-    for (const p of purchases) {
-      if (!p.supplierId) continue;
-      const prev = map.get(p.supplierId) || { bills: 0, amount: 0 };
-      const lastAt =
-        !prev.lastAt || new Date(p.createdAt) > new Date(prev.lastAt) ? p.createdAt : prev.lastAt;
-      map.set(p.supplierId, {
-        bills: prev.bills + 1,
-        amount: prev.amount + p.total,
-        lastAt,
-      });
-    }
-    return map;
-  }, [purchases]);
+  const openingLocked = !!(selected?.openingLocked);
 
   const filtered = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -114,7 +103,9 @@ export default function Suppliers() {
           s.name.toLowerCase().includes(term) ||
           s.phone.includes(term) ||
           (s.company || '').toLowerCase().includes(term) ||
-          (s.email || '').toLowerCase().includes(term)
+          (s.email || '').toLowerCase().includes(term) ||
+          (s.address || '').toLowerCase().includes(term) ||
+          (s.notes || '').toLowerCase().includes(term)
       )
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [suppliers, searchTerm]);
@@ -145,6 +136,7 @@ export default function Suppliers() {
       company: s.company || '',
       address: s.address || '',
       notes: s.notes || '',
+      openingBalance: String(s.openingBalance ?? 0),
     });
   };
 
@@ -158,6 +150,7 @@ export default function Suppliers() {
       return;
     }
 
+    const opening = Math.max(0, parseFloat(form.openingBalance) || 0);
     const payload = {
       name: form.name.trim(),
       phone: form.phone.trim(),
@@ -165,6 +158,7 @@ export default function Suppliers() {
       company: form.company.trim(),
       address: form.address.trim() || undefined,
       notes: form.notes.trim() || undefined,
+      openingBalance: opening,
     };
 
     setSaving(true);
@@ -205,6 +199,34 @@ export default function Suppliers() {
     }
   };
 
+  const handleExport = () => {
+    downloadCsv(
+      `suppliers-${todayCsvStamp()}.csv`,
+      [
+        { key: 'name', label: 'Name' },
+        { key: 'phone', label: 'Phone' },
+        { key: 'company', label: 'Company' },
+        { key: 'email', label: 'Email' },
+        { key: 'address', label: 'Address' },
+        { key: 'opening', label: 'Opening' },
+        { key: 'bills', label: 'Purchases' },
+        { key: 'amount', label: 'Amount' },
+        { key: 'due', label: 'Due' },
+      ],
+      filtered.map((s) => ({
+        name: s.name,
+        phone: s.phone,
+        company: s.company || '',
+        email: s.email || '',
+        address: s.address || '',
+        opening: String(s.openingBalance ?? 0),
+        bills: String(s.bills ?? 0),
+        amount: String(s.purchaseAmount ?? 0),
+        due: String(s.due ?? 0),
+      }))
+    );
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (confirmDelete) return;
@@ -226,6 +248,8 @@ export default function Suppliers() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [confirmDelete, form, selectedId, saving]);
 
+  const formDisabled = selectedId ? !can('suppliers.edit') : !can('suppliers.create');
+
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
@@ -234,33 +258,65 @@ export default function Suppliers() {
         subtitle="Supplier Master · Purchase parties"
         actions={
           <>
-          {(can('suppliers.create') || can('suppliers.edit')) && (
-            <Button type="button" size="sm" className="h-8 font-bold" disabled={saving} onClick={() => void handleSave()}>
-              {saving ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
-              {selectedId ? 'Update' : 'Save'}
+            {canEdit && (
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 font-bold"
+                disabled={saving || formDisabled}
+                onClick={() => void handleSave()}
+              >
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5 mr-1" />
+                )}
+                {selectedId ? 'Update' : 'Save'}
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleClear}>
+              <Eraser className="h-3.5 w-3.5 mr-1" />
+              Clear
             </Button>
-          )}
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleClear}>
-            <Eraser className="h-3.5 w-3.5 mr-1" />
-            Clear
-          </Button>
-          {can('suppliers.delete') && (
+            {can('suppliers.delete') && (
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                className="h-8"
+                disabled={!selectedId}
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 className="h-3.5 w-3.5 mr-1" />
+                Delete
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleExport}>
+              <Download className="h-3.5 w-3.5 mr-1" />
+              CSV
+            </Button>
             <Button
               type="button"
               size="sm"
-              variant="destructive"
+              variant="outline"
               className="h-8"
-              disabled={!selectedId}
-              onClick={() => setConfirmDelete(true)}
+              onClick={() => navigate('/purchases')}
             >
-              <Trash2 className="h-3.5 w-3.5 mr-1" />
-              Delete
+              <PackagePlus className="h-3.5 w-3.5 mr-1" />
+              Purchase
             </Button>
-          )}
-          <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/purchases')}>
-            <PackagePlus className="h-3.5 w-3.5 mr-1" />
-            Purchase
-          </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={() =>
+                navigate(selectedId ? `/payables?supplierId=${selectedId}` : '/payables')
+              }
+            >
+              <HandCoins className="h-3.5 w-3.5 mr-1" />
+              Payables
+            </Button>
           </>
         }
       />
@@ -278,29 +334,72 @@ export default function Suppliers() {
         }
         bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5"
       >
-          <Field label="Supplier Name *" className="col-span-2">
-            <Input ref={nameRef} value={form.name} onChange={(e) => setField('name', e.target.value)} className="h-9" />
-          </Field>
-          <Field label="Phone *">
-            <Input value={form.phone} onChange={(e) => setField('phone', e.target.value)} className="h-9" />
-          </Field>
-          <Field label="Company / Brand">
-            <Input value={form.company} onChange={(e) => setField('company', e.target.value)} className="h-9" />
-          </Field>
-          <Field label="Email">
-            <Input value={form.email} onChange={(e) => setField('email', e.target.value)} className="h-9" />
-          </Field>
-          <Field label="Address" className="col-span-2 md:col-span-3">
-            <Input value={form.address} onChange={(e) => setField('address', e.target.value)} className="h-9" />
-          </Field>
-          <Field label="Remarks" className="col-span-2 md:col-span-4">
-            <Input
-              value={form.notes}
-              onChange={(e) => setField('notes', e.target.value)}
-              className="h-9"
-              placeholder="Optional"
-            />
-          </Field>
+        <Field label="Supplier Name *" className="col-span-2">
+          <Input
+            ref={nameRef}
+            value={form.name}
+            onChange={(e) => setField('name', e.target.value)}
+            className="h-9"
+            disabled={formDisabled}
+          />
+        </Field>
+        <Field label="Phone *">
+          <Input
+            value={form.phone}
+            onChange={(e) => setField('phone', e.target.value)}
+            className="h-9"
+            disabled={formDisabled}
+          />
+        </Field>
+        <Field label="Company / Brand">
+          <Input
+            value={form.company}
+            onChange={(e) => setField('company', e.target.value)}
+            className="h-9"
+            disabled={formDisabled}
+          />
+        </Field>
+        <Field label="Email">
+          <Input
+            value={form.email}
+            onChange={(e) => setField('email', e.target.value)}
+            className="h-9"
+            disabled={formDisabled}
+          />
+        </Field>
+        <Field label="Opening balance">
+          <Input
+            type="number"
+            min={0}
+            step="0.01"
+            value={form.openingBalance}
+            onChange={(e) => setField('openingBalance', e.target.value)}
+            className="h-9"
+            disabled={formDisabled || (!!selectedId && openingLocked)}
+            title={
+              selectedId && openingLocked
+                ? 'Locked after purchases / returns / payments'
+                : undefined
+            }
+          />
+        </Field>
+        <Field label="Address" className="col-span-2 md:col-span-3">
+          <Input
+            value={form.address}
+            onChange={(e) => setField('address', e.target.value)}
+            className="h-9"
+            disabled={formDisabled}
+          />
+        </Field>
+        <Field label="Remarks" className="col-span-2 md:col-span-4">
+          <Input
+            value={form.notes}
+            onChange={(e) => setField('notes', e.target.value)}
+            className="h-9"
+            placeholder="Optional"
+            disabled={formDisabled}
+          />
+        </Field>
       </SectionPanel>
 
       <div className="relative shrink-0">
@@ -308,7 +407,7 @@ export default function Suppliers() {
         <Input
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Search supplier, phone, company..."
+          placeholder="Search supplier, phone, company, address…"
           className="h-9 pl-9"
         />
       </div>
@@ -326,19 +425,21 @@ export default function Suppliers() {
                 <TableHead className="h-8 text-xs hidden md:table-cell">Company</TableHead>
                 <TableHead className="h-8 text-center text-xs">Purchases</TableHead>
                 <TableHead className="h-8 text-right text-xs">Amount</TableHead>
+                <TableHead className="h-8 text-right text-xs">Due</TableHead>
                 <TableHead className="h-8 text-xs hidden sm:table-cell">Last</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filtered.length === 0 ? (
-                <ListEmptyRow colSpan={6} message="No suppliers yet. Save a supplier above." />
+                <ListEmptyRow colSpan={7} message="No suppliers yet. Save a supplier above." />
               ) : (
                 filtered.map((s) => {
-                  const st = statsMap.get(s.id);
+                  const due = Number(s.due) || 0;
                   return (
                     <TableRow
                       key={s.id}
                       onClick={() => load(s)}
+                      onDoubleClick={() => navigate(`/payables?supplierId=${s.id}`)}
                       className={cn(
                         'cursor-pointer text-sm',
                         selectedId === s.id && 'bg-primary/10 hover:bg-primary/15'
@@ -349,12 +450,21 @@ export default function Suppliers() {
                       <TableCell className="py-1.5 hidden md:table-cell text-muted-foreground">
                         {s.company || '—'}
                       </TableCell>
-                      <TableCell className="py-1.5 text-center tabular-nums">{st?.bills ?? 0}</TableCell>
+                      <TableCell className="py-1.5 text-center tabular-nums">{s.bills ?? 0}</TableCell>
                       <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                        {formatMoney(st?.amount ?? 0)}
+                        {formatMoney(s.purchaseAmount ?? 0)}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          'py-1.5 text-right font-bold tabular-nums',
+                          due > 0 && 'text-destructive',
+                          due < 0 && 'text-emerald-700'
+                        )}
+                      >
+                        {formatMoney(due)}
                       </TableCell>
                       <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
-                        {st?.lastAt ? formatDate(st.lastAt, 'short') : '—'}
+                        {s.lastPurchaseAt ? formatDate(s.lastPurchaseAt, 'short') : '—'}
                       </TableCell>
                     </TableRow>
                   );
@@ -369,7 +479,7 @@ export default function Suppliers() {
         <Hotkey keys="F2" label="Name Focus" />
         <Hotkey keys="F8" label="Clear" />
         <Hotkey keys="F9" label="Save / Update" />
-        <Hotkey keys="Click" label="Load supplier" />
+        <Hotkey keys="Dbl-click" label="Open payables" />
       </HotkeyBar>
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
@@ -377,7 +487,8 @@ export default function Suppliers() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete supplier?</AlertDialogTitle>
             <AlertDialogDescription>
-              Delete <strong>{selected?.name}</strong>? Past purchase bills will remain.
+              Delete <strong>{selected?.name}</strong>? Blocked if purchases, returns, payments, or
+              open due exist — clear payables first.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -12,6 +12,16 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Loader2, Save, Search, ClipboardList } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { SectionPanel } from '@/components/SectionPanel';
@@ -20,7 +30,7 @@ import { formatLooseStockDisplay, resolvePackQty } from '@/lib/looseStock';
 import type { Product } from '@/types/pos';
 
 type Props = {
-  onPosted?: () => void;
+  onPosted?: (products?: { id: string; stock: number; looseQty?: number }[]) => void;
 };
 
 type CountRow = Product & {
@@ -55,16 +65,28 @@ export function StockCountPanel({ onPosted }: Props) {
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [posting, setPosting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [postScope, setPostScope] = useState<'filtered' | 'all'>('filtered');
   const [rows, setRows] = useState<CountRow[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const page = await api.getProductsPage({ limit: 5000, offset: 0 });
-      const items = (page.items || []) as Product[];
+      const pageSize = 500;
+      const all: Product[] = [];
+      let offset = 0;
+      let total = Infinity;
+      while (offset < total) {
+        const page = await api.getProductsPage({ limit: pageSize, offset });
+        const items = (page.items || []) as Product[];
+        all.push(...items);
+        total = Number(page.total) || all.length;
+        offset += items.length;
+        if (!items.length) break;
+      }
       setRows(
-        items.map((p) => ({
+        all.map((p) => ({
           ...p,
           physicalStrips: String(p.stock ?? 0),
           physicalLoose: String(p.looseQty ?? 0),
@@ -96,23 +118,33 @@ export function StockCountPanel({ onPosted }: Props) {
     );
   }, [rows, search]);
 
-  const variances = useMemo(() => {
-    return filtered
+  const computeVariances = useCallback((source: CountRow[]): Variance[] => {
+    return source
       .map((r) => {
         const stripMode = isStripCapable(r);
         const systemStrips = Number(r.stock) || 0;
         const systemLoose = Number(r.looseQty) || 0;
         const physicalStrips = Number(r.physicalStrips);
         const physicalLoose = Number(r.physicalLoose);
-        if (!Number.isFinite(physicalStrips)) return null;
-        if (stripMode && !Number.isFinite(physicalLoose)) return null;
+        if (!Number.isFinite(physicalStrips) || !Number.isInteger(physicalStrips)) return null;
+        if (stripMode && (!Number.isFinite(physicalLoose) || !Number.isInteger(physicalLoose))) {
+          return null;
+        }
+        if (physicalStrips < 0 || (stripMode && physicalLoose < 0)) return null;
         const stripDelta = physicalStrips - systemStrips;
         const looseDelta = stripMode ? physicalLoose - systemLoose : 0;
         if (stripDelta === 0 && looseDelta === 0) return null;
         return { product: r, stripDelta, looseDelta } satisfies Variance;
       })
       .filter(Boolean) as Variance[];
-  }, [filtered]);
+  }, []);
+
+  const filteredVariances = useMemo(
+    () => computeVariances(filtered),
+    [computeVariances, filtered]
+  );
+  const allVariances = useMemo(() => computeVariances(rows), [computeVariances, rows]);
+  const variances = postScope === 'all' ? allVariances : filteredVariances;
 
   const setPhysicalStrips = (id: string, value: string) => {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, physicalStrips: value } : r)));
@@ -137,22 +169,24 @@ export function StockCountPanel({ onPosted }: Props) {
       return;
     }
     setPosting(true);
+    setConfirmOpen(false);
     try {
-      for (const { product, stripDelta, looseDelta } of variances) {
-        await api.createStockAdjustment({
+      const res = (await api.createStockAdjustmentsBulk(
+        variances.map(({ product, stripDelta, looseDelta }) => ({
           productId: product.id,
           quantityDelta: stripDelta || 0,
           looseQtyDelta: isStripCapable(product) ? looseDelta || 0 : undefined,
           reason: 'adjustment',
           notes: 'Physical stock count',
-        });
-      }
+        }))
+      )) as { products?: { id: string; stock: number; looseQty?: number }[] };
+
       toast({
         title: 'Count posted',
         description: `${variances.length} adjustment(s) created.`,
       });
       await load();
-      onPosted?.();
+      onPosted?.(res.products);
     } catch (error: unknown) {
       toast({
         title: 'Count post failed',
@@ -165,6 +199,7 @@ export function StockCountPanel({ onPosted }: Props) {
   };
 
   const anyStripCapable = useMemo(() => filtered.some(isStripCapable), [filtered]);
+  const searchActive = !!search.trim();
 
   return (
     <SectionPanel
@@ -175,7 +210,7 @@ export function StockCountPanel({ onPosted }: Props) {
     >
       <p className="text-xs text-muted-foreground">
         Enter physical strips and tablets (for pack items). Post creates stock adjustments for
-        variances only.
+        variances only — in one transaction.
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1 flex-1 min-w-[180px]">
@@ -190,13 +225,38 @@ export function StockCountPanel({ onPosted }: Props) {
             />
           </div>
         </div>
+        {searchActive && (
+          <div className="flex flex-col gap-1">
+            <Label className="text-xs font-semibold">Post scope</Label>
+            <div className="flex h-9 items-center gap-2 text-xs">
+              <button
+                type="button"
+                className={`rounded border px-2 py-1 ${
+                  postScope === 'filtered' ? 'bg-primary text-primary-foreground' : 'bg-background'
+                }`}
+                onClick={() => setPostScope('filtered')}
+              >
+                Filtered ({filteredVariances.length})
+              </button>
+              <button
+                type="button"
+                className={`rounded border px-2 py-1 ${
+                  postScope === 'all' ? 'bg-primary text-primary-foreground' : 'bg-background'
+                }`}
+                onClick={() => setPostScope('all')}
+              >
+                All ({allVariances.length})
+              </button>
+            </div>
+          </div>
+        )}
         {can('stockAdjust.create') && (
           <Button
             type="button"
             size="sm"
             className="h-9 font-bold"
             disabled={posting || !variances.length}
-            onClick={() => void handlePost()}
+            onClick={() => setConfirmOpen(true)}
           >
             {posting ? (
               <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
@@ -244,8 +304,11 @@ export function StockCountPanel({ onPosted }: Props) {
                   const systemLoose = Number(r.looseQty) || 0;
                   const physicalStrips = Number(r.physicalStrips);
                   const physicalLoose = Number(r.physicalLoose);
-                  const stripsValid = Number.isFinite(physicalStrips);
-                  const looseValid = !stripMode || Number.isFinite(physicalLoose);
+                  const stripsValid =
+                    Number.isFinite(physicalStrips) && Number.isInteger(physicalStrips);
+                  const looseValid =
+                    !stripMode ||
+                    (Number.isFinite(physicalLoose) && Number.isInteger(physicalLoose));
                   const valid = stripsValid && looseValid;
                   const stripDelta = stripsValid ? physicalStrips - systemStrips : 0;
                   const looseDelta =
@@ -300,7 +363,7 @@ export function StockCountPanel({ onPosted }: Props) {
                               : 'text-emerald-700'
                         }`}
                       >
-                        {valid ? formatVar(stripDelta, looseDelta, stripMode) : '—'}
+                        {!valid ? '—' : formatVar(stripDelta, looseDelta, stripMode)}
                       </TableCell>
                     </TableRow>
                   );
@@ -310,6 +373,28 @@ export function StockCountPanel({ onPosted }: Props) {
           </Table>
         )}
       </div>
+
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Post physical count?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Create {variances.length} stock adjustment
+              {variances.length === 1 ? '' : 's'}
+              {searchActive && postScope === 'filtered'
+                ? ' for the filtered list'
+                : ''}
+              ? This cannot be undone except by deleting each adjustment.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={posting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={posting} onClick={() => void handlePost()}>
+              Post count
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </SectionPanel>
   );
 }

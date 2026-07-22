@@ -73,6 +73,8 @@ type FormState = {
   phone: string;
   email: string;
   address: string;
+  notes: string;
+  openingBalance: string;
 };
 
 const EMPTY_FORM: FormState = {
@@ -80,6 +82,8 @@ const EMPTY_FORM: FormState = {
   phone: '',
   email: '',
   address: '',
+  notes: '',
+  openingBalance: '0',
 };
 
 type BalanceFilter = 'all' | 'withBalance' | 'overdue';
@@ -90,6 +94,8 @@ function customerToForm(c: Customer): FormState {
     phone: c.phone,
     email: c.email || '',
     address: c.address || '',
+    notes: c.notes || '',
+    openingBalance: String(c.openingBalance ?? 0),
   };
 }
 
@@ -134,6 +140,7 @@ export default function Customers() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerRow | null>(null);
+  const [openingLocked, setOpeningLocked] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -281,9 +288,10 @@ export default function Customers() {
 
   const filteredCreditList = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    let rows = creditRows.filter((r) => r.balance > 0);
+    // Include credit balances (negative AR) — not only positive due
+    let rows = creditRows.filter((r) => Math.abs(r.balance) > 0.001);
     if (balanceFilter === 'overdue') {
-      rows = rows.filter((r) => isOverdue(agingById[r.customerId], r.balance));
+      rows = rows.filter((r) => r.balance > 0.001 && isOverdue(agingById[r.customerId], r.balance));
     }
     if (term) {
       rows = rows.filter(
@@ -302,6 +310,7 @@ export default function Customers() {
   const handleClear = () => {
     setSelectedId(null);
     setSelectedCustomer(null);
+    setOpeningLocked(false);
     setForm(EMPTY_FORM);
     setTimeout(() => nameRef.current?.focus(), 50);
   };
@@ -310,20 +319,54 @@ export default function Customers() {
     setSelectedId(customer.id);
     setSelectedCustomer(customer);
     setForm(customerToForm(customer));
+    setOpeningLocked(!!customer.openingLocked);
+    if (customer.openingLocked == null) {
+      void api
+        .getCustomer(customer.id)
+        .then((raw) => {
+          const full = raw as CustomerRow;
+          if (full?.id !== customer.id) return;
+          setSelectedCustomer(full);
+          setForm(customerToForm(full));
+          setOpeningLocked(!!full.openingLocked);
+        })
+        .catch(() => {
+          /* keep list row */
+        });
+    }
   };
 
   const loadCustomerFromCredit = (row: CreditBalanceRow) => {
     const existing = pageItems.find((c) => c.id === row.customerId);
-    const asCustomer: CustomerRow =
-      existing ||
-      ({
-        id: row.customerId,
-        name: row.customerName,
-        phone: row.phone,
-        email: '',
-        address: '',
-      } as CustomerRow);
-    loadCustomer(asCustomer);
+    if (existing) {
+      loadCustomer(existing);
+      return;
+    }
+    setSelectedId(row.customerId);
+    setForm({
+      ...EMPTY_FORM,
+      name: row.customerName,
+      phone: row.phone || '',
+      openingBalance: String(row.openingBalance ?? 0),
+    });
+    setOpeningLocked(false);
+    void api
+      .getCustomer(row.customerId)
+      .then((raw) => {
+        const full = raw as CustomerRow;
+        if (!full?.id) return;
+        setSelectedCustomer(full);
+        setForm(customerToForm(full));
+        setOpeningLocked(!!full.openingLocked);
+      })
+      .catch(() => {
+        setOpeningLocked(true);
+        toast({
+          title: 'Could not load customer',
+          description: 'Open from Customer list to edit safely.',
+          variant: 'destructive',
+        });
+      });
   };
 
   const handleSave = async () => {
@@ -344,6 +387,8 @@ export default function Customers() {
       phone,
       email: form.email.trim() || undefined,
       address: form.address.trim() || undefined,
+      notes: form.notes.trim() || undefined,
+      openingBalance: Math.max(0, parseFloat(form.openingBalance) || 0),
     };
 
     setSaving(true);
@@ -479,6 +524,89 @@ export default function Customers() {
   const showDueColumn = showCredit;
   const usingBalanceFilter = showCredit && balanceFilter !== 'all';
   const colSpan = 7 + (showDueColumn ? 1 : 0) + (showCredit ? 1 : 0);
+  const formDisabled = selectedId ? !can('customers.edit') : !can('customers.create');
+  const canEditForm = can('customers.create') || can('customers.edit');
+
+  const handleExportCsv = async () => {
+    try {
+      if (usingBalanceFilter) {
+        const master = await api.getCustomersPage({ limit: 5000, offset: 0 });
+        const byId = new Map(
+          ((master.items || []) as CustomerRow[]).map((c) => [c.id, c] as const)
+        );
+        const source = filteredCreditList.map((r) => {
+          const c = byId.get(r.customerId);
+          return {
+            name: c?.name || r.customerName,
+            phone: c?.phone || r.phone,
+            email: c?.email || '',
+            address: c?.address || '',
+            notes: c?.notes || '',
+            opening: String(c?.openingBalance ?? r.openingBalance ?? 0),
+            due: r.balance,
+          };
+        });
+        const cols = [
+          { key: 'name', label: 'Name' },
+          { key: 'phone', label: 'Phone' },
+          { key: 'email', label: 'Email' },
+          { key: 'address', label: 'Address' },
+          { key: 'notes', label: 'Notes' },
+          { key: 'opening', label: 'Opening' },
+          { key: 'due', label: 'Due' },
+        ];
+        const n = downloadCsv(`customers-due-${todayCsvStamp()}.csv`, cols, source);
+        const trunc =
+          (master.total || 0) > (master.items?.length || 0)
+            ? ` · master list capped at ${master.items?.length || 0}`
+            : '';
+        toast({ title: 'CSV exported', description: `${n} customer(s)${trunc}` });
+        return;
+      }
+
+      // Full filtered export (not just current page)
+      const result = await api.getCustomersPage({
+        q: searchTerm.trim() || undefined,
+        limit: 5000,
+        offset: 0,
+      });
+      const items = (result.items || []) as CustomerRow[];
+      const source = items.map((c) => ({
+        name: c.name,
+        phone: c.phone,
+        email: c.email || '',
+        address: c.address || '',
+        notes: c.notes || '',
+        opening: String(c.openingBalance ?? 0),
+        bills: c.bills ?? 0,
+        spent: c.spent ?? 0,
+        due: balancesById[c.id] ?? 0,
+      }));
+      const cols = [
+        { key: 'name', label: 'Name' },
+        { key: 'phone', label: 'Phone' },
+        { key: 'email', label: 'Email' },
+        { key: 'address', label: 'Address' },
+        { key: 'notes', label: 'Notes' },
+        { key: 'opening', label: 'Opening' },
+        { key: 'bills', label: 'Bills' },
+        { key: 'spent', label: 'Spent' },
+        ...(showDueColumn ? [{ key: 'due', label: 'Due' }] : []),
+      ];
+      const n = downloadCsv(`customers-${todayCsvStamp()}.csv`, cols, source);
+      const capNote =
+        (result.total || 0) > items.length
+          ? ` · capped ${items.length}/${result.total} — narrow search for full export`
+          : '';
+      toast({ title: 'CSV exported', description: `${n} customer(s)${capNote}` });
+    } catch (error: unknown) {
+      toast({
+        title: 'Export failed',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    }
+  };
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
@@ -488,13 +616,13 @@ export default function Customers() {
         subtitle="Customer Master · Contact · Purchase history"
         actions={
           <>
-            {(can('customers.create') || can('customers.edit')) && (
+            {(canEditForm) && (
               <Button
                 type="button"
                 size="sm"
                 className="h-8 font-bold"
                 onClick={() => void handleSave()}
-                disabled={saving}
+                disabled={saving || formDisabled}
               >
                 {saving ? (
                   <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
@@ -544,38 +672,7 @@ export default function Customers() {
               variant="outline"
               className="h-8"
               disabled={!pageItems.length && !filteredCreditList.length}
-              onClick={() => {
-                const source = usingBalanceFilter
-                  ? filteredCreditList.map((r) => ({
-                      name: r.customerName,
-                      phone: r.phone,
-                      email: '',
-                      address: '',
-                      bills: 0,
-                      spent: 0,
-                      due: r.balance,
-                    }))
-                  : pageItems.map((c) => ({
-                      name: c.name,
-                      phone: c.phone,
-                      email: c.email || '',
-                      address: c.address || '',
-                      bills: c.bills ?? 0,
-                      spent: c.spent ?? 0,
-                      due: balancesById[c.id] ?? 0,
-                    }));
-                const cols = [
-                  { key: 'name', label: 'Name' },
-                  { key: 'phone', label: 'Phone' },
-                  { key: 'email', label: 'Email' },
-                  { key: 'address', label: 'Address' },
-                  { key: 'bills', label: 'Bills' },
-                  { key: 'spent', label: 'Spent' },
-                  ...(showDueColumn ? [{ key: 'due', label: 'Due' }] : []),
-                ];
-                const n = downloadCsv(`customers-${todayCsvStamp()}.csv`, cols, source);
-                toast({ title: 'CSV exported', description: `${n} customer(s)` });
-              }}
+              onClick={() => void handleExportCsv()}
             >
               <Download className="h-3.5 w-3.5 mr-1" />
               Export CSV
@@ -626,6 +723,7 @@ export default function Customers() {
                 onChange={(e) => setField('name', e.target.value)}
                 placeholder="Full name / shop name"
                 className="h-9"
+                disabled={formDisabled}
               />
             </Field>
             <Field label="Phone / Mobile *">
@@ -634,6 +732,7 @@ export default function Customers() {
                 onChange={(e) => setField('phone', e.target.value)}
                 placeholder="03XX-XXXXXXX"
                 className="h-9"
+                disabled={formDisabled}
               />
             </Field>
             <Field label="Email">
@@ -643,15 +742,42 @@ export default function Customers() {
                 onChange={(e) => setField('email', e.target.value)}
                 placeholder="optional@email.com"
                 className="h-9"
+                disabled={formDisabled}
               />
             </Field>
-            <Field label="Address" className="col-span-2 md:col-span-4">
+            <Field label="Opening balance (AR)">
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                value={form.openingBalance}
+                onChange={(e) => setField('openingBalance', e.target.value)}
+                className="h-9"
+                disabled={formDisabled || (!!selectedId && openingLocked)}
+                title={
+                  selectedId && openingLocked
+                    ? 'Locked after invoices / payments / returns'
+                    : undefined
+                }
+              />
+            </Field>
+            <Field label="Address" className="col-span-2 md:col-span-2">
               <Input
                 value={form.address}
                 onChange={(e) => setField('address', e.target.value)}
                 placeholder="Street, area, city"
                 className="h-9"
                 maxLength={120}
+                disabled={formDisabled}
+              />
+            </Field>
+            <Field label="Notes" className="col-span-2 md:col-span-4">
+              <Input
+                value={form.notes}
+                onChange={(e) => setField('notes', e.target.value)}
+                placeholder="Optional"
+                className="h-9"
+                disabled={formDisabled}
               />
             </Field>
           </div>
@@ -789,7 +915,8 @@ export default function Customers() {
                           <TableCell
                             className={cn(
                               'py-1.5 text-right font-bold tabular-nums',
-                              overdue && 'text-destructive'
+                              overdue && row.balance > 0 && 'text-destructive',
+                              row.balance < -0.001 && 'text-emerald-700 dark:text-emerald-400'
                             )}
                           >
                             {formatMoney(row.balance)}
@@ -864,7 +991,9 @@ export default function Customers() {
                         <TableCell
                           className={cn(
                             'py-1.5 text-right font-bold tabular-nums',
-                            overdue && 'text-destructive',
+                            overdue && due != null && due > 0 && 'text-destructive',
+                            due != null && due < -0.001 &&
+                              'text-emerald-700 dark:text-emerald-400',
                             due == null || due === 0 ? 'text-muted-foreground font-normal' : ''
                           )}
                         >
@@ -945,7 +1074,8 @@ export default function Customers() {
             <AlertDialogTitle>Delete customer?</AlertDialogTitle>
             <AlertDialogDescription>
               Delete <span className="font-medium text-foreground">{selected?.name}</span> (
-              {selected?.phone}) from Customer Master? Past invoices will remain.
+              {selected?.phone})? Blocked if invoices, returns, payments, quotations, or open due
+              exist — clear credit first.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

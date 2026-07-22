@@ -12,9 +12,11 @@ import { stockAlertTotal } from '@/lib/stockInsights';
 import { formatLooseStockDisplay } from '@/lib/looseStock';
 import { cn } from '@/lib/utils';
 
-function stockLabel(stock: number, looseQty?: number) {
+function stockLabel(stock: number, looseQty?: number, unitsPerPack?: number) {
   const loose = Number(looseQty) || 0;
-  if (loose > 0) return formatLooseStockDisplay(stock, loose, 2, 'Tab');
+  const pack = Number(unitsPerPack) || 0;
+  if (loose > 0 && pack > 1) return formatLooseStockDisplay(stock, loose, pack, 'Tab');
+  if (loose > 0) return `${stock} + ${loose}t`;
   return String(stock);
 }
 
@@ -208,7 +210,7 @@ function PurchaseSuggestionChip({
       <span className="min-w-0 truncate font-medium" title={item.name}>
         {item.name}
       </span>
-      <span className="shrink-0 tabular-nums text-muted-foreground" title={`Stock ${stockLabel(item.stock, item.looseQty)} · reorder ${item.reorderLevel}`}>
+      <span className="shrink-0 tabular-nums text-muted-foreground" title={`Stock ${stockLabel(item.stock, item.looseQty, item.unitsPerPack)} · reorder ${item.reorderLevel}`}>
         +{item.suggestQty}
       </span>
       {onAdd && (
@@ -376,7 +378,12 @@ export function StockInsightsPanel({
                     {r.name}
                     {r.batchNo ? ` · ${r.batchNo}` : ''} · {r.expiryDate} · qty{' '}
                     {(Number(r.looseQty) || 0) > 0
-                      ? formatLooseStockDisplay(r.stock, Number(r.looseQty) || 0, 2, 'Tab')
+                      ? formatLooseStockDisplay(
+                          r.stock,
+                          Number(r.looseQty) || 0,
+                          Number(r.unitsPerPack) > 1 ? Number(r.unitsPerPack) : 2,
+                          'Tab'
+                        )
                       : r.stock}
                   </li>
                 ))}
@@ -424,7 +431,7 @@ export function StockInsightsPanel({
               <div className="min-w-0 flex-1">
                 <p className="font-medium truncate">{s.name}</p>
                 <p className="text-[10px] text-muted-foreground truncate">
-                  Stock {stockLabel(s.stock, s.looseQty)} · reorder {s.reorderLevel}
+                  Stock {stockLabel(s.stock, s.looseQty, s.unitsPerPack)} · reorder {s.reorderLevel}
                   {s.hasExpiringBatch ? ' · has expiring batch' : ''}
                 </p>
               </div>

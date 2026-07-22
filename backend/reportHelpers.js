@@ -1,0 +1,86 @@
+/** Shared helpers for computed reports (shop TZ, returns tax, line COGS/qty). */
+
+import { resolveUnitsPerPack, saleQtyToTablets, pickSaleUnit } from './looseStock.js';
+
+export function proportionalReturnTax(invoice, refundItemsTotal) {
+  const tax = Math.max(0, Number(invoice?.tax) || 0);
+  if (tax <= 0) return 0;
+  const taxable = Math.max(0, (Number(invoice?.subtotal) || 0) - (Number(invoice?.discount) || 0));
+  if (taxable <= 0) return 0;
+  const refund = Math.max(0, Number(refundItemsTotal) || 0);
+  return Math.round((refund / taxable) * tax * 100) / 100;
+}
+
+/** Gross refund amount including proportional invoice tax (legacy rows had items-only total). */
+export function saleReturnGross(db, ret) {
+  const subtotal = Math.max(0, Number(ret.subtotal) || Number(ret.total) || 0);
+  const storedTax = Number(ret.tax);
+  if (Number.isFinite(storedTax) && storedTax >= 0 && ret.tax != null) {
+    return Math.round((subtotal + storedTax) * 100) / 100;
+  }
+  let inv = null;
+  try {
+    inv = db.prepare('SELECT subtotal, discount, tax FROM invoices WHERE id = ?').get(ret.invoice_id);
+  } catch {
+    inv = null;
+  }
+  const tax = proportionalReturnTax(inv, subtotal);
+  // Legacy: total == subtotal (items only). If total > subtotal, assume tax already baked in.
+  const rawTotal = Number(ret.total) || 0;
+  if (rawTotal > subtotal + 0.001) return rawTotal;
+  return Math.round((subtotal + tax) * 100) / 100;
+}
+
+/** Purchase line stock-in qty in strip (or unit) terms, including loose tabs. */
+export function purchaseLineStockQty(item) {
+  const received = Number(item.receivedQty ?? item.quantity) || 0;
+  const loose = Math.max(0, Number(item.looseQty) || 0);
+  const pack = Number(item.unitsPerPack) || 0;
+  if (pack > 1 && loose > 0) return received + loose / pack;
+  return received;
+}
+
+/** Sale/return movement qty in strip (or unit) terms for stock ledger. */
+export function saleLineStockQty(item, product) {
+  const qty = Number(item.quantity) || 0;
+  if (qty <= 0) return 0;
+  const pack = resolveUnitsPerPack(product) || Number(item.unitsPerPack) || 0;
+  if (pack <= 1) return qty;
+  const saleUnit = pickSaleUnit(item, product);
+  const tablets = saleQtyToTablets(qty, saleUnit, pack);
+  return tablets / pack;
+}
+
+/** Line COGS using batch allocations when present (pack-aware). */
+export function invoiceLineCogs(item) {
+  const qty = Number(item.quantity) || 0;
+  const cost = Number(item.costPrice) || 0;
+  const pack = Number(item.unitsPerPack) || 0;
+  const allocs = item.batchAllocations;
+  if (Array.isArray(allocs) && allocs.length) {
+    if (pack > 1) {
+      return allocs.reduce(
+        (s, a) => s + (Number(a.qty) || 0) * ((Number(a.costPrice) || 0) / pack),
+        0
+      );
+    }
+    return allocs.reduce((s, a) => s + (Number(a.qty) || 0) * (Number(a.costPrice) || 0), 0);
+  }
+  // Legacy pack/loose: stored costPrice was strip cost while qty was tablets
+  const saleUnit = item.saleUnit || 'strip';
+  if (pack > 1 && saleUnit === 'loose' && cost > 0) {
+    const sell = Number(item.sellingPrice) || 0;
+    if (sell > 0 && cost > sell * 1.5) return (cost / pack) * qty;
+  }
+  return cost * qty;
+}
+
+/** Net line revenue after allocating bill discount by line share of subtotal. */
+export function invoiceLineNetRevenue(item, invoice) {
+  const lineRev = Number(item.total) || 0;
+  const invSub = Number(invoice?.subtotal) || 0;
+  const invDisc = Math.max(0, Number(invoice?.discount) || 0);
+  if (invSub <= 0 || invDisc <= 0) return lineRev;
+  const share = (lineRev / invSub) * invDisc;
+  return Math.round((lineRev - share) * 100) / 100;
+}

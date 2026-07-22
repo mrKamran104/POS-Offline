@@ -134,8 +134,14 @@ export default function DayClosePage() {
           setClosingCash(String(sum.closed.closingCash ?? 0));
           setNotes(sum.closed.notes || '');
         } else if (resetForm) {
-          setOpeningCash('0');
-          setClosingCash(String(Math.max(0, sum?.estimatedCash || 0)));
+          // Carry prior day's counted closing into today's opening
+          const prev = (closes as DayClose[])
+            .filter((c) => c.businessDate < date)
+            .sort((a, b) => (a.businessDate < b.businessDate ? 1 : -1))[0];
+          const open = prev ? Number(prev.closingCash) || 0 : 0;
+          const est = Number(sum?.estimatedCash) || 0;
+          setOpeningCash(String(open));
+          setClosingCash(String(Math.max(0, open + est)));
           setNotes('');
         }
       } catch (error: unknown) {
@@ -156,6 +162,10 @@ export default function DayClosePage() {
   }, [date, timezone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isClosed = !!summary?.closed;
+  /** Frozen sheet when closed — do not mix with live post-close activity. */
+  const sheet: DayCloseSummary | null = isClosed
+    ? ((summary?.closed?.summary as DayCloseSummary) || summary)
+    : summary;
   const openingNum = isClosed
     ? summary?.closed?.openingCash ?? 0
     : parseFloat(openingCash) || 0;
@@ -164,9 +174,14 @@ export default function DayClosePage() {
     : closingCash === ''
       ? NaN
       : parseFloat(closingCash) || 0;
-  const estimatedCash = summary?.estimatedCash || 0;
+  const estimatedCash = sheet?.estimatedCash || 0;
   const expectedCash = openingNum + estimatedCash;
   const cashDifference = Number.isFinite(closingNum) ? closingNum - expectedCash : null;
+  const liveDrift =
+    isClosed && summary
+      ? Math.abs((summary.estimatedCash || 0) - estimatedCash) > 0.02 ||
+        Math.abs((summary.salesTotal || 0) - (sheet?.salesTotal || 0)) > 0.02
+      : false;
 
   const openDailySheetPreview = (opts: Parameters<typeof buildDayCloseReportHtml>[0]) => {
     setPreviewTitle(`Daily Sheet ${opts.businessDate}`);
@@ -175,19 +190,19 @@ export default function DayClosePage() {
   };
 
   const handlePrintDailySheet = () => {
-    if (!summary) return;
+    if (!sheet) return;
     openDailySheetPreview({
       businessDate: date,
       shopName: settings?.companyName || 'Payilo POS',
       currency,
-      summary,
+      summary: sheet,
       openingCash: openingNum,
       closingCash: Number.isFinite(closingNum) ? closingNum : null,
       expectedCash,
       cashDifference,
       isClosed,
-      notes: notes.trim() || summary.closed?.notes,
-      closedBy: summary.closed?.closedBy,
+      notes: notes.trim() || summary?.closed?.notes,
+      closedBy: summary?.closed?.closedBy,
       includeProfit: canViewProfit,
     });
   };
@@ -196,17 +211,25 @@ export default function DayClosePage() {
     if (!can('dayClose.close')) return;
     setClosing(true);
     try {
-      await api.createDayClose({
+      const countedRaw = closingCash.trim();
+      const countedNum = countedRaw === '' ? NaN : Number(countedRaw);
+      if (countedRaw !== '' && !Number.isFinite(countedNum)) {
+        toast({
+          title: 'Invalid closing cash',
+          description: 'Enter a number, or leave blank to use expected.',
+          variant: 'destructive',
+        });
+        setClosing(false);
+        setConfirmClose(false);
+        return;
+      }
+      const closed = (await api.createDayClose({
         businessDate: date,
         timeZone: timezone,
         openingCash: parseFloat(openingCash) || 0,
-        closingCash: closingCash === '' ? undefined : parseFloat(closingCash) || 0,
+        closingCash: countedRaw === '' ? undefined : countedNum,
         notes: notes.trim() || undefined,
-      });
-      const snap = summary;
-      const openSnap = parseFloat(openingCash) || 0;
-      const closeSnap = closingCash === '' ? null : parseFloat(closingCash) || 0;
-      const notesSnap = notes.trim();
+      })) as DayClose;
       setNotes('');
       await load();
       toast({
@@ -215,22 +238,25 @@ export default function DayClosePage() {
           ? `Business date ${date} · open daily sheet preview`
           : `Business date ${date}`,
       });
-      if (printAfter && snap) {
-        const est = snap.estimatedCash || 0;
+      if (printAfter && closed?.summary) {
+        const snap = closed.summary as DayCloseSummary;
+        const openSnap = Number(closed.openingCash) || 0;
+        const closeSnap = Number(closed.closingCash);
+        const est = Number(snap.estimatedCash) || 0;
         const expected = openSnap + est;
-        const diff =
-          closeSnap == null || !Number.isFinite(closeSnap) ? null : closeSnap - expected;
+        const diff = Number.isFinite(closeSnap) ? closeSnap - expected : null;
         openDailySheetPreview({
-          businessDate: date,
+          businessDate: closed.businessDate || date,
           shopName: settings?.companyName || 'Payilo POS',
           currency,
           summary: snap,
           openingCash: openSnap,
-          closingCash: closeSnap,
+          closingCash: Number.isFinite(closeSnap) ? closeSnap : null,
           expectedCash: expected,
           cashDifference: diff,
           isClosed: true,
-          notes: notesSnap || undefined,
+          notes: closed.notes,
+          closedBy: closed.closedBy,
           includeProfit: canViewProfit,
         });
       }
@@ -251,7 +277,7 @@ export default function DayClosePage() {
     try {
       await api.reopenDayClose(reopenTarget.id);
       toast({ title: 'Day reopened' });
-      await load();
+      await load(true);
     } catch (error: unknown) {
       toast({
         title: 'Reopen failed',
@@ -265,7 +291,7 @@ export default function DayClosePage() {
 
   const syncClosingFromEstimate = () => {
     const open = parseFloat(openingCash) || 0;
-    const est = summary?.estimatedCash || 0;
+    const est = sheet?.estimatedCash || 0;
     setClosingCash(String(Math.max(0, open + est)));
   };
 
@@ -301,7 +327,7 @@ export default function DayClosePage() {
               size="sm"
               variant="outline"
               className="h-8"
-              disabled={!summary}
+              disabled={!sheet}
               onClick={handlePrintDailySheet}
             >
               <Eye className="h-3.5 w-3.5 mr-1" />
@@ -335,58 +361,79 @@ export default function DayClosePage() {
         </div>
       ) : (
         <>
+          {liveDrift && (
+            <p className="text-xs text-amber-700 dark:text-amber-400 shrink-0 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-1.5">
+              Showing closed snapshot. Activity after close is not included — reopen to recount.
+            </p>
+          )}
+
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 shrink-0">
             <Stat
               label="Gross sales"
-              value={formatMoney(summary?.salesTotal || 0)}
-              hint={`${summary?.invoiceCount || 0} bills`}
+              value={formatMoney(sheet?.salesTotal || 0)}
+              hint={`${sheet?.invoiceCount || 0} bills`}
             />
             <Stat
               label="Returns"
-              value={formatMoney(summary?.returnsTotal || 0)}
-              hint={`${summary?.returnsCount || 0} returns`}
+              value={formatMoney(sheet?.returnsTotal || 0)}
+              hint={
+                (sheet?.returnsCashTotal || 0) > 0
+                  ? `${sheet?.returnsCount || 0} · cash out ${formatMoney(sheet?.returnsCashTotal || 0)}`
+                  : `${sheet?.returnsCount || 0} returns`
+              }
             />
             <Stat
               label="Purchases"
-              value={formatMoney(summary?.purchasesTotal || 0)}
-              hint={`${summary?.purchasesCount || 0} stock-in`}
+              value={formatMoney(sheet?.purchasesTotal || 0)}
+              hint={`${sheet?.purchasesCount || 0} stock-in`}
             />
             <Stat
               label="Credit collected"
-              value={formatMoney(summary?.creditCollected || 0)}
-              hint={`${summary?.creditPaymentsCount || 0} receipts`}
+              value={formatMoney(sheet?.creditCollected || 0)}
+              hint={
+                (sheet?.creditCashCollected || 0) > 0 || (sheet?.creditCollected || 0) > 0
+                  ? `${sheet?.creditPaymentsCount || 0} · cash ${formatMoney(sheet?.creditCashCollected || 0)}`
+                  : `${sheet?.creditPaymentsCount || 0} receipts`
+              }
+            />
+            <Stat
+              label="Supplier paid (cash)"
+              value={formatMoney(
+                (sheet?.supplierCashPaid || 0) + (sheet?.purchaseCashPaid || 0)
+              )}
+              hint={`${sheet?.supplierPaymentsCount || 0} SPY · bill cash ${formatMoney(sheet?.purchaseCashPaid || 0)}`}
             />
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 shrink-0">
             <Stat
               label="Expenses"
-              value={formatMoney(summary?.expensesTotal || 0)}
-              hint={`${summary?.expensesCount || 0} entries`}
+              value={formatMoney(sheet?.expensesTotal || 0)}
+              hint={`${sheet?.expensesCount || 0} entries`}
               className="border-l-2 border-l-emerald-600"
             />
             <Stat
               label="Cash sales"
-              value={formatMoney(summary?.byPayment?.cash || 0)}
+              value={formatMoney(sheet?.byPayment?.cash || 0)}
             />
             <Stat
               label="Card / Bank / Wallet"
               value={formatMoney(
-                (summary?.byPayment?.card || 0) +
-                  (summary?.byPayment?.bank || 0) +
-                  (summary?.byPayment?.cheque || 0) +
-                  (summary?.byPayment?.jazzcash || 0) +
-                  (summary?.byPayment?.easypaisa || 0)
+                (sheet?.byPayment?.card || 0) +
+                  (sheet?.byPayment?.bank || 0) +
+                  (sheet?.byPayment?.cheque || 0) +
+                  (sheet?.byPayment?.jazzcash || 0) +
+                  (sheet?.byPayment?.easypaisa || 0)
               )}
               hint={[
-                (summary?.byPayment?.card || 0) > 0 ? `Card ${formatMoney(summary!.byPayment.card)}` : null,
-                (summary?.byPayment?.bank || 0) > 0 ? `Bank ${formatMoney(summary!.byPayment.bank)}` : null,
-                (summary?.byPayment?.cheque || 0) > 0 ? `Cheque ${formatMoney(summary!.byPayment.cheque)}` : null,
-                (summary?.byPayment?.jazzcash || 0) > 0
-                  ? `JazzCash ${formatMoney(summary!.byPayment.jazzcash)}`
+                (sheet?.byPayment?.card || 0) > 0 ? `Card ${formatMoney(sheet!.byPayment.card)}` : null,
+                (sheet?.byPayment?.bank || 0) > 0 ? `Bank ${formatMoney(sheet!.byPayment.bank)}` : null,
+                (sheet?.byPayment?.cheque || 0) > 0 ? `Cheque ${formatMoney(sheet!.byPayment.cheque)}` : null,
+                (sheet?.byPayment?.jazzcash || 0) > 0
+                  ? `JazzCash ${formatMoney(sheet!.byPayment.jazzcash)}`
                   : null,
-                (summary?.byPayment?.easypaisa || 0) > 0
-                  ? `EasyPaisa ${formatMoney(summary!.byPayment.easypaisa)}`
+                (sheet?.byPayment?.easypaisa || 0) > 0
+                  ? `EasyPaisa ${formatMoney(sheet!.byPayment.easypaisa)}`
                   : null,
               ]
                 .filter(Boolean)
@@ -394,7 +441,7 @@ export default function DayClosePage() {
             />
             <Stat
               label="Credit sales"
-              value={formatMoney(summary?.byPayment?.credit || 0)}
+              value={formatMoney(sheet?.byPayment?.credit || 0)}
             />
           </div>
 
@@ -427,10 +474,10 @@ export default function DayClosePage() {
               </CashField>
               <CashField
                 label="Est. cash movement"
-                tip="Cash sales + credit collections − cash returns − cash expenses (today)."
+                tip="Cash sales + cash credit collect − cash-portion returns − cash expenses − supplier/purchase cash."
               >
                 <Input
-                  value={formatMoney(summary?.estimatedCash || 0)}
+                  value={formatMoney(estimatedCash)}
                   readOnly
                   className="h-9 bg-muted/40"
                 />
@@ -614,9 +661,15 @@ export default function DayClosePage() {
             <AlertDialogDescription asChild>
               <div className="space-y-2 text-sm text-muted-foreground">
                 <p>
-                  Snapshot sales {formatMoney(summary?.salesTotal || 0)} · estimated cash movement{' '}
-                  {formatMoney(summary?.estimatedCash || 0)}.
+                  Snapshot sales {formatMoney(sheet?.salesTotal || 0)} · estimated cash movement{' '}
+                  {formatMoney(estimatedCash)}.
                 </p>
+                {!Number.isFinite(closingNum) && (
+                  <p className="text-amber-700 dark:text-amber-400">
+                    Counted closing is empty — close will record expected ({formatMoney(expectedCash)})
+                    as balanced.
+                  </p>
+                )}
                 <div className="rounded-md border bg-muted/40 px-3 py-2 text-foreground space-y-1">
                   <div className="flex justify-between gap-2">
                     <span>Opening</span>

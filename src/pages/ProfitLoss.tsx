@@ -66,11 +66,11 @@ function monthStart() {
 
 export default function ProfitLoss() {
   const { canViewProfit } = usePermissions();
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatMoney, formatDate, todayKey: shopToday, monthStartKey, timezone } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
-  const [from, setFrom] = useState(monthStart);
-  const [to, setTo] = useState(todayKey);
+  const [from, setFrom] = useState(() => monthStartKey?.() || monthStart());
+  const [to, setTo] = useState(() => shopToday?.() || todayKey());
   const [data, setData] = useState<ProfitLossData | null>(null);
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
@@ -81,7 +81,7 @@ export default function ProfitLoss() {
     setLoading(true);
     setCategoryFilter(null);
     try {
-      setData((await api.getProfitLossReport({ from, to })) as ProfitLossData);
+      setData((await api.getProfitLossReport({ from, to, tz: timezone })) as ProfitLossData);
     } catch (error: unknown) {
       toast({
         title: 'Failed to load profit / loss',
@@ -91,7 +91,7 @@ export default function ProfitLoss() {
     } finally {
       setLoading(false);
     }
-  }, [from, to, toast]);
+  }, [from, to, timezone, toast]);
 
   useEffect(() => {
     void load();
@@ -112,7 +112,7 @@ export default function ProfitLoss() {
       { line: 'Gross sales', amount: formatMoney(s.grossSales) },
       { line: 'Sale returns', amount: formatMoney(s.saleReturnsTotal) },
       { line: 'Net sales', amount: formatMoney(s.netSales) },
-      { line: 'Purchases (stock-in spend)', amount: formatMoney(s.purchasesTotal) },
+      { line: 'Purchases (net stock-in)', amount: formatMoney(s.purchasesTotal) },
       { line: 'Expenses', amount: formatMoney(s.expensesTotal) },
       { line: 'Expiry loss (disposed)', amount: formatMoney(s.expiryLossTotal ?? 0) },
       ...(showProfit

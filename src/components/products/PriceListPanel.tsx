@@ -50,6 +50,33 @@ function toEditRow(p: Product): EditRow {
   };
 }
 
+function isRowDirty(r: EditRow): boolean {
+  const cost = parseFloat(r.costPrice);
+  const sell = parseFloat(r.sellingPrice);
+  const whole = parseFloat(r.wholesalePrice);
+  const c = Number.isFinite(cost) ? cost : 0;
+  const s = Number.isFinite(sell) ? sell : 0;
+  const w = Number.isFinite(whole) ? whole : 0;
+  return (
+    Math.abs(c - r.origCost) > 0.0001 ||
+    Math.abs(s - r.origSell) > 0.0001 ||
+    Math.abs(w - r.origWholesale) > 0.0001
+  );
+}
+
+function mergePending(base: EditRow, pend: EditRow | undefined): EditRow {
+  if (!pend) return base;
+  return {
+    ...base,
+    costPrice: pend.costPrice,
+    sellingPrice: pend.sellingPrice,
+    wholesalePrice: pend.wholesalePrice,
+    origCost: pend.origCost,
+    origSell: pend.origSell,
+    origWholesale: pend.origWholesale,
+  };
+}
+
 /** Price list editor — used as Item Master → Rates tab. */
 export function PriceListPanel() {
   const { mergeProducts } = usePOS();
@@ -65,6 +92,10 @@ export function PriceListPanel() {
   const searchRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const requestIdRef = useRef(0);
+  /** Unsaved edits kept across search / page changes. */
+  const [pendingById, setPendingById] = useState<Record<string, EditRow>>({});
+  const pendingRef = useRef(pendingById);
+  pendingRef.current = pendingById;
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
@@ -81,7 +112,8 @@ export function PriceListPanel() {
         });
         if (reqId !== requestIdRef.current) return;
         const items = (result.items || []) as Product[];
-        setRows(items.map(toEditRow));
+        const pending = pendingRef.current;
+        setRows(items.map((p) => mergePending(toEditRow(p), pending[p.id])));
         setTotal(Number(result.total) || 0);
         mergeProducts(items);
       } catch (error: unknown) {
@@ -105,36 +137,68 @@ export function PriceListPanel() {
     return () => window.clearTimeout(handle);
   }, [page, searchTerm, loadPage]);
 
-  const dirty = rows.filter((r) => {
-    const cost = parseFloat(r.costPrice) || 0;
-    const sell = parseFloat(r.sellingPrice) || 0;
-    const whole = parseFloat(r.wholesalePrice) || 0;
-    return (
-      Math.abs(cost - r.origCost) > 0.0001 ||
-      Math.abs(sell - r.origSell) > 0.0001 ||
-      Math.abs(whole - r.origWholesale) > 0.0001
-    );
-  });
+  const dirtyList = Object.values(pendingById).filter(isRowDirty);
+  const dirtyCount = dirtyList.length;
 
   const updateCell = (productId: string, field: keyof EditRow, value: string) => {
-    setRows((prev) => prev.map((r) => (r.productId === productId ? { ...r, [field]: value } : r)));
+    setRows((prev) => {
+      const next = prev.map((r) => (r.productId === productId ? { ...r, [field]: value } : r));
+      const updated = next.find((r) => r.productId === productId);
+      if (updated) {
+        setPendingById((pend) => {
+          if (!isRowDirty(updated)) {
+            if (!(productId in pend)) return pend;
+            const { [productId]: _, ...rest } = pend;
+            return rest;
+          }
+          return { ...pend, [productId]: updated };
+        });
+      }
+      return next;
+    });
   };
 
   const handleSave = async () => {
     if (!can('priceList.update')) return;
-    if (dirty.length === 0) {
+    const toSave = Object.values(pendingRef.current).filter(isRowDirty);
+    if (toSave.length === 0) {
       toast({ title: 'No price changes' });
       return;
     }
+
+    for (const r of toSave) {
+      const cost = parseFloat(r.costPrice);
+      const sell = parseFloat(r.sellingPrice);
+      const whole = parseFloat(r.wholesalePrice);
+      if (
+        (canViewCostPrice && Number.isFinite(cost) && cost < 0) ||
+        (Number.isFinite(sell) && sell < 0) ||
+        (Number.isFinite(whole) && whole < 0)
+      ) {
+        toast({
+          title: 'Prices cannot be negative',
+          description: `${r.name} (${r.sku})`,
+          variant: 'destructive',
+        });
+        return;
+      }
+    }
+
     setSaving(true);
     try {
-      const updates = dirty.map((r) => ({
+      const updates = toSave.map((r) => ({
         productId: r.productId,
         ...(canViewCostPrice ? { costPrice: parseFloat(r.costPrice) || 0 } : {}),
         sellingPrice: parseFloat(r.sellingPrice) || 0,
         wholesalePrice: parseFloat(r.wholesalePrice) || 0,
       }));
       const result = await api.updatePriceList(updates);
+      const savedIds = new Set(toSave.map((r) => r.productId));
+      setPendingById((pend) => {
+        const next = { ...pend };
+        for (const id of savedIds) delete next[id];
+        return next;
+      });
       toast({ title: result?.message || `Updated ${updates.length} item(s)` });
       await loadPage(page, searchTerm);
     } catch (error: unknown) {
@@ -163,7 +227,7 @@ export function PriceListPanel() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saving, dirty.length]);
+  }, [saving, dirtyCount, canViewCostPrice]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -180,9 +244,9 @@ export function PriceListPanel() {
                 Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of {total}
               </>
             )}
-            {dirty.length > 0 && (
+            {dirtyCount > 0 && (
               <Badge variant="secondary" className="ml-1 normal-case font-normal tabular-nums">
-                {dirty.length} changed
+                {dirtyCount} changed
               </Badge>
             )}
           </span>
@@ -205,7 +269,7 @@ export function PriceListPanel() {
                 type="button"
                 size="sm"
                 className="h-7 font-bold shrink-0"
-                disabled={saving || dirty.length === 0}
+                disabled={saving || dirtyCount === 0}
                 onClick={() => void handleSave()}
               >
                 {saving ? (
@@ -244,10 +308,7 @@ export function PriceListPanel() {
                 />
               ) : (
                 rows.map((r) => {
-                  const isDirty =
-                    Math.abs((parseFloat(r.costPrice) || 0) - r.origCost) > 0.0001 ||
-                    Math.abs((parseFloat(r.sellingPrice) || 0) - r.origSell) > 0.0001 ||
-                    Math.abs((parseFloat(r.wholesalePrice) || 0) - r.origWholesale) > 0.0001;
+                  const isDirty = isRowDirty(r);
                   return (
                     <TableRow
                       key={r.productId}
@@ -307,6 +368,7 @@ export function PriceListPanel() {
           <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
             <span className="text-xs text-muted-foreground">
               Page {page + 1} of {totalPages}
+              {dirtyCount > 0 ? ` · ${dirtyCount} unsaved` : ''}
             </span>
             <div className="flex items-center gap-1">
               <Button

@@ -40,6 +40,11 @@ export interface Customer {
   email?: string;
   phone: string;
   address?: string;
+  notes?: string;
+  /** Prior AR before tracked credit sales. */
+  openingBalance?: number;
+  openingLocked?: boolean;
+  due?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -52,6 +57,14 @@ export interface Supplier {
   address?: string;
   company?: string;
   notes?: string;
+  /** Legacy / migrated dues owed to supplier before tracked purchases. */
+  openingBalance?: number;
+  /** Payable due (negative = supplier credit). Present on GET /suppliers. */
+  due?: number;
+  bills?: number;
+  purchaseAmount?: number;
+  lastPurchaseAt?: string;
+  openingLocked?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -107,8 +120,14 @@ export interface Purchase {
   total: number;
   paidAmount?: number;
   balanceDue?: number;
+  /** Sum of returns linked to this bill */
+  returnCredit?: number;
+  /** balanceDue − returnCredit (hint vs Payables net) */
+  netAfterReturns?: number;
   dueDate?: string;
   status?: 'unpaid' | 'partial' | 'paid' | string;
+  /** Bill-time tender when paidAmount > 0 */
+  payMethod?: 'cash' | 'card' | 'bank' | string;
   notes?: string;
   createdAt: string;
 }
@@ -202,7 +221,7 @@ export interface InvoiceSettings {
   templateConfig?: import('@/lib/print/types').PrintTemplateConfig;
 }
 
-export type CreditPaymentMethod = 'cash' | 'card' | 'bank';
+export type CreditPaymentMethod = 'cash' | 'card' | 'bank' | 'cheque' | 'jazzcash' | 'easypaisa';
 
 export interface CreditPayment {
   id: string;
@@ -219,6 +238,7 @@ export interface CreditBalanceRow {
   customerId: string;
   customerName: string;
   phone: string;
+  openingBalance?: number;
   creditSales: number;
   creditReturns: number;
   payments: number;
@@ -227,7 +247,7 @@ export interface CreditBalanceRow {
 
 export interface CreditLedgerEntry {
   id: string;
-  type: 'sale' | 'return' | 'payment';
+  type: 'sale' | 'return' | 'payment' | 'opening';
   ref: string;
   description: string;
   debit: number;
@@ -265,12 +285,21 @@ export interface DayCloseSummary {
   mixedCount?: number;
   returnsCount: number;
   returnsTotal: number;
+  /** Cash drawer portion of returns (proportional to original invoice cash tender). */
+  returnsCashTotal?: number;
   purchasesCount: number;
   purchasesTotal: number;
+  purchaseCashPaid?: number;
   creditPaymentsCount: number;
   creditCollected: number;
+  /** Cash-method credit collections only (used in estimatedCash). */
+  creditCashCollected?: number;
+  supplierPaymentsCount?: number;
+  supplierPaidTotal?: number;
+  supplierCashPaid?: number;
   expensesCount?: number;
   expensesTotal?: number;
+  cashExpenses?: number;
   estimatedCash: number;
   closed?: DayClose | null;
 }
@@ -311,6 +340,7 @@ export interface SupplierPayment {
   amount: number;
   method: SupplierPaymentMethod;
   notes?: string;
+  allocations?: { purchaseId: string; purchaseNumber?: string; amount: number }[];
   createdAt: string;
 }
 
@@ -319,9 +349,21 @@ export interface PayableBalanceRow {
   supplierName: string;
   phone: string;
   purchases: number;
+  purchasesUnpaid?: number;
   returns: number;
+  returnCredit?: number;
   payments: number;
+  openingBalance?: number;
   balance: number;
+  overdue?: number;
+  aging?: {
+    current: number;
+    d1_30: number;
+    d31_60: number;
+    d61_90: number;
+    d90_plus: number;
+    overdue: number;
+  };
 }
 
 export interface StockAdjustment {
@@ -361,6 +403,8 @@ export interface QuotationItem {
   sellingPrice: number;
   costPrice?: number;
   total: number;
+  saleUnit?: 'strip' | 'loose';
+  unitsPerPack?: number;
 }
 
 export interface Quotation {
@@ -371,9 +415,10 @@ export interface Quotation {
   items: QuotationItem[];
   subtotal: number;
   discount: number;
+  tax?: number;
   total: number;
   notes?: string;
-  status: 'open' | 'converted' | string;
+  status: 'open' | 'converted' | 'cancelled' | string;
   convertedInvoiceId?: string;
   createdAt: string;
   updatedAt?: string;

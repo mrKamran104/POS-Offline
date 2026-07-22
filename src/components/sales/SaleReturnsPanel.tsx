@@ -27,6 +27,7 @@ import { useToast } from '@/hooks/use-toast';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { Invoice, InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { proportionalReturnTax } from '@/lib/tax';
 import {
   RotateCcw,
@@ -61,6 +62,7 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
   const canCreate = can('returns.create');
   const canDeleteReturns = can('returns.delete');
   const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
+  const { dayClosed } = useDayClosedStatus();
   const { toast } = useToast();
 
   const [searchInvoice, setSearchInvoice] = useState('');
@@ -213,6 +215,12 @@ export function SaleReturnsPanel({ initialInvoice = null }: SaleReturnsPanelProp
     if (returnCart.length === 0) {
       toast({ title: 'Add items to return bill', variant: 'destructive' });
       return;
+    }
+    if (dayClosed) {
+      toast({
+        title: 'Day already closed',
+        description: 'Return will still save — reopen the day from Day Close if needed.',
+      });
     }
 
     const refund = refundTotal;

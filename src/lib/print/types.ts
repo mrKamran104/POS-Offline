@@ -228,4 +228,6 @@ export interface SalesReportData {
   itemsSold: number;
   invoices: SalesReportRow[];
   topProducts: { name: string; quantity: number; revenue: number }[];
+  showProfit?: boolean;
+  billsNote?: string;
 }

@@ -67,6 +67,7 @@ interface POSContextType {
     notes?: string;
     paidAmount?: number;
     dueDate?: string;
+    payMethod?: string;
   }) => Promise<{ purchaseNumber: string; id: string }>;
   deletePurchase: (id: string) => Promise<void>;
   /** Full reload of core + any already-loaded lazy sets */
@@ -77,6 +78,8 @@ interface POSContextType {
   /** Drop a product from the in-memory cache (after server delete). */
   removeProduct: (id: string) => void;
   patchProductStock: (deltas: { productId: string; delta: number; looseDelta?: number }[]) => void;
+  /** Apply absolute stock snapshots from the server (preferred after adjust/count). */
+  applyProductStocks: (updates: { id: string; stock: number; looseQty?: number }[]) => void;
 }
 
 const POSContext = createContext<POSContextType | undefined>(undefined);
@@ -171,7 +174,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const fetchPurchases = useCallback(async () => {
     try {
-      setPurchases((await api.getPurchases()) as Purchase[]);
+      const data = await api.getPurchases();
+      setPurchases((Array.isArray(data) ? data : data?.items ?? []) as Purchase[]);
       markLoaded('purchases');
     } catch {
       setPurchases([]);
@@ -312,11 +316,33 @@ export function POSProvider({ children }: { children: ReactNode }) {
         prev.map((p) => {
           const d = byId.get(p.id);
           if (!d) return p;
-          const next = { ...p, stock: Math.max(0, p.stock + d.delta) };
-          if (d.looseDelta != null) {
-            next.looseQty = Math.max(0, (Number(p.looseQty) || 0) + d.looseDelta);
+          let stock = Math.max(0, (Number(p.stock) || 0) + d.delta);
+          let looseQty = Math.max(0, (Number(p.looseQty) || 0) + (d.looseDelta ?? 0));
+          const pack = resolvePackQty(p);
+          if (pack && pack > 1) {
+            stock += Math.floor(looseQty / pack);
+            looseQty = looseQty % pack;
           }
-          return next;
+          return { ...p, stock, looseQty };
+        })
+      );
+    },
+    []
+  );
+
+  const applyProductStocks = useCallback(
+    (updates: { id: string; stock: number; looseQty?: number }[]) => {
+      if (!updates.length) return;
+      const byId = new Map(updates.map((u) => [u.id, u]));
+      setProducts((prev) =>
+        prev.map((p) => {
+          const u = byId.get(p.id);
+          if (!u) return p;
+          return {
+            ...p,
+            stock: Math.max(0, Number(u.stock) || 0),
+            looseQty: u.looseQty != null ? Math.max(0, Number(u.looseQty) || 0) : p.looseQty,
+          };
         })
       );
     },
@@ -402,6 +428,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
           email: customer.email,
           phone: customer.phone,
           address: customer.address,
+          notes: customer.notes,
+          openingBalance: customer.openingBalance,
         }) as Promise<Customer>,
       toast
     );
@@ -422,6 +450,8 @@ export function POSProvider({ children }: { children: ReactNode }) {
       email: updates.email,
       phone: updates.phone,
       address: updates.address,
+      notes: updates.notes,
+      openingBalance: updates.openingBalance,
     })) as Customer;
     setCustomers((prev) => prev.map((c) => (c.id === id ? { ...c, ...updated } : c)));
     return updated;
@@ -442,6 +472,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
           address: supplier.address,
           company: supplier.company,
           notes: supplier.notes,
+          openingBalance: supplier.openingBalance,
         }),
       toast
     );
@@ -456,6 +487,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       address: updates.address,
       company: updates.company,
       notes: updates.notes,
+      openingBalance: updates.openingBalance,
     });
     await fetchSuppliers();
   };
@@ -589,12 +621,13 @@ export function POSProvider({ children }: { children: ReactNode }) {
     notes?: string;
     paidAmount?: number;
     dueDate?: string;
+    payMethod?: string;
   }): Promise<{ purchaseNumber: string; id: string }> => {
     setSyncStatus('saving');
     setSyncMessage('Saving purchase…');
     try {
       const result = await api.createPurchase(data);
-      await Promise.all([fetchPurchases(), fetchProducts()]);
+      await Promise.all([fetchPurchases(), fetchProducts(), fetchSuppliers()]);
       flashSaved(`Purchase ${result.purchaseNumber} saved`);
       return { purchaseNumber: result.purchaseNumber, id: result.id };
     } catch (e) {
@@ -605,7 +638,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const deletePurchase = async (id: string) => {
     await api.deletePurchase(id);
-    await Promise.all([fetchPurchases(), fetchProducts()]);
+    await Promise.all([fetchPurchases(), fetchProducts(), fetchSuppliers()]);
   };
 
   return (
@@ -642,6 +675,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
         mergeProducts,
         removeProduct,
         patchProductStock,
+        applyProductStocks,
       }}
     >
       {children}

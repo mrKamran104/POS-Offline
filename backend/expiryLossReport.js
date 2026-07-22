@@ -1,5 +1,8 @@
 /** Expiry loss + supplier return-by-batch report (Phase 9A). */
 
+import { resolveUnitsPerPack } from './looseStock.js';
+import { inShopDateRange } from './dateKey.js';
+
 const BATCH_NOTE = /\[batch:([^\]]+)\]/;
 
 function parseBatchIdFromNotes(notes, rowBatchId) {
@@ -8,14 +11,10 @@ function parseBatchIdFromNotes(notes, rowBatchId) {
   return m ? m[1] : null;
 }
 
-function inDateRange(createdAt, from, to) {
-  const key = String(createdAt || '').slice(0, 10);
-  if (from && key < from) return false;
-  if (to && key > to) return false;
-  return true;
-}
-
-export function buildExpiryLossReport(db, { from = null, to = null, productId = null, source = null } = {}) {
+export function buildExpiryLossReport(
+  db,
+  { from = null, to = null, productId = null, source = null, timeZone = 'Asia/Karachi' } = {}
+) {
   const rows = [];
 
   if (!source || source === 'disposal') {
@@ -28,12 +27,11 @@ export function buildExpiryLossReport(db, { from = null, to = null, productId = 
       .all();
 
     for (const row of adjRows) {
-      if (!inDateRange(row.created_at, from, to)) continue;
+      if (!inShopDateRange(row.created_at, from, to, timeZone)) continue;
       if (productId && row.product_id !== productId) continue;
 
       const stripQty = Math.abs(Number(row.quantity_delta) || 0);
       const looseQty = Math.abs(Number(row.loose_qty_delta) || 0);
-      const qty = stripQty || (looseQty > 0 ? looseQty : 0);
       const batchId = parseBatchIdFromNotes(row.notes, row.batch_id);
       let batchNo = row.batch_no || null;
       let expiryDate = row.expiry_date || null;
@@ -47,11 +45,15 @@ export function buildExpiryLossReport(db, { from = null, to = null, productId = 
           if (unitCost <= 0) unitCost = Number(batch.cost_price) || 0;
         }
       }
+      const product = db.prepare('SELECT * FROM products WHERE id = ?').get(row.product_id);
       if (unitCost <= 0) {
-        const product = db.prepare('SELECT cost_price FROM products WHERE id = ?').get(row.product_id);
         unitCost = Number(product?.cost_price) || 0;
       }
-      const lossValue = Number(row.loss_value) || stripQty * unitCost;
+      const pack = resolveUnitsPerPack(product) || 0;
+      const tabCost = pack > 1 ? unitCost / pack : unitCost;
+      const lossValue =
+        Number(row.loss_value) || stripQty * unitCost + looseQty * tabCost;
+      const qty = pack > 1 ? stripQty * pack + looseQty : stripQty || looseQty;
 
       rows.push({
         id: row.id,
@@ -64,6 +66,8 @@ export function buildExpiryLossReport(db, { from = null, to = null, productId = 
         batchNo: batchNo || undefined,
         expiryDate: expiryDate || null,
         qty,
+        stripQty: stripQty || undefined,
+        looseQty: looseQty || undefined,
         unitCost,
         value: lossValue,
         notes: String(row.notes || '').replace(BATCH_NOTE, '').trim() || undefined,
@@ -74,7 +78,7 @@ export function buildExpiryLossReport(db, { from = null, to = null, productId = 
   if (!source || source === 'supplier_return') {
     const returnRows = db.prepare('SELECT * FROM purchase_returns ORDER BY created_at DESC').all();
     for (const pr of returnRows) {
-      if (!inDateRange(pr.created_at, from, to)) continue;
+      if (!inShopDateRange(pr.created_at, from, to, timeZone)) continue;
       const items = JSON.parse(pr.items || '[]');
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
