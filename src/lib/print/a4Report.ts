@@ -1,6 +1,7 @@
 import { InvoiceSettings } from '@/types/pos';
 import { mergePrintTemplate, SalesReportData } from './types';
 import { A4_BASE_CSS } from './styles';
+import { dualPrintFooterHtml } from './brandingFooter';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 
 const REPORT_CSS = `
@@ -82,15 +83,6 @@ const REPORT_CSS = `
     background: #f9f9f9;
   }
   .empty { text-align: center; color: #888; padding: 16px; }
-  .footer {
-    margin-top: 28px;
-    padding-top: 12px;
-    border-top: 1px solid #ddd;
-    text-align: center;
-    font-size: 11px;
-    color: #666;
-    line-height: 1.5;
-  }
 `;
 
 export function renderA4ReportHtml(
@@ -182,7 +174,7 @@ export function renderA4ReportHtml(
         }
       </table>
 
-      <div class="footer">${escapeHtml(tpl.a4.reportFooter)}</div>
+      ${dualPrintFooterHtml(tpl.a4.reportFooter)}
     </div>
   `;
 

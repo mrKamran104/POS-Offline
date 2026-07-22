@@ -1,5 +1,6 @@
 import { openPrintDocument, wrapPrintDocument, escapeHtml } from './utils';
 import { A4_BASE_CSS } from './styles';
+import { dualPrintFooterHtml, DEFAULT_COMPUTER_GENERATED } from './brandingFooter';
 import { renderBarcodeSvgMarkup } from './barcode';
 
 export type SimpleReportColumn = {
@@ -73,7 +74,8 @@ export function buildSimpleA4TableHtml(opts: SimpleA4TableOpts): string {
     ${renderTable(opts.columns, opts.rows)}
     ${extraSections}
     ${opts.footerNote ? `<p style="margin-top:12px;font-size:10px;color:#666">${escapeHtml(opts.footerNote)}</p>` : ''}
-    <p style="margin-top:8px;font-size:10px;color:#999">Printed ${new Date().toLocaleString()}</p>
+    ${dualPrintFooterHtml(DEFAULT_COMPUTER_GENERATED)}
+    <p style="margin-top:6px;font-size:10px;color:#999">Printed ${new Date().toLocaleString()}</p>
   `,
     A4_BASE_CSS
   );

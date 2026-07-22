@@ -26,6 +26,8 @@ export interface Product {
   /** Optional max stock ceiling (0 = unused) */
   maxStock?: number;
   category: string;
+  /** Shelf / rack / bin where the item is kept */
+  location?: string;
   description?: string;
   batchNo?: string;
   /** ISO date YYYY-MM-DD, optional */

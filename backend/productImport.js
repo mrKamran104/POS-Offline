@@ -16,6 +16,7 @@ const HEADER_ALIASES = {
   packSize: ['pack', 'pack size', 'packsize', 'packing'],
   unit: ['unit', 'uom'],
   category: ['category', 'cat'],
+  location: ['location', 'shelf', 'rack', 'bin', 'shelf location', 'rack location'],
   costPrice: ['cost', 'cost price', 'trade', 'trade price', 'purchase price'],
   sellingPrice: [
     'price',
@@ -207,6 +208,7 @@ export function rowsFromCsvText(text) {
       packSize: pickCell(cells, colMap.packSize),
       unit: has('unit') ? pickCell(cells, colMap.unit) || 'Pcs' : '',
       category: pickCell(cells, colMap.category),
+      location: pickCell(cells, colMap.location),
       costPrice: has('costPrice') ? parseOptionalNumber(costRaw) : null,
       sellingPrice: has('sellingPrice') ? parseOptionalNumber(sellRaw) : null,
       wholesalePrice: has('wholesalePrice') ? parseOptionalNumber(wholeRaw) : null,
@@ -227,6 +229,7 @@ export function rowsFromCsvText(text) {
         packSize: has('packSize'),
         unit: has('unit'),
         category: has('category'),
+        location: has('location'),
         batchNo: has('batchNo'),
         expiryDate: has('expiryDate'),
       },
@@ -266,8 +269,8 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
       id, name, sku, barcode, barcode_alt, unit, company, generic_name, pack_size,
       units_per_pack, loose_qty,
       cost_price, selling_price, wholesale_price, stock, reorder_level, max_stock,
-      category, description, batch_no, expiry_date
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      category, location, description, batch_no, expiry_date
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   const updateStmt = db.prepare(
@@ -275,7 +278,7 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
       name = ?, barcode = ?, barcode_alt = ?, unit = ?, company = ?, generic_name = ?, pack_size = ?,
       units_per_pack = ?, loose_qty = ?,
       cost_price = ?, selling_price = ?, wholesale_price = ?, stock = ?, reorder_level = ?,
-      category = ?, batch_no = ?, expiry_date = ?, updated_at = datetime('now')
+      category = ?, location = ?, batch_no = ?, expiry_date = ?, updated_at = datetime('now')
      WHERE id = ?`
   );
 
@@ -447,6 +450,7 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
             stockToStore,
             reorderLevel,
             mergeText(row.present?.category, row.category, existing.category),
+            mergeText(row.present?.location, row.location, existing.location),
             mergeText(row.present?.batchNo, row.batchNo, existing.batch_no),
             row.present?.expiryDate ? row.expiryDate : existing.expiry_date ?? null,
             existing.id
@@ -530,6 +534,7 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
           reorderLevel,
           0,
           row.category || '',
+          row.location || '',
           null,
           row.batchNo || '',
           row.expiryDate || null

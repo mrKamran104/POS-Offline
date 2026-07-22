@@ -776,6 +776,7 @@ function mapProduct(p) {
     reorderLevel: p.reorder_level ?? 5,
     maxStock: p.max_stock ?? 0,
     category: p.category,
+    location: p.location || '',
     description: p.description,
     batchNo: p.batch_no || '',
     expiryDate: p.expiry_date || null,
@@ -851,10 +852,11 @@ app.get('/api/products', attachUser, (req, res) => {
           OR IFNULL(barcode_alt,'') LIKE ? COLLATE NOCASE
           OR IFNULL(company,'') LIKE ? COLLATE NOCASE
           OR IFNULL(generic_name,'') LIKE ? COLLATE NOCASE
-          OR IFNULL(pack_size,'') LIKE ? COLLATE NOCASE)`
+          OR IFNULL(pack_size,'') LIKE ? COLLATE NOCASE
+          OR IFNULL(location,'') LIKE ? COLLATE NOCASE)`
       );
       const like = `%${q}%`;
-      params.push(like, like, like, like, like, like, like);
+      params.push(like, like, like, like, like, like, like, like);
     }
     if (category && category !== 'all') {
       where.push(`category = ? COLLATE NOCASE`);
@@ -924,6 +926,7 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
       reorderLevel,
       maxStock,
       category,
+      location,
       description,
       batchNo,
       expiryDate,
@@ -1011,8 +1014,8 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
           id, name, sku, barcode, barcode_alt, unit, company, generic_name, pack_size,
           units_per_pack, loose_qty,
           cost_price, selling_price, wholesale_price, stock, reorder_level, max_stock,
-          category, description, batch_no, expiry_date
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          category, location, description, batch_no, expiry_date
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         nameVal,
@@ -1032,6 +1035,7 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
         reorderLevel ?? getDefaultReorderLevel(db),
         maxStock ?? 0,
         category || '',
+        String(location || '').trim(),
         description || null,
         batchNo || '',
         expiryDate || null
@@ -1128,6 +1132,10 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
     const reorderLevel = pick('reorderLevel', 'reorder_level');
     const maxStock = pick('maxStock', 'max_stock');
     const category = pick('category');
+    const location =
+      req.body.location !== undefined
+        ? String(req.body.location || '').trim()
+        : existing.location || '';
     const description = pick('description');
 
     /** When batches exist, stock/batch qty is managed via Purchases & Stock Adjust — not item master. */
@@ -1181,7 +1189,7 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
         name = ?, sku = ?, barcode = ?, barcode_alt = ?, unit = ?, company = ?,
         generic_name = ?, pack_size = ?, units_per_pack = ?, loose_qty = ?,
         cost_price = ?, selling_price = ?, wholesale_price = ?, stock = ?, reorder_level = ?, max_stock = ?,
-        category = ?, description = ?, batch_no = ?, expiry_date = ?,
+        category = ?, location = ?, description = ?, batch_no = ?, expiry_date = ?,
         updated_at = datetime('now')
       WHERE id = ?`
     ).run(
@@ -1202,6 +1210,7 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
       reorderLevel ?? existing.reorder_level ?? getDefaultReorderLevel(db),
       maxStock ?? 0,
       category,
+      location,
       description,
       batchNo || '',
       expiryDate,

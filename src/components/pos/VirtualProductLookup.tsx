@@ -134,7 +134,13 @@ export function VirtualProductLookup({
                 )}
                 {pharmacyMode ? (
                   <span className="block text-[10px] text-muted-foreground truncate leading-tight">
-                    {[product.company, product.packSize].filter(Boolean).join(' · ') || product.genericName || '—'}
+                    {[product.company, product.packSize, product.location].filter(Boolean).join(' · ') ||
+                      product.genericName ||
+                      '—'}
+                  </span>
+                ) : product.location ? (
+                  <span className="block text-[10px] text-muted-foreground truncate">
+                    {[product.company || product.genericName, product.location].filter(Boolean).join(' · ')}
                   </span>
                 ) : product.genericName ? (
                   <span className="block text-[10px] text-primary/80 truncate">{product.genericName}</span>

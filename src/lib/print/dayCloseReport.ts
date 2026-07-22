@@ -1,5 +1,6 @@
 import { openPrintDocument, wrapPrintDocument, escapeHtml, formatMoney as fmt } from './utils';
 import { A4_BASE_CSS } from './styles';
+import { dualPrintFooterHtml } from './brandingFooter';
 import type { DayCloseSummary } from '@/types/pos';
 
 function money(n: number, symbol: string) {
@@ -141,6 +142,7 @@ export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
       Drawer = cash sales + cash credit collect − cash-portion returns − cash expenses − supplier/purchase cash.
       Mixed bill gross is info only — do not add to tenders. Printed ${escapeHtml(new Date().toLocaleString())}.
     </p>
+    ${dualPrintFooterHtml()}
   `;
 
   return wrapPrintDocument(`Daily Sheet ${businessDate}`, body, A4_BASE_CSS);

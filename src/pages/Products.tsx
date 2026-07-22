@@ -72,6 +72,7 @@ type FormState = {
   barcode: string;
   barcodeAlt: string;
   category: string;
+  location: string;
   company: string;
   genericName: string;
   packSize: string;
@@ -95,6 +96,7 @@ const EMPTY_FORM: FormState = {
   barcode: '',
   barcodeAlt: '',
   category: '',
+  location: '',
   company: '',
   genericName: '',
   packSize: '',
@@ -138,6 +140,7 @@ function productToForm(p: Product, defaultReorder: number): FormState {
     barcode: p.barcode || '',
     barcodeAlt: p.barcodeAlt || '',
     category: p.category || '',
+    location: p.location || '',
     company: p.company || '',
     genericName: p.genericName || '',
     packSize: p.packSize || '',
@@ -590,6 +593,7 @@ export default function Products() {
       reorderLevel: Number.isNaN(reorder) ? defaultReorderLevel : Math.max(0, reorder),
       maxStock: Number.isNaN(maxStock) ? 0 : Math.max(0, maxStock),
       category: form.category.trim(),
+      location: form.location.trim(),
       description: form.description.trim(),
     };
 
@@ -763,7 +767,7 @@ export default function Products() {
             icon: Package,
           };
 
-  const tableColSpan = 9 + (canViewCostPrice ? 1 : 0) + (showBatchExpiry ? 1 : 0) + (isPharmacy ? 1 : 0);
+  const tableColSpan = 10 + (canViewCostPrice ? 1 : 0) + (showBatchExpiry ? 1 : 0) + (isPharmacy ? 1 : 0);
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
@@ -967,6 +971,18 @@ export default function Products() {
                     ? 'No manufacturers yet — type a name and tap Create'
                     : 'No companies yet — type a name and tap Create'
                 }
+              />
+            </Field>
+            <Field
+              label="Location"
+              tip="Shelf / rack / bin where this item is kept (e.g. A-12, Rack 3)."
+            >
+              <Input
+                value={form.location}
+                onChange={(e) => setField('location', e.target.value)}
+                placeholder="e.g. A-12, Rack 3"
+                className="h-9"
+                maxLength={40}
               />
             </Field>
             <Field label="Unit" tip={batchStockLocked ? 'Locked while batch stock exists.' : undefined}>
@@ -1305,6 +1321,7 @@ export default function Products() {
                   {isPharmacy ? 'Manufacturer' : 'Company'}
                 </TableHead>
                 <TableHead className="h-9 text-xs font-bold hidden md:table-cell">Category</TableHead>
+                <TableHead className="h-9 text-xs font-bold hidden lg:table-cell">Location</TableHead>
                 <TableHead className="h-9 text-xs font-bold text-center">Unit</TableHead>
                 <TableHead className="h-9 text-xs font-bold text-center hidden sm:table-cell min-w-[72px]">
                   Pack
@@ -1379,6 +1396,9 @@ export default function Products() {
                         {product.company || '—'}
                       </TableCell>
                       <TableCell className="py-1.5 hidden md:table-cell">{product.category || '—'}</TableCell>
+                      <TableCell className="py-1.5 font-mono text-xs text-muted-foreground hidden lg:table-cell">
+                        {product.location || '—'}
+                      </TableCell>
                       <TableCell className="py-1.5 text-center text-xs">{product.unit || 'Pcs'}</TableCell>
                       <TableCell
                         className="py-1.5 text-center text-[11px] tabular-nums text-muted-foreground hidden sm:table-cell"

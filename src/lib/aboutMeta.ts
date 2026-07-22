@@ -16,6 +16,9 @@ export const DEVELOPER = {
   ctaLabel: 'Contact & support',
 } as const;
 
+/** Hardcoded on every sale receipt (thermal + A4). Not editable in Templates. */
+export const RECEIPT_BRANDING_LINE = 'Powered by Payilo POS | Visit mrkamran.web.app';
+
 export const PAYILO_LOGO = '/PayiloLogo.png';
 
 export const SOFTWARE_ABOUT =

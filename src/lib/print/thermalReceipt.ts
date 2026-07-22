@@ -1,6 +1,7 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
 import { isTaxInvoice } from '@/lib/tax';
+import { RECEIPT_BRANDING_LINE } from '@/lib/aboutMeta';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
@@ -133,6 +134,16 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       word-break: break-word;
       max-width: 100%;
     }
+    .branding {
+      text-align: center;
+      font-size: ${Math.max(8, small - 1)}px;
+      margin-top: 8px;
+      line-height: 1.35;
+      color: #333;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      max-width: 100%;
+    }
     @media print {
       body { padding: 0 1mm; }
       @page { size: ${paperWidth} auto; margin: 0; }
@@ -251,6 +262,8 @@ export function renderThermalReceiptHtml(
   if (footerParts.length) {
     lines.push(`<div class="footer">${multilineHtml(footerParts.join('\n'))}</div>`);
   }
+
+  lines.push(`<div class="branding">${escapeHtml(RECEIPT_BRANDING_LINE)}</div>`);
 
   return wrapPrintDocument(
     `${docLabel} ${invoice.invoiceNumber}`,

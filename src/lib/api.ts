@@ -289,6 +289,7 @@ export const api = {
     reorderLevel?: number;
     maxStock?: number;
     category?: string;
+    location?: string;
     description?: string;
     batchNo?: string;
     expiryDate?: string | null;
@@ -317,6 +318,7 @@ export const api = {
     reorderLevel?: number;
     maxStock?: number;
     category?: string;
+    location?: string;
     description?: string;
     batchNo?: string;
     expiryDate?: string | null;

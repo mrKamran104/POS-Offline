@@ -1,6 +1,7 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
 import { isTaxInvoice } from '@/lib/tax';
+import { RECEIPT_BRANDING_LINE } from '@/lib/aboutMeta';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { A4_BASE_CSS } from './styles';
@@ -105,6 +106,12 @@ const A4_INVOICE_CSS = `
     text-align: center;
     font-size: 11px;
     color: #666;
+  }
+  .branding {
+    margin-top: 16px;
+    text-align: center;
+    font-size: 10px;
+    color: #888;
   }
 `;
 
@@ -232,6 +239,7 @@ export function renderA4InvoiceHtml(
       </div>
 
       ${settings.footerText ? '' : `<div class="footer">${escapeHtml(settings.companyName)}</div>`}
+      <div class="branding">${escapeHtml(RECEIPT_BRANDING_LINE)}</div>
     </div>
   `;
 
