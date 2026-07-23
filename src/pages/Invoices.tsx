@@ -6,6 +6,7 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
+import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { printThermalReceipt, printA4Invoice } from '@/lib/print';
 import { formatPaymentSplitLabel } from '@/lib/paymentSplit';
 import { formatSaleQtyLabel } from '@/lib/looseStock';
@@ -72,11 +73,11 @@ export default function Invoices() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { deleteInvoice } = usePOS();
-  const { can, canViewProfit, canAccessPage } = usePermissions();
+  const { can, canViewProfit, canAccessPage, isAdmin } = usePermissions();
   const { settings, logoUrl } = usePrintAssets();
   const { formatMoney, formatDate, dateKey, todayKey, subDaysFromKey, nowParts, timezone, discountMode } =
     useShopLocale();
-  const { dayClosed } = useDayClosedStatus();
+  const { enableDayClose } = useDayClosedStatus();
   const { toast } = useToast();
 
   const showRegister = canAccessPage('invoices');
@@ -423,12 +424,12 @@ export default function Invoices() {
   const handleDelete = async () => {
     if (!deleteDialog) return;
     if (deletingRef.current) return;
-    if (dayClosed) {
-      toast({
-        title: 'Day already closed',
-        description: 'Delete will still run — reopen the day from Day Close if needed.',
-      });
-    }
+    const recordDate = dateKey(deleteDialog.createdAt);
+    const ok = await assertRecordDateOpen(recordDate, isAdmin, toast, {
+      enableDayClose,
+      actionLabel: 'Deleting',
+    });
+    if (!ok) return;
     deletingRef.current = true;
     setDeleting(true);
     try {

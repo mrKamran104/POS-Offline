@@ -189,7 +189,10 @@ export default function Users() {
         pages: draftPages,
         actions: draftActions,
       });
-      toast({ title: 'Access updated', description: `${accessUser.fullName || accessUser.email} permissions saved.` });
+      toast({
+        title: 'Access updated',
+        description: `${accessUser.fullName || accessUser.email} must sign in again for new access.`,
+      });
       closeAccessEditor();
       fetchUsers();
     } catch (error) {

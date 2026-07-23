@@ -10,7 +10,7 @@ import {
 } from 'react';
 import type { DeviceInfo, LicenseStatus } from '@/types/electron';
 import { isDesktopApp } from '@/lib/isDesktop';
-import { notifyLicenseUnlocked } from '@/lib/licenseEvents';
+import { LICENSE_REQUIRED_EVENT, notifyLicenseUnlocked } from '@/lib/licenseEvents';
 
 interface LicenseContextValue {
   status: LicenseStatus | null;
@@ -31,6 +31,13 @@ function isUnlockedStatus(status: LicenseStatus | null | undefined): boolean {
   return Boolean(status?.valid) && !status?.locked;
 }
 
+const LOCKED_ERROR_STATUS: LicenseStatus = {
+  status: 'invalid',
+  valid: false,
+  locked: true,
+  message: 'Could not read license status. Activate or re-validate to continue.',
+};
+
 export function LicenseProvider({ children }: { children: ReactNode }) {
   const isDesktop = isDesktopApp();
   const [status, setStatus] = useState<LicenseStatus | null>(null);
@@ -47,32 +54,37 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
     setStatus(next);
   }, []);
 
-  const refresh = useCallback(async (options?: { quiet?: boolean }) => {
-    if (!isDesktop || !window.electronAPI?.getLicenseStatus) {
-      setStatus({ status: 'skipped', valid: true, locked: false });
-      setLoading(false);
-      return;
-    }
+  const refresh = useCallback(
+    async (options?: { quiet?: boolean }) => {
+      if (!isDesktop || !window.electronAPI?.getLicenseStatus) {
+        setStatus({ status: 'skipped', valid: true, locked: false });
+        setLoading(false);
+        return;
+      }
 
-    const quiet = Boolean(options?.quiet);
-    if (!quiet) setLoading(true);
-    try {
-      const [licenseStatus, deviceInfo] = await Promise.all([
-        window.electronAPI.getLicenseStatus(),
-        window.electronAPI.getDeviceInfo(),
-      ]);
-      applyStatus(licenseStatus);
-      setDevice(deviceInfo);
-    } finally {
-      if (!quiet) setLoading(false);
-    }
-  }, [isDesktop, applyStatus]);
+      const quiet = Boolean(options?.quiet);
+      if (!quiet) setLoading(true);
+      try {
+        const [licenseStatus, deviceInfo] = await Promise.all([
+          window.electronAPI.getLicenseStatus(),
+          window.electronAPI.getDeviceInfo(),
+        ]);
+        applyStatus(licenseStatus);
+        setDevice(deviceInfo);
+      } catch {
+        // Fail closed — never treat a broken IPC read as unlocked.
+        applyStatus(LOCKED_ERROR_STATUS);
+      } finally {
+        if (!quiet) setLoading(false);
+      }
+    },
+    [isDesktop, applyStatus]
+  );
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
-  // Soft refresh after main-process opportunistic validate may have updated the token
   useEffect(() => {
     if (!isDesktop) return;
     const id = window.setInterval(() => {
@@ -81,16 +93,29 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(id);
   }, [isDesktop, refresh]);
 
-  const activate = useCallback(async (licenseKey: string, deviceLabel?: string) => {
-    if (!window.electronAPI?.activateLicense) {
-      throw new Error('License activation is only available in the desktop app');
-    }
-    const result = await window.electronAPI.activateLicense(licenseKey, deviceLabel);
-    applyStatus(result);
-    const deviceInfo = await window.electronAPI.getDeviceInfo();
-    setDevice(deviceInfo);
-    return result;
-  }, [applyStatus]);
+  useEffect(() => {
+    if (!isDesktop) return;
+    const onRequired = () => {
+      applyStatus(LOCKED_ERROR_STATUS);
+      void refresh({ quiet: true });
+    };
+    window.addEventListener(LICENSE_REQUIRED_EVENT, onRequired);
+    return () => window.removeEventListener(LICENSE_REQUIRED_EVENT, onRequired);
+  }, [isDesktop, applyStatus, refresh]);
+
+  const activate = useCallback(
+    async (licenseKey: string, deviceLabel?: string) => {
+      if (!window.electronAPI?.activateLicense) {
+        throw new Error('License activation is only available in the desktop app');
+      }
+      const result = await window.electronAPI.activateLicense(licenseKey, deviceLabel);
+      applyStatus(result);
+      const deviceInfo = await window.electronAPI.getDeviceInfo();
+      setDevice(deviceInfo);
+      return result;
+    },
+    [applyStatus]
+  );
 
   const validateOnline = useCallback(async () => {
     if (!window.electronAPI?.validateLicenseOnline) {

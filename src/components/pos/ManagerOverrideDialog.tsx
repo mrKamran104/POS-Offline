@@ -74,13 +74,13 @@ export function ManagerOverrideDialog({
             type="password"
             inputMode="numeric"
             autoComplete="off"
-            maxLength={12}
+            maxLength={6}
             value={pin}
-            onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void submit();
             }}
-            placeholder="4–12 digits"
+            placeholder="4–6 digits"
             className="font-mono tracking-widest"
           />
           {error && <p className="text-xs text-destructive">{error}</p>}
@@ -89,7 +89,7 @@ export function ManagerOverrideDialog({
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="button" disabled={loading || pin.length < 4} onClick={() => void submit()}>
+          <Button type="button" disabled={loading || pin.length < 4 || pin.length > 6} onClick={() => void submit()}>
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Authorize'}
           </Button>
         </DialogFooter>

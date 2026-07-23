@@ -53,7 +53,13 @@ interface POSContextType {
   deleteInvoice: (id: string) => Promise<void>;
   addReturn: (data: {
     invoiceId: string;
-    items: { productId: string; productName: string; quantity: number }[];
+    items: {
+      productId: string;
+      productName: string;
+      quantity: number;
+      lineId?: string;
+      lineIndex?: number;
+    }[];
     notes?: string;
   }) => Promise<{ returnNumber: string; id: string }>;
   deleteReturn: (id: string) => Promise<void>;
@@ -588,7 +594,13 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const addReturn = async (data: {
     invoiceId: string;
-    items: { productId: string; productName: string; quantity: number }[];
+    items: {
+      productId: string;
+      productName: string;
+      quantity: number;
+      lineId?: string;
+      lineIndex?: number;
+    }[];
     notes?: string;
   }): Promise<{ returnNumber: string; id: string }> => {
     setSyncStatus('saving');

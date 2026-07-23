@@ -15,7 +15,10 @@ export function useDayClosedStatus() {
     api
       .getDayCloseStatus(todayKey())
       .then((res) => setDayClosed(!!(res as { closed?: boolean })?.closed))
-      .catch(() => setDayClosed(false));
+      .catch(() => {
+        // Fail closed — treat unknown as closed so money UIs warn/block until status loads.
+        setDayClosed(true);
+      });
   }, [todayKey, enableDayClose]);
 
   useEffect(() => {

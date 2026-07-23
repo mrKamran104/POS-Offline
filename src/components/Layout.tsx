@@ -167,6 +167,7 @@ type NavContentProps = {
   user: { fullName?: string | null; email?: string | null } | null;
   role: string | null;
   isAdmin: boolean;
+  showProfile?: boolean;
   loginAt: string | null;
   onLogout: () => void;
 };
@@ -180,6 +181,7 @@ function NavContent({
   user,
   role,
   isAdmin,
+  showProfile = true,
   loginAt,
   onLogout,
 }: NavContentProps) {
@@ -262,6 +264,7 @@ function NavContent({
         >
           {collapsed ? (
             <>
+              {showProfile && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Link
@@ -293,6 +296,12 @@ function NavContent({
                   )}
                 </TooltipContent>
               </Tooltip>
+              )}
+              {!showProfile && (
+                <div className="flex items-center justify-center rounded-md p-1.5">
+                  <UserIcon className="w-4 h-4 text-primary" />
+                </div>
+              )}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -311,6 +320,7 @@ function NavContent({
             </>
           ) : (
             <>
+              {showProfile ? (
               <Link
                 to="/profile"
                 onClick={onNavigate}
@@ -350,6 +360,26 @@ function NavContent({
                   </div>
                 )}
               </Link>
+              ) : (
+                <div className="flex flex-col gap-1.5 px-2 py-1.5 rounded-md">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-7 h-7 rounded-md bg-primary/15 flex items-center justify-center ring-1 ring-primary/20 shrink-0">
+                      <UserIcon className="w-3.5 h-3.5 text-primary" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-semibold truncate text-sidebar-foreground">
+                        {displayName}
+                      </p>
+                      <Badge
+                        variant={isAdmin ? 'default' : 'secondary'}
+                        className="text-[10px] capitalize h-4 px-1.5"
+                      >
+                        {role || 'cashier'}
+                      </Badge>
+                    </div>
+                  </div>
+                </div>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -458,6 +488,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     user,
     role,
     isAdmin,
+    showProfile: canAccessPage('profile'),
     loginAt,
     onLogout: handleLogout,
   };

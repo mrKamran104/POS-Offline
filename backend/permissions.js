@@ -2,7 +2,7 @@
 
 /** @typedef {'pos'|'products'|'customers'|'suppliers'|'purchases'|'purchaseReturns'|'payables'|'stockAdjust'|'stockReport'|'purchaseReport'|'itemProfit'|'agingReport'|'salePurchaseReport'|'profitLoss'|'auditReport'|'expenses'|'labels'|'quotations'|'priceList'|'credit'|'dayClose'|'invoices'|'returns'|'analytics'|'about'|'profile'|'users'|'templates'|'settings'} PageId */
 
-/** @typedef {'products.create'|'products.edit'|'products.delete'|'customers.create'|'customers.edit'|'customers.delete'|'suppliers.create'|'suppliers.edit'|'suppliers.delete'|'purchases.create'|'purchases.delete'|'purchaseReturns.create'|'purchaseReturns.delete'|'payables.pay'|'payables.deletePayment'|'stockAdjust.create'|'stockAdjust.delete'|'expenses.create'|'expenses.delete'|'quotations.create'|'quotations.edit'|'quotations.delete'|'quotations.convert'|'priceList.update'|'credit.pay'|'credit.deletePayment'|'dayClose.close'|'dayClose.reopen'|'invoices.delete'|'returns.create'|'returns.delete'|'view.profit'|'view.costPrice'|'discount.apply'} ActionId */
+/** @typedef {'products.create'|'products.edit'|'products.delete'|'customers.create'|'customers.edit'|'customers.delete'|'suppliers.create'|'suppliers.edit'|'suppliers.delete'|'purchases.create'|'purchases.delete'|'purchaseReturns.create'|'purchaseReturns.delete'|'payables.pay'|'payables.deletePayment'|'stockAdjust.create'|'stockAdjust.delete'|'expenses.create'|'expenses.delete'|'quotations.create'|'quotations.edit'|'quotations.delete'|'quotations.convert'|'priceList.update'|'credit.pay'|'credit.deletePayment'|'dayClose.close'|'dayClose.reopen'|'invoices.delete'|'returns.create'|'returns.delete'|'view.profit'|'view.costPrice'|'discount.apply'|'pos.wholesale'} ActionId */
 
 export const ALL_PAGES = [
   'pos',
@@ -71,6 +71,7 @@ export const ALL_ACTIONS = [
   'view.profit',
   'view.costPrice',
   'discount.apply',
+  'pos.wholesale',
 ];
 
 // Pages that only an admin may ever hold — cashiers must never receive these via
@@ -243,6 +244,10 @@ export function stripProduct(product, perms) {
   if (canPerformAction(perms, 'view.costPrice')) return product;
   const out = { ...product };
   delete out.costPrice;
+  // Wholesale is cost-adjacent; keep it only when cashier may sell wholesale at POS.
+  if (!canPerformAction(perms, 'pos.wholesale')) {
+    delete out.wholesalePrice;
+  }
   return out;
 }
 

@@ -28,11 +28,47 @@ export function prorateBillDiscount(billSubtotal, billDiscount, returnGross, pri
   return Math.min(share, gross);
 }
 
+/** Return items after discount, excluding tax (same basis as invoiceSalesExTax). */
+export function saleReturnNetItems(ret) {
+  const subtotal = Math.max(0, Number(ret?.subtotal) || Number(ret?.total) || 0);
+  const discount = Math.max(0, Number(ret?.discount) || 0);
+  return Math.max(0, Math.round((subtotal - discount) * 100) / 100);
+}
+
+/**
+ * Invoice sales after bill discount, before tax.
+ * Prefer total − tax when tax is stored; else subtotal − discount.
+ */
+export function invoiceSalesExTax(inv) {
+  const subtotal = Math.max(0, Number(inv?.subtotal) || 0);
+  const discount = Math.max(0, Number(inv?.discount) || 0);
+  const fromSub = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
+  const tax = Number(inv?.tax);
+  const total = Number(inv?.total) || 0;
+  if (Number.isFinite(tax) && tax >= 0 && inv?.tax != null && total > 0) {
+    return Math.max(0, Math.round((total - tax) * 100) / 100);
+  }
+  if (subtotal > 0) return fromSub;
+  return Math.max(0, Math.round(total * 100) / 100);
+}
+
+/** Tax collected on an invoice (stored tax, or derived from total − taxable). */
+export function invoiceTaxAmount(inv) {
+  const tax = Number(inv?.tax);
+  if (Number.isFinite(tax) && tax >= 0 && inv?.tax != null) {
+    return Math.round(tax * 100) / 100;
+  }
+  const subtotal = Math.max(0, Number(inv?.subtotal) || 0);
+  const discount = Math.max(0, Number(inv?.discount) || 0);
+  if (subtotal <= 0) return 0;
+  const taxable = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
+  const total = Number(inv?.total) || 0;
+  return Math.max(0, Math.round((total - taxable) * 100) / 100);
+}
+
 /** Gross refund amount including proportional invoice tax (legacy rows had items-only total). */
 export function saleReturnGross(db, ret) {
-  const subtotal = Math.max(0, Number(ret.subtotal) || Number(ret.total) || 0);
-  const discount = Math.max(0, Number(ret.discount) || 0);
-  const netItems = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
+  const netItems = saleReturnNetItems(ret);
   const storedTax = Number(ret.tax);
   if (Number.isFinite(storedTax) && storedTax >= 0 && ret.tax != null) {
     return Math.round((netItems + storedTax) * 100) / 100;
@@ -43,7 +79,7 @@ export function saleReturnGross(db, ret) {
   } catch {
     inv = null;
   }
-  const tax = proportionalReturnTax(inv, subtotal);
+  const tax = proportionalReturnTax(inv, Math.max(0, Number(ret.subtotal) || Number(ret.total) || 0));
   // Legacy: total == subtotal (items only). If total > netItems, assume tax already baked in.
   const rawTotal = Number(ret.total) || 0;
   if (rawTotal > netItems + 0.001) return rawTotal;

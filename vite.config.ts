@@ -26,7 +26,8 @@ export default defineConfig(({ mode }) => {
       port: 8080,
       proxy: {
         "/api": {
-          target: "http://localhost:3001",
+          // Electron/backend default is 3001; override via VITE_API_PROXY_TARGET if needed.
+          target: process.env.VITE_API_PROXY_TARGET || "http://127.0.0.1:3001",
           changeOrigin: true,
         },
       },

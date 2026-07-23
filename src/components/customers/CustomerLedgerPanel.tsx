@@ -54,7 +54,7 @@ export function CustomerLedgerPanel({
   customerName,
   onBalanceChange,
 }: CustomerLedgerPanelProps) {
-  const { can } = usePermissions();
+  const { can, isAdmin } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { settings } = usePrintAssets();
@@ -143,6 +143,14 @@ export function CustomerLedgerPanel({
       return;
     }
     if (dayClosed) {
+      if (!isAdmin) {
+        toast({
+          title: 'Day already closed',
+          description: 'Saving is blocked until an admin reopens Day Close.',
+          variant: 'destructive',
+        });
+        return;
+      }
       toast({
         title: 'Day already closed',
         description: 'Collection will still save — reopen the day from Day Close if needed.',
@@ -176,6 +184,21 @@ export function CustomerLedgerPanel({
   const handleDeletePayment = async () => {
     if (!deletePaymentId || !can('credit.deletePayment')) return;
     if (deletingRef.current) return;
+    if (dayClosed) {
+      if (!isAdmin) {
+        toast({
+          title: 'Day already closed',
+          description: 'Deleting is blocked until an admin reopens Day Close.',
+          variant: 'destructive',
+        });
+        setDeletePaymentId(null);
+        return;
+      }
+      toast({
+        title: 'Day already closed',
+        description: 'Delete will still run — reopen the day from Day Close if needed.',
+      });
+    }
     deletingRef.current = true;
     try {
       await api.deleteCreditPayment(deletePaymentId);

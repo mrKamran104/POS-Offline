@@ -83,7 +83,7 @@ export interface ElectronAPI {
     deviceName?: string;
     silent?: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
-  openCashDrawer: (printerName: string) => Promise<{ ok: boolean; error?: string }>;
+  openCashDrawer: (printerName?: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 declare global {

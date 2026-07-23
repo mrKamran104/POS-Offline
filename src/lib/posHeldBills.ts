@@ -10,6 +10,8 @@ export type CartLine = InvoiceItem & {
   selectedBatchNo?: string;
   /** Effective expiry for POS block checks (batch or FEFO head). */
   lineExpiryDate?: string | null;
+  /** Picked a batch that is not the FEFO/sellable head — needs manager PIN at checkout. */
+  batchFefoBypass?: boolean;
   saleUnit?: 'strip' | 'loose';
 };
 

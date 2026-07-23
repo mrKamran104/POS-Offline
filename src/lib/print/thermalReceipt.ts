@@ -7,7 +7,7 @@ import { mergePrintTemplate } from './types';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 import { formatSaleQtyLabel } from '@/lib/looseStock';
 import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
-
+import { renderThermalItemBatchHtml } from './invoiceBatchPrint';
 function thermalCss(paperWidth: '58mm' | '80mm') {
   const is58 = paperWidth === '58mm';
   const base = is58 ? 10 : 11;
@@ -202,7 +202,7 @@ export function renderThermalReceiptHtml(
       `<div class="row"><span>Salesman</span><span class="val">${escapeHtml(invoice.salesman.trim())}</span></div>`
     );
   } else if (tpl.thermal.showCashierLine) {
-    const cashier = (invoice as Invoice & { createdByName?: string }).createdByName?.trim() || '';
+    const cashier = invoice.createdByName?.trim() || '';
     if (cashier) {
       lines.push(
         `<div class="row"><span>Cashier</span><span class="val">${escapeHtml(cashier)}</span></div>`
@@ -223,6 +223,10 @@ export function renderThermalReceiptHtml(
     lines.push(
       `<div class="item-line"><span>${escapeHtml(qtyLabel)} x ${formatMoney(item.sellingPrice, sym)}</span><span>${formatMoney(item.total, sym)}</span></div>`
     );
+    if (tpl.thermal.showBatchExpiry) {
+      const batchHtml = renderThermalItemBatchHtml(item, tpl.timezone);
+      if (batchHtml) lines.push(batchHtml);
+    }
     lines.push('</div>');
   });
 
@@ -298,10 +302,9 @@ export async function printThermalReceipt(
   }
 
   if (ok && tpl.thermal.openCashDrawer && api?.openCashDrawer) {
-    const printer = tpl.thermal.printerName?.trim();
-    if (printer) {
-      void api.openCashDrawer(printer).catch(() => undefined);
-    }
+    // Empty name → Electron resolves the Windows default printer.
+    const printer = tpl.thermal.printerName?.trim() || undefined;
+    void api.openCashDrawer(printer).catch(() => undefined);
   }
 
   return ok;

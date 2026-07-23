@@ -1,4 +1,5 @@
 import { ApiError, messageForHttpStatus } from '@/lib/errors';
+import { notifyLicenseRequired } from '@/lib/licenseEvents';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 const AUTH_STORAGE_KEY = 'pos_auth_user';
@@ -36,6 +37,25 @@ function clearAuthStorage() {
   }
 }
 
+/** Shared 401/402 handling for fetchAPI and raw blob/CSV fetches. */
+function handleAuthLicenseStatus(response: Response, endpoint: string) {
+  if (response.status === 401) {
+    const isAuthAttempt =
+      endpoint.startsWith('/auth/login') ||
+      endpoint.startsWith('/auth/register') ||
+      endpoint.startsWith('/auth/setup');
+    // Wrong current-password on profile must not kill the session (server now 403;
+    // keep this exclude as defense-in-depth).
+    const isPasswordCheck = endpoint.startsWith('/auth/password');
+    if (!isAuthAttempt && !isPasswordCheck && getSessionToken()) {
+      clearAuthStorage();
+    }
+  }
+  if (response.status === 402) {
+    notifyLicenseRequired();
+  }
+}
+
 async function fetchAPI(endpoint: string, options: RequestInit = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
 
@@ -66,15 +86,7 @@ async function fetchAPI(endpoint: string, options: RequestInit = {}) {
     data = text ? { error: text.slice(0, 200) } : {};
   }
 
-  if (response.status === 401) {
-    const isAuthAttempt =
-      endpoint.startsWith('/auth/login') ||
-      endpoint.startsWith('/auth/register') ||
-      endpoint.startsWith('/auth/setup');
-    if (!isAuthAttempt && getSessionToken()) {
-      clearAuthStorage();
-    }
-  }
+  handleAuthLicenseStatus(response, endpoint);
 
   if (!response.ok) {
     const serverMessage =
@@ -490,6 +502,8 @@ export const api = {
       },
     });
 
+    handleAuthLicenseStatus(response, '/invoices/export');
+
     if (!response.ok) {
       let message = 'Export failed';
       try {
@@ -498,7 +512,7 @@ export const api = {
       } catch {
         // ignore
       }
-      throw new Error(message);
+      throw new ApiError(messageForHttpStatus(response.status, message), response.status);
     }
 
     const filename =
@@ -592,7 +606,13 @@ export const api = {
 
   async createReturn(data: {
     invoiceId: string;
-    items: { productId: string; productName: string; quantity: number }[];
+    items: {
+      productId: string;
+      productName: string;
+      quantity: number;
+      lineId?: string;
+      lineIndex?: number;
+    }[];
     notes?: string;
   }) {
     return fetchAPI('/returns', {
@@ -802,6 +822,8 @@ export const api = {
       reason?: string;
       notes?: string;
       batchId?: string;
+      expiryDate?: string;
+      batchNo?: string;
     }[]
   ) {
     return fetchAPI('/stock-adjustments/bulk', {
@@ -861,6 +883,10 @@ export const api = {
       cashAmount?: number;
       cardAmount?: number;
       creditAmount?: number;
+      bankAmount?: number;
+      chequeAmount?: number;
+      jazzcashAmount?: number;
+      easypaisaAmount?: number;
     } = {}
   ) {
     return fetchAPI(`/quotations/${id}/convert`, {
@@ -1138,6 +1164,7 @@ export const api = {
   async fetchShopLogoBlob(): Promise<Blob> {
     const url = `${API_BASE_URL}/settings/about/logo`;
     const response = await fetch(url, { headers: getAuthHeaders() });
+    handleAuthLicenseStatus(response, '/settings/about/logo');
     if (!response.ok) {
       throw new ApiError(
         messageForHttpStatus(response.status, 'Could not load shop logo'),

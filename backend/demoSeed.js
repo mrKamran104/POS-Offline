@@ -543,6 +543,13 @@ export function clearDemoCatalog(db) {
       }
     }
 
+    if (tableExists(db, 'product_batches') && demoProductIds.size) {
+      const placeholders = [...demoProductIds].map(() => '?').join(',');
+      db.prepare(`DELETE FROM product_batches WHERE product_id IN (${placeholders})`).run(
+        ...demoProductIds
+      );
+    }
+
     if (demoPurchaseReturnIds.length) {
       const del = db.prepare('DELETE FROM purchase_returns WHERE id = ?');
       for (const id of demoPurchaseReturnIds) {

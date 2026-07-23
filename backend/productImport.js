@@ -5,6 +5,21 @@ import { addBatchStock, isBatchInventoryEnabled } from './batchInventory.js';
 import { getDefaultReorderLevel } from './stockAlerts.js';
 import { writeAudit } from './audit.js';
 import { resolveUnitsPerPack } from './looseStock.js';
+import { nextPrefixedNumber } from './phoneNormalize.js';
+
+function insertOpeningAdjustment(db, { uuidv4, productId, productName, qtyDelta, looseDelta, notes, reason }) {
+  const strips = Number(qtyDelta) || 0;
+  const loose = Number(looseDelta) || 0;
+  if (!strips && !loose) return;
+  const adjId = uuidv4();
+  const adjNo = nextPrefixedNumber(db, 'stock_adjustments', 'adjustment_number', 'ADJ');
+  const adjReason = reason === 'adjustment' ? 'adjustment' : 'opening';
+  db.prepare(
+    `INSERT INTO stock_adjustments (
+      id, adjustment_number, product_id, product_name, quantity_delta, loose_qty_delta, reason, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(adjId, adjNo, productId, productName, strips, loose, adjReason, notes || 'Opening stock from import');
+}
 
 const HEADER_ALIASES = {
   name: ['name', 'item name', 'product name', 'medicine', 'brand'],
@@ -150,8 +165,8 @@ function normalizeExpiry(raw) {
     if (b > 12) {
       return `${y}-${String(a).padStart(2, '0')}-${String(b).padStart(2, '0')}`;
     }
-    // Ambiguous — treat as D/M/Y (Pakistan common) but only if both <= 12
-    return `${y}-${String(b).padStart(2, '0')}-${String(a).padStart(2, '0')}`;
+    // Both parts ≤12 — ambiguous D/M vs M/D; require ISO YYYY-MM-DD instead.
+    return null;
   }
   return null;
 }
@@ -260,9 +275,10 @@ function assertBarcodeUnique(db, barcode, excludeId) {
   }
 }
 
-export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4, defaultReorder }) {
+export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4, defaultReorder, canViewCost = true }) {
   const batchMode = isBatchInventoryEnabled(db);
   const result = { created: 0, updated: 0, skipped: 0, errors: [] };
+  const allowCost = canViewCost !== false;
 
   const insertStmt = db.prepare(
     `INSERT INTO products (
@@ -297,9 +313,9 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
           continue;
         }
         if (
-          (row.costPrice != null && row.costPrice < 0) ||
+          (allowCost && row.costPrice != null && row.costPrice < 0) ||
           (row.sellingPrice != null && row.sellingPrice < 0) ||
-          (row.wholesalePrice != null && row.wholesalePrice < 0)
+          (allowCost && row.wholesalePrice != null && row.wholesalePrice < 0)
         ) {
           result.errors.push({
             rowNum: row.rowNum,
@@ -434,6 +450,17 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
               ? pack
               : 0;
 
+          const costToStore = allowCost
+            ? row.costPrice != null
+              ? row.costPrice
+              : existing.cost_price
+            : existing.cost_price;
+          const wholesaleToStore = allowCost
+            ? row.wholesalePrice != null
+              ? row.wholesalePrice
+              : existing.wholesale_price ?? 0
+            : existing.wholesale_price ?? 0;
+
           updateStmt.run(
             row.name,
             mergeText(row.present?.barcode, row.barcode, existing.barcode),
@@ -444,9 +471,9 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
             mergeText(row.present?.packSize, row.packSize, existing.pack_size),
             packToStore > 1 ? packToStore : 0,
             looseToStore,
-            row.costPrice != null ? row.costPrice : existing.cost_price,
+            costToStore,
             row.sellingPrice != null ? row.sellingPrice : existing.selling_price,
-            row.wholesalePrice != null ? row.wholesalePrice : existing.wholesale_price ?? 0,
+            wholesaleToStore,
             stockToStore,
             reorderLevel,
             mergeText(row.present?.category, row.category, existing.category),
@@ -463,7 +490,16 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
               expiryDate: row.expiryDate || existing.expiry_date || null,
               quantity: stockDelta,
               looseQty: 0,
-              costPrice: row.costPrice != null ? row.costPrice : existing.cost_price,
+              costPrice: costToStore,
+            });
+            insertOpeningAdjustment(db, {
+              uuidv4,
+              productId: existing.id,
+              productName: row.name,
+              qtyDelta: stockDelta,
+              looseDelta: 0,
+              notes: 'Stock added via import',
+              reason: 'adjustment',
             });
           } else if (!hasBatches && batchMode && (newStock > 0 || newLoose > 0)) {
             addBatchStock(db, {
@@ -472,8 +508,35 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
               expiryDate: row.expiryDate || null,
               quantity: newStock,
               looseQty: newLoose,
-              costPrice: row.costPrice != null ? row.costPrice : existing.cost_price,
+              costPrice: costToStore,
             });
+            const stripDelta = newStock - prevStock;
+            const looseDelta = newLoose - prevLoose;
+            if (stripDelta || looseDelta) {
+              insertOpeningAdjustment(db, {
+                uuidv4,
+                productId: existing.id,
+                productName: row.name,
+                qtyDelta: stripDelta,
+                looseDelta: pack > 1 ? looseDelta : 0,
+                notes: 'Stock added via import',
+                reason: 'adjustment',
+              });
+            }
+          } else if (!hasBatches) {
+            const stripDelta = newStock - prevStock;
+            const looseDelta = newLoose - prevLoose;
+            if (stripDelta || looseDelta) {
+              insertOpeningAdjustment(db, {
+                uuidv4,
+                productId: existing.id,
+                productName: row.name,
+                qtyDelta: stripDelta,
+                looseDelta: pack > 1 ? looseDelta : 0,
+                notes: 'Stock updated via import',
+                reason: 'adjustment',
+              });
+            }
           }
 
           result.updated++;
@@ -515,6 +578,9 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
         let packSize = row.packSize || '';
         if (unitsPerPack > 1 && !packSize) packSize = `${unitsPerPack}'s`;
 
+        const createCost = allowCost ? row.costPrice ?? 0 : 0;
+        const createWholesale = allowCost ? row.wholesalePrice ?? 0 : 0;
+
         insertStmt.run(
           id,
           row.name,
@@ -527,9 +593,9 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
           packSize,
           unitsPerPack > 1 ? unitsPerPack : 0,
           looseQty,
-          row.costPrice ?? 0,
+          createCost,
           row.sellingPrice ?? 0,
-          row.wholesalePrice ?? 0,
+          createWholesale,
           stock,
           reorderLevel,
           0,
@@ -547,7 +613,18 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
             expiryDate: row.expiryDate || null,
             quantity: stock,
             looseQty,
-            costPrice: row.costPrice ?? 0,
+            costPrice: createCost,
+          });
+        }
+        if (stock > 0 || looseQty > 0) {
+          insertOpeningAdjustment(db, {
+            uuidv4,
+            productId: id,
+            productName: row.name,
+            qtyDelta: stock,
+            looseDelta: unitsPerPack > 1 ? looseQty : 0,
+            notes: 'Opening stock from import',
+            reason: 'opening',
           });
         }
         result.created++;

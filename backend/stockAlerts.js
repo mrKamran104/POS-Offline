@@ -20,7 +20,10 @@ export function getDefaultReorderLevel(db) {
 }
 
 export function resolveReorderLevel(reorderLevel, defaultReorder = DEFAULT_REORDER_LEVEL) {
+  // Explicit 0 = disable low-stock alerts for this product.
+  if (reorderLevel === 0 || reorderLevel === '0') return 0;
   const reorder = Number(reorderLevel);
+  if (Number.isFinite(reorder) && reorder === 0) return 0;
   if (Number.isFinite(reorder) && reorder > 0) return Math.floor(reorder);
   const fallback = Math.floor(Number(defaultReorder));
   return Math.max(1, Number.isFinite(fallback) ? fallback : DEFAULT_REORDER_LEVEL);
@@ -38,5 +41,7 @@ export function isProductLowStock(
   const p = Number(pack) || 0;
   const effective = p > 1 ? strips + loose / p : strips;
   if (effective <= 0) return false;
-  return effective <= resolveReorderLevel(reorderLevel, defaultReorder);
+  const reorder = resolveReorderLevel(reorderLevel, defaultReorder);
+  if (reorder <= 0) return false;
+  return effective <= reorder;
 }

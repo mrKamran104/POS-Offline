@@ -1,6 +1,62 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 
 const SCRYPT_KEYLEN = 32;
+
+/**
+ * In-memory fail tracker shared by verify endpoint + invoice/checkout override (P6).
+ * Active locks are also written to manager-pin-lock.json under POS_DATA_DIR so a
+ * backend restart mid-lock does not clear the cooldown (audit already logs lock/fail).
+ */
+const managerPinAttempts = new Map();
+const MANAGER_PIN_MAX_FAILS = 5;
+const MANAGER_PIN_LOCK_MS = 5 * 60 * 1000;
+
+let lockFilePath = path.join(process.env.POS_DATA_DIR || '.', 'manager-pin-lock.json');
+
+export function initManagerPinLockPersist(dataDir) {
+  if (dataDir) {
+    lockFilePath = path.join(dataDir, 'manager-pin-lock.json');
+  }
+  loadManagerPinLocks();
+}
+
+function loadManagerPinLocks() {
+  try {
+    if (!fs.existsSync(lockFilePath)) return;
+    const raw = JSON.parse(fs.readFileSync(lockFilePath, 'utf8'));
+    if (!raw || typeof raw !== 'object') return;
+    const now = Date.now();
+    for (const [userId, state] of Object.entries(raw)) {
+      const lockedUntil = Number(state?.lockedUntil) || 0;
+      if (lockedUntil > now) {
+        managerPinAttempts.set(userId, {
+          count: Number(state?.count) || 0,
+          lockedUntil,
+        });
+      }
+    }
+  } catch {
+    // Missing/corrupt — start fresh (fail counts already reset on restart historically).
+  }
+}
+
+function persistManagerPinLocks() {
+  try {
+    const now = Date.now();
+    const out = {};
+    for (const [userId, state] of managerPinAttempts.entries()) {
+      const lockedUntil = Number(state?.lockedUntil) || 0;
+      if (lockedUntil > now) {
+        out[userId] = { count: Number(state?.count) || 0, lockedUntil };
+      }
+    }
+    fs.writeFileSync(lockFilePath, JSON.stringify(out));
+  } catch (err) {
+    console.warn('Failed to persist manager PIN lock:', err?.message || err);
+  }
+}
 
 function readPinSecrets(tpl) {
   const hash = tpl?.managerPinHash;
@@ -16,8 +72,8 @@ export function isManagerPinConfigured(db, readTemplateConfig) {
 
 export function hashManagerPin(pin) {
   const normalized = String(pin || '').trim();
-  if (!normalized || normalized.length < 4 || normalized.length > 12) {
-    throw new Error('Manager PIN must be 4–12 digits');
+  if (!normalized || normalized.length < 4 || normalized.length > 6) {
+    throw new Error('Manager PIN must be 4–6 digits');
   }
   if (!/^\d+$/.test(normalized)) {
     throw new Error('Manager PIN must contain digits only');
@@ -40,6 +96,52 @@ export function verifyManagerPin(db, readTemplateConfig, pin) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Shared lockout + verify for manager PIN.
+ * On fail increments; on lock returns 429; on success clears attempts.
+ * @returns {{ ok: true } | { ok: false, status: number, error: string, locked?: boolean, fails?: number }}
+ */
+export function attemptManagerPin(db, readTemplateConfig, pin, userId) {
+  const uid = userId || 'anon';
+  const now = Date.now();
+  const state = managerPinAttempts.get(uid);
+  if (state?.lockedUntil && now < state.lockedUntil) {
+    const secs = Math.ceil((state.lockedUntil - now) / 1000);
+    return {
+      ok: false,
+      status: 429,
+      error: `Too many failed PIN attempts. Try again in ${secs}s`,
+      locked: true,
+    };
+  }
+
+  if (!isManagerPinConfigured(db, readTemplateConfig)) {
+    return { ok: false, status: 400, error: 'Manager PIN is not configured in Settings' };
+  }
+
+  if (!verifyManagerPin(db, readTemplateConfig, pin)) {
+    const prevCount = state?.lockedUntil && now >= state.lockedUntil ? 0 : state?.count || 0;
+    const count = prevCount + 1;
+    if (count >= MANAGER_PIN_MAX_FAILS) {
+      managerPinAttempts.set(uid, { count: 0, lockedUntil: now + MANAGER_PIN_LOCK_MS });
+      persistManagerPinLocks();
+      return {
+        ok: false,
+        status: 429,
+        error: 'Too many failed PIN attempts. Try again in 5 minutes',
+        locked: true,
+        fails: MANAGER_PIN_MAX_FAILS,
+      };
+    }
+    managerPinAttempts.set(uid, { count, lockedUntil: 0 });
+    return { ok: false, status: 403, error: 'Invalid manager PIN', fails: count };
+  }
+
+  managerPinAttempts.delete(uid);
+  persistManagerPinLocks();
+  return { ok: true };
 }
 
 /** Strip secrets from template sent to clients; expose configured flag only. */

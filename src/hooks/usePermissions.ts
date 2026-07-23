@@ -9,12 +9,13 @@ import {
 } from '@/lib/permissions';
 
 export function usePermissions() {
-  const { role, user } = useAuth();
+  const { role, user, isAdmin } = useAuth();
   const custom = user?.permissions ?? null;
   const resolved = resolvePermissions(role, custom);
 
   return {
     role,
+    isAdmin,
     permissions: resolved,
     canAccessPage: (page: PageId) => canAccessPage(role, page, custom),
     can: (action: ActionId) => canPerformAction(role, action, custom),

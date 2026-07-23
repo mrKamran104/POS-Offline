@@ -63,8 +63,9 @@ import {
   stripPriceToTabletPrice,
   type SaleUnit,
 } from '@/lib/looseStock';
-import type { Product, Quotation, QuotationItem } from '@/types/pos';
+import type { Product, Quotation, QuotationItem, PaymentMethod } from '@/types/pos';
 import { cn } from '@/lib/utils';
+import { PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
 
 type Line = QuotationItem & { key: string; unit?: string; pack?: number | null };
 
@@ -84,6 +85,7 @@ export default function Quotations() {
   useEnsurePOSData('customers');
   const { customers, mergeProducts, refreshData } = usePOS();
   const { can } = usePermissions();
+  const canOverrideRate = can('discount.apply');
   const { formatMoney, formatDate, currency, discountMode } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { settings } = usePrintAssets();
@@ -105,7 +107,7 @@ export default function Quotations() {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Quotation | null>(null);
   const [convertTarget, setConvertTarget] = useState<Quotation | null>(null);
-  const [convertPay, setConvertPay] = useState<'cash' | 'card' | 'credit'>('cash');
+  const [convertPay, setConvertPay] = useState<PaymentMethod>('cash');
   const [converting, setConverting] = useState(false);
   const [selectedQuote, setSelectedQuote] = useState<Quotation | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -776,7 +778,14 @@ export default function Quotations() {
                           min={0}
                           step="0.01"
                           value={Number.isFinite(line.sellingPrice) ? line.sellingPrice : ''}
+                          disabled={!canOverrideRate}
+                          title={
+                            canOverrideRate
+                              ? 'Edit rate (requires discount.apply)'
+                              : 'Catalog price only — discount.apply required to override'
+                          }
                           onChange={(e) => {
+                            if (!canOverrideRate) return;
                             const raw = e.target.value.trim();
                             updateLine(line.key, {
                               sellingPrice: raw === '' ? NaN : Math.max(0, parseFloat(raw)),
@@ -1122,15 +1131,17 @@ export default function Quotations() {
                   <Label className="text-xs font-semibold text-foreground">Payment</Label>
                   <AppSelect
                     value={convertPay}
-                    onChange={(v) => setConvertPay(v as 'cash' | 'card' | 'credit')}
-                    options={[
-                      { value: 'cash', label: 'Cash' },
-                      { value: 'card', label: 'Card' },
-                      {
-                        value: 'credit',
-                        label: convertTarget?.customerId ? 'Credit' : 'Credit (needs customer)',
-                      },
-                    ]}
+                    onChange={(v) => setConvertPay(v as PaymentMethod)}
+                    options={PAYMENT_METHOD_OPTIONS.map((opt) =>
+                      opt.id === 'credit'
+                        ? {
+                            value: opt.id,
+                            label: convertTarget?.customerId
+                              ? opt.label
+                              : 'Credit (needs customer)',
+                          }
+                        : { value: opt.id, label: opt.label }
+                    )}
                   />
                 </div>
                 {convertTarget && (

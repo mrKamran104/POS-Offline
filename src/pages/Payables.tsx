@@ -41,6 +41,7 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
+import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import type { PayableBalanceRow, SupplierPaymentMethod } from '@/types/pos';
@@ -70,10 +71,10 @@ type PayableLedger = {
 export default function Payables() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { can } = usePermissions();
+  const { can, isAdmin } = usePermissions();
   const { ensureLoaded } = usePOS();
-  const { formatMoney, formatDate } = useShopLocale();
-  const { dayClosed } = useDayClosedStatus();
+  const { formatMoney, formatDate, dateKey } = useShopLocale();
+  const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
 
@@ -186,6 +187,14 @@ export default function Payables() {
       return;
     }
     if (dayClosed) {
+      if (!isAdmin) {
+        toast({
+          title: 'Day already closed',
+          description: 'Saving is blocked until an admin reopens Day Close.',
+          variant: 'destructive',
+        });
+        return;
+      }
       toast({
         title: 'Day already closed',
         description: 'Payment will still save — reopen day close if needed.',
@@ -219,6 +228,7 @@ export default function Payables() {
   }, [
     selectedId,
     can,
+    isAdmin,
     ledger,
     payAmount,
     payMethod,
@@ -234,6 +244,28 @@ export default function Payables() {
 
   const handleDeletePayment = async () => {
     if (!deletePaymentId || !can('payables.deletePayment')) return;
+    const paymentEntry = ledger?.entries.find(
+      (e) => e.type === 'payment' && e.paymentId === deletePaymentId
+    );
+    const recordDate = paymentEntry ? dateKey(paymentEntry.createdAt) : '';
+    if (recordDate) {
+      const ok = await assertRecordDateOpen(recordDate, isAdmin, toast, {
+        enableDayClose,
+        actionLabel: 'Deleting',
+      });
+      if (!ok) {
+        setDeletePaymentId(null);
+        return;
+      }
+    } else if (dayClosed && !isAdmin) {
+      toast({
+        title: 'Day already closed',
+        description: 'Deleting is blocked until an admin reopens Day Close.',
+        variant: 'destructive',
+      });
+      setDeletePaymentId(null);
+      return;
+    }
     try {
       await api.deleteSupplierPayment(deletePaymentId);
       toast({ title: 'Payment deleted · bills reversed' });
@@ -298,7 +330,9 @@ export default function Payables() {
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       {dayClosed && (
         <div className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
-          Today is day-closed — payments still save; reopen Day Close if needed.
+          {isAdmin
+            ? 'Today is day-closed — payments still save; reopen Day Close if this date should stay open.'
+            : 'Today is day-closed — saving is blocked. Ask an admin to reopen Day Close.'}
         </div>
       )}
       <PageTitleBar

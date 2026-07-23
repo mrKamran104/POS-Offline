@@ -69,6 +69,16 @@ interface AnalyticsTopProduct {
   revenue: number;
 }
 
+interface AnalyticsLowStock {
+  id: string;
+  name: string;
+  sku?: string;
+  stock: number;
+  looseQty?: number;
+  unitsPerPack?: number;
+  reorderLevel?: number | null;
+}
+
 /** Strip-sold products are aggregated in tablets — re-expand to `N Str + M Tab`. */
 function formatTopProductQty(p: AnalyticsTopProduct): string {
   const tablets = p.quantityTablets ?? p.quantity;
@@ -119,6 +129,7 @@ interface AnalyticsSummaryResponse {
   metrics: AnalyticsMetrics;
   trend: AnalyticsTrendRow[];
   topProducts: AnalyticsTopProduct[];
+  lowStock?: AnalyticsLowStock[];
   bills: AnalyticsBill[];
   billsTotal?: number;
   billsTruncated?: boolean;
@@ -380,6 +391,7 @@ export default function Analytics() {
     [data, formatDate]
   );
   const topProducts = data?.topProducts ?? [];
+  const lowStock = data?.lowStock ?? [];
   const periodBills = data?.bills ?? [];
   const selectedBill = periodBills.find((b) => b.id === selectedBillId) || null;
   const selectedReturn = saleReturns?.rows.find((r) => r.id === selectedReturnId) || null;
@@ -746,6 +758,62 @@ export default function Analytics() {
           hint={showProfit ? `${metrics.itemsSold - metrics.itemsReturned} net items` : 'per invoice'}
         />
       </div>
+
+      {lowStock.length > 0 && (
+        <div className="flex max-h-40 shrink-0 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="flex items-center justify-between gap-2 border-b bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-bold uppercase text-muted-foreground">
+              Low stock · {lowStock.length}
+            </span>
+            <Link
+              to="/products"
+              className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            >
+              Products
+            </Link>
+          </div>
+          <div className="app-h-scroll min-h-0 flex-1">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="h-7 text-xs">Item</TableHead>
+                  <TableHead className="h-7 text-xs">SKU</TableHead>
+                  <TableHead className="h-7 text-right text-xs">Stock</TableHead>
+                  <TableHead className="h-7 text-right text-xs">Reorder</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {lowStock.map((p) => {
+                  const pack = Number(p.unitsPerPack) || 0;
+                  const stockLabel =
+                    pack > 1
+                      ? formatLooseStockDisplay(
+                          Number(p.stock) || 0,
+                          Number(p.looseQty) || 0,
+                          pack,
+                          'Tab'
+                        )
+                      : String(Number(p.stock) || 0);
+                  return (
+                    <TableRow key={p.id} className="text-sm">
+                      <TableCell className="max-w-[180px] truncate py-1 font-medium">{p.name}</TableCell>
+                      <TableCell className="py-1 font-mono text-xs text-muted-foreground">
+                        {p.sku || '—'}
+                      </TableCell>
+                      <TableCell className="py-1 text-right tabular-nums text-amber-800 dark:text-amber-200">
+                        {stockLabel}
+                      </TableCell>
+                      <TableCell className="py-1 text-right tabular-nums text-muted-foreground">
+                        {p.reorderLevel != null ? p.reorderLevel : '—'}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      )}
 
       <div className="flex shrink-0 flex-wrap gap-1 border-b pb-1">
         {TABS.map((t) => (

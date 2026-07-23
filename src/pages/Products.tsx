@@ -11,6 +11,7 @@ import { LabelsPanel } from '@/components/products/LabelsPanel';
 import { ProductImportPanel } from '@/components/products/ProductImportPanel';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { isExpiredProduct, parseExpiryLocal } from '@/lib/expiry';
 import { shopTypeLabel } from '@/lib/shopType';
 import { formatLooseStockDisplay, formatProductStockLabel, isProductOutOfStock, resolvePackQty } from '@/lib/looseStock';
 import { Product, type ProductBatch } from '@/types/pos';
@@ -166,28 +167,10 @@ function toDateInputValue(expiryDate?: string | null): string {
   return m ? m[1] : '';
 }
 
-/** Parse calendar date as local midnight (date-only strings are not UTC). */
-function parseExpiryLocal(expiryDate?: string | null): Date | null {
-  const key = toDateInputValue(expiryDate);
-  if (!key) return null;
-  const [y, m, d] = key.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  return Number.isNaN(dt.getTime()) ? null : dt;
-}
-
 function formatExpiry(expiryDate?: string | null) {
   const d = parseExpiryLocal(expiryDate);
   if (!d) return '—';
   return d.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
-}
-
-function isExpired(expiryDate?: string | null) {
-  const expiry = parseExpiryLocal(expiryDate);
-  if (!expiry) return false;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  expiry.setHours(0, 0, 0, 0);
-  return expiry < today;
 }
 
 function Field({
@@ -220,7 +203,7 @@ function Field({
 export default function Products() {
   const { mergeProducts, removeProduct } = usePOS();
   const { can, canViewCostPrice, canAccessPage } = usePermissions();
-  const { formatMoney, currency, defaultReorderLevel, isProductLowStock: isLowStockItem, showBatchExpiry, shopType } =
+  const { formatMoney, currency, defaultReorderLevel, isProductLowStock: isLowStockItem, showBatchExpiry, shopType, todayKey } =
     useShopLocale();
   const isPharmacy = shopType === 'pharmacy';
   const { toast } = useToast();
@@ -1353,7 +1336,7 @@ export default function Products() {
                 pageItems.map((product) => {
                   const low = isLowStockItem(product);
                   const out = isProductOutOfStock(product);
-                  const expired = showBatchExpiry && isExpired(product.expiryDate);
+                  const expired = showBatchExpiry && isExpiredProduct(product.expiryDate, todayKey());
                   const packQty = resolvePackQty(product);
                   return (
                     <TableRow

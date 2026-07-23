@@ -618,7 +618,7 @@ export default function SettingsPage() {
                     hint={
                       managerPinConfigured
                         ? 'PIN is set. Enter a new PIN to change it, or check Remove below.'
-                        : 'Optional — 4–12 digits for pharmacy override at checkout'
+                        : 'Optional — 4–6 digits for pharmacy override at checkout'
                     }
                   >
                     <Input
@@ -626,10 +626,10 @@ export default function SettingsPage() {
                       type="password"
                       inputMode="numeric"
                       autoComplete="new-password"
-                      maxLength={12}
+                      maxLength={6}
                       value={managerPin}
-                      onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, ''))}
-                      placeholder={managerPinConfigured ? 'New PIN (optional)' : '4–12 digits'}
+                      onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder={managerPinConfigured ? 'New PIN (optional)' : '4–6 digits'}
                       className="h-9 max-w-[200px] font-mono tracking-widest"
                     />
                   </SetupField>

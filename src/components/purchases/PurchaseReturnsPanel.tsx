@@ -118,7 +118,7 @@ export function PurchaseReturnsPanel({
   useEnsurePOSData('suppliers', 'purchases');
   const { suppliers, purchases, products, mergeProducts, patchProductStock, ensureLoaded } =
     usePOS();
-  const { can } = usePermissions();
+  const { can, isAdmin } = usePermissions();
   const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { toast } = useToast();
@@ -437,6 +437,14 @@ export function PurchaseReturnsPanel({
       toast({ title: 'Add at least one item', variant: 'destructive' });
       return;
     }
+    if (!purchaseId) {
+      toast({
+        title: 'Select a purchase bill',
+        description: 'Purchase returns must be linked to a bill.',
+        variant: 'destructive',
+      });
+      return;
+    }
     if (lines.every((l) => (Number(l.quantity) || 0) <= 0 && (Number(l.looseQty) || 0) <= 0)) {
       toast({ title: 'Enter strips or tablets to return', variant: 'destructive' });
       return;
@@ -454,6 +462,14 @@ export function PurchaseReturnsPanel({
       return;
     }
     if (dayClosed) {
+      if (!isAdmin) {
+        toast({
+          title: 'Day already closed',
+          description: 'Saving is blocked until an admin reopens Day Close.',
+          variant: 'destructive',
+        });
+        return;
+      }
       toast({
         title: 'Day already closed',
         description: 'Return will still save — reopen the day from Day Close if needed.',
@@ -527,6 +543,20 @@ export function PurchaseReturnsPanel({
   const handleDelete = async () => {
     if (!deleteTarget || !can('purchaseReturns.delete')) return;
     if (deletingRef.current) return;
+    if (dayClosed) {
+      if (!isAdmin) {
+        toast({
+          title: 'Day already closed',
+          description: 'Deleting is blocked until an admin reopens Day Close.',
+          variant: 'destructive',
+        });
+        return;
+      }
+      toast({
+        title: 'Day already closed',
+        description: 'Delete will still run — reopen the day from Day Close if needed.',
+      });
+    }
     deletingRef.current = true;
     try {
       await api.deletePurchaseReturn(deleteTarget.id);
@@ -572,7 +602,7 @@ export function PurchaseReturnsPanel({
   useEffect(() => {
     if (!onActionsChange) return;
     onActionsChange({
-      canSave: can('purchaseReturns.create') && lines.length > 0,
+      canSave: can('purchaseReturns.create') && lines.length > 0 && !!purchaseId,
       saving,
       onSave: () => void handleSave(),
     });
@@ -625,27 +655,14 @@ export function PurchaseReturnsPanel({
               value={purchaseId || '__none__'}
               onChange={(v) => onPickPurchase(v === '__none__' ? '' : v)}
               options={purchaseOptions}
-              placeholder="Optional purchase"
+              placeholder="Select purchase bill"
               isSearchable
             />
           </div>
           {!purchaseId && (
-            <>
-              <div className="flex flex-col gap-1">
-                <Label className="text-xs font-semibold">Supplier</Label>
-                <AppSelect
-                  value={supplierId || '__walkin__'}
-                  onChange={(v) => setSupplierId(v === '__walkin__' ? '' : v)}
-                  options={supplierOptions}
-                />
-              </div>
-              {!supplierId && (
-                <div className="flex flex-col gap-1">
-                  <Label className="text-xs font-semibold">Name</Label>
-                  <Input value={walkInName} onChange={(e) => setWalkInName(e.target.value)} className="h-9" />
-                </div>
-              )}
-            </>
+            <p className="col-span-2 md:col-span-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+              Select a purchase bill — returns must be linked to received stock.
+            </p>
           )}
           <div className="flex flex-col gap-1 col-span-2 relative">
             <Label className="text-xs font-semibold">Item search</Label>

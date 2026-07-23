@@ -15,7 +15,10 @@ const license = require('./license/index.cjs');
 license.config.setPackaged(app.isPackaged);
 
 const IS_DEV = !app.isPackaged;
-const BACKEND_PORT = process.env.PORT || '3001';
+// Dev must match vite.config.ts proxy (3001). Ignore stray PORT=4000 from the shell —
+// that breaks login when Electron loads http://localhost:8080 and /api is proxied.
+const BACKEND_PORT =
+  process.env.POS_BACKEND_PORT || (IS_DEV ? '3001' : process.env.PORT || '3001');
 const APP_VERSION = app.getVersion();
 
 let mainWindow = null;
@@ -415,7 +418,13 @@ ipcMain.handle('print-html-silent', async (_event, opts) => {
 
 ipcMain.handle('open-cash-drawer', async (_event, printerName) => {
   try {
-    return await openCashDrawer(printerName);
+    let name = printerName != null ? String(printerName).trim() : '';
+    if (!name) {
+      const printers = await listPrinters();
+      const def = (printers || []).find((p) => p.isDefault) || (printers || [])[0];
+      name = def?.name || '';
+    }
+    return await openCashDrawer(name);
   } catch (e) {
     return { ok: false, error: e.message || String(e) };
   }

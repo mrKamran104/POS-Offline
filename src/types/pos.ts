@@ -137,6 +137,8 @@ export interface Purchase {
 export interface InvoiceItem {
   productId: string;
   productName: string;
+  /** Stable line identity (duplicate SKUs / rates on one bill). */
+  lineId?: string;
   /** Optional — helps demo clear / reports match DEMO- skus */
   sku?: string;
   /** loose = tablets; strip = full strips (when unitsPerPack set) */
@@ -185,6 +187,10 @@ export interface Invoice {
   jazzcashAmount?: number;
   easypaisaAmount?: number;
   salesman?: string;
+  /** Cashier user id who created the sale. */
+  createdBy?: string;
+  /** Resolved cashier display name for print. */
+  createdByName?: string;
   createdAt: string;
   notes?: string;
   /** Number of sale returns against this invoice (list/detail). */
@@ -194,10 +200,15 @@ export interface Invoice {
 export interface ReturnItem {
   productId: string;
   productName: string;
+  /** Matches invoice line when present. */
+  lineId?: string;
   quantity: number;
   costPrice: number;
   sellingPrice: number;
   total: number;
+  saleUnit?: 'strip' | 'loose';
+  unitsPerPack?: number;
+  batchAllocations?: BatchAllocation[];
 }
 
 export interface ProductReturn {

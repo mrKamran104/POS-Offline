@@ -11,10 +11,7 @@ export function validateSaleItemExpiry(
   if (!batchMode) {
     const product = db.prepare('SELECT expiry_date FROM products WHERE id = ?').get(item.productId);
     if (!product) return { ok: false, error: `${name} not found.` };
-    if (!allowExpired) {
-      if (isMissingExpiry(product.expiry_date)) {
-        return { ok: false, error: `${name} has no expiry date. Add it in Products before selling.` };
-      }
+    if (!allowExpired && !isMissingExpiry(product.expiry_date)) {
       if (isExpiredProduct(product.expiry_date)) {
         return { ok: false, error: `${name} is expired. Remove from shelf — sale blocked.` };
       }

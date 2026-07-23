@@ -821,6 +821,14 @@ export default function TemplatesPage() {
                     checked={templateForm.thermal.showPayment}
                     onCheckedChange={(c) => updateThermal({ showPayment: c })}
                   />
+                  {templateForm.showBatchExpiry && (
+                    <SetupToggleRow
+                      label="Batch & expiry lines"
+                      hint="Show batch/expiry under each item on thermal"
+                      checked={templateForm.thermal.showBatchExpiry}
+                      onCheckedChange={(c) => updateThermal({ showBatchExpiry: c })}
+                    />
+                  )}
                 </div>
                 {canDirectPrint && (
                   <div className="mt-3">

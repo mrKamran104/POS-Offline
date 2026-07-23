@@ -4,7 +4,7 @@
  */
 import { writeAudit } from './audit.js';
 import { getDefaultReorderLevel, isProductLowStock } from './stockAlerts.js';
-import { canAccessPage } from './permissions.js';
+import { canAccessPage, stripInvoice } from './permissions.js';
 import { computeStockInsights } from './stockInsights.js';
 import { buildStockReport } from './stockReport.js';
 import { buildExpiryLossReport } from './expiryLossReport.js';
@@ -18,6 +18,9 @@ import {
 } from './dateKey.js';
 import {
   saleReturnGross,
+  saleReturnNetItems,
+  invoiceSalesExTax,
+  invoiceTaxAmount,
   purchaseLineStockQty,
   saleLineStockQty,
   invoiceLineCogs,
@@ -26,6 +29,7 @@ import {
 } from './reportHelpers.js';
 import {
   isBatchInventoryEnabled,
+  readTemplateConfig,
   addBatchStock,
   deductFefo,
   deductFromBatch,
@@ -111,8 +115,13 @@ export function registerAbuzarRoutes(app, db, {
   // Same shop-calendar Day Close gate used for invoice/return delete in server.js —
   // blocks money/stock-moving creates against an already-closed business day so closed
   // day totals can't silently drift after the day is "locked". Admins can bypass.
+  // When Settings.enableDayClose is false, gates are off (matches FE hide of Day Close).
+  function isDayCloseEnforced() {
+    return readTemplateConfig(db).enableDayClose !== false;
+  }
+
   function isBusinessDateClosed(dateKey) {
-    if (!dateKey) return false;
+    if (!dateKey || !isDayCloseEnforced()) return false;
     return !!db.prepare('SELECT id FROM day_closes WHERE business_date = ?').get(dateKey);
   }
 
@@ -147,8 +156,18 @@ export function registerAbuzarRoutes(app, db, {
     return nextPrefixedNumber(db, table, column, prefix);
   }
 
-  function mapPurchaseReturn(row) {
+  function mapPurchaseReturn(row, perms) {
     if (!row) return null;
+    let items = JSON.parse(row.items || '[]');
+    if (perms && !canPerformAction(perms, 'view.costPrice')) {
+      items = items.map((it) => {
+        if (!it || typeof it !== 'object') return it;
+        const out = { ...it };
+        delete out.tradePrice;
+        delete out.total;
+        return out;
+      });
+    }
     return {
       id: row.id,
       returnNumber: row.return_number,
@@ -156,7 +175,7 @@ export function registerAbuzarRoutes(app, db, {
       purchaseNumber: row.purchase_number || undefined,
       supplierId: row.supplier_id || undefined,
       supplierName: row.supplier_name,
-      items: JSON.parse(row.items || '[]'),
+      items,
       subtotal: row.subtotal || 0,
       discount: row.discount || 0,
       total: row.total || 0,
@@ -180,10 +199,10 @@ export function registerAbuzarRoutes(app, db, {
     };
   }
 
-  function mapStockAdjustment(row) {
+  function mapStockAdjustment(row, canViewCost = true) {
     if (!row) return null;
     const batchNote = String(row.notes || '').match(/\[batch:([^\]]+)\]/);
-    return {
+    const mapped = {
       id: row.id,
       adjustmentNumber: row.adjustment_number,
       productId: row.product_id,
@@ -199,6 +218,62 @@ export function registerAbuzarRoutes(app, db, {
       lossValue: Number(row.loss_value) || 0,
       createdAt: row.created_at,
     };
+    if (!canViewCost) {
+      delete mapped.unitCost;
+      delete mapped.lossValue;
+    }
+    return mapped;
+  }
+
+  /** Strip trade/cost price and line money fields from purchase report line items. */
+  function stripPurchaseReportItem(item, canViewCost) {
+    if (canViewCost || !item || typeof item !== 'object') return item;
+    const out = { ...item };
+    delete out.tradePrice;
+    delete out.costPrice;
+    delete out.total;
+    return out;
+  }
+
+  /** Redact purchase/return document money fields when caller lacks view.costPrice. */
+  function stripPurchaseReportMoney(doc, canViewCost) {
+    if (canViewCost || !doc || typeof doc !== 'object') return doc;
+    return {
+      ...doc,
+      subtotal: null,
+      discount: null,
+      total: null,
+    };
+  }
+
+  function stripExpiryLossCostFields(report, canViewCost) {
+    if (canViewCost || !report) return report;
+    return {
+      ...report,
+      rows: (report.rows || []).map((row) => {
+        const { unitCost, value, ...rest } = row;
+        void unitCost;
+        void value;
+        return rest;
+      }),
+      totals: {
+        ...report.totals,
+        disposalLoss: undefined,
+        returnValue: undefined,
+      },
+    };
+  }
+
+  function canViewCostPrice(req) {
+    return req.user?.role === 'admin' || canPerformAction(req.perms, 'view.costPrice');
+  }
+
+  function stripStockAdjustCost(adj, canViewCost) {
+    if (!adj || canViewCost) return adj;
+    const out = { ...adj };
+    delete out.unitCost;
+    delete out.lossValue;
+    return out;
   }
 
   function mapExpense(row) {
@@ -216,7 +291,7 @@ export function registerAbuzarRoutes(app, db, {
     };
   }
 
-  function mapQuotation(row) {
+  function mapQuotation(row, perms) {
     if (!row) return null;
     let items = [];
     try {
@@ -224,6 +299,22 @@ export function registerAbuzarRoutes(app, db, {
       if (!Array.isArray(items)) items = [];
     } catch {
       items = [];
+    }
+    if (!canPerformAction(perms, 'view.costPrice') && Array.isArray(items)) {
+      items = items.map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        const copy = { ...item };
+        delete copy.costPrice;
+        if (Array.isArray(copy.batchAllocations)) {
+          copy.batchAllocations = copy.batchAllocations.map((a) => {
+            if (!a || typeof a !== 'object') return a;
+            const alloc = { ...a };
+            delete alloc.costPrice;
+            return alloc;
+          });
+        }
+        return copy;
+      });
     }
     const subtotal = row.subtotal || 0;
     const discount = row.discount || 0;
@@ -251,7 +342,80 @@ export function registerAbuzarRoutes(app, db, {
     };
   }
 
-  function normalizeQuotationItems(rawItems) {
+  function shopTaxFromTaxable(taxable) {
+    const tpl = readTemplateConfig(db);
+    const taxEnabled = Boolean(tpl.taxEnabled);
+    const taxRatePercent = Number(tpl.taxRatePercent) || 0;
+    if (!taxEnabled || !(taxRatePercent > 0)) return 0;
+    return Math.round(((taxable * Math.min(100, Math.max(0, taxRatePercent))) / 100) * 100) / 100;
+  }
+
+  function assertQuotationTaxTotals({ sub, disc, clientTax, clientTotal }) {
+    const taxable = Math.max(0, Math.round((sub - disc) * 100) / 100);
+    const serverTax = shopTaxFromTaxable(taxable);
+    const taxEnabled = Boolean(readTemplateConfig(db).taxEnabled);
+    const taxAmt = taxEnabled ? serverTax : 0;
+    const expectedTotal = Math.round((taxable + taxAmt) * 100) / 100;
+
+    // When clientTax is provided, validate against shop rate; when omitted (convert), just use shop.
+    if (clientTax !== undefined && clientTax !== null) {
+      const sentTax = Math.max(0, Number(clientTax) || 0);
+      if (!taxEnabled && sentTax > 0.02) {
+        throw Object.assign(new Error('Tax is disabled in Settings — send tax as 0'), {
+          statusCode: 400,
+        });
+      }
+      if (taxEnabled && Math.abs(sentTax - serverTax) > 0.05) {
+        const rate = Number(readTemplateConfig(db).taxRatePercent) || 0;
+        throw Object.assign(
+          new Error(
+            `Tax (${sentTax.toFixed(2)}) does not match shop rate ${rate}% (${serverTax.toFixed(2)})`
+          ),
+          { statusCode: 400 }
+        );
+      }
+    }
+    if (clientTotal != null && Number.isFinite(Number(clientTotal))) {
+      if (Math.abs(expectedTotal - Number(clientTotal)) > 0.05) {
+        throw Object.assign(
+          new Error(
+            `Bill total (${Number(clientTotal).toFixed(2)}) does not match subtotal - discount + tax (${expectedTotal.toFixed(2)})`
+          ),
+          { statusCode: 400 }
+        );
+      }
+    }
+    return { taxable, taxAmt, tot: expectedTotal };
+  }
+
+  /** Same catalog-price gate as POST /api/invoices — reject non-retail/wholesale unless discount.apply. */
+  function assertQuotationCatalogPrice(product, raw, req) {
+    const canOverridePrice =
+      req.user?.role === 'admin' || canPerformAction(req.perms, 'discount.apply');
+    const pack = resolveUnitsPerPack(product) || Number(raw?.unitsPerPack) || 0;
+    const saleUnit = pickSaleUnit(raw, product);
+    const toUnitPrice = (stripPrice) =>
+      pack > 1 && saleUnit === 'loose' ? stripPrice / pack : stripPrice;
+    const retailUnit = toUnitPrice(Number(product.selling_price) || 0);
+    const wholesaleStrip = Number(product.wholesale_price) || 0;
+    const candidates = [retailUnit];
+    const canWholesale =
+      req.user?.role === 'admin' || canPerformAction(req.perms, 'pos.wholesale');
+    if (wholesaleStrip > 0 && canWholesale) candidates.push(toUnitPrice(wholesaleStrip));
+    const sentPrice = Number(raw?.sellingPrice) || 0;
+    const matchesCatalog = candidates.some(
+      (c) => Math.abs(c - sentPrice) <= Math.max(0.02, c * 0.01)
+    );
+    if (!matchesCatalog && !canOverridePrice) {
+      const err = new Error(
+        `Price override not allowed for "${product.name || raw?.productName || 'item'}" on this account`
+      );
+      err.statusCode = 403;
+      throw err;
+    }
+  }
+
+  function normalizeQuotationItems(rawItems, req) {
     if (!Array.isArray(rawItems) || rawItems.length === 0) {
       throw new Error('Add at least one item');
     }
@@ -264,13 +428,16 @@ export function registerAbuzarRoutes(app, db, {
       const qty = Number(raw.quantity) || 0;
       if (qty <= 0) throw new Error(`Invalid qty for ${product.name}`);
       const sell = Number(raw.sellingPrice);
-      const cost = Number(raw.costPrice ?? product.cost_price) || 0;
-      if (!Number.isFinite(sell) || sell < 0 || cost < 0) {
+      if (!Number.isFinite(sell) || sell < 0) {
         throw new Error(`Invalid price for ${product.name}`);
       }
+      assertQuotationCatalogPrice(product, raw, req);
       const pack = resolveUnitsPerPack(product) || 0;
       let saleUnit = raw.saleUnit === 'loose' || raw.saleUnit === 'strip' ? raw.saleUnit : 'strip';
       if (pack <= 1) saleUnit = 'strip';
+      // Never trust client cost — always products.cost_price (+ pack/loose)
+      const stripCost = Number(product.cost_price) || 0;
+      const cost = pack > 1 && saleUnit === 'loose' ? stripCost / pack : stripCost;
       const lineTotal =
         raw.total != null && Number.isFinite(Number(raw.total))
           ? Number(raw.total)
@@ -289,6 +456,15 @@ export function registerAbuzarRoutes(app, db, {
     return items;
   }
 
+  function quotationHttpStatus(message, err) {
+    if (err?.statusCode) return err.statusCode;
+    if (/Price override/i.test(message || '')) return 403;
+    if (/Add at least|Item not found|Invalid|needs a product|cannot be edited/i.test(message || '')) {
+      return 400;
+    }
+    return 500;
+  }
+
   // ---------- Purchase returns ----------
   app.get('/api/purchase-returns', attachUser, requirePage('purchaseReturns'), (req, res) => {
     try {
@@ -297,7 +473,7 @@ export function registerAbuzarRoutes(app, db, {
       const rows = db
         .prepare('SELECT * FROM purchase_returns ORDER BY created_at DESC LIMIT ? OFFSET ?')
         .all(limit, offset);
-      res.json(rows.map(mapPurchaseReturn));
+      res.json(rows.map((r) => mapPurchaseReturn(r, req.perms)));
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -309,6 +485,11 @@ export function registerAbuzarRoutes(app, db, {
       if (dayCloseError) return res.status(400).json({ error: dayCloseError });
 
       const { purchaseId, supplierId, supplierName, items, notes } = req.body;
+      if (!purchaseId) {
+        return res.status(400).json({
+          error: 'Select a purchase bill — standalone returns without a bill are not allowed',
+        });
+      }
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'Add at least one item' });
       }
@@ -319,20 +500,28 @@ export function registerAbuzarRoutes(app, db, {
       let purchaseRow = null;
       let purchaseItems = [];
 
-      if (purchaseId) {
-        purchaseRow = db.prepare('SELECT * FROM purchases WHERE id = ?').get(purchaseId);
-        if (!purchaseRow) return res.status(404).json({ error: 'Purchase not found' });
-        purchaseNumber = purchaseRow.purchase_number;
-        resolvedSupplierId = purchaseRow.supplier_id;
-        resolvedSupplierName = purchaseRow.supplier_name;
-        try {
-          purchaseItems = JSON.parse(purchaseRow.items || '[]');
-        } catch {
-          purchaseItems = [];
-        }
+      purchaseRow = db.prepare('SELECT * FROM purchases WHERE id = ?').get(purchaseId);
+      if (!purchaseRow) return res.status(404).json({ error: 'Purchase not found' });
+      purchaseNumber = purchaseRow.purchase_number;
+      resolvedSupplierId = purchaseRow.supplier_id;
+      resolvedSupplierName = purchaseRow.supplier_name;
+      try {
+        purchaseItems = JSON.parse(purchaseRow.items || '[]');
+      } catch {
+        purchaseItems = [];
       }
 
-      // Already returned per product|batch on this bill
+      const purchasedCaps = new Map();
+      for (const it of purchaseItems) {
+        // Cap key is productId|batchId when purchase stored a batch; otherwise productId|
+        const key = `${it.productId}|${it.batchId || ''}`;
+        const prev = purchasedCaps.get(key) || { qty: 0, loose: 0 };
+        prev.qty += Number(it.receivedQty != null ? it.receivedQty : it.quantity) || 0;
+        prev.loose += Number(it.looseQty) || 0;
+        purchasedCaps.set(key, prev);
+      }
+
+      // Already returned — key against purchase caps (ignore client batchId when purchase had none)
       const already = new Map();
       if (purchaseId) {
         const prior = db
@@ -346,22 +535,15 @@ export function registerAbuzarRoutes(app, db, {
             list = [];
           }
           for (const it of list) {
-            const key = `${it.productId}|${it.batchId || ''}`;
+            const batchKey = `${it.productId}|${it.batchId || ''}`;
+            const productKey = `${it.productId}|`;
+            const key = purchasedCaps.has(batchKey) ? batchKey : productKey;
             const prev = already.get(key) || { qty: 0, loose: 0 };
             prev.qty += Number(it.quantity) || 0;
             prev.loose += Number(it.looseQty) || 0;
             already.set(key, prev);
           }
         }
-      }
-
-      const purchasedCaps = new Map();
-      for (const it of purchaseItems) {
-        const key = `${it.productId}|${it.batchId || ''}`;
-        const prev = purchasedCaps.get(key) || { qty: 0, loose: 0 };
-        prev.qty += Number(it.receivedQty != null ? it.receivedQty : it.quantity) || 0;
-        prev.loose += Number(it.looseQty) || 0;
-        purchasedCaps.set(key, prev);
       }
 
       const normalized = [];
@@ -384,16 +566,18 @@ export function registerAbuzarRoutes(app, db, {
         }
         if (qty <= 0 && looseQty <= 0) continue;
 
+        // Only honor client batchId when the purchase line actually had that batch.
+        // Otherwise cap/credit against productId| and deduct FEFO (ignore client batchId).
+        const clientBatchId = item.batchId ? String(item.batchId) : '';
+        const batchKey = `${item.productId}|${clientBatchId}`;
+        const productKey = `${item.productId}|`;
+        const purchaseHadThisBatch = Boolean(clientBatchId && purchasedCaps.has(batchKey));
+        const capKey = purchaseHadThisBatch ? batchKey : productKey;
+        const effectiveBatchId = purchaseHadThisBatch ? clientBatchId : undefined;
+
         if (purchaseId) {
-          const key = `${item.productId}|${item.batchId || ''}`;
-          const cap = purchasedCaps.get(key) || purchasedCaps.get(`${item.productId}|`) || {
-            qty: 0,
-            loose: 0,
-          };
-          const used = already.get(key) || already.get(`${item.productId}|`) || {
-            qty: 0,
-            loose: 0,
-          };
+          const cap = purchasedCaps.get(capKey) || { qty: 0, loose: 0 };
+          const used = already.get(capKey) || { qty: 0, loose: 0 };
           const leftQty = Math.max(0, cap.qty - used.qty);
           const leftLoose = Math.max(0, cap.loose - used.loose);
           if (pack > 1) {
@@ -407,14 +591,31 @@ export function registerAbuzarRoutes(app, db, {
           } else if (qty > leftQty + 0.001) {
             throw new Error(`${product.name}: return exceeds purchased (left ${leftQty})`);
           }
-          // track within this request
-          const cur = already.get(key) || { qty: 0, loose: 0 };
+          const cur = already.get(capKey) || { qty: 0, loose: 0 };
           cur.qty += qty;
           cur.loose += looseQty;
-          already.set(key, cur);
+          already.set(capKey, cur);
         }
 
-        const tradePrice = Number(item.tradePrice);
+        // Never trust client tradePrice — resolve from matching purchase line (AP credit integrity).
+        let tradePrice = 0;
+        if (purchaseId && purchaseItems.length) {
+          const match =
+            purchaseItems.find(
+              (it) =>
+                it.productId === item.productId &&
+                (effectiveBatchId
+                  ? String(it.batchId || '') === String(effectiveBatchId)
+                  : true)
+            ) || purchaseItems.find((it) => it.productId === item.productId);
+          if (match) {
+            tradePrice = Number(match.tradePrice);
+          }
+        }
+        if (!Number.isFinite(tradePrice) || tradePrice < 0) {
+          // Fallback only when purchase line missing TP — still reject client spoof by ignoring body
+          tradePrice = Number(product.cost_price) || 0;
+        }
         if (!Number.isFinite(tradePrice) || tradePrice < 0) {
           throw new Error(`Invalid trade price for ${product.name}`);
         }
@@ -431,8 +632,8 @@ export function registerAbuzarRoutes(app, db, {
           looseQty,
           tradePrice,
           total: lineTotal,
-          batchId: item.batchId || undefined,
-          batchNo: item.batchNo || undefined,
+          batchId: effectiveBatchId || undefined,
+          batchNo: effectiveBatchId ? item.batchNo || undefined : undefined,
           expiryDate: item.expiryDate || undefined,
           unitsPerPack: pack > 1 ? pack : undefined,
         });
@@ -561,7 +762,9 @@ export function registerAbuzarRoutes(app, db, {
           })),
         },
       });
-      res.status(201).json(mapPurchaseReturn(db.prepare('SELECT * FROM purchase_returns WHERE id = ?').get(id)));
+      res.status(201).json(
+        mapPurchaseReturn(db.prepare('SELECT * FROM purchase_returns WHERE id = ?').get(id), req.perms)
+      );
     } catch (error) {
       res.status(400).json({ error: error.message });
     }
@@ -575,6 +778,8 @@ export function registerAbuzarRoutes(app, db, {
       try {
         const row = db.prepare('SELECT * FROM purchase_returns WHERE id = ?').get(req.params.id);
         if (!row) return res.status(404).json({ error: 'Purchase return not found' });
+        const dayCloseError = blockIfDateClosed(toDateKeyInTz(row.created_at, readShopTimezone(db)), req);
+        if (dayCloseError) return res.status(400).json({ error: dayCloseError });
         const items = JSON.parse(row.items || '[]');
         const tx = db.transaction(() => {
           for (const item of items) {
@@ -606,10 +811,21 @@ export function registerAbuzarRoutes(app, db, {
                   syncProductFromBatches(db, item.productId);
                 }
               } else {
+                // Restore without stored batchId: use return line expiry if present;
+                // never create a null-expiry batch in batch mode.
+                const exp =
+                  typeof item.expiryDate === 'string' && item.expiryDate.trim()
+                    ? item.expiryDate.trim()
+                    : null;
+                if (isMissingExpiry(exp)) {
+                  throw new Error(
+                    `Cannot reverse return for ${product.name}: no expiry on return line — adjust stock first`
+                  );
+                }
                 addBatchStock(db, {
                   productId: item.productId,
-                  batchNo: 'RTN',
-                  expiryDate: null,
+                  batchNo: item.batchNo || 'RTN',
+                  expiryDate: exp,
                   quantity: qty,
                   looseQty,
                   costPrice: Number(item.tradePrice) || 0,
@@ -838,6 +1054,9 @@ export function registerAbuzarRoutes(app, db, {
 
   app.post('/api/payables/payments', attachUser, requireAction('payables.pay'), (req, res) => {
     try {
+      const dayCloseError = blockIfTodayClosed(req);
+      if (dayCloseError) return res.status(400).json({ error: dayCloseError });
+
       const { supplierId, amount, method, notes } = req.body;
       const supplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(supplierId);
       if (!supplier) return res.status(404).json({ error: 'Supplier not found' });
@@ -901,6 +1120,8 @@ export function registerAbuzarRoutes(app, db, {
       try {
         const row = db.prepare('SELECT * FROM supplier_payments WHERE id = ?').get(req.params.id);
         if (!row) return res.status(404).json({ error: 'Payment not found' });
+        const dayCloseError = blockIfDateClosed(toDateKeyInTz(row.created_at, readShopTimezone(db)), req);
+        if (dayCloseError) return res.status(400).json({ error: dayCloseError });
 
         const tx = db.transaction(() => {
           reverseSupplierPaymentAllocations(db, row.allocations);
@@ -1111,9 +1332,16 @@ export function registerAbuzarRoutes(app, db, {
           syncProductFromBatches(db, product.id);
         } else {
           // Count surplus / untargeted add: new batch — never inflate FEFO head.
-          // Prefer an explicitly supplied expiry (the operator entering fresh stock knows
-          // its real expiry) over the current FEFO head's expiry, which may be stale/unrelated.
-          const exp = (typeof newStockExpiryDate === 'string' && newStockExpiryDate.trim()) || product.expiry_date;
+          // Always require an explicit expiry — do not inherit product.expiry_date
+          // (stale master expiry would create a misleading batch).
+          const explicitExp =
+            typeof newStockExpiryDate === 'string' && newStockExpiryDate.trim()
+              ? newStockExpiryDate.trim()
+              : '';
+          if (!explicitExp) {
+            throw new Error(`Expiry date required to add stock for ${product.name}`);
+          }
+          const exp = explicitExp;
           if (isMissingExpiry(exp)) {
             throw new Error(`Expiry date required to add stock for ${product.name}`);
           }
@@ -1148,6 +1376,7 @@ export function registerAbuzarRoutes(app, db, {
             costPrice: product.cost_price,
             batchNo: adjBatchNo,
             expiryDate: product.expiry_date,
+            preferExpiredFirst: Boolean(allowUndirectedDeduct),
           });
         }
       }
@@ -1158,7 +1387,15 @@ export function registerAbuzarRoutes(app, db, {
             restoreTabletsToBatch(db, batchId, effectiveLoose, pack);
             syncProductFromBatches(db, product.id);
           } else {
-            const exp = (typeof newStockExpiryDate === 'string' && newStockExpiryDate.trim()) || product.expiry_date;
+            // Loose surplus without targeted batch — require explicit expiry (same as strip path).
+            const explicitExp =
+              typeof newStockExpiryDate === 'string' && newStockExpiryDate.trim()
+                ? newStockExpiryDate.trim()
+                : '';
+            if (!explicitExp) {
+              throw new Error(`Expiry date required to add stock for ${product.name}`);
+            }
+            const exp = explicitExp;
             if (isMissingExpiry(exp)) {
               throw new Error(`Expiry date required to add stock for ${product.name}`);
             }
@@ -1343,6 +1580,7 @@ export function registerAbuzarRoutes(app, db, {
       const from = String(req.query.from || '').trim().slice(0, 10);
       const to = String(req.query.to || '').trim().slice(0, 10);
       const tz = reportTz(req);
+      const canViewCost = canViewCostPrice(req);
       let rows = db.prepare('SELECT * FROM stock_adjustments ORDER BY created_at DESC LIMIT 1000').all();
       if (reason && STOCK_ADJUST_REASONS.has(reason)) {
         rows = rows.filter((r) => r.reason === reason);
@@ -1356,7 +1594,7 @@ export function registerAbuzarRoutes(app, db, {
           return hay.includes(q);
         });
       }
-      res.json(rows.slice(0, 500).map(mapStockAdjustment));
+      res.json(rows.slice(0, 500).map((r) => mapStockAdjustment(r, canViewCost)));
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -1400,7 +1638,7 @@ export function registerAbuzarRoutes(app, db, {
             : undefined,
       });
       res.status(201).json({
-        ...result.adjustment,
+        ...stripStockAdjustCost(result.adjustment, canViewCostPrice(req)),
         product: result.product,
       });
     } catch (error) {
@@ -1433,6 +1671,8 @@ export function registerAbuzarRoutes(app, db, {
             batchId: item.batchId,
             fromDisposal: false,
             allowUndirectedDeduct: true,
+            expiryDate: item.expiryDate,
+            batchNo: item.batchNo,
           });
           created.push(result.adjustment);
           if (result.product) products.push(result.product);
@@ -1448,7 +1688,11 @@ export function registerAbuzarRoutes(app, db, {
         meta: { count: created.length },
       });
 
-      res.status(201).json({ adjustments: created, products });
+      const canViewCost = canViewCostPrice(req);
+      res.status(201).json({
+        adjustments: created.map((a) => stripStockAdjustCost(a, canViewCost)),
+        products,
+      });
     } catch (error) {
       res.status(stockAdjustHttpStatus(error.message)).json({ error: error.message });
     }
@@ -1491,7 +1735,7 @@ export function registerAbuzarRoutes(app, db, {
         },
       });
       res.status(201).json({
-        ...result.adjustment,
+        ...stripStockAdjustCost(result.adjustment, canViewCostPrice(req)),
         product: result.product,
       });
     } catch (error) {
@@ -1508,7 +1752,7 @@ export function registerAbuzarRoutes(app, db, {
         const row = db.prepare('SELECT * FROM stock_adjustments WHERE id = ?').get(req.params.id);
         if (!row) return res.status(404).json({ error: 'Adjustment not found' });
 
-        const dayCloseError = blockIfDateClosed(toDateKeyInTz(row.created_at, reportTz(req)), req);
+        const dayCloseError = blockIfDateClosed(toDateKeyInTz(row.created_at, readShopTimezone(db)), req);
         if (dayCloseError) return res.status(400).json({ error: dayCloseError });
 
         let product;
@@ -1717,7 +1961,7 @@ export function registerAbuzarRoutes(app, db, {
   app.get('/api/quotations', attachUser, requirePage('quotations'), (req, res) => {
     try {
       const rows = db.prepare('SELECT * FROM quotations ORDER BY created_at DESC').all();
-      res.json(rows.map(mapQuotation));
+      res.json(rows.map((row) => mapQuotation(row, req.perms)));
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -1727,7 +1971,7 @@ export function registerAbuzarRoutes(app, db, {
     try {
       const row = db.prepare('SELECT * FROM quotations WHERE id = ?').get(req.params.id);
       if (!row) return res.status(404).json({ error: 'Quotation not found' });
-      res.json(mapQuotation(row));
+      res.json(mapQuotation(row, req.perms));
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -1737,22 +1981,24 @@ export function registerAbuzarRoutes(app, db, {
     try {
       const { customerId, customerName, items: rawItems, subtotal, discount, tax, total, notes } =
         req.body;
-      const items = normalizeQuotationItems(rawItems);
+      const items = normalizeQuotationItems(rawItems, req);
       const sub = Number(subtotal) || items.reduce((s, i) => s + i.total, 0);
       let disc = Math.max(0, Number(discount) || 0);
       disc = Math.min(disc, Math.max(0, sub));
       if (disc > 0 && !canPerformAction(req.perms, 'discount.apply') && req.user?.role !== 'admin') {
         return res.status(403).json({ error: 'Discount not allowed' });
       }
-      const taxable = Math.max(0, Math.round((sub - disc) * 100) / 100);
-      let taxAmt = Math.max(0, Number(tax) || 0);
-      let tot = Math.round((taxable + taxAmt) * 100) / 100;
-      if (total != null && Number.isFinite(Number(total))) {
-        tot = Math.max(0, Number(total));
-        if (Math.abs(taxable + taxAmt - tot) > 0.02) {
-          taxAmt = Math.max(0, Math.round((tot - taxable) * 100) / 100);
-          tot = Math.round((taxable + taxAmt) * 100) / 100;
-        }
+      let taxAmt;
+      let tot;
+      try {
+        ({ taxAmt, tot } = assertQuotationTaxTotals({
+          sub,
+          disc,
+          clientTax: tax,
+          clientTotal: total,
+        }));
+      } catch (err) {
+        return res.status(err.statusCode || 400).json({ error: err.message });
       }
       if (sub < 0 || tot < 0 || disc < 0 || taxAmt < 0) {
         return res.status(400).json({ error: 'Invalid totals' });
@@ -1781,12 +2027,11 @@ export function registerAbuzarRoutes(app, db, {
         entityId: id,
         summary: `Quotation ${quotationNumber}`,
       });
-      res.status(201).json(mapQuotation(db.prepare('SELECT * FROM quotations WHERE id = ?').get(id)));
+      res
+        .status(201)
+        .json(mapQuotation(db.prepare('SELECT * FROM quotations WHERE id = ?').get(id), req.perms));
     } catch (error) {
-      const status = /Add at least|Item not found|Invalid|needs a product/i.test(error.message || '')
-        ? 400
-        : 500;
-      res.status(status).json({ error: error.message });
+      res.status(quotationHttpStatus(error.message, error)).json({ error: error.message });
     }
   });
 
@@ -1812,12 +2057,15 @@ export function registerAbuzarRoutes(app, db, {
           entityId: req.params.id,
           summary: `Cancelled quotation ${existing.quotation_number}`,
         });
-        return res.json(mapQuotation(db.prepare('SELECT * FROM quotations WHERE id = ?').get(req.params.id)));
+        return res.json(
+          mapQuotation(db.prepare('SELECT * FROM quotations WHERE id = ?').get(req.params.id), req.perms)
+        );
       }
 
       const { customerId, customerName, items: rawItems, subtotal, discount, tax, total, notes } =
         req.body;
-      const items = rawItems != null ? normalizeQuotationItems(rawItems) : JSON.parse(existing.items || '[]');
+      const items =
+        rawItems != null ? normalizeQuotationItems(rawItems, req) : JSON.parse(existing.items || '[]');
       const sub =
         subtotal != null ? Number(subtotal) || 0 : items.reduce((s, i) => s + (Number(i.total) || 0), 0);
       let disc = discount != null ? Math.max(0, Number(discount) || 0) : existing.discount;
@@ -1829,15 +2077,17 @@ export function registerAbuzarRoutes(app, db, {
       ) {
         return res.status(403).json({ error: 'Discount not allowed' });
       }
-      const taxable = Math.max(0, Math.round((sub - disc) * 100) / 100);
-      let taxAmt = tax != null ? Math.max(0, Number(tax) || 0) : Number(existing.tax) || 0;
-      let tot = Math.round((taxable + taxAmt) * 100) / 100;
-      if (total != null && Number.isFinite(Number(total))) {
-        tot = Math.max(0, Number(total));
-        if (Math.abs(taxable + taxAmt - tot) > 0.02) {
-          taxAmt = Math.max(0, Math.round((tot - taxable) * 100) / 100);
-          tot = Math.round((taxable + taxAmt) * 100) / 100;
-        }
+      let taxAmt;
+      let tot;
+      try {
+        ({ taxAmt, tot } = assertQuotationTaxTotals({
+          sub,
+          disc,
+          clientTax: tax != null ? tax : existing.tax,
+          clientTotal: total != null ? total : undefined,
+        }));
+      } catch (err) {
+        return res.status(err.statusCode || 400).json({ error: err.message });
       }
 
       db.prepare(
@@ -1862,14 +2112,11 @@ export function registerAbuzarRoutes(app, db, {
         entityId: req.params.id,
         summary: `Updated quotation ${existing.quotation_number}`,
       });
-      res.json(mapQuotation(db.prepare('SELECT * FROM quotations WHERE id = ?').get(req.params.id)));
+      res.json(
+        mapQuotation(db.prepare('SELECT * FROM quotations WHERE id = ?').get(req.params.id), req.perms)
+      );
     } catch (error) {
-      const status = /Add at least|Item not found|Invalid|needs a product|cannot be edited/i.test(
-        error.message || ''
-      )
-        ? 400
-        : 500;
-      res.status(status).json({ error: error.message });
+      res.status(quotationHttpStatus(error.message, error)).json({ error: error.message });
     }
   });
 
@@ -1920,8 +2167,26 @@ export function registerAbuzarRoutes(app, db, {
         }
         if (!items.length) return res.status(400).json({ error: 'Quotation has no items' });
 
+        // Re-check catalog prices on convert (same gate as invoice create)
+        for (const raw of items) {
+          const product = db.prepare('SELECT * FROM products WHERE id = ?').get(raw.productId);
+          if (!product) {
+            return res.status(400).json({ error: `Item not found: ${raw.productName || raw.productId}` });
+          }
+          assertQuotationCatalogPrice(product, raw, req);
+        }
+
         const paymentMethod = String(req.body?.paymentMethod || 'cash').toLowerCase();
-        const allowedPay = new Set(['cash', 'card', 'credit', 'mixed']);
+        const allowedPay = new Set([
+          'cash',
+          'card',
+          'credit',
+          'bank',
+          'cheque',
+          'jazzcash',
+          'easypaisa',
+          'mixed',
+        ]);
         if (!allowedPay.has(paymentMethod)) {
           return res.status(400).json({ error: 'Invalid payment method' });
         }
@@ -1944,53 +2209,65 @@ export function registerAbuzarRoutes(app, db, {
         const subtotal =
           Number(q.subtotal) ||
           items.reduce((s, i) => s + (Number(i.total) || Number(i.sellingPrice) * Number(i.quantity) || 0), 0);
-        const taxable = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
-        let tax = Math.max(0, Number(q.tax) || 0);
-        let total = Math.round((taxable + tax) * 100) / 100;
-        const quotedTotal = Number(q.total);
-        if (Number.isFinite(quotedTotal) && quotedTotal >= 0) {
-          // Prefer stored total; re-derive tax if inconsistent
-          total = Math.round(quotedTotal * 100) / 100;
-          if (Math.abs(taxable + tax - total) > 0.02) {
-            tax = Math.max(0, Math.round((total - taxable) * 100) / 100);
-          }
-        } else if (!(tax > 0)) {
-          try {
-            const invSettings = db.prepare('SELECT template_config FROM invoice_settings LIMIT 1').get();
-            const tpl = invSettings?.template_config ? JSON.parse(invSettings.template_config) : {};
-            const taxEnabled = Boolean(tpl.taxEnabled);
-            const taxRate = taxEnabled
-              ? Math.max(0, Math.min(100, Number(tpl.taxRatePercent) || 0))
-              : 0;
-            tax =
-              taxEnabled && taxRate > 0
-                ? Math.round(((taxable * taxRate) / 100) * 100) / 100
-                : 0;
-            total = Math.round((taxable + tax) * 100) / 100;
-          } catch {
-            /* keep taxable */
-          }
+        // Always recompute tax from shop Settings (never trust stored quote tax/total).
+        const { taxAmt: tax, tot: total } = assertQuotationTaxTotals({
+          sub: subtotal,
+          disc: discount,
+          clientTax: undefined,
+          clientTotal: undefined,
+        });
+
+        let cashAmount = Math.max(0, Number(req.body?.cashAmount) || 0);
+        let cardAmount = Math.max(0, Number(req.body?.cardAmount) || 0);
+        let creditAmount = Math.max(0, Number(req.body?.creditAmount) || 0);
+        let bankAmount = Math.max(0, Number(req.body?.bankAmount) || 0);
+        let chequeAmount = Math.max(0, Number(req.body?.chequeAmount) || 0);
+        let jazzcashAmount = Math.max(0, Number(req.body?.jazzcashAmount) || 0);
+        let easypaisaAmount = Math.max(0, Number(req.body?.easypaisaAmount) || 0);
+
+        if (
+          cashAmount +
+            cardAmount +
+            creditAmount +
+            bankAmount +
+            chequeAmount +
+            jazzcashAmount +
+            easypaisaAmount <=
+          0
+        ) {
+          if (paymentMethod === 'card') cardAmount = total;
+          else if (paymentMethod === 'credit') creditAmount = total;
+          else if (paymentMethod === 'bank') bankAmount = total;
+          else if (paymentMethod === 'cheque') chequeAmount = total;
+          else if (paymentMethod === 'jazzcash') jazzcashAmount = total;
+          else if (paymentMethod === 'easypaisa') easypaisaAmount = total;
+          else if (paymentMethod === 'mixed') {
+            return res.status(400).json({
+              error: 'Mixed payment requires cash/card/credit (etc.) amounts that sum to the bill total',
+            });
+          } else cashAmount = total;
         }
 
-        let cashAmount = 0;
-        let cardAmount = 0;
-        let creditAmount = 0;
+        const allocated =
+          cashAmount +
+          cardAmount +
+          creditAmount +
+          bankAmount +
+          chequeAmount +
+          jazzcashAmount +
+          easypaisaAmount;
         if (paymentMethod === 'cash') {
-          cashAmount = total;
-        } else if (paymentMethod === 'card') {
-          cardAmount = total;
-        } else if (paymentMethod === 'credit') {
-          creditAmount = total;
-        } else {
-          cashAmount = Math.max(0, Number(req.body?.cashAmount) || 0);
-          cardAmount = Math.max(0, Number(req.body?.cardAmount) || 0);
-          creditAmount = Math.max(0, Number(req.body?.creditAmount) || 0);
-          const paid = Math.round((cashAmount + cardAmount + creditAmount) * 100) / 100;
-          if (Math.abs(paid - total) > 0.02) {
-            return res.status(400).json({
-              error: `Mixed payment (${paid}) must equal total (${total})`,
-            });
+          if (cashAmount + 0.001 < total) {
+            return res.status(400).json({ error: 'Cash received is less than bill total' });
           }
+        } else if (Math.abs(allocated - total) > 0.02) {
+          return res.status(400).json({
+            error: `Payment split (${allocated.toFixed(2)}) must equal bill total (${total.toFixed(2)})`,
+          });
+        }
+
+        if ((paymentMethod === 'credit' || creditAmount > 0) && !q.customer_id) {
+          return res.status(400).json({ error: 'Credit convert needs a customer on the quote' });
         }
 
         const invoiceId = uuidv4();
@@ -2002,8 +2279,7 @@ export function registerAbuzarRoutes(app, db, {
             throw new Error('Quotation already converted or not open');
           }
 
-          const countResult = db.prepare('SELECT COUNT(*) as count FROM invoices').get();
-          invoiceNumber = `INV-${String((countResult.count || 0) + 1).padStart(6, '0')}`;
+          invoiceNumber = nextPrefixedNumber(db, 'invoices', 'invoice_number', 'INV');
 
           const batchMode = isBatchInventoryEnabled(db);
           const storedItems = [];
@@ -2024,10 +2300,9 @@ export function registerAbuzarRoutes(app, db, {
               throw new Error(`Insufficient stock for ${product.name}`);
             }
 
-            const stripCostFallback = Number(product.cost_price) || 0;
-            let unitCost =
-              Number(raw.costPrice) ||
-              (pack > 1 && saleUnit === 'loose' ? stripCostFallback / pack : stripCostFallback);
+            // Never trust client/quote cost for non-batch — always products.cost_price (+ pack/loose)
+            const stripCost = Number(product.cost_price) || 0;
+            let unitCost = pack > 1 && saleUnit === 'loose' ? stripCost / pack : stripCost;
             let lineCogs = unitCost * qty;
             let batchAllocations;
 
@@ -2056,9 +2331,14 @@ export function registerAbuzarRoutes(app, db, {
             } else if (pack > 1) {
               deductTabletsFromProduct(db, product, need, pack);
             } else {
-              db.prepare(
-                `UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ?`
-              ).run(qty, raw.productId);
+              const stockResult = db
+                .prepare(
+                  `UPDATE products SET stock = stock - ?, updated_at = datetime('now') WHERE id = ? AND stock >= ?`
+                )
+                .run(qty, raw.productId, qty);
+              if (!stockResult.changes) {
+                throw new Error(`Insufficient stock for ${product.name}`);
+              }
             }
 
             profit += lineTotal - lineCogs;
@@ -2066,6 +2346,7 @@ export function registerAbuzarRoutes(app, db, {
             storedItems.push({
               productId: raw.productId,
               productName: raw.productName || product.name,
+              lineId: raw.lineId || uuidv4(),
               quantity: qty,
               sellingPrice: sell,
               costPrice: Math.round(unitCost * 10000) / 10000,
@@ -2082,8 +2363,8 @@ export function registerAbuzarRoutes(app, db, {
             `INSERT INTO invoices (
               id, invoice_number, customer_id, customer_name, items, subtotal, discount, tax, total, profit,
               payment_method, cash_amount, card_amount, credit_amount,
-              bank_amount, cheque_amount, jazzcash_amount, easypaisa_amount, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?)`
+              bank_amount, cheque_amount, jazzcash_amount, easypaisa_amount, notes, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).run(
             invoiceId,
             invoiceNumber,
@@ -2099,7 +2380,12 @@ export function registerAbuzarRoutes(app, db, {
             cashAmount,
             cardAmount,
             creditAmount,
-            q.notes || `From quotation ${q.quotation_number}`
+            bankAmount,
+            chequeAmount,
+            jazzcashAmount,
+            easypaisaAmount,
+            q.notes || `From quotation ${q.quotation_number}`,
+            req.user?.id || null
           );
           const claimed = db
             .prepare(
@@ -2121,29 +2407,47 @@ export function registerAbuzarRoutes(app, db, {
           summary: `Converted quotation ${q.quotation_number} to ${invoiceNumber}`,
           meta: { invoiceId, paymentMethod },
         });
+        let invoiceItems = [];
+        try {
+          invoiceItems = JSON.parse(invoice.items || '[]');
+          if (!Array.isArray(invoiceItems)) invoiceItems = [];
+        } catch {
+          invoiceItems = [];
+        }
         res.status(201).json({
-          quotation: mapQuotation(db.prepare('SELECT * FROM quotations WHERE id = ?').get(q.id)),
-          invoice: {
-            id: invoice.id,
-            invoiceNumber: invoice.invoice_number,
-            customerId: invoice.customer_id || undefined,
-            customerName: invoice.customer_name,
-            items: JSON.parse(invoice.items || '[]'),
-            subtotal: invoice.subtotal,
-            discount: invoice.discount,
-            tax: invoice.tax ?? 0,
-            total: invoice.total,
-            profit: invoice.profit,
-            paymentMethod: invoice.payment_method,
-            cashAmount: invoice.cash_amount,
-            cardAmount: invoice.card_amount,
-            creditAmount: invoice.credit_amount,
-            createdAt: invoice.created_at,
-            notes: invoice.notes || undefined,
-          },
+          quotation: mapQuotation(
+            db.prepare('SELECT * FROM quotations WHERE id = ?').get(q.id),
+            req.perms
+          ),
+          invoice: stripInvoice(
+            {
+              id: invoice.id,
+              invoiceNumber: invoice.invoice_number,
+              customerId: invoice.customer_id || undefined,
+              customerName: invoice.customer_name,
+              items: invoiceItems,
+              subtotal: invoice.subtotal,
+              discount: invoice.discount,
+              tax: invoice.tax ?? 0,
+              total: invoice.total,
+              profit: invoice.profit,
+              paymentMethod: invoice.payment_method,
+              cashAmount: invoice.cash_amount,
+              cardAmount: invoice.card_amount,
+              creditAmount: invoice.credit_amount,
+              bankAmount: invoice.bank_amount ?? 0,
+              chequeAmount: invoice.cheque_amount ?? 0,
+              jazzcashAmount: invoice.jazzcash_amount ?? 0,
+              easypaisaAmount: invoice.easypaisa_amount ?? 0,
+              createdAt: invoice.created_at,
+              notes: invoice.notes || undefined,
+            },
+            req.perms
+          ),
         });
       } catch (error) {
-        res.status(400).json({ error: error.message });
+        const status = error?.statusCode || (/Price override/i.test(error.message || '') ? 403 : 400);
+        res.status(status).json({ error: error.message });
       }
     }
   );
@@ -2246,7 +2550,10 @@ export function registerAbuzarRoutes(app, db, {
       const productId = req.query.productId || null;
       const source = req.query.source || null;
       const tz = reportTz(req);
-      res.json(buildExpiryLossReport(db, { from, to, productId, source, timeZone: tz }));
+      const canViewCost =
+        req.user?.role === 'admin' || canPerformAction(req.perms, 'view.costPrice');
+      const report = buildExpiryLossReport(db, { from, to, productId, source, timeZone: tz });
+      res.json(stripExpiryLossCostFields(report, canViewCost));
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -2271,24 +2578,13 @@ export function registerAbuzarRoutes(app, db, {
         return Number(delta) || 0;
       };
 
-      // Movements after `to` are always dropped below (never counted in the opening
-      // balance or the visible range), so bounding the scan to `created_at < to` at
-      // the SQL level is behavior-preserving and avoids paging in the entire
-      // historical table (with every line-item JSON blob) on every ledger view.
-      // Additionally pre-filter document rows whose items JSON mentions this
-      // productId (instr) so we don't parse every bill in the shop history.
-      const { clauses: upperClauses, params: upperParams } = shopRangeWhereSql(
-        null,
-        to,
-        tz,
-        'created_at'
-      );
+      // Load full history for this product so opening can be derived from on-hand
+      // (movements after `to` are still excluded from the visible range below).
       const productNeedle = `"productId":"${String(productId)}"`;
       const loadDocsTouchingProduct = (table) => {
-        const clauses = [...upperClauses, 'instr(items, ?) > 0'];
-        const params = [...upperParams, productNeedle];
-        const whereSql = `WHERE ${clauses.join(' AND ')}`;
-        return db.prepare(`SELECT * FROM ${table} ${whereSql}`).all(...params);
+        return db
+          .prepare(`SELECT * FROM ${table} WHERE instr(items, ?) > 0`)
+          .all(productNeedle);
       };
 
       for (const p of loadDocsTouchingProduct('purchases')) {
@@ -2352,10 +2648,9 @@ export function registerAbuzarRoutes(app, db, {
         }
       }
       {
-        const adjClauses = [...upperClauses, 'product_id = ?'];
-        const adjParams = [...upperParams, productId];
-        const adjWhereSql = `WHERE ${adjClauses.join(' AND ')}`;
-        for (const a of db.prepare(`SELECT * FROM stock_adjustments ${adjWhereSql}`).all(...adjParams)) {
+        for (const a of db
+          .prepare(`SELECT * FROM stock_adjustments WHERE product_id = ?`)
+          .all(productId)) {
           const delta = Number(a.quantity_delta) || 0;
           const looseDelta = Number(a.loose_qty_delta) || 0;
           if (!delta && !looseDelta) continue;
@@ -2377,15 +2672,30 @@ export function registerAbuzarRoutes(app, db, {
 
       allMovements.sort((a, b) => String(a.at).localeCompare(String(b.at)));
 
+      const onHand =
+        pack > 1
+          ? (Number(product.stock) || 0) + (Number(product.loose_qty) || 0) / pack
+          : Number(product.stock) || 0;
+
       let openingBalance = 0;
       const inRange = [];
-      for (const m of allMovements) {
-        if (from && !inRangeAt(m.at, from, null, tz)) {
-          openingBalance += m.qtyIn - m.qtyOut;
-          continue;
+      if (from) {
+        // opening = on-hand − Σ net movements from `from` through now
+        let netFromStart = 0;
+        for (const m of allMovements) {
+          if (inRangeAt(m.at, from, null, tz)) {
+            netFromStart += m.qtyIn - m.qtyOut;
+          }
+          if (inRangeAt(m.at, from, to, tz)) {
+            inRange.push(m);
+          }
         }
-        if (!inRangeAt(m.at, from, to, tz)) continue;
-        inRange.push(m);
+        openingBalance = onHand - netFromStart;
+      } else {
+        for (const m of allMovements) {
+          if (!inRangeAt(m.at, from, to, tz)) continue;
+          inRange.push(m);
+        }
       }
 
       let balance = openingBalance;
@@ -2436,6 +2746,8 @@ export function registerAbuzarRoutes(app, db, {
       const to = req.query.to || null;
       const supplierId = req.query.supplierId || null;
       const tz = reportTz(req);
+      const canViewCost =
+        req.user?.role === 'admin' || canPerformAction(req.perms, 'view.costPrice');
       const { clauses, params } = shopRangeWhereSql(from, to, tz, 'created_at');
       let whereParts = [...clauses];
       const queryParams = [...params];
@@ -2449,8 +2761,10 @@ export function registerAbuzarRoutes(app, db, {
         .all(...queryParams);
 
       const rows = purchases.map((p) => {
-        const items = JSON.parse(p.items || '[]');
-        return {
+        const items = JSON.parse(p.items || '[]').map((it) =>
+          stripPurchaseReportItem(it, canViewCost)
+        );
+        const row = {
           id: p.id,
           purchaseNumber: p.purchase_number,
           supplierId: p.supplier_id || undefined,
@@ -2462,13 +2776,14 @@ export function registerAbuzarRoutes(app, db, {
           total: p.total || 0,
           createdAt: p.created_at,
         };
+        return stripPurchaseReportMoney(row, canViewCost);
       });
       const bySupplier = {};
       for (const r of rows) {
         const key = r.supplierName || 'Unknown';
-        if (!bySupplier[key]) bySupplier[key] = { supplierName: key, count: 0, total: 0 };
+        if (!bySupplier[key]) bySupplier[key] = { supplierName: key, count: 0, total: canViewCost ? 0 : null };
         bySupplier[key].count += 1;
-        bySupplier[key].total += r.total;
+        if (canViewCost) bySupplier[key].total += r.total;
       }
       const { clauses: prClauses, params: prParams } = shopRangeWhereSql(from, to, tz, 'created_at');
       let prWhere = [...prClauses];
@@ -2481,13 +2796,18 @@ export function registerAbuzarRoutes(app, db, {
       const purchaseReturns = db
         .prepare(`SELECT * FROM purchase_returns ${prWhereSql}`)
         .all(...prQueryParams);
-      const returnsTotal = purchaseReturns.reduce((s, r) => s + (Number(r.total) || 0), 0);
-      const grossTotal = rows.reduce((s, r) => s + r.total, 0);
+      const returnsTotal = canViewCost
+        ? purchaseReturns.reduce((s, r) => s + (Number(r.total) || 0), 0)
+        : null;
+      const grossTotal = canViewCost ? rows.reduce((s, r) => s + r.total, 0) : null;
       const totals = {
         count: rows.length,
         total: grossTotal,
         returnsTotal,
-        netTotal: Math.round((grossTotal - returnsTotal) * 100) / 100,
+        netTotal:
+          canViewCost && grossTotal != null && returnsTotal != null
+            ? Math.round((grossTotal - returnsTotal) * 100) / 100
+            : null,
         returnsCount: purchaseReturns.length,
       };
       res.json({ from, to, rows, bySupplier: Object.values(bySupplier), totals });
@@ -2502,6 +2822,8 @@ export function registerAbuzarRoutes(app, db, {
       const to = req.query.to || null;
       const supplierId = req.query.supplierId || null;
       const tz = reportTz(req);
+      const canViewCost =
+        req.user?.role === 'admin' || canPerformAction(req.perms, 'view.costPrice');
       const { clauses, params } = shopRangeWhereSql(from, to, tz, 'created_at');
       let whereParts = [...clauses];
       const queryParams = [...params];
@@ -2514,8 +2836,10 @@ export function registerAbuzarRoutes(app, db, {
         .prepare(`SELECT * FROM purchase_returns ${whereSql} ORDER BY created_at DESC`)
         .all(...queryParams);
       const rows = rowsDb.map((r) => {
-        const items = JSON.parse(r.items || '[]');
-        return {
+        const items = JSON.parse(r.items || '[]').map((it) =>
+          stripPurchaseReportItem(it, canViewCost)
+        );
+        const row = {
           id: r.id,
           returnNumber: r.return_number,
           purchaseNumber: r.purchase_number || '',
@@ -2526,27 +2850,31 @@ export function registerAbuzarRoutes(app, db, {
           notes: r.notes || '',
           createdAt: r.created_at,
         };
+        return canViewCost ? row : { ...row, total: null };
       });
       const bySupplier = {};
       for (const r of rows) {
         const key = r.supplierName || 'Unknown';
-        if (!bySupplier[key]) bySupplier[key] = { supplierName: key, count: 0, total: 0 };
+        if (!bySupplier[key]) bySupplier[key] = { supplierName: key, count: 0, total: canViewCost ? 0 : null };
         bySupplier[key].count += 1;
-        bySupplier[key].total += r.total;
+        if (canViewCost) bySupplier[key].total += r.total;
       }
       res.json({
         from,
         to,
         rows,
         bySupplier: Object.values(bySupplier),
-        totals: { count: rows.length, total: rows.reduce((s, r) => s + r.total, 0) },
+        totals: {
+          count: rows.length,
+          total: canViewCost ? rows.reduce((s, r) => s + r.total, 0) : null,
+        },
       });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
   });
 
-  app.get('/api/reports/sale-returns', attachUser, requirePage('analytics'), (req, res) => {
+  app.get('/api/reports/sale-returns', attachUser, requirePage('analytics', 'salePurchaseReport'), (req, res) => {
     try {
       const from = req.query.from || null;
       const to = req.query.to || null;
@@ -2559,6 +2887,13 @@ export function registerAbuzarRoutes(app, db, {
       const rows = rowsDb.map((r) => {
         const items = JSON.parse(r.items || '[]');
         const gross = saleReturnGross(db, r);
+        const subtotal = Number(r.subtotal) || 0;
+        const discount = Number(r.discount) || 0;
+        const storedTax = Number(r.tax);
+        const tax =
+          Number.isFinite(storedTax) && r.tax != null
+            ? Math.max(0, storedTax)
+            : Math.max(0, Math.round((gross - (subtotal - discount)) * 100) / 100);
         return {
           id: r.id,
           returnNumber: r.return_number,
@@ -2566,8 +2901,8 @@ export function registerAbuzarRoutes(app, db, {
           customerName: r.customer_name || '',
           itemCount: items.length,
           items,
-          subtotal: Number(r.subtotal) || 0,
-          tax: Math.max(0, gross - (Number(r.subtotal) || Number(r.total) || 0)),
+          subtotal,
+          tax,
           total: gross,
           notes: r.notes || '',
           createdAt: r.created_at,
@@ -2602,7 +2937,7 @@ export function registerAbuzarRoutes(app, db, {
     }
   });
 
-  app.get('/api/reports/sale-purchase', attachUser, requirePage('analytics'), (req, res) => {
+  app.get('/api/reports/sale-purchase', attachUser, requirePage('analytics', 'salePurchaseReport'), (req, res) => {
     try {
       const from = req.query.from || null;
       const to = req.query.to || null;
@@ -2685,6 +3020,8 @@ export function registerAbuzarRoutes(app, db, {
   app.get('/api/reports/profit-loss', attachUser, requirePage('profitLoss'), (req, res) => {
     try {
       const showProfit = canPerformAction(req.perms, 'view.profit');
+      const showCost = canPerformAction(req.perms, 'view.costPrice');
+      const showExpiryLoss = showProfit || showCost;
       const from = req.query.from || null;
       const to = req.query.to || null;
       const tz = reportTz(req);
@@ -2707,11 +3044,19 @@ export function registerAbuzarRoutes(app, db, {
         return true;
       });
 
-      const grossSales = invoices.reduce((s, i) => s + (i.total || 0), 0);
+      const grossSales = Math.round(
+        invoices.reduce((s, i) => s + invoiceSalesExTax(i), 0) * 100
+      ) / 100;
+      const taxCollected = Math.round(
+        invoices.reduce((s, i) => s + invoiceTaxAmount(i), 0) * 100
+      ) / 100;
       const discountsTotal =
         Math.round(invoices.reduce((s, i) => s + (Number(i.discount) || 0), 0) * 100) / 100;
-      const saleReturnsTotal = saleReturns.reduce((s, r) => s + saleReturnGross(db, r), 0);
-      const netSales = grossSales - saleReturnsTotal;
+      // Returns on the same ex-tax basis as grossSales so netSales is consistent
+      const saleReturnsTotal = Math.round(
+        saleReturns.reduce((s, r) => s + saleReturnNetItems(r), 0) * 100
+      ) / 100;
+      const netSales = Math.round((grossSales - saleReturnsTotal) * 100) / 100;
       const grossProfit = invoices.reduce((s, i) => s + (i.profit || 0), 0);
       const profitReversed = saleReturns.reduce((s, r) => s + (r.profit_reversed || 0), 0);
       const netProfit = grossProfit - profitReversed;
@@ -2734,6 +3079,7 @@ export function registerAbuzarRoutes(app, db, {
         showProfit,
         summary: {
           grossSales,
+          taxCollected,
           discountsTotal,
           saleReturnsTotal,
           netSales,
@@ -2743,7 +3089,7 @@ export function registerAbuzarRoutes(app, db, {
           purchasesTotal,
           purchasesGross,
           purchaseReturnsTotal,
-          expiryLossTotal,
+          expiryLossTotal: showExpiryLoss ? expiryLossTotal : null,
           netAfterExpenses: showProfit ? netProfit - expensesTotal - expiryLossTotal : null,
           invoiceCount: invoices.length,
           returnCount: saleReturns.length,
@@ -2996,7 +3342,7 @@ export function registerAbuzarRoutes(app, db, {
     }
   });
 
-  app.get('/api/reports/analytics-summary', attachUser, requirePage('analytics'), (req, res) => {
+  app.get('/api/reports/analytics-summary', attachUser, requirePage('analytics', 'salePurchaseReport'), (req, res) => {
     try {
       const from = String(req.query.from || '').trim() || null;
       const to = String(req.query.to || '').trim() || null;
@@ -3180,15 +3526,20 @@ export function registerAbuzarRoutes(app, db, {
       const defaultReorder = getDefaultReorderLevel(db);
       const lowStock = db
         .prepare(
-          `SELECT id, name, sku, stock, reorder_level AS reorderLevel
+          `SELECT id, name, sku, stock, loose_qty AS looseQty, units_per_pack AS unitsPerPack,
+                  reorder_level AS reorderLevel
            FROM products
            ORDER BY stock ASC, name ASC`
         )
         .all()
-        .filter(
-          (p) =>
-            (Number(p.stock) || 0) <= 0 ||
-            isProductLowStock(p.stock, p.reorderLevel, defaultReorder)
+        .filter((p) =>
+          isProductLowStock(
+            p.stock,
+            p.reorderLevel,
+            defaultReorder,
+            p.looseQty,
+            p.unitsPerPack
+          )
         )
         .slice(0, 20);
 
@@ -3235,12 +3586,8 @@ export function registerAbuzarRoutes(app, db, {
 
   app.get('/api/reports/aging', attachUser, (req, res) => {
     try {
-      // Credit / Customers master need overdue chips without full Aging page ACL
-      if (
-        !canAccessPage(req.perms, 'agingReport') &&
-        !canAccessPage(req.perms, 'credit') &&
-        !canAccessPage(req.perms, 'customers')
-      ) {
+      // Full aging report: agingReport page or credit (overdue chips / AR)
+      if (!canAccessPage(req.perms, 'agingReport') && !canAccessPage(req.perms, 'credit')) {
         return res.status(403).json({ error: 'Access denied' });
       }
       let shopTz = 'Asia/Karachi';

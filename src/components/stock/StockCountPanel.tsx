@@ -28,6 +28,7 @@ import { SectionPanel } from '@/components/SectionPanel';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
+import { useShopLocale } from '@/hooks/useShopLocale';
 import { formatLooseStockDisplay, resolvePackQty } from '@/lib/looseStock';
 import type { Product } from '@/types/pos';
 
@@ -38,6 +39,8 @@ type Props = {
 type CountRow = Product & {
   physicalStrips: string;
   physicalLoose: string;
+  /** Required for surplus lines when batch/expiry tracking is on. */
+  surplusExpiry: string;
 };
 
 type Variance = {
@@ -66,6 +69,7 @@ export function StockCountPanel({ onPosted }: Props) {
   const { can } = usePermissions();
   const { isAdmin } = useAuth();
   const { dayClosed } = useDayClosedStatus();
+  const { showBatchExpiry } = useShopLocale();
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [posting, setPosting] = useState(false);
@@ -95,6 +99,7 @@ export function StockCountPanel({ onPosted }: Props) {
           ...p,
           physicalStrips: String(p.stock ?? 0),
           physicalLoose: String(p.looseQty ?? 0),
+          surplusExpiry: '',
         }))
       );
     } catch (error: unknown) {
@@ -179,12 +184,24 @@ export function StockCountPanel({ onPosted }: Props) {
   const allVariances = useMemo(() => computeVariances(rows), [computeVariances, rows]);
   const variances = postScope === 'all' ? allVariances : filteredVariances;
 
+  const missingSurplusExpiry = useMemo(() => {
+    if (!showBatchExpiry) return [] as Variance[];
+    return variances.filter(
+      (v) =>
+        (v.stripDelta > 0 || v.looseDelta > 0) && !String(v.product.surplusExpiry || '').trim()
+    );
+  }, [variances, showBatchExpiry]);
+
   const setPhysicalStrips = (id: string, value: string) => {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, physicalStrips: value } : r)));
   };
 
   const setPhysicalLoose = (id: string, value: string) => {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, physicalLoose: value } : r)));
+  };
+
+  const setSurplusExpiry = (id: string, value: string) => {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, surplusExpiry: value } : r)));
   };
 
   const formatSystemStock = (p: Product) => {
@@ -212,6 +229,15 @@ export function StockCountPanel({ onPosted }: Props) {
       toast({ title: 'No variances to post', variant: 'destructive' });
       return;
     }
+    if (missingSurplusExpiry.length) {
+      toast({
+        title: 'Expiry required for surplus',
+        description: `Enter expiry for ${missingSurplusExpiry.length} surplus line(s) before posting.`,
+        variant: 'destructive',
+      });
+      setConfirmOpen(false);
+      return;
+    }
     if (dayClosed) {
       if (!isAdmin) {
         toast({
@@ -232,13 +258,19 @@ export function StockCountPanel({ onPosted }: Props) {
     setConfirmOpen(false);
     try {
       const res = (await api.createStockAdjustmentsBulk(
-        variances.map(({ product, stripDelta, looseDelta }) => ({
-          productId: product.id,
-          quantityDelta: stripDelta || 0,
-          looseQtyDelta: isStripCapable(product) ? looseDelta || 0 : undefined,
-          reason: 'adjustment',
-          notes: 'Physical stock count',
-        }))
+        variances.map(({ product, stripDelta, looseDelta }) => {
+          const isSurplus = stripDelta > 0 || looseDelta > 0;
+          return {
+            productId: product.id,
+            quantityDelta: stripDelta || 0,
+            looseQtyDelta: isStripCapable(product) ? looseDelta || 0 : undefined,
+            reason: 'adjustment',
+            notes: 'Physical stock count',
+            ...(showBatchExpiry && isSurplus && product.surplusExpiry.trim()
+              ? { expiryDate: product.surplusExpiry.trim() }
+              : {}),
+          };
+        })
       )) as { products?: { id: string; stock: number; looseQty?: number }[] };
 
       toast({
@@ -261,6 +293,7 @@ export function StockCountPanel({ onPosted }: Props) {
 
   const anyStripCapable = useMemo(() => filtered.some(isStripCapable), [filtered]);
   const searchActive = !!search.trim();
+  const colSpan = (anyStripCapable ? 5 : 4) + (showBatchExpiry ? 1 : 0);
 
   return (
     <SectionPanel
@@ -279,6 +312,9 @@ export function StockCountPanel({ onPosted }: Props) {
       <p className="text-xs text-muted-foreground">
         Enter physical strips and tablets (for pack items). Post creates stock adjustments for
         variances only — in one transaction.
+        {showBatchExpiry
+          ? ' Surplus lines need an expiry date (creates a new batch).'
+          : ''}
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1 flex-1 min-w-[180px]">
@@ -323,7 +359,12 @@ export function StockCountPanel({ onPosted }: Props) {
             type="button"
             size="sm"
             className="h-9 font-bold"
-            disabled={posting || !variances.length || (dayClosed && !isAdmin)}
+            disabled={
+              posting ||
+              !variances.length ||
+              (dayClosed && !isAdmin) ||
+              missingSurplusExpiry.length > 0
+            }
             onClick={() => setConfirmOpen(true)}
           >
             {posting ? (
@@ -352,6 +393,9 @@ export function StockCountPanel({ onPosted }: Props) {
                 {anyStripCapable && (
                   <TableHead className="h-8 text-xs text-center w-20">Tabs</TableHead>
                 )}
+                {showBatchExpiry && (
+                  <TableHead className="h-8 text-xs text-center w-32">Surplus exp.</TableHead>
+                )}
                 <TableHead className="h-8 text-xs text-center">Var</TableHead>
               </TableRow>
             </TableHeader>
@@ -359,7 +403,7 @@ export function StockCountPanel({ onPosted }: Props) {
               {!filtered.length ? (
                 <TableRow>
                   <TableCell
-                    colSpan={anyStripCapable ? 5 : 4}
+                    colSpan={colSpan}
                     className="h-16 text-center text-sm text-muted-foreground"
                   >
                     No products match.
@@ -384,6 +428,7 @@ export function StockCountPanel({ onPosted }: Props) {
                   const stripDelta = stripsValid ? physicalStrips - systemStrips : 0;
                   const looseDelta = stripMode && looseValid ? physicalLoose - systemLoose : 0;
                   const hasVar = stripDelta !== 0 || looseDelta !== 0;
+                  const isSurplus = stripDelta > 0 || looseDelta > 0;
                   const neg = stripDelta < 0 || looseDelta < 0;
                   return (
                     <TableRow key={r.id} className="text-sm">
@@ -418,6 +463,22 @@ export function StockCountPanel({ onPosted }: Props) {
                               onChange={(e) => setPhysicalLoose(r.id, e.target.value)}
                               disabled={!can('stockAdjust.create')}
                               aria-label="Physical tablets"
+                            />
+                          ) : (
+                            <span className="block text-center text-xs text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                      )}
+                      {showBatchExpiry && (
+                        <TableCell className="py-1.5">
+                          {isSurplus ? (
+                            <Input
+                              type="date"
+                              className="h-8 text-xs"
+                              value={r.surplusExpiry}
+                              onChange={(e) => setSurplusExpiry(r.id, e.target.value)}
+                              disabled={!can('stockAdjust.create')}
+                              aria-label="Surplus expiry date"
                             />
                           ) : (
                             <span className="block text-center text-xs text-muted-foreground">—</span>

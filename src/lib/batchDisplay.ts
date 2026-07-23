@@ -25,17 +25,41 @@ export function formatBatchAllocationsSummary(
   return allocations.map((a) => formatBatchAllocation(a, formatDate));
 }
 
-/** Proportional slice of batch allocations for a partial return qty. */
+/** Proportional slice of batch allocations for a partial return qty.
+ * Pass `alreadyReturnedQty` so subsequent partial returns skip prior slices.
+ * When pack>1, quantities are sale units and allocations are tablet units.
+ */
 export function sliceBatchAllocationsForReturn(
   allocations: BatchAllocation[] | undefined,
-  returnQty: number
+  returnQty: number,
+  alreadyReturnedQty = 0,
+  opts?: { saleUnit?: 'strip' | 'loose'; unitsPerPack?: number }
 ): BatchAllocation[] {
   if (!allocations?.length || returnQty <= 0) return [];
-  let remaining = returnQty;
+  const pack = Number(opts?.unitsPerPack) || 0;
+  const saleUnit = opts?.saleUnit || (pack > 1 ? 'loose' : 'strip');
+  const toUnits = (saleQty: number) => {
+    const q = Math.max(0, Number(saleQty) || 0);
+    if (pack > 1) {
+      if (saleUnit === 'loose') return q;
+      return q * pack;
+    }
+    return q;
+  };
+  let skip = toUnits(alreadyReturnedQty);
+  let remaining = toUnits(returnQty);
   const out: BatchAllocation[] = [];
   for (const alloc of allocations) {
     if (remaining <= 0) break;
-    const take = Math.min(remaining, alloc.qty);
+    let avail = alloc.qty;
+    if (avail <= 0) continue;
+    if (skip > 0) {
+      const skipped = Math.min(skip, avail);
+      skip -= skipped;
+      avail -= skipped;
+    }
+    if (avail <= 0) continue;
+    const take = Math.min(remaining, avail);
     if (take <= 0) continue;
     out.push({ ...alloc, qty: take });
     remaining -= take;

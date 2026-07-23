@@ -19,12 +19,30 @@ export function parseExpiryLocal(expiryDate?: string | null): Date | null {
   return Number.isNaN(dt.getTime()) ? null : dt;
 }
 
+/** Resolve "today" for expiry checks — prefer shop calendar key (YYYY-MM-DD). */
+export function resolveTodayDate(today?: Date | string): Date {
+  if (typeof today === 'string') {
+    const fromKey = parseExpiryLocal(today);
+    if (fromKey) return fromKey;
+  }
+  if (today instanceof Date && !Number.isNaN(today.getTime())) {
+    const d = new Date(today);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
 /** Days until expiry (negative = already expired). Null if no date. */
-export function daysUntilExpiry(expiryDate?: string | null, today = new Date()): number | null {
+export function daysUntilExpiry(
+  expiryDate?: string | null,
+  today: Date | string = new Date()
+): number | null {
   const expiry = parseExpiryLocal(expiryDate);
   if (!expiry) return null;
-  const start = new Date(today);
-  start.setHours(0, 0, 0, 0);
+  const start = resolveTodayDate(today);
   return Math.round((expiry.getTime() - start.getTime()) / 86400000);
 }
 
@@ -33,7 +51,7 @@ export type ExpiryStatus = 'ok' | 'soon' | 'expired' | 'none';
 export function getExpiryStatus(
   expiryDate?: string | null,
   warnDays = 30,
-  today = new Date()
+  today: Date | string = new Date()
 ): { status: ExpiryStatus; days: number | null } {
   const days = daysUntilExpiry(expiryDate, today);
   if (days == null) return { status: 'none', days: null };
@@ -42,7 +60,10 @@ export function getExpiryStatus(
   return { status: 'ok', days };
 }
 
-export function isExpiredProduct(expiryDate?: string | null, today = new Date()): boolean {
+export function isExpiredProduct(
+  expiryDate?: string | null,
+  today: Date | string = new Date()
+): boolean {
   return getExpiryStatus(expiryDate, 0, today).status === 'expired';
 }
 
@@ -54,10 +75,11 @@ export type PosExpiryBlockReason = 'expired' | 'missing';
 
 export function getPosExpiryBlockReason(
   expiryDate?: string | null,
-  enforceExpiry = false
+  enforceExpiry = false,
+  today: Date | string = new Date()
 ): PosExpiryBlockReason | null {
   if (!enforceExpiry) return null;
-  const { status } = getExpiryStatus(expiryDate, 0);
+  const { status } = getExpiryStatus(expiryDate, 0, today);
   if (status === 'expired') return 'expired';
   if (status === 'none') return 'missing';
   return null;
@@ -90,9 +112,10 @@ export function posExpiryBlockTitle(reason: PosExpiryBlockReason): string {
 export function expiryWarnMessage(
   productName: string,
   expiryDate?: string | null,
-  warnDays = 30
+  warnDays = 30,
+  today: Date | string = new Date()
 ): string | null {
-  const { status, days } = getExpiryStatus(expiryDate, warnDays);
+  const { status, days } = getExpiryStatus(expiryDate, warnDays, today);
   const key = toExpiryKey(expiryDate);
   if (status === 'soon') {
     return `${productName} expires${key ? ` ${key}` : ''} (${days}d). Sell older stock first (FEFO).`;
@@ -109,7 +132,7 @@ export type PosExpiryCheck = {
 /** When batch/expiry is on: block expired or missing expiry; warn on soon-to-expire. */
 export function checkPosExpirySale(
   product: { name: string; expiryDate?: string | null },
-  opts: { enforceExpiry: boolean; expiryWarnDays: number }
+  opts: { enforceExpiry: boolean; expiryWarnDays: number; today?: Date | string }
 ): PosExpiryCheck {
   return checkPosExpirySaleForDate(product.name, product.expiryDate, opts);
 }
@@ -117,14 +140,18 @@ export function checkPosExpirySale(
 export function checkPosExpirySaleForDate(
   productName: string,
   expiryDate: string | null | undefined,
-  opts: { enforceExpiry: boolean; expiryWarnDays: number }
+  opts: { enforceExpiry: boolean; expiryWarnDays: number; today?: Date | string }
 ): PosExpiryCheck {
   if (!opts.enforceExpiry) return { block: false, warn: null };
-  const blockReason = getPosExpiryBlockReason(expiryDate, true);
+  const today = opts.today ?? new Date();
+  const blockReason = getPosExpiryBlockReason(expiryDate, true, today);
   if (blockReason) {
     return { block: true, blockReason, warn: null };
   }
-  return { block: false, warn: expiryWarnMessage(productName, expiryDate, opts.expiryWarnDays) };
+  return {
+    block: false,
+    warn: expiryWarnMessage(productName, expiryDate, opts.expiryWarnDays, today),
+  };
 }
 
 export function findBlockedCartLines<
@@ -138,7 +165,8 @@ export function findBlockedCartLines<
 >(
   cart: T[],
   resolveProduct: (productId: string) => P | undefined,
-  enforceExpiry: boolean
+  enforceExpiry: boolean,
+  today: Date | string = new Date()
 ): Array<T & { expiryDate?: string | null; blockReason: PosExpiryBlockReason }> {
   if (!enforceExpiry) return [];
   const blocked: Array<T & { expiryDate?: string | null; blockReason: PosExpiryBlockReason }> = [];
@@ -148,7 +176,7 @@ export function findBlockedCartLines<
     if (!product) continue;
     const expiryDate =
       line.lineExpiryDate !== undefined ? line.lineExpiryDate : product.expiryDate;
-    const blockReason = getPosExpiryBlockReason(expiryDate, true);
+    const blockReason = getPosExpiryBlockReason(expiryDate, true, today);
     if (blockReason) {
       blocked.push({ ...line, expiryDate, blockReason });
     }
@@ -181,18 +209,24 @@ export function countInventoryAlerts(
     packSize?: string;
     unitsPerPack?: number;
   }[],
-  opts: { lowStockThreshold: number; expiryWarnDays: number; trackExpiry?: boolean }
+  opts: {
+    lowStockThreshold: number;
+    expiryWarnDays: number;
+    trackExpiry?: boolean;
+    today?: Date | string;
+  }
 ): InventoryAlertCounts {
   let low = 0;
   let expired = 0;
   let expiring = 0;
   const trackExpiry = opts.trackExpiry !== false;
+  const today = opts.today ?? new Date();
   for (const p of products) {
     if (isProductLowStock(p, opts.lowStockThreshold)) low += 1;
     const onHand =
       (Number(p.stock) || 0) > 0 || (Number(p.looseQty) || 0) > 0;
     if (!trackExpiry || !onHand) continue;
-    const { status } = getExpiryStatus(p.expiryDate, opts.expiryWarnDays);
+    const { status } = getExpiryStatus(p.expiryDate, opts.expiryWarnDays, today);
     if (status === 'expired') expired += 1;
     else if (status === 'soon') expiring += 1;
   }

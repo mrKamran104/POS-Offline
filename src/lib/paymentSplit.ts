@@ -156,7 +156,7 @@ export function buildSingleTenderAmounts(
     case 'easypaisa':
       return { ...base, easypaisaAmount: total };
     case 'mixed':
-      return { ...base, cashAmount: total };
+      throw new Error('Mixed payment requires an explicit split UI — not available as a single tender');
     case 'cash':
     default:
       return {

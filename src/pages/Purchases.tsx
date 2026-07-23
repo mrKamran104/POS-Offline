@@ -587,6 +587,19 @@ export default function Purchases() {
         return;
       }
     }
+    const overReceived = lines.find((line) => {
+      const ordered = Number(line.quantity) || 0;
+      const received = Number(line.receivedQty ?? line.quantity) || 0;
+      return received > ordered;
+    });
+    if (overReceived) {
+      toast({
+        title: 'Received exceeds ordered',
+        description: `${overReceived.productName}: received cannot be more than ordered qty.`,
+        variant: 'destructive',
+      });
+      return;
+    }
 
     const badLoose = lines.find((line) => {
       const pack = Number(line.unitsPerPack) || 0;
@@ -1098,8 +1111,8 @@ export default function Purchases() {
                 <TableHead className="h-8 text-xs text-right w-28">Trade</TableHead>
                 {showBatchExpiry && (
                   <>
-                    <TableHead className="h-8 text-xs hidden md:table-cell w-28">Batch</TableHead>
-                    <TableHead className="h-8 text-xs hidden lg:table-cell w-32">Expiry</TableHead>
+                    <TableHead className="h-8 text-xs w-28">Batch</TableHead>
+                    <TableHead className="h-8 text-xs w-32">Expiry</TableHead>
                   </>
                 )}
                 <TableHead className="h-8 text-xs text-center hidden sm:table-cell w-16">TP↑</TableHead>
@@ -1216,7 +1229,7 @@ export default function Purchases() {
                     </TableCell>
                     {showBatchExpiry && (
                       <>
-                        <TableCell className="py-1.5 hidden md:table-cell">
+                        <TableCell className="py-1.5">
                           <Input
                             value={line.batchNo || ''}
                             onChange={(e) => updateLine(line.key, { batchNo: e.target.value })}
@@ -1224,7 +1237,7 @@ export default function Purchases() {
                             placeholder="—"
                           />
                         </TableCell>
-                        <TableCell className="py-1.5 hidden lg:table-cell">
+                        <TableCell className="py-1.5">
                           <Input
                             type="date"
                             value={line.expiryDate || ''}

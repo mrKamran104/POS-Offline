@@ -20,6 +20,8 @@ type Props = {
   product?: Pick<Product, 'unit' | 'packSize' | 'unitsPerPack'> | null;
   batches: ProductBatch[];
   formatDate: (value: string, mode?: 'short' | 'long' | 'datetime') => string;
+  /** Shop calendar YYYY-MM-DD for expiry vs browser TZ. */
+  shopTodayKey?: string;
   managerPinConfigured?: boolean;
   onPick: (batch: ProductBatch) => void;
   onCancel: () => void;
@@ -31,6 +33,7 @@ export function BatchPickDialog({
   product,
   batches,
   formatDate,
+  shopTodayKey,
   managerPinConfigured,
   onPick,
   onCancel,
@@ -46,18 +49,18 @@ export function BatchPickDialog({
             {productName} — pick batch for this sale line
             {managerPinConfigured ? (
               <span className="block mt-1 text-[11px]">
-                Expired batches require manager override (Override button).
+                Expired or non-FEFO batches require manager override (PIN at checkout / Override).
               </span>
             ) : (
               <span className="block mt-1 text-[11px] text-destructive">
-                Expired batches cannot be sold.
+                Expired batches cannot be sold. Non-FEFO picks need a manager PIN.
               </span>
             )}
           </DialogDescription>
         </DialogHeader>
         <div className="max-h-64 overflow-auto space-y-1.5">
           {batches.map((batch) => {
-            const expired = isExpiredProduct(batch.expiryDate);
+            const expired = isExpiredProduct(batch.expiryDate, shopTodayKey);
             const qtyLabel =
               pack && pack > 1
                 ? formatLooseStockDisplay(

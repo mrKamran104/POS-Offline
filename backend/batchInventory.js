@@ -8,6 +8,8 @@ import {
   restoreTabletsToProduct,
   syncProductLooseFromBatches,
   saleQtyToTablets,
+  deductTabletsFromBatch,
+  deductTabletsFefo,
 } from './looseStock.js';
 
 export function readTemplateConfig(db) {
@@ -62,6 +64,17 @@ export function getFefoHeadBatch(db, productId) {
     .get(productId);
 }
 
+/** Prefer nearest sellable (non-expired, dated) in-stock batch for product.expiry_date sync. */
+export function getSellableHeadBatch(db, productId) {
+  const tz = readShopTimezone(db);
+  const inStock = getProductBatches(db, productId, { inStockOnly: true });
+  return (
+    inStock.find(
+      (b) => !isMissingExpiry(b.expiryDate) && !isExpiredProduct(b.expiryDate, new Date(), tz)
+    ) || null
+  );
+}
+
 export function getProductBatches(db, productId, { inStockOnly = false } = {}) {
   const sql = inStockOnly
     ? `SELECT * FROM product_batches WHERE product_id = ? AND (quantity > 0 OR loose_qty > 0)
@@ -99,7 +112,12 @@ export function syncProductFromBatches(db, productId) {
   const product = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
   const pack = resolveUnitsPerPack(product) || 1;
   syncProductLooseFromBatches(db, productId, pack);
-  const head = getFefoHeadBatch(db, productId);
+  // Prefer sellable head so POS product.expiryDate does not block good stock
+  // behind an expired FEFO calendar head.
+  const sellable = getSellableHeadBatch(db, productId);
+  const head = sellable
+    ? { batch_no: sellable.batchNo, expiry_date: sellable.expiryDate }
+    : getFefoHeadBatch(db, productId);
   db.prepare(
     `UPDATE products SET batch_no = ?, expiry_date = ?, updated_at = datetime('now') WHERE id = ?`
   ).run(head?.batch_no || '', head?.expiry_date || null, productId);
@@ -430,9 +448,52 @@ export function upsertProductOpeningBatch(db, productId, { batchNo, expiryDate, 
   return null;
 }
 
-export function restoreSaleReturn(db, soldItem, returnQty) {
+/**
+ * Slice sale batch allocations for a partial return, skipping qty already restored
+ * by prior returns against the same sold line. Allocation.qty units match how the
+ * sale stored them (tablets when pack>1 / deductTabletsFefo; else sale units).
+ */
+export function sliceSaleAllocationsForReturn(soldItem, skipSaleQty, takeSaleQty) {
+  const allocations = Array.isArray(soldItem?.batchAllocations) ? soldItem.batchAllocations : [];
+  const takeSale = Math.max(0, Number(takeSaleQty) || 0);
+  if (!allocations.length || takeSale <= 0) return [];
+
+  const pack = Number(soldItem.unitsPerPack) || 0;
+  const saleUnit = soldItem.saleUnit || (pack > 1 ? 'loose' : 'strip');
+  const toAllocUnits = (saleQty) => {
+    const q = Math.max(0, Number(saleQty) || 0);
+    if (pack > 1) return saleQtyToTablets(q, saleUnit, pack);
+    return q;
+  };
+
+  let skip = toAllocUnits(skipSaleQty);
+  let take = toAllocUnits(takeSale);
+  const out = [];
+  for (const alloc of allocations) {
+    if (take <= 0) break;
+    let avail = Number(alloc.qty) || 0;
+    if (avail <= 0) continue;
+    if (skip > 0) {
+      const skipped = Math.min(skip, avail);
+      skip -= skipped;
+      avail -= skipped;
+    }
+    if (avail <= 0) continue;
+    const got = Math.min(take, avail);
+    out.push({ ...alloc, qty: got });
+    take -= got;
+  }
+  return out;
+}
+
+/**
+ * Restore a sold line for `returnQty`, skipping `alreadyReturnedQty` of the original
+ * allocations so partial returns do not re-credit early batches.
+ * Returns the exact allocation slices restored (store on the return row for delete).
+ */
+export function restoreSaleReturn(db, soldItem, returnQty, alreadyReturnedQty = 0) {
   const qty = Math.max(0, Number(returnQty) || 0);
-  if (qty <= 0 || !soldItem?.productId) return;
+  if (qty <= 0 || !soldItem?.productId) return [];
 
   const product = db.prepare('SELECT * FROM products WHERE id = ?').get(soldItem.productId);
   const pack = resolveUnitsPerPack(product) || Number(soldItem.unitsPerPack) || 0;
@@ -441,56 +502,108 @@ export function restoreSaleReturn(db, soldItem, returnQty) {
 
   const allocations = Array.isArray(soldItem.batchAllocations) ? soldItem.batchAllocations : [];
   if (allocations.length === 0) {
-    if (pack > 1 && saleUnit === 'loose') {
+    if (pack > 1) {
       restoreTabletsToProduct(db, soldItem.productId, tablets, pack);
     } else {
       db.prepare(
         `UPDATE products SET stock = stock + ?, updated_at = datetime('now') WHERE id = ?`
       ).run(qty, soldItem.productId);
     }
-    return;
+    return [];
   }
 
-  let remaining = tablets > 0 && pack > 1 ? tablets : qty;
-  for (const alloc of allocations) {
-    if (remaining <= 0) break;
-    const allocQty = Number(alloc.qty) || 0;
-    const take = Math.min(remaining, allocQty);
-    if (take <= 0) continue;
-    // A batch that no longer exists must not silently swallow the restore — only
-    // count it as done once we know it actually landed somewhere (batch or product).
-    const batchExists = !!db.prepare('SELECT id FROM product_batches WHERE id = ?').get(alloc.batchId);
-    if (!batchExists) continue;
-    if (pack > 1) {
-      restoreTabletsToBatch(db, alloc.batchId, take, pack);
-    } else {
-      db.prepare(
-        `UPDATE product_batches SET quantity = quantity + ?, updated_at = datetime('now') WHERE id = ?`
-      ).run(take, alloc.batchId);
+  const sliced = sliceSaleAllocationsForReturn(soldItem, alreadyReturnedQty, qty);
+  restoreBatchAllocations(db, sliced, soldItem.productId);
+
+  // If allocations were shorter than the return (corrupt / partial history), land
+  // the remainder on an RTN batch so stock is not silently dropped.
+  const needUnits = pack > 1 ? tablets : qty;
+  const gotUnits = sliced.reduce((s, a) => s + (Number(a.qty) || 0), 0);
+  const short = needUnits - gotUnits;
+  if (short > 0) {
+    const fresh = db.prepare('SELECT * FROM products WHERE id = ?').get(soldItem.productId);
+    const stripsBack = pack > 1 ? Math.floor(short / pack) : short;
+    const looseBack = pack > 1 ? short % pack : 0;
+    if (stripsBack > 0 || looseBack > 0) {
+      const rtnId = addBatchStock(db, {
+        productId: soldItem.productId,
+        batchNo: 'RTN',
+        expiryDate: fresh?.expiry_date || null,
+        quantity: stripsBack,
+        looseQty: looseBack,
+        costPrice: Number(soldItem.costPrice) || fresh?.cost_price || 0,
+      });
+      sliced.push({
+        batchId: rtnId,
+        batchNo: 'RTN',
+        expiryDate: fresh?.expiry_date || null,
+        qty: short,
+        costPrice: Number(soldItem.costPrice) || fresh?.cost_price || 0,
+        saleUnit: pack > 1 ? 'loose' : undefined,
+      });
     }
-    remaining -= take;
   }
-  // Anything left over (missing batches, or overflow past what the batches
-  // recorded) goes into a synthetic "RTN" batch rather than being dropped —
-  // product.stock is derived from batch rows in batch mode, so writing to the
-  // product directly here would just get overwritten by the sync below.
-  if (remaining > 0) {
-    const product = db.prepare('SELECT * FROM products WHERE id = ?').get(soldItem.productId);
-    const stripsBack = pack > 1 ? Math.floor(remaining / pack) : remaining;
-    const looseBack = pack > 1 ? remaining % pack : 0;
-    addBatchStock(db, {
-      productId: soldItem.productId,
-      batchNo: 'RTN',
-      expiryDate: product?.expiry_date || null,
-      quantity: stripsBack,
-      looseQty: looseBack,
-      costPrice: Number(soldItem.costPrice) || product?.cost_price || 0,
-    });
-  }
-  syncProductFromBatches(db, soldItem.productId);
+  return sliced;
 }
 
-export function applyStockDeltaBatchMode(db, productId, delta, { costPrice, batchNo, expiryDate } = {}) {
+/**
+ * Reverse a prior restore using the exact slices stored on the return item
+ * (avoids FEFO re-pick on delete-return).
+ */
+export function deductStoredAllocations(db, allocations, fallbackProductId = null) {
+  const list = Array.isArray(allocations) ? allocations : [];
+  if (list.length === 0) return;
+
+  const touched = new Set();
+  for (const alloc of list) {
+    const qty = Number(alloc.qty) || 0;
+    if (qty <= 0) continue;
+    const batchId = alloc.batchId;
+    const batch = batchId
+      ? db.prepare('SELECT * FROM product_batches WHERE id = ?').get(batchId)
+      : null;
+    const productId = batch?.product_id || alloc.productId || fallbackProductId;
+    if (!productId) {
+      throw new Error('Cannot reverse return: missing product for batch allocation');
+    }
+    const product = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+    const pack = resolveUnitsPerPack(product) || Number(alloc.unitsPerPack) || 0;
+    const saleUnit = alloc.saleUnit || (pack > 1 ? 'loose' : 'strip');
+
+    if (!batch) {
+      // Batch deleted since restore — fall back to FEFO / product stock.
+      if (pack > 1) {
+        const tabs =
+          saleUnit === 'loose' ? qty : saleQtyToTablets(qty, saleUnit, pack > 0 ? pack : 1);
+        deductTabletsFefo(db, productId, tabs, pack);
+      } else {
+        deductFefo(db, productId, qty);
+      }
+      touched.add(productId);
+      continue;
+    }
+
+    if (pack > 1 && saleUnit === 'loose') {
+      deductTabletsFromBatch(db, batch.id, qty, pack);
+    } else {
+      const available = Number(batch.quantity) || 0;
+      if (available < qty) {
+        throw new Error(
+          `Insufficient stock to reverse return for batch ${batch.batch_no || batch.id}`
+        );
+      }
+      db.prepare(
+        `UPDATE product_batches SET quantity = quantity - ?, updated_at = datetime('now') WHERE id = ?`
+      ).run(qty, batch.id);
+    }
+    touched.add(batch.product_id);
+  }
+  for (const productId of touched) {
+    syncProductFromBatches(db, productId);
+  }
+}
+
+export function applyStockDeltaBatchMode(db, productId, delta, { costPrice, batchNo, expiryDate, preferExpiredFirst = false } = {}) {
   const change = Number(delta) || 0;
   if (!change) return;
   if (change > 0) {
@@ -512,18 +625,87 @@ export function applyStockDeltaBatchMode(db, productId, delta, { costPrice, batc
       return;
     }
     const product = db.prepare('SELECT * FROM products WHERE id = ?').get(productId);
+    const explicitExp =
+      typeof expiryDate === 'string' && expiryDate.trim() ? expiryDate.trim() : '';
+    const exp = explicitExp || product?.expiry_date || null;
+    if (isMissingExpiry(exp) || (!explicitExp && isExpiredProduct(exp, new Date(), tz))) {
+      throw new Error(
+        `Expiry date required to add stock for ${product?.name || 'item'}`
+      );
+    }
     const bn = String(batchNo || '').trim();
     const synthetic = !bn || /^(ADJ|EXP-DIS|RTN)$/i.test(bn);
     addBatchStock(db, {
       productId,
       batchNo: synthetic ? product?.batch_no || '' : bn,
-      expiryDate: expiryDate || product?.expiry_date || null,
+      expiryDate: exp,
       quantity: change,
       costPrice: costPrice || product?.cost_price || 0,
     });
     return;
   }
-  deductFefo(db, productId, Math.abs(change));
+  if (preferExpiredFirst) {
+    deductFefoExpiredFirst(db, productId, Math.abs(change));
+  } else {
+    deductFefo(db, productId, Math.abs(change));
+  }
+}
+
+/** For physical count shortages — burn expired/missing-expiry before good stock. */
+export function deductFefoExpiredFirst(db, productId, quantityNeeded) {
+  const need = Math.max(0, Number(quantityNeeded) || 0);
+  if (need <= 0) return [];
+
+  ensureBatchesFromProduct(db, productId);
+
+  const rawBatches = db
+    .prepare(
+      `SELECT * FROM product_batches
+       WHERE product_id = ? AND (quantity > 0 OR loose_qty > 0)
+       ORDER BY
+         CASE WHEN expiry_date IS NULL OR expiry_date = '' THEN 1 ELSE 0 END,
+         expiry_date ASC,
+         created_at ASC`
+    )
+    .all(productId);
+  const tz = readShopTimezone(db);
+  const expired = [];
+  const good = [];
+  for (const batch of rawBatches) {
+    if (isMissingExpiry(batch.expiry_date) || isExpiredProduct(batch.expiry_date, new Date(), tz)) {
+      expired.push(batch);
+    } else {
+      good.push(batch);
+    }
+  }
+  const batches = [...expired, ...good];
+
+  let remaining = need;
+  const allocations = [];
+  for (const batch of batches) {
+    if (remaining <= 0) break;
+    const available = Number(batch.quantity) || 0;
+    if (available <= 0) continue;
+    const take = Math.min(remaining, available);
+    db.prepare(
+      `UPDATE product_batches SET quantity = quantity - ?, updated_at = datetime('now') WHERE id = ?`
+    ).run(take, batch.id);
+    allocations.push({
+      batchId: batch.id,
+      batchNo: batch.batch_no || '',
+      expiryDate: batch.expiry_date || null,
+      qty: take,
+      costPrice: Number(batch.cost_price) || 0,
+    });
+    remaining -= take;
+  }
+
+  if (remaining > 0) {
+    throw new Error('Insufficient batch stock for sale');
+  }
+
+  syncProductFromBatches(db, productId);
+  return allocations;
 }
 
 const SYNTHETIC_BATCH_NOS = new Set(['ADJ', 'EXP-DIS', 'RTN']);

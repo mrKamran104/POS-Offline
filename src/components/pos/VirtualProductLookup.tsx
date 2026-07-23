@@ -16,6 +16,8 @@ type Props = {
   emptyLabel?: string;
   /** When true, expired in-stock items are not selectable (pharmacy mode). */
   enforceExpiry?: boolean;
+  /** Shop calendar YYYY-MM-DD — expiry checks use shop TZ, not browser local. */
+  shopTodayKey?: string;
   /** Pharmacy layout: generic, expiry column, strip+tab stock. */
   pharmacyMode?: boolean;
   expiryWarnDays?: number;
@@ -35,6 +37,7 @@ export function VirtualProductLookup({
   onPick,
   emptyLabel = 'No items found',
   enforceExpiry = false,
+  shopTodayKey,
   pharmacyMode = false,
   expiryWarnDays = 30,
   formatDate,
@@ -79,7 +82,7 @@ export function VirtualProductLookup({
         {virtualizer.getVirtualItems().map((row) => {
           const product = products[row.index];
           const out = isPosOutOfStock(product);
-          const expired = enforceExpiry && isExpiredProduct(product.expiryDate);
+          const expired = enforceExpiry && isExpiredProduct(product.expiryDate, shopTodayKey);
           const missingExpiry = enforceExpiry && isMissingExpiry(product.expiryDate);
           const blocked = out || expired || missingExpiry;
           const price = getUnitPrice(product, priceMode);

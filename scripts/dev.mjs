@@ -53,6 +53,6 @@ if (!ready) {
 }
 
 console.log('Backend ready. Starting frontend...');
-run('npx', ['vite'], root, 'frontend');
+run('npx', ['vite'], root, 'frontend', { NODE_ENV: 'development' });
 
 console.log('\n✅ POS ready — open in browser: http://localhost:8080\n');

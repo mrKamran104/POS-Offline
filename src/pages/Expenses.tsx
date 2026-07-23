@@ -39,6 +39,7 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
+import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { ListLoadingOverlay, ListEmptyRow } from '@/components/list';
 import { buildSimpleA4TableHtml } from '@/lib/print';
@@ -86,9 +87,9 @@ function round2(n: number) {
 }
 
 export default function Expenses() {
-  const { can } = usePermissions();
+  const { can, isAdmin } = usePermissions();
   const { formatMoney, formatDate, todayKey, monthStartKey } = useShopLocale();
-  const { dayClosed } = useDayClosedStatus();
+  const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
 
@@ -182,14 +183,11 @@ export default function Expenses() {
       toast({ title: 'Enter a valid amount', variant: 'destructive' });
       return;
     }
-    if (dayClosed && expenseDate === todayKey()) {
-      toast({
-        title: 'Day already closed',
-        description: editingId
-          ? 'Edit will still save — Day Close drawer may be stale until reopen.'
-          : 'Expense will still save — reopen the day from Day Close if needed.',
-      });
-    }
+    const ok = await assertRecordDateOpen(expenseDate, isAdmin, toast, {
+      enableDayClose,
+      actionLabel: editingId ? 'Editing' : 'Saving',
+    });
+    if (!ok) return;
     setSaving(true);
     try {
       const payload = {
@@ -221,9 +219,9 @@ export default function Expenses() {
   }, [
     can,
     amount,
-    dayClosed,
+    isAdmin,
+    enableDayClose,
     expenseDate,
-    todayKey,
     editingId,
     category,
     description,
@@ -236,12 +234,11 @@ export default function Expenses() {
 
   const handleDelete = async () => {
     if (!deleteTarget || !can('expenses.delete')) return;
-    if (dayClosed && deleteTarget.expenseDate === todayKey()) {
-      toast({
-        title: 'Day already closed',
-        description: 'Deleting this expense may drift Day Close cash totals until reopen.',
-      });
-    }
+    const ok = await assertRecordDateOpen(deleteTarget.expenseDate, isAdmin, toast, {
+      enableDayClose,
+      actionLabel: 'Deleting',
+    });
+    if (!ok) return;
     try {
       await api.deleteExpense(deleteTarget.id);
       toast({ title: 'Expense deleted' });

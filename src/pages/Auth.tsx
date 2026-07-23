@@ -153,8 +153,8 @@ export default function Auth() {
         const data = await api.adminExists();
         if (!cancelled) setAdminExists(data.adminExists);
       } catch {
-        // Don't hide first-time setup if the API is temporarily unavailable.
-        if (!cancelled) setAdminExists(false);
+        // Don't offer first-time setup when the probe fails (admin may already exist).
+        if (!cancelled) setAdminExists(null);
       }
     };
 

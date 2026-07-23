@@ -7,7 +7,7 @@ import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { printThermalReceipt } from '@/lib/print';
 import { computeBillTax } from '@/lib/tax';
 import { resolveDiscountAmount, discountAmountToInput, discountLabel, discountPercentOfSubtotal, discountDefaultFieldValue, formatDiscountFieldNumber } from '@/lib/discount';
-import { checkPosExpirySaleForDate, findBlockedCartLines, posExpiryBlockMessage, posExpiryBlockTitle } from '@/lib/expiry';
+import { checkPosExpirySaleForDate, findBlockedCartLines, isExpiredProduct, posExpiryBlockMessage, posExpiryBlockTitle } from '@/lib/expiry';
 import { mergePrintTemplate } from '@/lib/print/types';
 import { HeldBillsDialog } from '@/components/pos/HeldBillsDialog';
 import { PosCustomerDialog } from '@/components/pos/PosCustomerDialog';
@@ -154,6 +154,7 @@ type PendingAdd = {
   qty: number;
   batch?: ProductBatch;
   expiryOverride?: boolean;
+  batchFefoBypass?: boolean;
 };
 
 export default function POS() {
@@ -167,7 +168,7 @@ export default function POS() {
     mergeProducts,
     clearSyncStatus,
   } = usePOS();
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   /** Stamped on invoice from signed-in user (not shown on POS — sidebar already shows who is logged in). */
   const salesmanName = (user?.fullName || user?.email || '').trim();
   const { settings, logoUrl } = usePrintAssets();
@@ -178,6 +179,9 @@ export default function POS() {
   const { toast } = useToast();
   const { can, canViewProfit } = usePermissions();
   const canApplyDiscount = can('discount.apply');
+  /** Line selling-price edits are treated as a discount/override privilege. */
+  const canEditLineRate = canApplyDiscount || isAdmin;
+  const canWholesale = can('pos.wholesale') || isAdmin;
   const canCreateCustomer = can('customers.create');
   const canEditCustomer = can('customers.edit');
 
@@ -485,9 +489,14 @@ export default function POS() {
   );
 
   const commitAddToCart = useCallback(
-    (product: Product, qty: number, opts?: { batch?: ProductBatch; expiryOverride?: boolean }) => {
+    (
+      product: Product,
+      qty: number,
+      opts?: { batch?: ProductBatch; expiryOverride?: boolean; batchFefoBypass?: boolean }
+    ) => {
       const batch = opts?.batch;
       const expiryOverride = opts?.expiryOverride === true;
+      const batchFefoBypass = opts?.batchFefoBypass === true;
       const lineExpiryDate = batch ? batch.expiryDate : product.expiryDate;
       const pack = getPack(product);
       const saleUnit = defaultSaleUnit(product);
@@ -512,6 +521,7 @@ export default function POS() {
             item.productId === product.id &&
             (item.selectedBatchId || '') === (batchId || '') &&
             !!item.expiryOverride === expiryOverride &&
+            !!item.batchFefoBypass === batchFefoBypass &&
             (item.saleUnit || defaultSaleUnit(product)) === saleUnit
         );
         if (existing) {
@@ -566,6 +576,7 @@ export default function POS() {
             selectedBatchNo: batchNo,
             lineExpiryDate,
             expiryOverride: expiryOverride || undefined,
+            batchFefoBypass: batchFefoBypass || undefined,
             saleUnit,
             unitsPerPack: pack && pack > 1 ? pack : undefined,
           },
@@ -635,6 +646,7 @@ export default function POS() {
         const expiryCheck = checkPosExpirySaleForDate(product.name, expiryDate, {
           enforceExpiry: showBatchExpiry,
           expiryWarnDays: tpl.expiryWarnDays,
+          today: todayKey(),
         });
 
         if (expiryCheck.block && !managerPinConfigured) {
@@ -672,6 +684,7 @@ export default function POS() {
       toast,
       settings,
       showBatchExpiry,
+      todayKey,
       managerPinConfigured,
       commitAddToCart,
     ]
@@ -680,10 +693,14 @@ export default function POS() {
   const handleAddOverrideVerified = useCallback(
     (pin: string) => {
       if (!addOverride) return;
-      const { product, qty, batch } = addOverride;
+      const { product, qty, batch, batchFefoBypass } = addOverride;
       checkoutPinRef.current = pin;
       setAddOverride(null);
-      commitAddToCart(product, qty, { batch, expiryOverride: true });
+      commitAddToCart(product, qty, {
+        batch,
+        expiryOverride: true,
+        batchFefoBypass,
+      });
       toast({ title: 'Manager override', description: `${product.name} added with override.` });
     },
     [addOverride, commitAddToCart, toast]
@@ -760,6 +777,7 @@ export default function POS() {
   };
 
   const updateLineRate = (lineId: string, rate: number) => {
+    if (!canEditLineRate) return;
     if (rate < 0) return;
     setCart((prev) =>
       prev.map((item) => {
@@ -964,7 +982,7 @@ export default function POS() {
   const saveBill = async (managerOverridePin?: string) => {
     if (checkingOutRef.current) return;
     const effectivePin = managerOverridePin || checkoutPinRef.current;
-    const hasOverrideLines = cart.some((line) => line.expiryOverride);
+    const hasOverrideLines = cart.some((line) => line.expiryOverride || line.batchFefoBypass);
     if (cart.length === 0) {
       toast({ title: 'Bill is empty', variant: 'destructive' });
       return;
@@ -1002,23 +1020,39 @@ export default function POS() {
       return;
     }
     if (dayClosed) {
+      if (!isAdmin) {
+        toast({
+          title: 'Day already closed',
+          description: 'Saving is blocked until an admin reopens Day Close.',
+          variant: 'destructive',
+        });
+        return;
+      }
       toast({
         title: 'Day already closed',
         description: 'Sale will still save — reopen the day from Day Close if needed.',
       });
     }
 
-    const blockedLines = findBlockedCartLines(cart, resolveProductById, showBatchExpiry);
+    const blockedLines = findBlockedCartLines(cart, resolveProductById, showBatchExpiry, todayKey());
     if (blockedLines.length > 0 || hasOverrideLines) {
-      if (managerPinConfigured && !effectivePin) {
+      if (managerPinConfigured && !effectivePin && !isAdmin) {
         setCheckoutOverrideOpen(true);
         return;
       }
-      if (blockedLines.length > 0 && !managerPinConfigured) {
+      if (blockedLines.length > 0 && !managerPinConfigured && !isAdmin) {
         const first = blockedLines[0];
         toast({
           title: posExpiryBlockTitle(first.blockReason),
           description: posExpiryBlockMessage(first.productName, first.expiryDate, first.blockReason),
+          variant: 'destructive',
+        });
+        return;
+      }
+      if (hasOverrideLines && !managerPinConfigured && !isAdmin && !effectivePin) {
+        toast({
+          title: 'Manager PIN required',
+          description: 'Non-FEFO batch sale needs a manager override PIN.',
           variant: 'destructive',
         });
         return;
@@ -1163,7 +1197,7 @@ export default function POS() {
       lineId: newCartLineId(),
       rateLocked: true,
     }));
-    const blockedLines = findBlockedCartLines(lines, resolveProductById, showBatchExpiry);
+    const blockedLines = findBlockedCartLines(lines, resolveProductById, showBatchExpiry, todayKey());
     const blockedIds = new Set(blockedLines.map((l) => l.productId));
     const safeLines = blockedIds.size ? lines.filter((l) => !blockedIds.has(l.productId)) : lines;
     if (safeLines.length === 0) {
@@ -1249,7 +1283,6 @@ export default function POS() {
       return;
     }
     try {
-      await api.deleteHeldBill(bill.id);
       // Infer rateLocked for older held bills that predate the flag
       const recalled: CartLine[] = (bill.items || []).map((item) => {
           const base =
@@ -1258,26 +1291,32 @@ export default function POS() {
               : (() => {
                   const product = products.find((p) => p.id === item.productId);
                   if (!product) return { ...item, rateLocked: false as const };
-                  const retail = product.sellingPrice;
-                  const wholesale = getUnitPrice(product, 'wholesale');
-                  const matchesCatalog =
-                    Math.abs(item.sellingPrice - retail) < 0.001 ||
-                    Math.abs(item.sellingPrice - wholesale) < 0.001;
+                  // Same catalog math as updateLineRate / cart (pack + loose conversion)
+                  const pack = getPack(product);
+                  const stripCatalog = getUnitPrice(product, bill.priceMode);
+                  const catalog = unitPriceForSale(
+                    stripCatalog,
+                    item.saleUnit || 'strip',
+                    pack
+                  );
+                  const matchesCatalog = Math.abs(item.sellingPrice - catalog) < 0.001;
                   return { ...item, rateLocked: !matchesCatalog };
                 })();
           return { ...base, lineId: base.lineId || newCartLineId() };
         });
-      const blockedLines = findBlockedCartLines(recalled, resolveProductById, showBatchExpiry);
+      const blockedLines = findBlockedCartLines(recalled, resolveProductById, showBatchExpiry, todayKey());
       const blockedIds = new Set(blockedLines.map((l) => l.productId));
       const safeLines = blockedIds.size ? recalled.filter((l) => !blockedIds.has(l.productId)) : recalled;
       if (safeLines.length === 0) {
         toast({
           title: 'Cannot recall bill',
-          description: 'Held bill had only expired or no-expiry items.',
+          description: 'Held bill had only expired or no-expiry items. Hold kept.',
           variant: 'destructive',
         });
         return;
       }
+      // Delete hold only after we can apply the cart (avoid data loss on blocked recall).
+      await api.deleteHeldBill(bill.id);
       setCart(safeLines);
       const cid = bill.customerId || 'walk-in';
       setSelectedCustomer(cid);
@@ -1525,6 +1564,7 @@ export default function POS() {
             lowStockThreshold={taxTpl.lowStockThreshold}
             expiryWarnDays={taxTpl.expiryWarnDays}
             trackExpiry={showBatchExpiry}
+            shopTodayKey={todayKey()}
           />
           <div className="mr-0 flex items-center gap-0.5 rounded border p-0.5 sm:mr-1">
             <Button
@@ -1541,7 +1581,9 @@ export default function POS() {
               size="sm"
               variant={priceMode === 'wholesale' ? 'default' : 'ghost'}
               className="h-7 px-2 text-xs sm:px-2.5"
-              onClick={() => setPriceMode('wholesale')}
+              disabled={!canWholesale}
+              title={!canWholesale ? 'Wholesale requires permission' : undefined}
+              onClick={() => canWholesale && setPriceMode('wholesale')}
             >
               <span className="sm:hidden">WS</span>
               <span className="hidden sm:inline">Wholesale</span>
@@ -2023,6 +2065,7 @@ export default function POS() {
                           min="0"
                           step="0.01"
                           value={Number.isFinite(item.sellingPrice) ? item.sellingPrice : ''}
+                          disabled={!canEditLineRate}
                           onClick={(e) => e.stopPropagation()}
                           onChange={(e) => {
                             const raw = e.target.value.trim();
@@ -2032,13 +2075,16 @@ export default function POS() {
                             );
                           }}
                           title={
-                            item.rateLocked
-                              ? 'Custom rate (locked) — retail/wholesale toggle will not change this'
-                              : 'Edit rate to lock a custom price'
+                            !canEditLineRate
+                              ? 'Rate editing requires discount permission (or admin)'
+                              : item.rateLocked
+                                ? 'Custom rate (locked) — retail/wholesale toggle will not change this'
+                                : 'Edit rate to lock a custom price'
                           }
                           className={cn(
                             'ml-auto h-7 w-[88px] text-right text-sm tabular-nums',
-                            item.rateLocked && 'border-amber-500/60 bg-amber-50 dark:bg-amber-950/30'
+                            !canEditLineRate && 'cursor-not-allowed opacity-70',
+                            item.rateLocked && canEditLineRate && 'border-amber-500/60 bg-amber-50 dark:bg-amber-950/30'
                           )}
                         />
                         {pharmacyUx && packQty && packQty > 1 && item.sellingPrice > 0 && (
@@ -2255,6 +2301,7 @@ export default function POS() {
             formatMoney={formatMoney}
             getUnitPrice={getUnitPrice}
             enforceExpiry={showBatchExpiry}
+            shopTodayKey={todayKey()}
             pharmacyMode={pharmacyUx}
             expiryWarnDays={taxTpl.expiryWarnDays}
             formatDate={formatDate}
@@ -2403,19 +2450,41 @@ export default function POS() {
         product={batchPick?.product || null}
         batches={batchPick?.batches || []}
         formatDate={formatDate}
+        shopTodayKey={todayKey()}
         managerPinConfigured={managerPinConfigured}
         onCancel={() => setBatchPick(null)}
         onPick={(batch) => {
           if (!batchPick) return;
-          const { product, qty } = batchPick;
+          const { product, qty, batches } = batchPick;
           setBatchPick(null);
+          const fefoHead =
+            batches.find(
+              (b) =>
+                b.expiryDate &&
+                String(b.expiryDate).trim() !== '' &&
+                !isExpiredProduct(b.expiryDate, todayKey())
+            ) || batches[0];
+          const batchFefoBypass = !!(fefoHead && batch.id !== fefoHead.id);
+          if (batchFefoBypass) {
+            toast({
+              title: 'Non-FEFO batch',
+              description: managerPinConfigured
+                ? `Batch ${batch.batchNo || '—'} is not the earliest expiry — manager PIN required at checkout.`
+                : `Batch ${batch.batchNo || '—'} is not the earliest expiry — ask a manager to configure override PIN.`,
+              variant: 'destructive',
+            });
+            if (!managerPinConfigured && !isAdmin) {
+              return;
+            }
+          }
           const tpl = mergePrintTemplate(settings?.templateConfig);
           const expiryCheck = checkPosExpirySaleForDate(product.name, batch.expiryDate, {
             enforceExpiry: showBatchExpiry,
             expiryWarnDays: tpl.expiryWarnDays,
+            today: todayKey(),
           });
           if (expiryCheck.block && managerPinConfigured) {
-            setAddOverride({ product, qty, batch });
+            setAddOverride({ product, qty, batch, batchFefoBypass });
             return;
           }
           if (expiryCheck.block) {
@@ -2437,7 +2506,7 @@ export default function POS() {
               variant: 'destructive',
             });
           }
-          commitAddToCart(product, qty, { batch });
+          commitAddToCart(product, qty, { batch, batchFefoBypass });
         }}
       />
 
@@ -2453,7 +2522,7 @@ export default function POS() {
         open={checkoutOverrideOpen}
         onOpenChange={setCheckoutOverrideOpen}
         title="Manager override required"
-        description="Some items are expired or missing expiry. Enter manager PIN to complete this sale."
+        description="Some items are expired, missing expiry, or use a non-FEFO batch. Enter manager PIN to complete this sale."
         onVerified={(pin) => {
           checkoutPinRef.current = pin;
           setCheckoutOverrideOpen(false);

@@ -18,6 +18,8 @@ type Props = {
   expiryWarnDays: number;
   /** When false, hide expiry/expiring counts (general retail without batch tracking). */
   trackExpiry?: boolean;
+  /** Shop calendar YYYY-MM-DD for expiry buckets. */
+  shopTodayKey?: string;
   className?: string;
 };
 
@@ -27,6 +29,7 @@ export function InventoryAlertMenu({
   lowStockThreshold,
   expiryWarnDays,
   trackExpiry = true,
+  shopTodayKey,
   className,
 }: Props) {
   const navigate = useNavigate();
@@ -36,8 +39,9 @@ export function InventoryAlertMenu({
         lowStockThreshold,
         expiryWarnDays,
         trackExpiry,
+        today: shopTodayKey,
       }),
-    [products, lowStockThreshold, expiryWarnDays, trackExpiry]
+    [products, lowStockThreshold, expiryWarnDays, trackExpiry, shopTodayKey]
   );
 
   const total = counts.low + counts.expired + counts.expiring;

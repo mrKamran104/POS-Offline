@@ -28,6 +28,7 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { Invoice, InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
+import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { proportionalReturnTax, prorateBillDiscount } from '@/lib/tax';
 import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { formatSaleQtyLabel } from '@/lib/looseStock';
@@ -49,6 +50,12 @@ import { sliceBatchAllocationsForReturn } from '@/lib/batchDisplay';
 
 interface ReturnCartItem extends ReturnItem {
   maxQuantity: number;
+  lineKey: string;
+  lineIndex: number;
+}
+
+function invoiceLineKey(item: InvoiceItem, index: number): string {
+  return item.lineId || `legacy:${index}:${item.productId || 'x'}`;
 }
 
 type SaleReturnsPanelProps = {
@@ -68,16 +75,17 @@ export function SaleReturnsPanel({
 }: SaleReturnsPanelProps) {
   useEnsurePOSData('returns');
   const { returns, addReturn, deleteReturn } = usePOS();
-  const { can } = usePermissions();
+  const { can, isAdmin } = usePermissions();
   const canCreate = can('returns.create');
   const canDeleteReturns = can('returns.delete');
-  const { formatMoney, formatDate, showBatchExpiry, discountMode } = useShopLocale();
-  const { dayClosed } = useDayClosedStatus();
+  const { formatMoney, formatDate, showBatchExpiry, discountMode, dateKey } = useShopLocale();
+  const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { toast } = useToast();
 
   const [searchInvoice, setSearchInvoice] = useState('');
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [returnedQty, setReturnedQty] = useState<Record<string, number>>({});
+  const [invoiceReturnDiscount, setInvoiceReturnDiscount] = useState(0);
   const [returnCart, setReturnCart] = useState<ReturnCartItem[]>([]);
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -135,30 +143,43 @@ export function SaleReturnsPanel({
   useEffect(() => {
     if (!selectedInvoice) {
       setReturnedQty({});
+      setInvoiceReturnDiscount(0);
       setReturnCart([]);
       return;
     }
     api
       .getReturnedQuantities(selectedInvoice.id)
-      .then((data) => setReturnedQty(data.returned || {}))
-      .catch(() => setReturnedQty({}));
+      .then((data) => {
+        setReturnedQty(data.returned || {});
+        const prior = (data.returns || []).reduce(
+          (s, r) => s + (Number(r.discount) || 0),
+          0
+        );
+        setInvoiceReturnDiscount(prior);
+      })
+      .catch(() => {
+        setReturnedQty({});
+        setInvoiceReturnDiscount(0);
+      });
   }, [selectedInvoice, returns]);
 
-  const getMaxReturnable = (item: InvoiceItem) => {
-    const already = returnedQty[item.productId] || 0;
+  const getMaxReturnable = (item: InvoiceItem, index: number) => {
+    const key = invoiceLineKey(item, index);
+    const already = returnedQty[key] ?? (item.lineId ? 0 : returnedQty[item.productId]) ?? 0;
     return Math.max(0, item.quantity - already);
   };
 
-  const addToReturnCart = (item: InvoiceItem, qty = 1) => {
-    const maxQty = getMaxReturnable(item);
+  const addToReturnCart = (item: InvoiceItem, index: number, qty = 1) => {
+    const maxQty = getMaxReturnable(item, index);
     if (maxQty < 1) {
       toast({ title: 'Nothing left to return', variant: 'destructive' });
       return;
     }
     const addQty = Math.max(1, Math.min(qty, maxQty));
+    const lineKey = invoiceLineKey(item, index);
 
     setReturnCart((prev) => {
-      const existing = prev.find((c) => c.productId === item.productId);
+      const existing = prev.find((c) => c.lineKey === lineKey);
       if (existing) {
         const next = Math.min(maxQty, existing.quantity + addQty);
         if (next === existing.quantity) {
@@ -173,7 +194,7 @@ export function SaleReturnsPanel({
           return prev;
         }
         return prev.map((c) =>
-          c.productId === item.productId
+          c.lineKey === lineKey
             ? {
                 ...c,
                 quantity: next,
@@ -188,21 +209,26 @@ export function SaleReturnsPanel({
         {
           productId: item.productId,
           productName: item.productName,
+          lineId: item.lineId || lineKey,
+          lineKey,
+          lineIndex: index,
           quantity: addQty,
           costPrice: item.costPrice,
           sellingPrice: item.sellingPrice,
           total: Math.round(addQty * item.sellingPrice * 100) / 100,
           maxQuantity: maxQty,
+          saleUnit: item.saleUnit,
+          unitsPerPack: item.unitsPerPack,
         },
       ];
     });
   };
 
-  const setCartQty = (productId: string, qty: number) => {
+  const setCartQty = (lineKey: string, qty: number) => {
     setReturnCart((prev) =>
       prev
         .map((c) => {
-          if (c.productId !== productId) return c;
+          if (c.lineKey !== lineKey) return c;
           const next = Math.max(0, Math.min(c.maxQuantity, Math.floor(qty)));
           return { ...c, quantity: next, total: Math.round(next * c.sellingPrice * 100) / 100 };
         })
@@ -210,18 +236,13 @@ export function SaleReturnsPanel({
     );
   };
 
-  const removeFromCart = (productId: string) => {
-    setReturnCart((prev) => prev.filter((c) => c.productId !== productId));
+  const removeFromCart = (lineKey: string) => {
+    setReturnCart((prev) => prev.filter((c) => c.lineKey !== lineKey));
   };
 
   const refundItemsGross = returnCart.reduce((sum, c) => sum + c.total, 0);
   const itemsCount = returnCart.reduce((sum, c) => sum + c.quantity, 0);
-  const priorReturnDiscount = useMemo(() => {
-    if (!selectedInvoice) return 0;
-    return returns
-      .filter((r) => r.invoiceId === selectedInvoice.id)
-      .reduce((s, r) => s + (Number(r.discount) || 0), 0);
-  }, [returns, selectedInvoice]);
+  const priorReturnDiscount = invoiceReturnDiscount;
   const refundDiscount = selectedInvoice
     ? prorateBillDiscount(
         selectedInvoice.subtotal,
@@ -266,6 +287,14 @@ export function SaleReturnsPanel({
       return;
     }
     if (dayClosed) {
+      if (!isAdmin) {
+        toast({
+          title: 'Day already closed',
+          description: 'Saving is blocked until an admin reopens Day Close.',
+          variant: 'destructive',
+        });
+        return;
+      }
       toast({
         title: 'Day already closed',
         description: 'Return will still save — reopen the day from Day Close if needed.',
@@ -282,6 +311,8 @@ export function SaleReturnsPanel({
           productId: c.productId,
           productName: c.productName,
           quantity: c.quantity,
+          lineId: c.lineId,
+          lineIndex: c.lineIndex,
         })),
         notes: notes || undefined,
       });
@@ -304,6 +335,12 @@ export function SaleReturnsPanel({
   const handleDeleteReturn = async () => {
     if (!deleteTarget) return;
     if (deletingRef.current) return;
+    const recordDate = dateKey(deleteTarget.createdAt);
+    const ok = await assertRecordDateOpen(recordDate, isAdmin, toast, {
+      enableDayClose,
+      actionLabel: 'Deleting',
+    });
+    if (!ok) return;
     deletingRef.current = true;
     try {
       await deleteReturn(deleteTarget.id);
@@ -562,18 +599,22 @@ export function SaleReturnsPanel({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {selectedInvoice.items.map((item) => {
-                    const max = getMaxReturnable(item);
-                    const already = returnedQty[item.productId] || 0;
-                    const inCart = returnCart.find((c) => c.productId === item.productId);
+                  {selectedInvoice.items.map((item, index) => {
+                    const lineKey = invoiceLineKey(item, index);
+                    const max = getMaxReturnable(item, index);
+                    const already =
+                      returnedQty[lineKey] ??
+                      (item.lineId ? 0 : returnedQty[item.productId]) ??
+                      0;
+                    const inCart = returnCart.find((c) => c.lineKey === lineKey);
                     return (
                       <TableRow
-                        key={item.productId}
+                        key={lineKey}
                         className={cn(
                           'text-sm',
                           max < 1 ? 'opacity-50' : 'cursor-pointer hover:bg-accent/60'
                         )}
-                        onClick={() => max >= 1 && addToReturnCart(item, 1)}
+                        onClick={() => max >= 1 && addToReturnCart(item, index, 1)}
                       >
                         <TableCell className="py-1.5">
                           <p className="font-medium leading-tight">{item.productName}</p>
@@ -623,7 +664,7 @@ export function SaleReturnsPanel({
                             disabled={max < 1}
                             onClick={(e) => {
                               e.stopPropagation();
-                              addToReturnCart(item, 1);
+                              addToReturnCart(item, index, 1);
                             }}
                           >
                             <Plus className="h-3.5 w-3.5" />
@@ -680,7 +721,7 @@ export function SaleReturnsPanel({
                   </TableRow>
                 ) : (
                   returnCart.map((item, idx) => (
-                    <TableRow key={item.productId} className="text-sm">
+                    <TableRow key={item.lineKey} className="text-sm">
                       <TableCell className="py-1 text-xs text-muted-foreground">{idx + 1}</TableCell>
                       <TableCell className="py-1">
                         <p className="font-medium leading-tight">{item.productName}</p>
@@ -688,8 +729,19 @@ export function SaleReturnsPanel({
                           {formatMoney(item.sellingPrice)} × max {item.maxQuantity}
                         </p>
                         {showBatchExpiry && selectedInvoice && (() => {
-                          const sold = selectedInvoice.items.find((s) => s.productId === item.productId);
-                          const slices = sliceBatchAllocationsForReturn(sold?.batchAllocations, item.quantity);
+                          const sold =
+                            selectedInvoice.items.find((s) => s.lineId && s.lineId === item.lineId) ||
+                            selectedInvoice.items[item.lineIndex];
+                          const already =
+                            returnedQty[item.lineKey] ??
+                            (item.lineId ? 0 : returnedQty[item.productId]) ??
+                            0;
+                          const slices = sliceBatchAllocationsForReturn(
+                            sold?.batchAllocations,
+                            item.quantity,
+                            already,
+                            { saleUnit: sold?.saleUnit, unitsPerPack: sold?.unitsPerPack }
+                          );
                           if (!slices.length) return null;
                           return (
                             <BatchDetailLines
@@ -707,7 +759,7 @@ export function SaleReturnsPanel({
                             size="icon"
                             variant="ghost"
                             className="h-6 w-6"
-                            onClick={() => setCartQty(item.productId, item.quantity - 1)}
+                            onClick={() => setCartQty(item.lineKey, item.quantity - 1)}
                           >
                             <Minus className="h-3 w-3" />
                           </Button>
@@ -717,7 +769,7 @@ export function SaleReturnsPanel({
                             max={item.maxQuantity}
                             value={item.quantity}
                             onChange={(e) =>
-                              setCartQty(item.productId, parseInt(e.target.value, 10) || 0)
+                              setCartQty(item.lineKey, parseInt(e.target.value, 10) || 0)
                             }
                             className="h-6 w-10 border-0 p-0 text-center text-sm font-semibold shadow-none focus-visible:ring-0"
                           />
@@ -727,7 +779,7 @@ export function SaleReturnsPanel({
                             variant="ghost"
                             className="h-6 w-6"
                             disabled={item.quantity >= item.maxQuantity}
-                            onClick={() => setCartQty(item.productId, item.quantity + 1)}
+                            onClick={() => setCartQty(item.lineKey, item.quantity + 1)}
                           >
                             <Plus className="h-3 w-3" />
                           </Button>
@@ -742,7 +794,7 @@ export function SaleReturnsPanel({
                           size="icon"
                           variant="ghost"
                           className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                          onClick={() => removeFromCart(item.productId)}
+                          onClick={() => removeFromCart(item.lineKey)}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
@@ -959,10 +1011,25 @@ export function SaleReturnsPanel({
                   </TableHeader>
                   <TableBody>
                     {selectedReturn.items.map((item, idx) => {
-                      const sold = batchSourceInvoice?.items.find((s) => s.productId === item.productId);
-                      const restore = sliceBatchAllocationsForReturn(sold?.batchAllocations, item.quantity);
+                      const sold =
+                        batchSourceInvoice?.items.find(
+                          (s) => item.lineId && s.lineId === item.lineId
+                        ) ||
+                        batchSourceInvoice?.items.find((s) => s.productId === item.productId);
+                      const restore =
+                        item.batchAllocations?.length
+                          ? item.batchAllocations
+                          : sliceBatchAllocationsForReturn(
+                              sold?.batchAllocations,
+                              item.quantity,
+                              0,
+                              {
+                                saleUnit: sold?.saleUnit || item.saleUnit,
+                                unitsPerPack: sold?.unitsPerPack || item.unitsPerPack,
+                              }
+                            );
                       return (
-                      <TableRow key={`${item.productId}-${idx}`} className="text-sm">
+                      <TableRow key={`${item.lineId || item.productId}-${idx}`} className="text-sm">
                         <TableCell className="py-1">
                           <p className="font-medium">{item.productName}</p>
                           {showBatchExpiry && restore.length > 0 && (
@@ -970,8 +1037,13 @@ export function SaleReturnsPanel({
                           )}
                         </TableCell>
                         <TableCell className="py-1 text-center tabular-nums">
-                          {sold?.saleUnit && sold?.unitsPerPack
-                            ? formatSaleQtyLabel(item.quantity, sold.saleUnit, sold.unitsPerPack)
+                          {(sold?.saleUnit || item.saleUnit) &&
+                          (sold?.unitsPerPack || item.unitsPerPack)
+                            ? formatSaleQtyLabel(
+                                item.quantity,
+                                (sold?.saleUnit || item.saleUnit)!,
+                                (sold?.unitsPerPack || item.unitsPerPack)!
+                              )
                             : item.quantity}
                         </TableCell>
                         <TableCell className="py-1 text-right tabular-nums">

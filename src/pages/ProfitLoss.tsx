@@ -31,6 +31,7 @@ type ProfitLossData = {
   showProfit: boolean;
   summary: {
     grossSales: number;
+    taxCollected?: number;
     discountsTotal?: number;
     saleReturnsTotal: number;
     netSales: number;
@@ -101,10 +102,11 @@ export default function ProfitLoss() {
   const handlePreview = () => {
     if (!data || !s) return;
     const summaryRows = [
-      { line: 'Gross sales', amount: formatMoney(s.grossSales) },
-      { line: 'Discounts given', amount: formatMoney(s.discountsTotal || 0) },
-      { line: 'Sale returns', amount: formatMoney(s.saleReturnsTotal) },
-      { line: 'Net sales', amount: formatMoney(s.netSales) },
+      { line: 'Gross sales (ex-tax, after discounts)', amount: formatMoney(s.grossSales) },
+      { line: 'Tax collected', amount: formatMoney(s.taxCollected || 0) },
+      { line: 'Discounts given (informational)', amount: formatMoney(s.discountsTotal || 0) },
+      { line: 'Sale returns (ex-tax)', amount: formatMoney(s.saleReturnsTotal) },
+      { line: 'Net sales (after returns)', amount: formatMoney(s.netSales) },
       { line: 'Purchases (net stock-in)', amount: formatMoney(s.purchasesTotal) },
       { line: 'Expenses', amount: formatMoney(s.expensesTotal) },
       { line: 'Expiry loss (disposed)', amount: formatMoney(s.expiryLossTotal ?? 0) },
@@ -186,10 +188,11 @@ export default function ProfitLoss() {
               onClick={() => {
                 if (!data || !s) return;
                 const summaryRows = [
-                  { line: 'Gross sales', amount: s.grossSales },
-                  { line: 'Discounts given', amount: s.discountsTotal || 0 },
-                  { line: 'Sale returns', amount: s.saleReturnsTotal },
-                  { line: 'Net sales', amount: s.netSales },
+                  { line: 'Gross sales (ex-tax, after discounts)', amount: s.grossSales },
+                  { line: 'Tax collected', amount: s.taxCollected || 0 },
+                  { line: 'Discounts given (informational)', amount: s.discountsTotal || 0 },
+                  { line: 'Sale returns (ex-tax)', amount: s.saleReturnsTotal },
+                  { line: 'Net sales (after returns)', amount: s.netSales },
                   { line: 'Purchases (stock-in)', amount: s.purchasesTotal },
                   { line: 'Expenses', amount: s.expensesTotal },
                   { line: 'Expiry loss (disposed)', amount: s.expiryLossTotal ?? 0 },
@@ -264,25 +267,32 @@ export default function ProfitLoss() {
       {s && (
         <div
           className={`grid grid-cols-2 md:grid-cols-3 gap-2 shrink-0 ${
-            showProfit ? 'xl:grid-cols-5 2xl:grid-cols-10' : 'xl:grid-cols-4 2xl:grid-cols-8'
+            showProfit ? 'xl:grid-cols-5 2xl:grid-cols-11' : 'xl:grid-cols-4 2xl:grid-cols-9'
           }`}
         >
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Gross Sales</p>
             <p className="text-sm font-bold tabular-nums">{formatMoney(s.grossSales)}</p>
+            <p className="text-[9px] text-muted-foreground">Ex-tax · after discounts</p>
+          </div>
+          <div className="rounded-md border bg-card px-3 py-2">
+            <p className="text-[10px] uppercase font-bold text-muted-foreground">Tax Collected</p>
+            <p className="text-sm font-bold tabular-nums">{formatMoney(s.taxCollected || 0)}</p>
           </div>
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Discounts</p>
             <p className="text-sm font-bold tabular-nums">{formatMoney(s.discountsTotal || 0)}</p>
-            <p className="text-[9px] text-muted-foreground">Already netted in sales</p>
+            <p className="text-[9px] text-muted-foreground">Informational only</p>
           </div>
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Sale Returns</p>
             <p className="text-sm font-bold tabular-nums">{formatMoney(s.saleReturnsTotal)}</p>
+            <p className="text-[9px] text-muted-foreground">Ex-tax</p>
           </div>
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Net Sales</p>
             <p className="text-sm font-bold tabular-nums">{formatMoney(s.netSales)}</p>
+            <p className="text-[9px] text-muted-foreground">After returns</p>
           </div>
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Purchases</p>

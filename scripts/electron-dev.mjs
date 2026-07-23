@@ -9,12 +9,12 @@ const root = path.join(__dirname, '..');
 
 require('../electron/loadEnv.cjs').loadLicenseEnv();
 
-function run(command, args, label) {
+function run(command, args, label, envOverrides = {}) {
   const child = spawn(command, args, {
     cwd: root,
     stdio: 'inherit',
     shell: true,
-    env: process.env,
+    env: { ...process.env, ...envOverrides },
   });
   child.on('exit', (code) => {
     if (code !== 0 && code !== null) {
@@ -39,7 +39,14 @@ async function waitForUrl(url, maxAttempts = 60) {
 }
 
 console.log('Starting Vite (frontend)...');
-run('npx', ['vite'], 'vite');
+// Force development so Vite prebundles react-jsx-dev-runtime with jsxDEV
+// (NODE_ENV=production makes jsxDEV undefined → blank white screen).
+// Keep backend/proxy on 3001 so Electron → Vite → /api login works.
+run('npx', ['vite'], 'vite', {
+  NODE_ENV: 'development',
+  POS_BACKEND_PORT: '3001',
+  VITE_API_PROXY_TARGET: 'http://127.0.0.1:3001',
+});
 
 await waitForUrl('http://localhost:8080');
 
@@ -47,4 +54,7 @@ console.log('Checking native backend modules for Electron...');
 require('./ensure-backend-native.cjs');
 
 console.log('Starting Electron (backend starts automatically)...');
-run('npx', ['electron', '.'], 'electron');
+run('npx', ['electron', '.'], 'electron', {
+  POS_BACKEND_PORT: '3001',
+  PORT: '3001',
+});

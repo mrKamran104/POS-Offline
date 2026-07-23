@@ -172,8 +172,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signUp = async (email: string, password: string, fullName: string) => {
     try {
       const data = await api.register(email, password, fullName, 'cashier');
-      if (!data?.token || !data?.user) {
-        return { error: new Error('Register response missing session token') };
+      if (!data?.user) {
+        return { error: new Error('Register response missing user') };
+      }
+      // Admin-created cashiers no longer receive a session token.
+      if (!data?.token) {
+        return { error: null };
       }
       const newUser = mapApiUser({ ...data.user, fullName, avatarUrl: null });
       const nextLoginAt =

@@ -65,7 +65,8 @@ export type ActionId =
   | 'returns.delete'
   | 'view.profit'
   | 'view.costPrice'
-  | 'discount.apply';
+  | 'discount.apply'
+  | 'pos.wholesale';
 
 export interface UserPermissions {
   pages: PageId[];
@@ -139,7 +140,11 @@ export const ALL_ACTIONS: ActionId[] = [
   'view.profit',
   'view.costPrice',
   'discount.apply',
+  'pos.wholesale',
 ];
+
+/** Pages cashiers must never hold — mirrors backend/permissions.js ADMIN_ONLY_PAGES. */
+export const ADMIN_ONLY_PAGES: PageId[] = ['users', 'templates', 'settings'];
 
 export const ADMIN_PERMISSIONS: UserPermissions = {
   pages: [...ALL_PAGES],
@@ -232,6 +237,7 @@ export const PERMISSION_SECTIONS: {
       { id: 'view.profit', label: 'View profit', hint: 'POS cart, invoices, margins' },
       { id: 'view.costPrice', label: 'View cost / trade price', hint: 'Trade price & margins' },
       { id: 'discount.apply', label: 'Apply discounts', hint: 'Discount field on POS' },
+      { id: 'pos.wholesale', label: 'Wholesale prices', hint: 'Switch POS to wholesale rates' },
     ],
   },
 ];
@@ -271,7 +277,7 @@ export function resolvePermissions(
 
   if (custom && Array.isArray(custom.pages) && Array.isArray(custom.actions)) {
     return {
-      pages: custom.pages.filter((p) => ALL_PAGES.includes(p)),
+      pages: custom.pages.filter((p) => ALL_PAGES.includes(p) && !ADMIN_ONLY_PAGES.includes(p)),
       actions: custom.actions.filter((a) => ALL_ACTIONS.includes(a)),
     };
   }
@@ -353,7 +359,7 @@ export function getDefaultRoute(
   for (const page of pages) {
     if (PAGE_ROUTES[page]) return PAGE_ROUTES[page]!;
   }
-  return '/auth';
+  return '/profile';
 }
 
 export function getPageForPath(pathname: string): PageId | undefined {
@@ -365,7 +371,9 @@ export function parseUserPermissions(raw: unknown): UserPermissions | null {
   const data = raw as { pages?: unknown; actions?: unknown };
   if (!Array.isArray(data.pages) || !Array.isArray(data.actions)) return null;
   return {
-    pages: data.pages.filter((p): p is PageId => ALL_PAGES.includes(p as PageId)),
+    pages: data.pages.filter(
+      (p): p is PageId => ALL_PAGES.includes(p as PageId) && !ADMIN_ONLY_PAGES.includes(p as PageId)
+    ),
     actions: data.actions.filter((a): a is ActionId => ALL_ACTIONS.includes(a as ActionId)),
   };
 }

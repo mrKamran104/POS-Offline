@@ -7,6 +7,7 @@ import {
   InvoiceSettingsContext,
   type InvoiceSettingsContextType,
 } from '@/contexts/invoiceSettingsContextBase';
+import { useAuth } from '@/contexts/AuthContext';
 
 const defaultSettings: InvoiceSettings = {
   id: '',
@@ -19,6 +20,7 @@ const defaultSettings: InvoiceSettings = {
 };
 
 export function InvoiceSettingsProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
   const [settings, setSettings] = useState<InvoiceSettings>(defaultSettings);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -49,11 +51,15 @@ export function InvoiceSettingsProvider({ children }: { children: ReactNode }) {
     setLoading(false);
   }, []);
 
+  // Refetch when user signs in (provider mounts above routes; first fetch often 401).
   useEffect(() => {
+    if (!user?.id) {
+      setLoading(false);
+      return;
+    }
     void fetchSettings();
-  }, [fetchSettings]);
+  }, [user?.id, fetchSettings]);
 
-  // License gate can block the first fetch (402). Reload after activate/validate.
   useEffect(() => {
     const onUnlocked = () => {
       void fetchSettings();

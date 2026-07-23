@@ -3,7 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 /** Bump when adding a new migration below */
-export const CURRENT_SCHEMA_VERSION = 31;
+export const CURRENT_SCHEMA_VERSION = 32;
 
 function getSchemaVersion(db) {
   const table = db
@@ -944,6 +944,15 @@ function migrationV31(db) {
   console.log('Migration v31: products.location (shelf / rack / bin)');
 }
 
+function migrationV32(db) {
+  const cols = db.prepare('PRAGMA table_info(invoices)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('created_by')) {
+    db.exec(`ALTER TABLE invoices ADD COLUMN created_by TEXT`);
+  }
+  console.log('Migration v32: invoices.created_by (cashier for thermal print)');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -976,6 +985,7 @@ const MIGRATIONS = {
   29: migrationV29,
   30: migrationV30,
   31: migrationV31,
+  32: migrationV32,
 };
 
 /**
