@@ -34,11 +34,46 @@ function readLicenseServerUrl() {
   return DEFAULT_SERVER;
 }
 
-function fetchPublicKey(url) {
+function readPosRegistrationKey() {
+  if (process.env.POS_REGISTRATION_KEY) {
+    return process.env.POS_REGISTRATION_KEY.split(',')[0].trim();
+  }
+
+  const envFile = path.join(root, '.env.license');
+  if (!fs.existsSync(envFile)) return '';
+
+  const lines = fs.readFileSync(envFile, 'utf8').split('\n');
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    const eq = trimmed.indexOf('=');
+    if (eq === -1) continue;
+
+    const key = trimmed.slice(0, eq).trim();
+    if (key !== 'POS_REGISTRATION_KEY') continue;
+
+    let value = trimmed.slice(eq + 1).trim();
+
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+
+    return value.split(',')[0].trim();
+  }
+
+  return '';
+}
+
+function fetchPublicKey(url, registrationKey) {
   return new Promise((resolve, reject) => {
     const lib = url.startsWith('https') ? https : http;
     lib
-      .get(url, (res) => {
+      .get(url, { headers: { 'x-pos-api-key': registrationKey } }, (res) => {
         let raw = '';
         res.on('data', (chunk) => {
           raw += chunk;
@@ -59,9 +94,10 @@ async function main() {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
 
   const base = readLicenseServerUrl();
+  const registrationKey = readPosRegistrationKey();
   const url = `${base}/api/v1/public-key`;
   console.log(`Fetching public key from ${url} …`);
-  const pem = await fetchPublicKey(url);
+  const pem = await fetchPublicKey(url, registrationKey);
   if (!pem.includes('BEGIN PUBLIC KEY')) {
     throw new Error('License server did not return a valid PEM public key');
   }
