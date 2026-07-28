@@ -1,5 +1,5 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
@@ -70,19 +70,27 @@ export default function ProfitLoss() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
 
+  // Guards against a stale (superseded) request overwriting fresher data when the
+  // user changes filters again before the first response arrives.
+  const requestIdRef = useRef(0);
+
   const load = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setCategoryFilter(null);
     try {
-      setData((await api.getProfitLossReport({ from, to, tz: timezone })) as ProfitLossData);
+      const result = (await api.getProfitLossReport({ from, to, tz: timezone })) as ProfitLossData;
+      if (requestIdRef.current === requestId) setData(result);
     } catch (error: unknown) {
-      toast({
-        title: 'Failed to load profit / loss',
-        description: getErrorMessage(error),
-        variant: 'destructive',
-      });
+      if (requestIdRef.current === requestId) {
+        toast({
+          title: 'Failed to load profit / loss',
+          description: getErrorMessage(error),
+          variant: 'destructive',
+        });
+      }
     } finally {
-      setLoading(false);
+      if (requestIdRef.current === requestId) setLoading(false);
     }
   }, [from, to, timezone, toast]);
 

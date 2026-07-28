@@ -19,7 +19,7 @@ type Props = {
   /** Used to format strip + loose qty when pack size is known. */
   product?: Pick<Product, 'unit' | 'packSize' | 'unitsPerPack'> | null;
   batches: ProductBatch[];
-  formatDate: (value: string, mode?: 'short' | 'long' | 'datetime') => string;
+  formatDate: (value: string, mode?: 'short' | 'long' | 'datetime' | 'date') => string;
   /** Shop calendar YYYY-MM-DD for expiry vs browser TZ. */
   shopTodayKey?: string;
   managerPinConfigured?: boolean;

@@ -306,10 +306,12 @@ export const api = {
     packSize?: string;
     unitsPerPack?: number;
     looseQty?: number;
-    costPrice: number;
+    // Omitted for IMEI-tracked / batch-locked items — backend derives stock from
+    // units/batches, and cost is left unset when the caller can't view cost price.
+    costPrice?: number;
     sellingPrice: number;
     wholesalePrice?: number;
-    stock: number;
+    stock?: number;
     reorderLevel?: number;
     maxStock?: number;
     category?: string;

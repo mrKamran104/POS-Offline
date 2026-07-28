@@ -39,7 +39,7 @@ export type ExpiryChip = {
 
 export function posExpiryChip(
   expiryDate: string | null | undefined,
-  formatDate: (v: string, mode?: 'short' | 'long' | 'datetime') => string,
+  formatDate: (v: string, mode?: 'short' | 'long' | 'datetime' | 'date') => string,
   warnDays = 30
 ): ExpiryChip | null {
   const { status, days } = getExpiryStatus(expiryDate, warnDays);

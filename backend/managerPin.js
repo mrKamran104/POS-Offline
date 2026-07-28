@@ -104,7 +104,11 @@ export function verifyManagerPin(db, readTemplateConfig, pin) {
  * @returns {{ ok: true } | { ok: false, status: number, error: string, locked?: boolean, fails?: number }}
  */
 export function attemptManagerPin(db, readTemplateConfig, pin, userId) {
-  const uid = userId || 'anon';
+  // Scoped globally (not per-user): there is a single shared manager PIN for the
+  // whole shop, so per-user keying would let each cashier account run its own
+  // independent 5-attempt budget against the same PIN — defeating the lockout.
+  void userId;
+  const uid = 'manager-pin';
   const now = Date.now();
   const state = managerPinAttempts.get(uid);
   if (state?.lockedUntil && now < state.lockedUntil) {

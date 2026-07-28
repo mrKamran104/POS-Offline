@@ -16,6 +16,9 @@ type Props = {
   emptyLabel?: string;
   /** When true, expired in-stock items are not selectable. */
   enforceExpiry?: boolean;
+  /** When true, a manager PIN can override the expiry block — let the click through
+   * to `onPick` so it can open that override flow (same as typing the code + Enter). */
+  managerPinConfigured?: boolean;
   /** Shop calendar YYYY-MM-DD — expiry checks use shop TZ, not browser local. */
   shopTodayKey?: string;
   /** Pharmacy edition: generic-first name, Medicine/MRP labels. */
@@ -38,6 +41,7 @@ export function VirtualProductLookup({
   onPick,
   emptyLabel = 'No items found',
   enforceExpiry = false,
+  managerPinConfigured = false,
   shopTodayKey,
   pharmacyMode = false,
   showExpiry = false,
@@ -89,7 +93,9 @@ export function VirtualProductLookup({
           const out = isPosOutOfStock(product);
           const expired = enforceExpiry && isExpiredProduct(product.expiryDate, shopTodayKey);
           const missingExpiry = enforceExpiry && isMissingExpiry(product.expiryDate);
-          const blocked = out || expired || missingExpiry;
+          // A manager PIN can override the expiry block (same as typing the code +
+          // Enter) — only hard-disable the row for genuine out-of-stock.
+          const blocked = out || ((expired || missingExpiry) && !managerPinConfigured);
           const price = getUnitPrice(product, priceMode);
           const pack = resolvePackQty(product);
           const stockLabel = out

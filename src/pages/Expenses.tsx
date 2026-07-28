@@ -1,5 +1,5 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
@@ -124,7 +124,12 @@ export default function Expenses() {
     setNotes('');
   }, [todayKey]);
 
+  // Guards against a stale (superseded) request overwriting fresher data when the
+  // user changes filters again before the first response arrives.
+  const requestIdRef = useRef(0);
+
   const load = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     try {
       const res = (await api.getExpenses({
@@ -133,6 +138,7 @@ export default function Expenses() {
         category: filterCategory !== 'all' ? filterCategory : undefined,
         method: filterMethod !== 'all' ? filterMethod : undefined,
       })) as ExpenseListResponse | Expense[];
+      if (requestIdRef.current !== requestId) return;
       // Back-compat if server still returns a bare array
       if (Array.isArray(res)) {
         setRows(res);
@@ -152,13 +158,15 @@ export default function Expenses() {
         setTotals(res.totals || null);
       }
     } catch (error: unknown) {
-      toast({
-        title: 'Failed to load expenses',
-        description: getErrorMessage(error),
-        variant: 'destructive',
-      });
+      if (requestIdRef.current === requestId) {
+        toast({
+          title: 'Failed to load expenses',
+          description: getErrorMessage(error),
+          variant: 'destructive',
+        });
+      }
     } finally {
-      setLoading(false);
+      if (requestIdRef.current === requestId) setLoading(false);
     }
   }, [from, to, filterCategory, filterMethod, toast]);
 
@@ -370,7 +378,7 @@ export default function Expenses() {
               onClick={handlePreview}
             >
               <Eye className="h-3.5 w-3.5 mr-1" />
-              Print
+              Preview
             </Button>
             <Button
               type="button"
@@ -381,7 +389,7 @@ export default function Expenses() {
               onClick={handleCsv}
             >
               <Download className="h-3.5 w-3.5 mr-1" />
-              CSV
+              Export CSV
             </Button>
             {canSave ? (
               <Button

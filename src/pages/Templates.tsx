@@ -1,4 +1,12 @@
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, useDeferredValue } from 'react';
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useDeferredValue,
+  useCallback,
+} from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
@@ -227,7 +235,7 @@ export default function TemplatesPage() {
     );
   }, [savedSnapshot, companyForm, templateForm, logoDirty]);
 
-  const syncFormFromServer = () => {
+  const syncFormFromServer = useCallback(() => {
     setCompanyForm(
       clampCompanyFields({
         companyName: settings.companyName || '',
@@ -239,7 +247,7 @@ export default function TemplatesPage() {
     );
     setTemplateForm(clampTemplateConfig(mergePrintTemplate(settings.templateConfig)));
     setHydrated(true);
-  };
+  }, [settings]);
 
   // Fresh sync when this page opens.
   useLayoutEffect(() => {
@@ -250,7 +258,7 @@ export default function TemplatesPage() {
 
     syncFormFromServer();
     hydratedForRef.current = hydrateKey;
-  }, [mountId, pageRestoreTick, loading, loadError, settings]);
+  }, [mountId, pageRestoreTick, loading, loadError, settings, syncFormFromServer]);
 
   useLayoutEffect(() => {
     if (aboutLoading || aboutLoadError || !hydrated) return;
@@ -385,6 +393,16 @@ export default function TemplatesPage() {
       ),
     [deferredSettings, deferredLogo]
   );
+
+  // Must run before any early return below (Rules of Hooks — same hooks every render).
+  const selectedPrinterLabel = useMemo(() => {
+    const name = templateForm.thermal.printerName?.trim();
+    if (!name) {
+      const def = printers.find((p) => p.isDefault);
+      return def?.displayName || 'System default';
+    }
+    return printers.find((p) => p.name === name)?.displayName || name;
+  }, [templateForm.thermal.printerName, printers]);
 
   if (!loading && !allowed) {
     return <Navigate to="/pos" replace />;
@@ -535,15 +553,6 @@ export default function TemplatesPage() {
       : activeTab === 'a4'
         ? 'A4 Invoice'
         : 'A4 Sales Report';
-
-  const selectedPrinterLabel = useMemo(() => {
-    const name = templateForm.thermal.printerName?.trim();
-    if (!name) {
-      const def = printers.find((p) => p.isDefault);
-      return def?.displayName || 'System default';
-    }
-    return printers.find((p) => p.name === name)?.displayName || name;
-  }, [templateForm.thermal.printerName, printers]);
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">

@@ -435,14 +435,14 @@ export default function Products() {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
-  const handleClear = () => {
+  const handleClear = useCallback(() => {
     setSelectedId(null);
     setSelectedProduct(null);
     setBatches([]);
     setBatchesLoadFailed(false);
     setForm({ ...EMPTY_FORM, reorderLevel: String(defaultReorderLevel) });
     setTimeout(() => nameRef.current?.focus(), 50);
-  };
+  }, [defaultReorderLevel]);
 
   const loadItem = async (product: Product) => {
     setSelectedId(product.id);
@@ -674,6 +674,7 @@ export default function Products() {
     loadBatches,
     loadCategories,
     loadCompanies,
+    handleClear,
   ]);
 
   const handleDelete = async () => {
@@ -739,7 +740,7 @@ export default function Products() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeTab, confirmDelete, handleSave]);
+  }, [activeTab, confirmDelete, handleSave, handleClear]);
 
   const tabMeta =
     activeTab === 'rates'

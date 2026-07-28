@@ -594,17 +594,19 @@ export default function StockAdjust() {
           <span className="text-xs font-bold uppercase text-muted-foreground">
             Adjustment Log · {rows.length}
           </span>
-          <div className="relative flex-1 min-w-[140px] max-w-[220px]">
-            <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <div className="relative flex-1 min-w-[220px] max-w-none">
+            <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={logSearch}
               onChange={(e) => setLogSearch(e.target.value)}
               placeholder="Filter log…"
-              className="h-7 pl-7 text-xs"
+              className="h-9 pl-8 text-sm"
             />
           </div>
           <div className="w-[160px]">
             <AppSelect
+              className="h-9"
+              variant="filter"
               value={logReason || ''}
               onChange={setLogReason}
               options={HISTORY_REASON_OPTIONS}

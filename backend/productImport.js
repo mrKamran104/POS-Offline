@@ -239,7 +239,9 @@ export function rowsFromCsvText(text) {
       genericName: pickCell(cells, colMap.genericName),
       company: pickCell(cells, colMap.company),
       packSize: pickCell(cells, colMap.packSize),
-      unit: has('unit') ? pickCell(cells, colMap.unit) || 'Pcs' : '',
+      // Raw cell value only (blank stays blank) — callers decide the 'Pcs' default
+      // at point of use so a blank cell on an upsert can be told apart from "Pcs".
+      unit: pickCell(cells, colMap.unit),
       category: pickCell(cells, colMap.category),
       location: pickCell(cells, colMap.location),
       costPrice: has('costPrice') ? parseOptionalNumber(costRaw) : null,
@@ -255,25 +257,15 @@ export function rowsFromCsvText(text) {
       expiryInvalid: Boolean(expiryRaw) && !normalizeExpiry(expiryRaw),
       reorderLevel: has('reorderLevel') ? parseOptionalNumber(pickCell(cells, colMap.reorderLevel)) : null,
       trackImei: has('trackImei') ? parseOptionalYesNo(trackImeiRaw) : null,
+      // Raw cell blankness (not just column presence) decides "leave unchanged on
+      // upsert" — modelKeyRaw/compatibleRaw normalize a blank cell to '' / '[]',
+      // which would otherwise look like an explicit "clear this field" value.
       modelKey: has('modelKey') ? normalizeModelKey(modelKeyRaw) : null,
+      modelKeyProvided: has('modelKey') && Boolean(modelKeyRaw),
       compatibleModels: has('compatibleModels')
         ? stringifyCompatibleModels(compatibleRaw)
         : null,
-      present: {
-        barcode: has('barcode'),
-        barcodeAlt: has('barcodeAlt'),
-        genericName: has('genericName'),
-        company: has('company'),
-        packSize: has('packSize'),
-        unit: has('unit'),
-        category: has('category'),
-        location: has('location'),
-        batchNo: has('batchNo'),
-        expiryDate: has('expiryDate'),
-        trackImei: has('trackImei'),
-        modelKey: has('modelKey'),
-        compatibleModels: has('compatibleModels'),
-      },
+      compatibleModelsProvided: has('compatibleModels') && Boolean(compatibleRaw),
     });
   }
   return { headers, rows };
@@ -365,10 +357,14 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
         else sku = sku.toUpperCase();
 
         const existing = db.prepare('SELECT * FROM products WHERE sku = ?').get(sku);
+        // Blank cell on an upsert row leaves the existing reorder level alone; the
+        // shop default only applies when creating a brand-new product.
         const reorderLevel =
           row.reorderLevel != null
             ? Math.max(0, Math.floor(row.reorderLevel))
-            : defaultReorder;
+            : existing
+              ? Number(existing.reorder_level) || 0
+              : defaultReorder;
 
         if (existing) {
           if (mode === 'create') {
@@ -376,10 +372,15 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
             continue;
           }
 
-          const mergeText = (present, next, prev) => (present ? String(next ?? '') : prev || '');
-          const unit = mergeText(row.present?.unit, row.unit || 'Pcs', existing.unit) || 'Pcs';
+          // Blank cell (not just a missing column) leaves the existing value alone —
+          // matches the "blank cell → unchanged" convention used for numeric fields.
+          const mergeText = (next, prev) => {
+            const trimmed = String(next ?? '').trim();
+            return trimmed || prev || '';
+          };
+          const unit = mergeText(row.unit, existing.unit) || 'Pcs';
           let unitsPerPack = resolveImportPack({ ...row, unit });
-          if (!row.present?.unit && row.unitsPerPack == null) {
+          if (!row.unit && row.unitsPerPack == null) {
             unitsPerPack = Number(existing.units_per_pack) || resolveUnitsPerPack(existing) || 0;
           }
           if (isStripLikeUnit(unit) && unitsPerPack < 2) {
@@ -398,7 +399,7 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
           const prevStock = Number(existing.stock) || 0;
           const prevLoose = Number(existing.loose_qty) || 0;
 
-          if (hasBatches && row.present?.unit && String(unit) !== String(existing.unit)) {
+          if (hasBatches && row.unit && String(unit) !== String(existing.unit)) {
             result.errors.push({
               rowNum: row.rowNum,
               message: 'Cannot change unit while batch stock exists — clear stock via Stock Adjust first',
@@ -462,12 +463,12 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
 
           assertBarcodeUnique(
             db,
-            row.present?.barcode ? row.barcode : existing.barcode,
+            row.barcode ? row.barcode : existing.barcode,
             existing.id
           );
           assertBarcodeUnique(
             db,
-            row.present?.barcodeAlt ? row.barcodeAlt : existing.barcode_alt,
+            row.barcodeAlt ? row.barcodeAlt : existing.barcode_alt,
             existing.id
           );
 
@@ -492,10 +493,10 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
 
           const trackImeiOn =
             row.trackImei != null ? row.trackImei : Boolean(Number(existing.track_imei));
-          const modelKeyToStore = row.present?.modelKey
+          const modelKeyToStore = row.modelKeyProvided
             ? row.modelKey || ''
             : existing.model_key || '';
-          const compatibleToStore = row.present?.compatibleModels
+          const compatibleToStore = row.compatibleModelsProvided
             ? row.compatibleModels || '[]'
             : existing.compatible_models || '[]';
           const stockFinal = trackImeiOn ? prevStock : stockToStore;
@@ -504,12 +505,12 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
 
           updateStmt.run(
             row.name,
-            mergeText(row.present?.barcode, row.barcode, existing.barcode),
-            mergeText(row.present?.barcodeAlt, row.barcodeAlt, existing.barcode_alt),
+            mergeText(row.barcode, existing.barcode),
+            mergeText(row.barcodeAlt, existing.barcode_alt),
             unit,
-            mergeText(row.present?.company, row.company, existing.company),
-            mergeText(row.present?.genericName, row.genericName, existing.generic_name),
-            mergeText(row.present?.packSize, row.packSize, existing.pack_size),
+            mergeText(row.company, existing.company),
+            mergeText(row.genericName, existing.generic_name),
+            mergeText(row.packSize, existing.pack_size),
             packFinal,
             looseFinal,
             costToStore,
@@ -517,10 +518,10 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
             wholesaleToStore,
             stockFinal,
             reorderLevel,
-            mergeText(row.present?.category, row.category, existing.category),
-            mergeText(row.present?.location, row.location, existing.location),
-            mergeText(row.present?.batchNo, row.batchNo, existing.batch_no),
-            row.present?.expiryDate ? row.expiryDate : existing.expiry_date ?? null,
+            mergeText(row.category, existing.category),
+            mergeText(row.location, existing.location),
+            mergeText(row.batchNo, existing.batch_no),
+            row.expiryProvided ? row.expiryDate : existing.expiry_date ?? null,
             trackImeiOn ? 1 : 0,
             modelKeyToStore,
             compatibleToStore,

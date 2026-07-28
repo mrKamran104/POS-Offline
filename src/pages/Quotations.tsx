@@ -182,14 +182,13 @@ export default function Quotations() {
   }, [searchTerm, mergeProducts]);
 
   const addProduct = (product: Product, qty = 1) => {
+    // New lines always start at strip level; user can switch a line to loose afterward
+    // via toggleLineUnit, which recomputes price/cost for that unit itself.
     const pack = resolvePackQty(product);
     const saleUnit: SaleUnit = 'strip';
     const stripCatalog = product.sellingPrice;
     const price = unitPrice(stripCatalog, saleUnit, pack);
-    const cost =
-      pack && pack > 1 && saleUnit === 'loose'
-        ? (product.costPrice || 0) / pack
-        : product.costPrice || 0;
+    const cost = product.costPrice || 0;
 
     setLines((prev) => {
       const existing = prev.find(

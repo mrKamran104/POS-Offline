@@ -1,5 +1,5 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -110,29 +110,35 @@ export default function AuditReport() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
 
+  // Guards against a stale (superseded) request overwriting fresher data when the
+  // user changes filters again before the first response arrives.
+  const requestIdRef = useRef(0);
+
   const load = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setSelectedId(null);
     try {
-      setData(
-        (await api.getAuditReport({
-          from: from || undefined,
-          to: to || undefined,
-          entity: entity || undefined,
-          action: action || undefined,
-          q: q.trim() || undefined,
-          limit: 500,
-          tz: timezone,
-        })) as AuditData
-      );
+      const result = (await api.getAuditReport({
+        from: from || undefined,
+        to: to || undefined,
+        entity: entity || undefined,
+        action: action || undefined,
+        q: q.trim() || undefined,
+        limit: 500,
+        tz: timezone,
+      })) as AuditData;
+      if (requestIdRef.current === requestId) setData(result);
     } catch (error: unknown) {
-      toast({
-        title: 'Failed to load audit trail',
-        description: getErrorMessage(error),
-        variant: 'destructive',
-      });
+      if (requestIdRef.current === requestId) {
+        toast({
+          title: 'Failed to load audit trail',
+          description: getErrorMessage(error),
+          variant: 'destructive',
+        });
+      }
     } finally {
-      setLoading(false);
+      if (requestIdRef.current === requestId) setLoading(false);
     }
   }, [from, to, entity, action, q, timezone, toast]);
 

@@ -55,12 +55,12 @@ export function getInvoicePaymentSplit(
 ): PaymentSplit {
   const total = Number(inv.total) || 0;
   let cash = Number(inv.cashAmount) || 0;
-  let card = Number(inv.cardAmount) || 0;
-  let credit = Number(inv.creditAmount) || 0;
-  let bank = Number(inv.bankAmount) || 0;
-  let cheque = Number(inv.chequeAmount) || 0;
-  let jazzcash = Number(inv.jazzcashAmount) || 0;
-  let easypaisa = Number(inv.easypaisaAmount) || 0;
+  const card = Number(inv.cardAmount) || 0;
+  const credit = Number(inv.creditAmount) || 0;
+  const bank = Number(inv.bankAmount) || 0;
+  const cheque = Number(inv.chequeAmount) || 0;
+  const jazzcash = Number(inv.jazzcashAmount) || 0;
+  const easypaisa = Number(inv.easypaisaAmount) || 0;
 
   const sum = cash + card + credit + bank + cheque + jazzcash + easypaisa;
   if (sum <= 0 && total > 0) {

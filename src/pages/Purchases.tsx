@@ -398,7 +398,25 @@ export default function Purchases() {
   const addProductLine = useCallback(
     (product: Product, qty = 1) => {
       setLines((prev) => {
-        const existing = prev.find((l) => l.productId === product.id);
+        // Only merge into an existing line when batch/expiry/trade price already
+        // match — otherwise a second scan of the same SKU (different batch or
+        // supplier price) would silently discard the new batch's cost/expiry.
+        const rawCost = product.costPrice;
+        const hasVisibleCost =
+          canViewCostPrice &&
+          rawCost != null &&
+          Number.isFinite(Number(rawCost)) &&
+          Number(rawCost) > 0;
+        const tradePrice = hasVisibleCost ? Number(rawCost) : 0;
+        const batchNo = product.batchNo || '';
+        const expiryDate = product.expiryDate || '';
+        const existing = prev.find(
+          (l) =>
+            l.productId === product.id &&
+            (l.batchNo || '') === batchNo &&
+            (l.expiryDate || '') === expiryDate &&
+            Math.abs((Number(l.tradePrice) || 0) - tradePrice) < 0.001
+        );
         if (existing) {
           return prev.map((l) => {
             if (l.key !== existing.key) return l;
@@ -410,13 +428,6 @@ export default function Purchases() {
             return { ...next, total: lineBillAmount(next) };
           });
         }
-        const rawCost = product.costPrice;
-        const hasVisibleCost =
-          canViewCostPrice &&
-          rawCost != null &&
-          Number.isFinite(Number(rawCost)) &&
-          Number(rawCost) > 0;
-        const tradePrice = hasVisibleCost ? Number(rawCost) : 0;
         const draft: Line = {
           key: newKey(),
           productId: product.id,
@@ -427,8 +438,8 @@ export default function Purchases() {
           looseQty: 0,
           tradePrice,
           total: 0,
-          batchNo: product.batchNo || '',
-          expiryDate: product.expiryDate || '',
+          batchNo,
+          expiryDate,
           // Never auto-check Update TP when cost is redacted/unknown — that would wipe master TP to 0.
           updateTradePrice: hasVisibleCost,
           unit: product.unit,

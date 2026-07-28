@@ -32,6 +32,7 @@ import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
+import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { BatchPickDialog } from '@/components/pos/BatchPickDialog';
 import type { Product, ProductBatch, Purchase, PurchaseItem, PurchaseReturn } from '@/types/pos';
 import { cn } from '@/lib/utils';
@@ -119,8 +120,8 @@ export function PurchaseReturnsPanel({
   const { suppliers, purchases, products, mergeProducts, patchProductStock, ensureLoaded } =
     usePOS();
   const { can, isAdmin } = usePermissions();
-  const { formatMoney, formatDate, showBatchExpiry } = useShopLocale();
-  const { dayClosed } = useDayClosedStatus();
+  const { formatMoney, formatDate, showBatchExpiry, dateKey } = useShopLocale();
+  const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { toast } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
   const savingRef = useRef(false);
@@ -231,7 +232,7 @@ export function PurchaseReturnsPanel({
     setLines(
       p.items.map((item) => {
         const product = products.find((x) => x.id === item.productId);
-        const pack = resolvePackQty(product) || Number(product?.unitsPerPack) || Number(item.unitsPerPack) || 0;
+        const pack = resolvePackQty(product) || Number(product?.unitsPerPack) || 0;
         const draft: Line = {
           key: newKey(),
           productId: item.productId,
@@ -543,19 +544,20 @@ export function PurchaseReturnsPanel({
   const handleDelete = async () => {
     if (!deleteTarget || !can('purchaseReturns.delete')) return;
     if (deletingRef.current) return;
-    if (dayClosed) {
-      if (!isAdmin) {
-        toast({
-          title: 'Day already closed',
-          description: 'Deleting is blocked until an admin reopens Day Close.',
-          variant: 'destructive',
-        });
-        return;
-      }
+    const recordDate = deleteTarget.createdAt ? dateKey(deleteTarget.createdAt) : '';
+    if (recordDate) {
+      const ok = await assertRecordDateOpen(recordDate, isAdmin, toast, {
+        enableDayClose,
+        actionLabel: 'Deleting',
+      });
+      if (!ok) return;
+    } else if (dayClosed && !isAdmin) {
       toast({
         title: 'Day already closed',
-        description: 'Delete will still run — reopen the day from Day Close if needed.',
+        description: 'Deleting is blocked until an admin reopens Day Close.',
+        variant: 'destructive',
       });
+      return;
     }
     deletingRef.current = true;
     try {

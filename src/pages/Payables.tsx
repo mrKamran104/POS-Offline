@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -97,6 +97,10 @@ function SupplierPayablesContent({
   const [payMethod, setPayMethod] = useState<SupplierPaymentMethod>('cash');
   const [payNotes, setPayNotes] = useState('');
   const [paying, setPaying] = useState(false);
+  // Synchronous lock — `paying` state only flips on the next render, so a double
+  // F9/click in the same tick can both slip past a state-only guard and create
+  // two supplier_payments for the same amount.
+  const payingRef = useRef(false);
   const [deletePaymentId, setDeletePaymentId] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
@@ -180,7 +184,7 @@ function SupplierPayablesContent({
   };
 
   const handlePay = useCallback(async () => {
-    if (!selectedId || !can('payables.pay') || !ledger || paying) return;
+    if (!selectedId || !can('payables.pay') || !ledger || paying || payingRef.current) return;
     const amount = parseFloat(payAmount);
     if (!amount || amount <= 0) {
       toast({ title: 'Enter a valid amount', variant: 'destructive' });
@@ -212,6 +216,7 @@ function SupplierPayablesContent({
         description: 'Payment will still save — reopen day close if needed.',
       });
     }
+    payingRef.current = true;
     setPaying(true);
     try {
       await api.createSupplierPayment({
@@ -235,6 +240,7 @@ function SupplierPayablesContent({
         variant: 'destructive',
       });
     } finally {
+      payingRef.current = false;
       setPaying(false);
     }
   }, [

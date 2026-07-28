@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { api } from '@/lib/api';
@@ -92,7 +92,7 @@ export default function Users() {
   const cashierCount = users.filter((u) => u.role === 'cashier').length;
   const canAddCashier = users.length < MAX_USERS && cashierCount < MAX_CASHIERS;
 
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async () => {
     setLoading(true);
     try {
       const data = await api.getUsers();
@@ -106,13 +106,13 @@ export default function Users() {
       });
     }
     setLoading(false);
-  };
+  }, [toast]);
 
   useEffect(() => {
     if (isAdmin) {
       fetchUsers();
     }
-  }, [isAdmin]);
+  }, [isAdmin, fetchUsers]);
 
   const accessSummary = useMemo(() => {
     return users.map((user) => {

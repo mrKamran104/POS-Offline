@@ -309,7 +309,10 @@ export default function DayClosePage() {
   };
 
   const pickBusinessDate = (next: string) => {
-    setDate(next);
+    const today = todayKey();
+    // Never let the date picker land on a future shop calendar day — closing one
+    // would silently lock cashiers out of POS once that date arrives.
+    setDate(next && next > today ? today : next);
     setClosingCash('');
   };
 
@@ -328,6 +331,7 @@ export default function DayClosePage() {
             <Input
               type="date"
               value={date}
+              max={todayKey()}
               onChange={(e) => pickBusinessDate(e.target.value)}
               className="h-8 w-[10.5rem]"
             />

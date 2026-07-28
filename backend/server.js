@@ -2600,8 +2600,8 @@ function mapInvoice(row, perms, extras = {}) {
   let createdByName = extras.createdByName;
   if (createdByName == null && createdBy) {
     try {
-      const u = db.prepare('SELECT name FROM users WHERE id = ?').get(createdBy);
-      createdByName = u?.name || '';
+      const u = db.prepare('SELECT full_name FROM users WHERE id = ?').get(createdBy);
+      createdByName = u?.full_name || '';
     } catch {
       createdByName = '';
     }
@@ -3313,7 +3313,7 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
         customerName,
         JSON.stringify(storedItems),
         subtotal,
-        discount,
+        discountNum,
         Math.max(0, taxAmount),
         total,
         serverProfit,
@@ -3419,7 +3419,10 @@ app.delete('/api/invoices/:id', attachUser, requireAction('invoices.delete'), (r
     const tx = db.transaction(() => {
       for (const item of items) {
         if (!item.productId || !item.quantity) continue;
-        if (batchMode && Array.isArray(item.batchAllocations) && item.batchAllocations.length > 0) {
+        if (item.unitId) {
+          // IMEI-tracked handset: restore the exact unit to stock (not batch/pack math).
+          restoreProductUnit(db, item.unitId);
+        } else if (batchMode && Array.isArray(item.batchAllocations) && item.batchAllocations.length > 0) {
           restoreBatchAllocations(db, item.batchAllocations, item.productId);
         } else if (batchMode) {
           restoreSaleReturn(db, item, item.quantity);
@@ -3714,6 +3717,7 @@ app.post('/api/returns', attachUser, requireAction('returns.create'), (req, res)
           total: lineTotal,
           saleUnit: sold.saleUnit,
           unitsPerPack: sold.unitsPerPack,
+          unitId: sold.unitId,
           // Exact restore slices filled below after restoreSaleReturn.
           batchAllocations: undefined,
           _alreadyReturned: alreadyReturned,
@@ -3736,25 +3740,27 @@ app.post('/api/returns', attachUser, requireAction('returns.create'), (req, res)
       );
       const tax = proportionalReturnTax(invoice, subtotal);
       const total = Math.round((subtotal - discount + tax) * 100) / 100;
-      const invSub = Number(invoice.subtotal) || 0;
-      const invProfit = Number(invoice.profit) || 0;
-      let profitReversed = 0;
-      if (invSub > 0 && invProfit !== 0) {
-        profitReversed = Math.round((subtotal / invSub) * invProfit * 100) / 100;
-      } else {
-        profitReversed = returnItems.reduce((sum, i) => {
-          const rev = Number(i.total) || 0;
+      // Per-line profit reversal (matches item-profit report), not a whole-invoice
+      // proportional shortcut — a mixed-margin basket returning its low-margin line
+      // must not reverse a high-margin share of profit it never actually had.
+      const profitReversed = Math.round(
+        returnItems.reduce((sum, i) => {
+          const rev = invoiceLineNetRevenue(i, invoice);
           const cogs = invoiceLineCogs(i);
           return sum + (rev - cogs);
-        }, 0);
-      }
+        }, 0) * 100
+      ) / 100;
 
       const returnNumber = nextPrefixedNumber(db, 'returns', 'return_number', 'RET');
 
       for (const item of returnItems) {
         const sold = item._sold;
         const already = item._alreadyReturned || 0;
-        if (batchMode && sold) {
+        if (sold?.unitId) {
+          // IMEI-tracked handset: restore the exact unit to stock (not batch/pack math).
+          restoreProductUnit(db, sold.unitId);
+          item.batchAllocations = [];
+        } else if (batchMode && sold) {
           item.batchAllocations = restoreSaleReturn(db, sold, item.quantity, already);
         } else {
           const productRow = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
@@ -3838,6 +3844,18 @@ app.delete('/api/returns/:id', attachUser, requireAction('returns.delete'), (req
     const batchMode = isBatchInventoryEnabled(db);
     const tx = db.transaction(() => {
       for (const item of items) {
+        if (item.unitId) {
+          // IMEI-tracked handset: mark the exact unit sold again (reverse of the return restore).
+          const unit = db.prepare('SELECT * FROM product_units WHERE id = ?').get(item.unitId);
+          if (unit && unit.status !== 'sold') {
+            db.prepare(
+              `UPDATE product_units SET status = 'sold', sold_at = datetime('now') WHERE id = ?`
+            ).run(item.unitId);
+            syncProductStockFromUnits(db, item.productId);
+          }
+          continue;
+        }
+
         const productRow = db.prepare('SELECT * FROM products WHERE id = ?').get(item.productId);
         const pack = resolveUnitsPerPack(productRow) || Number(item.unitsPerPack) || 0;
         const saleUnit = pickSaleUnit(item, productRow);
@@ -3994,6 +4012,8 @@ const SETTINGS_ONLY_TEMPLATE_FIELDS = [
   'enableDayClose',
   'enableCustomers',
   'enableQuotations',
+  'enableSuppliers',
+  'enablePurchases',
   'taxEnabled',
   'taxRatePercent',
   'taxLabel',
@@ -4043,15 +4063,40 @@ app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templa
       templateJson = JSON.stringify(merged);
     }
 
-    if (templateJson !== undefined) {
-      db.prepare(
-        "UPDATE invoice_settings SET company_name = ?, address = ?, phone = ?, email = ?, footer_text = ?, template_config = ?, updated_at = datetime('now') WHERE id = ?"
-      ).run(companyName, address, phone, email, footerText, templateJson, id);
-    } else {
-      db.prepare(
-        "UPDATE invoice_settings SET company_name = ?, address = ?, phone = ?, email = ?, footer_text = ?, updated_at = datetime('now') WHERE id = ?"
-      ).run(companyName, address, phone, email, footerText, id);
+    // Only touch columns actually present in the request — callers like the
+    // Settings page send just `{ templateConfig }`, and binding `undefined` for
+    // the rest would null out (or fail to bind) the shop's company details.
+    const setClauses = [];
+    const setParams = [];
+    if (companyName !== undefined) {
+      setClauses.push('company_name = ?');
+      setParams.push(companyName);
     }
+    if (address !== undefined) {
+      setClauses.push('address = ?');
+      setParams.push(address);
+    }
+    if (phone !== undefined) {
+      setClauses.push('phone = ?');
+      setParams.push(phone);
+    }
+    if (email !== undefined) {
+      setClauses.push('email = ?');
+      setParams.push(email);
+    }
+    if (footerText !== undefined) {
+      setClauses.push('footer_text = ?');
+      setParams.push(footerText);
+    }
+    if (templateJson !== undefined) {
+      setClauses.push('template_config = ?');
+      setParams.push(templateJson);
+    }
+    setClauses.push("updated_at = datetime('now')");
+    db.prepare(`UPDATE invoice_settings SET ${setClauses.join(', ')} WHERE id = ?`).run(
+      ...setParams,
+      id
+    );
 
     const settings = db.prepare('SELECT * FROM invoice_settings WHERE id = ?').get(id);
     let parsedTemplate = {};
@@ -4716,6 +4761,13 @@ app.post('/api/day-closes', attachUser, requireAction('dayClose.close'), (req, r
         ? req.body.businessDate
         : toDateKeyInTz(new Date(), timeZone);
 
+    const shopToday = toDateKeyInTz(new Date(), timeZone);
+    if (businessDate > shopToday) {
+      return res.status(400).json({
+        error: `Cannot close a future business date (${businessDate}) — shop's current date is ${shopToday}`,
+      });
+    }
+
     const existing = db.prepare('SELECT * FROM day_closes WHERE business_date = ?').get(businessDate);
     if (existing) {
       return res.status(400).json({ error: `Day ${businessDate} is already closed` });
@@ -4988,7 +5040,6 @@ if (fs.existsSync(indexHtml)) {
 }
 
 // Central JSON error handler (routes that call next(err))
-// eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   const status = Number(err?.statusCode || err?.status || 500);

@@ -2,8 +2,13 @@
 
 export function readShopTimezone(db) {
   try {
-    const row = db.prepare('SELECT timezone FROM invoice_settings LIMIT 1').get();
-    return String(row?.timezone || 'Asia/Karachi').trim() || 'Asia/Karachi';
+    const row = db.prepare('SELECT template_config FROM invoice_settings LIMIT 1').get();
+    if (row?.template_config) {
+      const parsed = JSON.parse(row.template_config);
+      const tz = String(parsed?.timezone || '').trim();
+      if (tz) return tz;
+    }
+    return 'Asia/Karachi';
   } catch {
     return 'Asia/Karachi';
   }

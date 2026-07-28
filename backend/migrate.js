@@ -1036,9 +1036,14 @@ export function runMigrations(db, dbPath) {
     }
   }
 
+  // One full-file backup for the whole catch-up (not once per intermediate
+  // version) — otherwise a restore from v1→v33 writes dozens of identical copies.
+  if (dbPath && version < CURRENT_SCHEMA_VERSION) {
+    backupDatabase(dbPath, CURRENT_SCHEMA_VERSION);
+  }
+
   while (version < CURRENT_SCHEMA_VERSION) {
     const next = version + 1;
-    if (dbPath) backupDatabase(dbPath, next);
     const fn = MIGRATIONS[next];
     if (!fn) {
       throw new Error(`Missing migration for version ${next}`);

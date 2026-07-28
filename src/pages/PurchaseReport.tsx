@@ -1,5 +1,5 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { api } from '@/lib/api';
@@ -164,7 +164,12 @@ export default function PurchaseReport() {
     [suppliers],
   );
 
+  // Guards against a stale (superseded) request overwriting fresher data when the
+  // user changes filters/tab again before the first response arrives.
+  const requestIdRef = useRef(0);
+
   const load = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setSelectedId(null);
     try {
@@ -175,20 +180,25 @@ export default function PurchaseReport() {
         tz: timezone,
       };
       if (tab === 'purchases') {
-        setData((await api.getPurchaseReport(params)) as PurchaseReportData);
+        const result = (await api.getPurchaseReport(params)) as PurchaseReportData;
+        if (requestIdRef.current === requestId) setData(result);
       } else if (tab === 'returns') {
-        setReturnsData((await api.getPurchaseReturnsReport(params)) as PurchaseReturnsData);
+        const result = (await api.getPurchaseReturnsReport(params)) as PurchaseReturnsData;
+        if (requestIdRef.current === requestId) setReturnsData(result);
       } else {
-        setRestockData((await api.getStockInsights({ limit: 200 })) as StockInsights);
+        const result = (await api.getStockInsights({ limit: 200 })) as StockInsights;
+        if (requestIdRef.current === requestId) setRestockData(result);
       }
     } catch (error: unknown) {
-      toast({
-        title: tab === 'purchases' ? 'Failed to load purchase report' : tab === 'returns' ? 'Failed to load purchase returns' : 'Failed to load restock suggestions',
-        description: getErrorMessage(error),
-        variant: 'destructive',
-      });
+      if (requestIdRef.current === requestId) {
+        toast({
+          title: tab === 'purchases' ? 'Failed to load purchase report' : tab === 'returns' ? 'Failed to load purchase returns' : 'Failed to load restock suggestions',
+          description: getErrorMessage(error),
+          variant: 'destructive',
+        });
+      }
     } finally {
-      setLoading(false);
+      if (requestIdRef.current === requestId) setLoading(false);
     }
   }, [from, to, supplierId, tab, timezone, toast]);
 

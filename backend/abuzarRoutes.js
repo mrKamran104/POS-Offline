@@ -878,13 +878,7 @@ export function registerAbuzarRoutes(app, db, {
   app.get('/api/payables/balances', attachUser, requirePage('payables'), (req, res) => {
     try {
       const withBalanceOnly = String(req.query.withBalance || '') === '1';
-      let shopTz = 'Asia/Karachi';
-      try {
-        const settings = db.prepare('SELECT timezone FROM invoice_settings LIMIT 1').get();
-        shopTz = String(settings?.timezone || 'Asia/Karachi').trim() || 'Asia/Karachi';
-      } catch {
-        /* keep default */
-      }
+      const shopTz = readShopTimezone(db);
       const todayKey =
         typeof toDateKeyInTz === 'function'
           ? toDateKeyInTz(new Date(), shopTz)
@@ -3591,13 +3585,7 @@ export function registerAbuzarRoutes(app, db, {
       if (!canAccessPage(req.perms, 'agingReport') && !canAccessPage(req.perms, 'credit')) {
         return res.status(403).json({ error: 'Access denied' });
       }
-      let shopTz = 'Asia/Karachi';
-      try {
-        const settings = db.prepare('SELECT timezone FROM invoice_settings LIMIT 1').get();
-        shopTz = String(settings?.timezone || 'Asia/Karachi').trim() || 'Asia/Karachi';
-      } catch {
-        /* default */
-      }
+      const shopTz = readShopTimezone(db);
 
       const report = buildCustomerAgingReport(db, {
         timeZone: shopTz,

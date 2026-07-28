@@ -229,6 +229,9 @@ export default function POS() {
   const [remarks, setRemarks] = useState('');
   const [genericOnly, setGenericOnly] = useState(false);
   const [amountReceived, setAmountReceived] = useState('');
+  // True once the cashier has typed their own Received amount for this bill —
+  // stops the auto-sync-to-total effect from overwriting it as the cart changes.
+  const receivedDirtyRef = useRef(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [printReceipt, setPrintReceipt] = useState(true);
   const [checkingOut, setCheckingOut] = useState(false);
@@ -976,6 +979,7 @@ export default function POS() {
     setHoldLabel('');
     setRemarks('');
     setAmountReceived('');
+    receivedDirtyRef.current = false;
     setPaymentMethod('cash');
     setGenericOnly(false);
     setBatchPick(null);
@@ -1102,13 +1106,18 @@ export default function POS() {
   const changeDue =
     paymentMethod === 'cash' ? Math.round((receivedValue - total) * 100) / 100 : 0;
 
-  // Keep tendered amount in sync with net total (Abuzar-style exact by default)
+  // Keep tendered amount in sync with net total (Abuzar-style exact by default) —
+  // but only until the cashier has actually typed their own Received amount, so
+  // adding one more item after they've entered real cash tendered doesn't silently
+  // wipe it back down (and zero out the Change Due they already showed the customer).
   useEffect(() => {
+    if (receivedDirtyRef.current) return;
     setAmountReceived(total > 0 ? String(total) : '');
   }, [total]);
 
   useEffect(() => {
     if (paymentMethod !== 'cash' && total > 0) {
+      receivedDirtyRef.current = false;
       setAmountReceived(String(total));
     }
   }, [paymentMethod, total]);
@@ -1374,6 +1383,7 @@ export default function POS() {
     setRemarks('');
     setPaymentMethod('cash');
     setAmountReceived('');
+    receivedDirtyRef.current = false;
     toast({
       title: `Duplicated ${inv.invoiceNumber}`,
         description:
@@ -1669,6 +1679,8 @@ export default function POS() {
     lastInvoice,
     paymentMethod,
     enableCustomers,
+    guestName,
+    printReceipt,
   ]);
 
   const shopTime = new Date(nowTick).toLocaleString(undefined, {
@@ -2396,7 +2408,10 @@ export default function POS() {
                       min="0"
                       step="0.01"
                       value={amountReceived}
-                      onChange={(e) => setAmountReceived(e.target.value)}
+                      onChange={(e) => {
+                        receivedDirtyRef.current = true;
+                        setAmountReceived(e.target.value);
+                      }}
                       className="h-7 border-0 p-0 text-sm font-semibold shadow-none focus-visible:ring-0 tabular-nums"
                       placeholder="0"
                       onKeyDown={(e) => {
@@ -2513,6 +2528,7 @@ export default function POS() {
             formatMoney={formatMoney}
             getUnitPrice={getUnitPrice}
             enforceExpiry={showBatchExpiry}
+            managerPinConfigured={managerPinConfigured}
             shopTodayKey={todayKey()}
             pharmacyMode={pharmacyUx}
             showExpiry={showBatchExpiry}

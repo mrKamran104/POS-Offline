@@ -36,6 +36,7 @@ import { SectionPanel } from '@/components/SectionPanel';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
+import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import type { CreditLedger, CreditPaymentMethod } from '@/types/pos';
@@ -55,8 +56,8 @@ export function CustomerLedgerPanel({
   onBalanceChange,
 }: CustomerLedgerPanelProps) {
   const { can, isAdmin } = usePermissions();
-  const { formatMoney, formatDate } = useShopLocale();
-  const { dayClosed } = useDayClosedStatus();
+  const { formatMoney, formatDate, dateKey } = useShopLocale();
+  const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
 
@@ -184,20 +185,27 @@ export function CustomerLedgerPanel({
   const handleDeletePayment = async () => {
     if (!deletePaymentId || !can('credit.deletePayment')) return;
     if (deletingRef.current) return;
-    if (dayClosed) {
-      if (!isAdmin) {
-        toast({
-          title: 'Day already closed',
-          description: 'Deleting is blocked until an admin reopens Day Close.',
-          variant: 'destructive',
-        });
+    const paymentEntry = ledger?.entries.find(
+      (e) => e.type === 'payment' && e.paymentId === deletePaymentId
+    );
+    const recordDate = paymentEntry ? dateKey(paymentEntry.createdAt) : '';
+    if (recordDate) {
+      const ok = await assertRecordDateOpen(recordDate, isAdmin, toast, {
+        enableDayClose,
+        actionLabel: 'Deleting',
+      });
+      if (!ok) {
         setDeletePaymentId(null);
         return;
       }
+    } else if (dayClosed && !isAdmin) {
       toast({
         title: 'Day already closed',
-        description: 'Delete will still run — reopen the day from Day Close if needed.',
+        description: 'Deleting is blocked until an admin reopens Day Close.',
+        variant: 'destructive',
       });
+      setDeletePaymentId(null);
+      return;
     }
     deletingRef.current = true;
     try {

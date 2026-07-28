@@ -219,6 +219,8 @@ export interface Invoice {
   notes?: string;
   /** Number of sale returns against this invoice (list/detail). */
   returnCount?: number;
+  /** Manager PIN supplied to authorize a policy override (non-FEFO batch, etc.) on this sale. */
+  managerOverridePin?: string;
 }
 
 export interface ReturnItem {
@@ -232,6 +234,7 @@ export interface ReturnItem {
   total: number;
   saleUnit?: 'strip' | 'loose';
   unitsPerPack?: number;
+  unitId?: string;
   batchAllocations?: BatchAllocation[];
 }
 

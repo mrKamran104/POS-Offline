@@ -72,7 +72,7 @@ export function useShopLocale() {
       nowPreview: () => getShopNowPreview(timezone),
       isToday: (date: Date | string) => isShopToday(date, timezone),
       isThisWeek: (date: Date | string) => isShopThisWeek(date, timezone),
-      isWithinDays: (date: Date | string, days: number) => isShopWithinDays(date, timezone, days),
+      isWithinDays: (date: Date | string, days: number) => isShopWithinDays(date, days, timezone),
       isInMonth: (date: Date | string, year: number, month: number) =>
         isShopInMonth(date, year, month, timezone),
       isInRange: (date: Date | string, startKey: string, endKey: string) =>
