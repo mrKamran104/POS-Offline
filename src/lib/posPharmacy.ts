@@ -1,6 +1,27 @@
 import type { Product } from '@/types/pos';
 import { getExpiryStatus, type ExpiryStatus } from '@/lib/expiry';
-import { formatProductStockLabel, isProductOutOfStock } from '@/lib/looseStock';
+import {
+  formatProductStripTabStockLabel,
+  isProductOutOfStock,
+  type SaleUnit,
+} from '@/lib/looseStock';
+
+/** POS cart toggle — pharmacy strip / tablet mode. */
+export function posSaleUnitToggleLabel(saleUnit: SaleUnit): string {
+  return saleUnit === 'loose' ? 'Tab' : 'Strip';
+}
+
+/** POS toast / add-to-cart qty — Strip + Tab (not generic Units / Loose). */
+export function formatPosSaleQtyLabel(qty: number, saleUnit: SaleUnit, pack: number): string {
+  if (saleUnit === 'loose' && pack > 1) {
+    const tabs = Math.round(qty * 100) / 100;
+    return `${tabs} Tab`;
+  }
+  if (pack > 1 && saleUnit === 'strip') {
+    return `${qty} Strip`;
+  }
+  return `${qty}`;
+}
 
 /** Pharmacy edition branding / search UX — not tied to batch & expiry toggle. */
 export function isPharmacyPos(shopType: string, _showBatchExpiry?: boolean): boolean {
@@ -9,7 +30,7 @@ export function isPharmacyPos(shopType: string, _showBatchExpiry?: boolean): boo
 
 /** Stock label for POS lookup / cart — strips + loose tablets when applicable. */
 export function formatPosStockLabel(product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>): string {
-  return formatProductStockLabel(product);
+  return formatProductStripTabStockLabel(product);
 }
 
 /** True when nothing sellable — strips and loose tablets both zero. */

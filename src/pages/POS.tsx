@@ -39,12 +39,14 @@ import {
   exceedsStockCap,
   maxQtyForSaleUnit,
 } from '@/lib/posLooseCart';
-import { cartUnitsReserved, formatSaleQtyLabel, productAfterCartReservation, stripPriceToTabletPrice } from '@/lib/looseStock';
+import { cartUnitsReserved, productAfterCartReservation, stripPriceToTabletPrice } from '@/lib/looseStock';
 import { formatStripQtyHint } from '@/lib/packQty';
 import {
+  formatPosSaleQtyLabel,
   isPharmacyPos,
   pharmacySearchPlaceholder,
   posExpiryChip,
+  posSaleUnitToggleLabel,
   filterGenericOnly,
   sortPosLookupStockLast,
 } from '@/lib/posPharmacy';
@@ -107,13 +109,10 @@ import {
   ChevronDown,
   Phone,
   Loader2,
-  Copy,
-  RotateCcw,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
-import { PosHotkeyBar } from '@/components/pos/PosHotkeyBar';
 import { api } from '@/lib/api';
 import { Customer, Invoice, Product, type PaymentMethod, type ProductBatch } from '@/types/pos';
 import { buildSingleTenderAmounts, PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
@@ -559,7 +558,7 @@ export default function POS() {
       const batchNo = batch?.batchNo;
       const availLabel = (tabs: number) =>
         pack && pack > 1
-          ? `Available: ${tabs} tabs (${maxQtyForSaleUnit(tabs, saleUnit, pack)} ${saleUnit === 'strip' ? 'str' : 'tab'})`
+          ? `Available: ${maxQtyForSaleUnit(tabs, saleUnit, pack)} ${posSaleUnitToggleLabel(saleUnit).toLowerCase()}`
           : `Available: ${tabs}`;
 
       setCart((prev) => {
@@ -682,7 +681,7 @@ export default function POS() {
         if (chip) detail.push(`Exp ${chip.label}`);
         const added =
           pack && pack > 1
-            ? formatSaleQtyLabel(Math.max(1, qty || 1), saleUnit, pack)
+            ? formatPosSaleQtyLabel(Math.max(1, qty || 1), saleUnit, pack)
             : `${Math.max(1, qty || 1)} × ${formatMoney(unitPrice)}`;
         detail.push(added);
         toast({
@@ -1750,30 +1749,6 @@ export default function POS() {
               <span className="hidden sm:inline">Wholesale</span>
             </Button>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-8 px-2 sm:px-3"
-            disabled={!lastInvoice}
-            title={lastInvoice ? `Reprint ${lastInvoice.invoiceNumber}` : 'No last bill'}
-            onClick={() => void handleReprintLast()}
-          >
-            <RotateCcw className="h-3.5 w-3.5 sm:mr-1" />
-            <span className="hidden sm:inline">Reprint</span>
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-8 px-2 sm:px-3"
-            disabled={!lastInvoice}
-            title="Copy last bill lines into a new sale"
-            onClick={handleDuplicateLast}
-          >
-            <Copy className="h-3.5 w-3.5 sm:mr-1" />
-            <span className="hidden sm:inline">Duplicate</span>
-          </Button>
           <Button type="button" size="sm" variant="outline" className="h-8 px-2 sm:px-3" onClick={clearBill}>
             <Eraser className="h-3.5 w-3.5 sm:mr-1" />
             <span className="hidden sm:inline">Clear Bill</span>
@@ -2210,7 +2185,7 @@ export default function POS() {
                                 toggleLineSaleUnit(lineKey);
                               }}
                             >
-                              {saleUnit === 'loose' ? 'Tab' : 'Str'}
+                              {posSaleUnitToggleLabel(saleUnit)}
                             </Badge>
                           ) : null}
                           {item.expiryOverride && (
@@ -2271,9 +2246,9 @@ export default function POS() {
                             <Plus className="h-3 w-3" />
                           </Button>
                         </div>
-                        {packQty && saleUnit === 'loose' ? (
+                        {packQty ? (
                           <p className="text-[9px] text-muted-foreground text-center mt-0.5 leading-tight tabular-nums">
-                            {formatStripQtyHint(item.quantity, packQty, 'loose')}
+                            {formatStripQtyHint(item.quantity, packQty, saleUnit)}
                           </p>
                         ) : null}
                       </TableCell>
@@ -2549,8 +2524,6 @@ export default function POS() {
           />
         </div>
       </div>
-
-      <PosHotkeyBar pharmacyUx={pharmacyUx} canViewProfit={canViewProfit} />
 
       {/* Abuzar-style temporary margin peek (Shift+V) */}
       <Dialog open={marginOpen} onOpenChange={setMarginOpen}>

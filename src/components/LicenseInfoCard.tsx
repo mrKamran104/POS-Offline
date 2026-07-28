@@ -12,6 +12,8 @@ import {
   getLicenseStatusLabel,
   getLicenseStatusVariant,
   getRemainingLabel,
+  getValidationRequiredDetail,
+  getValidationWarningDetail,
   hasActiveLicenseDetails,
   needsDeveloperContact,
   showValidationWarning,
@@ -81,14 +83,13 @@ export function LicenseInfoCard() {
 
             {status && showValidationWarning(status) && (
               <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-                {status.message ||
-                  'Online validation is due within 7 days. Connect to the internet before the period ends — the app will lock after expiry.'}
+                {getValidationWarningDetail(status)}
               </p>
             )}
 
             {needsValidation && status && (
               <p className="rounded border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
-                {status.message || 'Online validation is required to continue using Payilo POS.'}
+                {getValidationRequiredDetail(status)}
               </p>
             )}
 
@@ -117,13 +118,13 @@ export function LicenseInfoCard() {
                 )}
                 {status.nextValidationAt && (
                   <InfoRow
-                    label="Validate before"
+                    label="Check-in before"
                     value={formatLicenseDateTime(status.nextValidationAt)}
                   />
                 )}
                 {status.daysRemaining != null && status.status === 'valid' && (
                   <InfoRow
-                    label="Days until validation"
+                    label="Days until check-in"
                     value={<span className="font-semibold text-primary">{status.daysRemaining}</span>}
                   />
                 )}

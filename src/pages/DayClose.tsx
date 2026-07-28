@@ -99,8 +99,8 @@ function Stat({
 
 export default function DayClosePage() {
   const { can, canViewProfit } = usePermissions();
-  const { formatMoney, formatDate, timezone, todayKey, enableDayClose, currency } = useShopLocale();
-  const { settings } = usePrintAssets();
+  const { formatMoney, formatDate, timezone, todayKey, enableDayClose, currency, enableCustomers, enablePurchases, enableSuppliers } = useShopLocale();
+  const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
 
   const [date, setDate] = useState(todayKey());
@@ -195,6 +195,9 @@ export default function DayClosePage() {
     openDailySheetPreview({
       businessDate: date,
       shopName: settings?.companyName || 'Payilo POS',
+      address: settings?.address,
+      phone: settings?.phone,
+      logoUrl,
       currency,
       summary: sheet,
       openingCash: openingNum,
@@ -205,6 +208,9 @@ export default function DayClosePage() {
       notes: notes.trim() || summary?.closed?.notes,
       closedBy: summary?.closed?.closedBy,
       includeProfit: canViewProfit,
+      enableCustomers,
+      enablePurchases,
+      enableSuppliers,
     });
   };
 
@@ -260,6 +266,9 @@ export default function DayClosePage() {
         openDailySheetPreview({
           businessDate: closed.businessDate || date,
           shopName: settings?.companyName || 'Payilo POS',
+          address: settings?.address,
+          phone: settings?.phone,
+          logoUrl,
           currency,
           summary: snap,
           openingCash: openSnap,
@@ -270,6 +279,9 @@ export default function DayClosePage() {
           notes: closed.notes,
           closedBy: closed.closedBy,
           includeProfit: canViewProfit,
+          enableCustomers,
+          enablePurchases,
+          enableSuppliers,
         });
       }
     } catch (error: unknown) {
@@ -404,27 +416,38 @@ export default function DayClosePage() {
                   : `${sheet?.returnsCount || 0} returns`
               }
             />
-            <Stat
-              label="Purchases"
-              value={formatMoney(sheet?.purchasesTotal || 0)}
-              hint={`${sheet?.purchasesCount || 0} stock-in`}
-            />
-            <Stat
-              label="Credit collected"
-              value={formatMoney(sheet?.creditCollected || 0)}
-              hint={
-                (sheet?.creditCashCollected || 0) > 0 || (sheet?.creditCollected || 0) > 0
-                  ? `${sheet?.creditPaymentsCount || 0} · cash ${formatMoney(sheet?.creditCashCollected || 0)}`
-                  : `${sheet?.creditPaymentsCount || 0} receipts`
-              }
-            />
-            <Stat
-              label="Supplier paid (cash)"
-              value={formatMoney(
-                (sheet?.supplierCashPaid || 0) + (sheet?.purchaseCashPaid || 0)
-              )}
-              hint={`${sheet?.supplierPaymentsCount || 0} SPY · bill cash ${formatMoney(sheet?.purchaseCashPaid || 0)}`}
-            />
+            {enablePurchases && (
+              <Stat
+                label="Purchases"
+                value={formatMoney(sheet?.purchasesTotal || 0)}
+                hint={`${sheet?.purchasesCount || 0} stock-in`}
+              />
+            )}
+            {enableCustomers && (
+              <Stat
+                label="Credit collected"
+                value={formatMoney(sheet?.creditCollected || 0)}
+                hint={
+                  (sheet?.creditCashCollected || 0) > 0 || (sheet?.creditCollected || 0) > 0
+                    ? `${sheet?.creditPaymentsCount || 0} · cash ${formatMoney(sheet?.creditCashCollected || 0)}`
+                    : `${sheet?.creditPaymentsCount || 0} receipts`
+                }
+              />
+            )}
+            {(enableSuppliers || enablePurchases) && (
+              <Stat
+                label={enableSuppliers ? 'Supplier paid (cash)' : 'Purchase cash paid'}
+                value={formatMoney(
+                  (enableSuppliers ? sheet?.supplierCashPaid || 0 : 0) +
+                    (enablePurchases ? sheet?.purchaseCashPaid || 0 : 0)
+                )}
+                hint={
+                  enableSuppliers
+                    ? `${sheet?.supplierPaymentsCount || 0} SPY · bill cash ${formatMoney(sheet?.purchaseCashPaid || 0)}`
+                    : `${sheet?.purchasesCount || 0} bills`
+                }
+              />
+            )}
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 shrink-0">
@@ -461,10 +484,12 @@ export default function DayClosePage() {
                 .filter(Boolean)
                 .join(' · ') || 'Non-cash tenders'}
             />
-            <Stat
-              label="Credit sales"
-              value={formatMoney(sheet?.byPayment?.credit || 0)}
-            />
+            {enableCustomers && (
+              <Stat
+                label="Credit sales"
+                value={formatMoney(sheet?.byPayment?.credit || 0)}
+              />
+            )}
           </div>
 
           <SectionPanel
@@ -496,7 +521,14 @@ export default function DayClosePage() {
               </CashField>
               <CashField
                 label="Est. cash movement"
-                tip="Cash sales + cash credit collect − cash-portion returns − cash expenses − supplier/purchase cash."
+                tip={`${[
+                  'Cash sales',
+                  enableCustomers ? '+ cash credit collect' : null,
+                  '− cash-portion returns − cash expenses',
+                  enableSuppliers || enablePurchases ? '− supplier/purchase cash' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' ')}.`}
               >
                 <Input
                   value={formatMoney(estimatedCash)}

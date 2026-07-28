@@ -31,7 +31,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Save, Trash2, Loader2, Receipt, Eye, Download, Pencil, RefreshCw } from 'lucide-react';
+import { Save, Trash2, Loader2, Receipt, Eye, Download, Pencil, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
@@ -46,6 +46,8 @@ import { buildSimpleA4TableHtml } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import type { Expense } from '@/types/pos';
+
+const PAGE_SIZE = 50;
 
 const CATEGORIES = [
   { value: 'rent', label: 'Rent' },
@@ -75,6 +77,7 @@ type ExpenseListResponse = {
   from: string | null;
   to: string | null;
   rows: Expense[];
+  total?: number;
   totals: ExpenseTotals;
 };
 
@@ -95,7 +98,9 @@ export default function Expenses() {
 
   const [rows, setRows] = useState<Expense[]>([]);
   const [totals, setTotals] = useState<ExpenseTotals | null>(null);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(0);
 
   const [from, setFrom] = useState(() => monthStartKey());
   const [to, setTo] = useState(() => todayKey());
@@ -132,31 +137,18 @@ export default function Expenses() {
     const requestId = ++requestIdRef.current;
     setLoading(true);
     try {
-      const res = (await api.getExpenses({
+      const res = (await api.getExpensesPage({
         from: from || undefined,
         to: to || undefined,
         category: filterCategory !== 'all' ? filterCategory : undefined,
         method: filterMethod !== 'all' ? filterMethod : undefined,
-      })) as ExpenseListResponse | Expense[];
+        limit: PAGE_SIZE,
+        offset: page * PAGE_SIZE,
+      })) as ExpenseListResponse;
       if (requestIdRef.current !== requestId) return;
-      // Back-compat if server still returns a bare array
-      if (Array.isArray(res)) {
-        setRows(res);
-        const cash = res
-          .filter((r) => (r.method || 'cash') === 'cash')
-          .reduce((s, r) => s + (Number(r.amount) || 0), 0);
-        setTotals({
-          count: res.length,
-          total: round2(res.reduce((s, r) => s + (Number(r.amount) || 0), 0)),
-          cashTotal: round2(cash),
-          cardTotal: 0,
-          bankTotal: 0,
-          byCategory: [],
-        });
-      } else {
-        setRows(res.rows || []);
-        setTotals(res.totals || null);
-      }
+      setRows((res.rows || []) as Expense[]);
+      setTotal(Number(res.total) || (res.rows?.length ?? 0));
+      setTotals((res.totals as ExpenseTotals) || null);
     } catch (error: unknown) {
       if (requestIdRef.current === requestId) {
         toast({
@@ -168,11 +160,13 @@ export default function Expenses() {
     } finally {
       if (requestIdRef.current === requestId) setLoading(false);
     }
-  }, [from, to, filterCategory, filterMethod, toast]);
+  }, [from, to, filterCategory, filterMethod, page, toast]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
   const startEdit = (r: Expense) => {
     setEditingId(r.id);
@@ -417,7 +411,10 @@ export default function Expenses() {
           <Input
             type="date"
             value={from}
-            onChange={(e) => setFrom(e.target.value)}
+            onChange={(e) => {
+              setPage(0);
+              setFrom(e.target.value);
+            }}
             className="h-9 w-[150px]"
           />
         </div>
@@ -426,13 +423,22 @@ export default function Expenses() {
           <Input
             type="date"
             value={to}
-            onChange={(e) => setTo(e.target.value)}
+            onChange={(e) => {
+              setPage(0);
+              setTo(e.target.value);
+            }}
             className="h-9 w-[150px]"
           />
         </div>
         <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold">Category</Label>
-          <Select value={filterCategory} onValueChange={setFilterCategory}>
+          <Select
+            value={filterCategory}
+            onValueChange={(v) => {
+              setPage(0);
+              setFilterCategory(v);
+            }}
+          >
             <SelectTrigger className="h-9 w-[140px]">
               <SelectValue />
             </SelectTrigger>
@@ -448,7 +454,13 @@ export default function Expenses() {
         </div>
         <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold">Method</Label>
-          <Select value={filterMethod} onValueChange={setFilterMethod}>
+          <Select
+            value={filterMethod}
+            onValueChange={(v) => {
+              setPage(0);
+              setFilterMethod(v);
+            }}
+          >
             <SelectTrigger className="h-9 w-[120px]">
               <SelectValue />
             </SelectTrigger>
@@ -569,9 +581,21 @@ export default function Expenses() {
       </SectionPanel>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
-          Expense Register · {rows.length}
-          {totals ? ` · ${periodLabel}` : ''}
+        <div className="border-b bg-muted/50 px-3 py-1.5 flex items-center justify-between gap-2">
+          <span className="text-xs font-bold uppercase text-muted-foreground">
+            Expense Register
+            {totals ? ` · ${periodLabel}` : ''}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {total === 0 ? (
+              '0'
+            ) : (
+              <>
+                {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
+                <b className="text-foreground">{total}</b>
+              </>
+            )}
+          </span>
         </div>
         <div className="app-h-scroll relative min-h-0 flex-1">
           {loading && <ListLoadingOverlay />}
@@ -646,6 +670,37 @@ export default function Expenses() {
             </TableBody>
           </Table>
         </div>
+        {total > 0 && (
+          <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+            <span className="text-xs text-muted-foreground">
+              Page {page + 1} of {totalPages}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={loading || page <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Prev
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={loading || page >= totalPages - 1}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       <HotkeyBar hint="Expense register · cash out only (full drawer on Day Close)">

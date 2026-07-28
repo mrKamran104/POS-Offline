@@ -368,6 +368,14 @@ export function useProductsMaster(mode: ProductsMasterMode = 'retail') {
         });
         return null;
       }
+      if (openingStock && !form.batchNo.trim()) {
+        toast({
+          title: 'Batch number required',
+          description: 'Enter batch / lot when batch tracking is on and opening stock is entered.',
+          variant: 'destructive',
+        });
+        return null;
+      }
     }
 
     if (batchStockLocked && selectedProduct) {

@@ -14,6 +14,8 @@ import {
   getLicenseStatusLabel,
   getLicenseStatusVariant,
   getRemainingLabel,
+  getValidationRequiredDetail,
+  getValidationWarningDetail,
   hasActiveLicenseDetails,
   needsDeveloperContact,
   showValidationWarning,
@@ -53,8 +55,9 @@ export default function LicenseActivate() {
   const description = showActivate
     ? `Enter the license key from ${DEVELOPER.name}. One key works on multiple devices based on your plan.`
     : showValidate
-      ? status?.message ||
-        'Your offline validation period ended. Connect to the internet and tap Validate. If you already renewed on the server, Validate unlocks the app.'
+      ? status
+        ? getValidationRequiredDetail(status)
+        : getValidationRequiredDetail({ status: 'validation_required', valid: false, locked: true })
       : status?.message ||
         `Contact ${DEVELOPER.name} for help with your ${BRAND.name} license.`;
 
@@ -102,8 +105,7 @@ export default function LicenseActivate() {
 
             {status && showValidationWarning(status) && (
               <p className="rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-                {status.message ||
-                  'Connect to the internet within 7 days. After expiry the app locks with no grace period.'}
+                {getValidationWarningDetail(status)}
               </p>
             )}
 
@@ -135,7 +137,7 @@ export default function LicenseActivate() {
                 )}
                 {status.nextValidationAt && (
                   <div className="flex justify-between gap-4 border-b border-border/60 py-1.5 last:border-0">
-                    <span className="text-muted-foreground">Validate before</span>
+                    <span className="text-muted-foreground">Check-in before</span>
                     <span className="font-medium">{formatLicenseDateTime(status.nextValidationAt)}</span>
                   </div>
                 )}

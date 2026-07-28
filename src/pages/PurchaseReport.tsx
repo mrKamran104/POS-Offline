@@ -456,7 +456,9 @@ export default function PurchaseReport() {
                       { key: 'reorderLevel', label: 'Reorder' },
                       { key: 'suggestQty', label: 'Suggest Qty' },
                       { key: 'reason', label: 'Reason' },
-                      { key: 'expiryDate', label: 'Nearest Expiry' },
+                      ...(showBatchExpiry
+                        ? [{ key: 'expiryDate', label: 'Nearest Expiry' }]
+                        : []),
                     ],
                     restockData.purchaseSuggestions.map((s) => ({
                       name: s.name,
@@ -603,13 +605,18 @@ export default function PurchaseReport() {
                     <TableHead className="h-8 text-xs text-center">Reorder</TableHead>
                     <TableHead className="h-8 text-xs text-center">Suggest</TableHead>
                     <TableHead className="h-8 text-xs">Reason</TableHead>
-                    <TableHead className="h-8 text-xs hidden sm:table-cell">Expiry</TableHead>
+                    {showBatchExpiry && (
+                      <TableHead className="h-8 text-xs hidden sm:table-cell">Expiry</TableHead>
+                    )}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {!restockData?.purchaseSuggestions.length ? (
                     <TableRow>
-                      <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
+                      <TableCell
+                        colSpan={showBatchExpiry ? 7 : 6}
+                        className="h-20 text-center text-sm text-muted-foreground"
+                      >
                         No restock suggestions — stock levels look OK.
                       </TableCell>
                     </TableRow>
@@ -626,9 +633,11 @@ export default function PurchaseReport() {
                           {suggestionQtyLabel(s)}
                         </TableCell>
                         <TableCell className="py-1.5 text-xs">{purchaseSuggestionLabel(s)}</TableCell>
-                        <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
-                          {s.expiryDate ? formatDate(String(s.expiryDate).slice(0, 10), 'date') : '—'}
-                        </TableCell>
+                        {showBatchExpiry && (
+                          <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
+                            {s.expiryDate ? formatDate(String(s.expiryDate).slice(0, 10), 'date') : '—'}
+                          </TableCell>
+                        )}
                       </TableRow>
                     ))
                   )}

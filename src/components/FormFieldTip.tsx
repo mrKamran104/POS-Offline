@@ -22,7 +22,10 @@ export function FormFieldTip({ text, side = 'top' }: Props) {
           <Info className="h-3 w-3" />
         </button>
       </TooltipTrigger>
-      <TooltipContent side={side} className="max-w-[260px] text-xs leading-snug font-normal">
+      <TooltipContent
+        side={side}
+        className="max-w-[260px] text-xs font-normal normal-case leading-snug"
+      >
         {text}
       </TooltipContent>
     </Tooltip>

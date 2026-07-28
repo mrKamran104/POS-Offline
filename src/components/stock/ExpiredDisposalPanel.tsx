@@ -46,9 +46,10 @@ type Props = {
     looseDelta?: number,
     product?: { id: string; stock: number; looseQty?: number }
   ) => void;
+  hideDayBanner?: boolean;
 };
 
-export function ExpiredDisposalPanel({ onDisposed }: Props) {
+export function ExpiredDisposalPanel({ onDisposed, hideDayBanner = false }: Props) {
   const { formatDate } = useShopLocale();
   const { isAdmin } = useAuth();
   const { dayClosed } = useDayClosedStatus();
@@ -150,7 +151,7 @@ export function ExpiredDisposalPanel({ onDisposed }: Props) {
 
   return (
     <div className="shrink-0 rounded-md border border-destructive/25 bg-destructive/5 overflow-hidden">
-      {dayClosed && (
+      {dayClosed && !hideDayBanner && (
         <div className="border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
           {isAdmin
             ? 'Today is day-closed — disposal still runs; reopen Day Close if this date should stay open.'

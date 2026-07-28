@@ -12,9 +12,7 @@ export function formatBatchAllocation(
 ): string {
   const batch = alloc.batchNo?.trim() || '—';
   const exp = formatBatchExpiry(alloc.expiryDate, formatDate);
-  const unit =
-    alloc.saleUnit === 'loose' ? 'tab' : alloc.saleUnit === 'strip' ? 'str' : '';
-  return `${batch} · ${exp} · ×${alloc.qty}${unit ? ` ${unit}` : ''}`;
+  return `${batch} · ${exp}`;
 }
 
 export function formatBatchAllocationsSummary(

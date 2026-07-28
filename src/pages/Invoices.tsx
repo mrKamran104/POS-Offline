@@ -57,15 +57,14 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
-import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
-import { SaleReturnsPanel } from '@/components/sales/SaleReturnsPanel';
+import { SaleReturnsPanel, SaleReturnDialog } from '@/components/sales/SaleReturnsPanel';
 import { useInvoiceReturnStatus } from '@/hooks/useInvoiceReturnStatus';
 import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/list';
 import { Invoice } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 
-type DatePreset = 'today' | 'week' | 'month' | 'all' | 'custom';
+type DateRange = 'today' | 'week' | 'month' | 'custom';
 
 const PAGE_SIZE = 50;
 
@@ -91,11 +90,13 @@ export default function Invoices() {
   );
   const [returnInvoice, setReturnInvoice] = useState<Invoice | null>(null);
   const [returnFocusHistory, setReturnFocusHistory] = useState(false);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [createDialogInvoice, setCreateDialogInvoice] = useState<Invoice | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [datePreset, setDatePreset] = useState<DatePreset>('all');
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
+  const [datePreset, setDatePreset] = useState<DateRange>('month');
+  const [fromDate, setFromDate] = useState(() => subDaysFromKey(todayKey(), 30));
+  const [toDate, setToDate] = useState(() => todayKey());
   const [page, setPage] = useState(0);
   const [pageItems, setPageItems] = useState<Invoice[]>([]);
   const [total, setTotal] = useState(0);
@@ -138,16 +139,10 @@ export default function Invoices() {
     [searchParams, setSearchParams]
   );
 
-  const startReturn = useCallback(
-    (inv: Invoice) => {
-      setReturnInvoice(inv);
-      returnInvoiceIdRef.current = inv.id;
-      setReturnFocusHistory(false);
-      setReturnMode(true);
-      setReturnQuery(inv.id);
-    },
-    [setReturnQuery]
-  );
+  const startReturn = useCallback((inv: Invoice) => {
+    setCreateDialogInvoice(inv);
+    setCreateDialogOpen(true);
+  }, []);
 
   const startReturnDetails = useCallback(
     (inv: Invoice) => {
@@ -165,13 +160,6 @@ export default function Invoices() {
     returnInvoiceIdRef.current = null;
     setReturnFocusHistory(false);
     setReturnMode(true);
-    setReturnQuery(null);
-  }, [setReturnQuery]);
-
-  const clearReturnInvoice = useCallback(() => {
-    setReturnInvoice(null);
-    returnInvoiceIdRef.current = null;
-    setReturnFocusHistory(false);
     setReturnQuery(null);
   }, [setReturnQuery]);
 
@@ -226,6 +214,10 @@ export default function Invoices() {
         if (!cancelled) {
           setReturnInvoice(local);
           returnInvoiceIdRef.current = local.id;
+          if (!returnFocusHistory) {
+            setCreateDialogInvoice(local);
+            setCreateDialogOpen(true);
+          }
         }
         return;
       }
@@ -234,6 +226,10 @@ export default function Invoices() {
         if (!cancelled) {
           setReturnInvoice(found || null);
           returnInvoiceIdRef.current = found?.id ?? null;
+          if (found && !returnFocusHistory) {
+            setCreateDialogInvoice(found);
+            setCreateDialogOpen(true);
+          }
         }
       } catch {
         if (!cancelled) {
@@ -251,19 +247,26 @@ export default function Invoices() {
 
   const dateRange = useMemo(() => {
     const today = todayKey();
-    if (datePreset === 'today') return { from: today, to: today };
-    if (datePreset === 'week') return { from: subDaysFromKey(today, 6), to: today };
-    if (datePreset === 'month') {
-      const { year, month } = nowParts();
-      return { from: `${year}-${String(month).padStart(2, '0')}-01`, to: today };
+    const pad = (n: number) => String(n).padStart(2, '0');
+
+    if (datePreset === 'today') {
+      return { from: today, to: today };
     }
+
+    if (datePreset === 'week') {
+      return { from: subDaysFromKey(today, 6), to: today };
+    }
+
     if (datePreset === 'custom') {
-      return {
-        from: fromDate || undefined,
-        to: toDate || undefined,
-      };
+      return { from: fromDate, to: toDate };
     }
-    return { from: undefined as string | undefined, to: undefined as string | undefined };
+
+    const { year, month } = nowParts();
+    const monthStart = `${year}-${pad(month)}-01`;
+    const nextMonth = month === 12 ? 1 : month + 1;
+    const nextYear = month === 12 ? year + 1 : year;
+    const monthEnd = subDaysFromKey(`${nextYear}-${pad(nextMonth)}-01`, 1);
+    return { from: monthStart, to: monthEnd };
   }, [datePreset, fromDate, toDate, todayKey, subDaysFromKey, nowParts]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
@@ -453,11 +456,25 @@ export default function Invoices() {
     return (
       <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
         <PageTitleBar
-          title={returnFocusHistory ? 'Return details' : 'Sale Return'}
+          title="Returns History"
           icon={RotateCcw}
-          subtitle="Return against invoice · Stock restore · F9 to process"
+          subtitle="Past sale returns · New Return opens a dialog"
           actions={
             <>
+              {can('returns.create') && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8"
+                  onClick={() => {
+                    setCreateDialogInvoice(null);
+                    setCreateDialogOpen(true);
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                  New Return
+                </Button>
+              )}
               {showRegister && (
                 <Button
                   type="button"
@@ -467,17 +484,38 @@ export default function Invoices() {
                   onClick={backToRegister}
                 >
                   <ArrowLeft className="h-3.5 w-3.5 mr-1" />
-                  Back to Register
+                  Back to Sales
                 </Button>
               )}
             </>
           }
         />
         <SaleReturnsPanel
-          initialInvoice={returnInvoice}
-          focusHistory={returnFocusHistory}
+          initialInvoice={
+            createDialogOpen
+              ? createDialogInvoice
+              : createDialogInvoice ?? (returnFocusHistory ? returnInvoice : null)
+          }
+          focusHistory={returnFocusHistory && !createDialogOpen}
           onBack={backToRegister}
-          onClearInitial={clearReturnInvoice}
+          onClearInitial={() => {
+            setCreateDialogInvoice(null);
+            // Deep-linked create (?return=1&invoice=) — drop invoice from URL on Clear.
+            // Keep history focus when browsing a bill's returns.
+            if (!returnFocusHistory) {
+              setReturnInvoice(null);
+              returnInvoiceIdRef.current = null;
+              setReturnQuery(null);
+            }
+          }}
+          createOpen={createDialogOpen}
+          onCreateOpenChange={(open) => {
+            setCreateDialogOpen(open);
+            if (!open) setCreateDialogInvoice(null);
+          }}
+          onSaved={() => {
+            void handleRefresh();
+          }}
         />
       </PageShell>
     );
@@ -488,7 +526,7 @@ export default function Invoices() {
       <PageTitleBar
         title="Sales"
         icon={FileText}
-        subtitle="Select a bill for print / delete · Double-click for receipt"
+        subtitle="Select a bill for print / delete"
         actions={
           <>
             <Button
@@ -570,22 +608,16 @@ export default function Invoices() {
             <Select
               value={datePreset}
               onValueChange={(v) => {
-                const preset = v as DatePreset;
-                setDatePreset(preset);
+                setDatePreset(v as DateRange);
                 setPage(0);
-                if (preset === 'custom' && !fromDate) {
-                  setFromDate(todayKey());
-                  setToDate(todayKey());
-                }
               }}
             >
-              <SelectTrigger className="h-9">
-                <SelectValue />
+              <SelectTrigger className="h-9 w-full">
+                <SelectValue placeholder="Period" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Dates</SelectItem>
                 <SelectItem value="today">Today</SelectItem>
-                <SelectItem value="week">This Week</SelectItem>
+                <SelectItem value="week">Last 7 Days</SelectItem>
                 <SelectItem value="month">This Month</SelectItem>
                 <SelectItem value="custom">Custom Range</SelectItem>
               </SelectContent>
@@ -708,7 +740,6 @@ export default function Invoices() {
                         setSelectedId(invoice.id);
                         setSelectedInvoice(invoice);
                       }}
-                      onDoubleClick={() => handlePrintReceipt(invoice)}
                       className={cn(
                         'cursor-pointer text-sm',
                         selectedId === invoice.id && 'bg-primary/10 hover:bg-primary/15'
@@ -798,7 +829,7 @@ export default function Invoices() {
               <Eye className="h-8 w-8 opacity-40" />
               <p className="text-sm font-medium">Select an invoice</p>
               <p className="text-xs text-center">
-                Click a row to view bill detail. Double-click to print receipt.
+                Click a row to view bill detail.
               </p>
             </div>
           ) : (
@@ -967,10 +998,17 @@ export default function Invoices() {
         </div>
       </div>
 
-      <HotkeyBar hint={`Sales · ${dateKey(new Date())}`}>
-        <Hotkey keys="Click" label="Select bill" />
-        <Hotkey keys="Dbl-Click" label="Print receipt" />
-      </HotkeyBar>
+      <SaleReturnDialog
+        open={createDialogOpen}
+        onOpenChange={(open) => {
+          setCreateDialogOpen(open);
+          if (!open) setCreateDialogInvoice(null);
+        }}
+        initialInvoice={createDialogInvoice}
+        onSaved={() => {
+          void handleRefresh();
+        }}
+      />
 
       <Dialog open={!!deleteDialog} onOpenChange={(open) => !open && setDeleteDialog(null)}>
         <DialogContent>

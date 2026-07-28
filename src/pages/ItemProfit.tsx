@@ -75,7 +75,7 @@ function marginPct(profit: number | undefined, revenue: number): string {
 
 export default function ItemProfit() {
   const { canViewProfit } = usePermissions();
-  const { formatMoney, todayKey: shopToday, monthStartKey, timezone } = useShopLocale();
+  const { formatMoney, todayKey: shopToday, monthStartKey, timezone, taxEnabled } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
   const [from, setFrom] = useState(() => monthStartKey());
@@ -159,7 +159,9 @@ export default function ItemProfit() {
     setPreviewHtml(
       buildSimpleA4TableHtml({
         title: 'Item Profit Report',
-        subtitle: `${from} → ${to}${categoryFilter ? ` · ${categoryFilter}` : ''} · Revenue is ex-tax, after line discount`,
+        subtitle: `${from} → ${to}${categoryFilter ? ` · ${categoryFilter}` : ''} · Revenue is ${
+          taxEnabled ? 'ex-tax, ' : ''
+        }after line discount`,
         shopName: settings?.companyName || 'Payilo POS',
         columns,
         rows: displayRows.map((r) => ({

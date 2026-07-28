@@ -18,7 +18,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { AppSelect } from '@/components/AppSelect';
+import { AppSelect, DialogSelectPortal, dialogSelectOutsideGuard } from '@/components/AppSelect';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -49,8 +56,17 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
-import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
-import { PurchaseReturnsPanel } from '@/components/purchases/PurchaseReturnsPanel';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  PurchaseReturnsPanel,
+  PurchaseReturnDialog,
+} from '@/components/purchases/PurchaseReturnsPanel';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { resolveDiscountAmount, discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
@@ -63,9 +79,12 @@ import type { PurchaseSuggestion, StockInsights } from '@/lib/stockInsights';
 import { Product, Purchase, PurchaseItem } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
-import { formatProductStockLabel } from '@/lib/looseStock';
+import { formatProductStockLabel, looseQtyInputTitle, usesLooseQtyColumn } from '@/lib/looseStock';
+import { LooseTableHead } from '@/components/UnitQtyColumnHeaders';
 
 const HISTORY_PAGE_SIZE = 50;
+
+type DateRange = 'today' | 'week' | 'month' | 'custom';
 
 type Line = PurchaseItem & {
   key: string;
@@ -114,7 +133,7 @@ export default function Purchases() {
   const { suppliers, purchases, addPurchase, deletePurchase, mergeProducts } = usePOS();
   const { can, canAccessPage, canViewCostPrice } = usePermissions();
   const { isAdmin } = useAuth();
-  const { formatMoney, formatDate, showBatchExpiry, timezone, currency, discountMode } =
+  const { formatMoney, formatDate, showBatchExpiry, timezone, currency, discountMode, todayKey, subDaysFromKey, nowParts } =
     useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { settings: printSettings } = usePrintAssets();
@@ -132,14 +151,9 @@ export default function Purchases() {
   );
   const [returnPurchase, setReturnPurchase] = useState<Purchase | null>(null);
   const returnPurchaseIdRef = useRef<string | null>(null);
+  const [createReturnOpen, setCreateReturnOpen] = useState(false);
+  const [createReturnPurchase, setCreateReturnPurchase] = useState<Purchase | null>(null);
 
-  const [returnsActions, setReturnsActions] = useState<{
-    canSave: boolean;
-    saving: boolean;
-    onSave: () => void;
-  } | null>(null);
-
-  const purchaseItemColSpan = showBatchExpiry ? 11 : 9;
   const [stockInsights, setStockInsights] = useState<StockInsights | null>(null);
   const [stockInsightsLoading, setStockInsightsLoading] = useState(true);
 
@@ -182,15 +196,10 @@ export default function Purchases() {
     [searchParams, setSearchParams]
   );
 
-  const startReturn = useCallback(
-    (p: Purchase) => {
-      setReturnPurchase(p);
-      returnPurchaseIdRef.current = p.id;
-      setReturnMode(true);
-      setReturnQuery(p.id);
-    },
-    [setReturnQuery]
-  );
+  const startReturn = useCallback((p: Purchase) => {
+    setCreateReturnPurchase(p);
+    setCreateReturnOpen(true);
+  }, []);
 
   const startReturnsHistory = useCallback(() => {
     setReturnPurchase(null);
@@ -203,6 +212,8 @@ export default function Purchases() {
     setReturnMode(false);
     setReturnPurchase(null);
     returnPurchaseIdRef.current = null;
+    setCreateReturnOpen(false);
+    setCreateReturnPurchase(null);
     clearReturnQuery();
   }, [clearReturnQuery]);
 
@@ -243,6 +254,8 @@ export default function Purchases() {
     if (local) {
       setReturnPurchase(local);
       returnPurchaseIdRef.current = local.id;
+      setCreateReturnPurchase(local);
+      setCreateReturnOpen(true);
     } else {
       setReturnPurchase(null);
       returnPurchaseIdRef.current = null;
@@ -262,8 +275,9 @@ export default function Purchases() {
   const [searchTerm, setSearchTerm] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyStatus, setHistoryStatus] = useState('all');
-  const [historyFrom, setHistoryFrom] = useState('');
-  const [historyTo, setHistoryTo] = useState('');
+  const [historyPeriod, setHistoryPeriod] = useState<DateRange>('month');
+  const [historyCustomStart, setHistoryCustomStart] = useState(() => subDaysFromKey(todayKey(), 30));
+  const [historyCustomEnd, setHistoryCustomEnd] = useState(() => todayKey());
   const [historyPage, setHistoryPage] = useState(0);
   const [historyItems, setHistoryItems] = useState<Purchase[]>([]);
   const [historyTotal, setHistoryTotal] = useState(0);
@@ -280,6 +294,7 @@ export default function Purchases() {
   const searchRef = useRef<HTMLInputElement>(null);
   const requestIdRef = useRef(0);
   const historyReqRef = useRef(0);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const selectedSupplier = suppliers.find((s) => s.id === supplierId);
   const supplierName = selectedSupplier?.name || walkInName.trim() || 'Walk-in Supplier';
@@ -296,10 +311,36 @@ export default function Purchases() {
   );
 
   const subtotal = useMemo(() => lines.reduce((sum, l) => sum + lineBillAmount(l), 0), [lines]);
+  const showLooseCol = usesLooseQtyColumn(lines);
+  const purchaseItemColSpan = (showBatchExpiry ? 11 : 9) - (showLooseCol ? 0 : 1);
   const discountInput = Math.max(0, parseFloat(discount) || 0);
   const discountNum = resolveDiscountAmount(subtotal, discountInput, discountMode);
   const total = Math.max(0, subtotal - discountNum);
   const historyPageCount = Math.max(1, Math.ceil(historyTotal / HISTORY_PAGE_SIZE));
+
+  const historyRange = useMemo(() => {
+    const today = todayKey();
+    const pad = (n: number) => String(n).padStart(2, '0');
+
+    if (historyPeriod === 'today') {
+      return { from: today, to: today };
+    }
+
+    if (historyPeriod === 'week') {
+      return { from: subDaysFromKey(today, 6), to: today };
+    }
+
+    if (historyPeriod === 'custom') {
+      return { from: historyCustomStart, to: historyCustomEnd };
+    }
+
+    const { year, month } = nowParts();
+    const monthStart = `${year}-${pad(month)}-01`;
+    const nextMonth = month === 12 ? 1 : month + 1;
+    const nextYear = month === 12 ? year + 1 : year;
+    const monthEnd = subDaysFromKey(`${nextYear}-${pad(nextMonth)}-01`, 1);
+    return { from: monthStart, to: monthEnd };
+  }, [historyPeriod, historyCustomStart, historyCustomEnd, nowParts, todayKey, subDaysFromKey]);
 
   useEffect(() => {
     const term = searchTerm.trim();
@@ -333,8 +374,8 @@ export default function Purchases() {
       const page = await api.getPurchasesPage({
         q: historySearch.trim() || undefined,
         status: historyStatus === 'all' ? undefined : historyStatus,
-        from: historyFrom || undefined,
-        to: historyTo || undefined,
+        from: historyRange.from,
+        to: historyRange.to,
         tz: timezone,
         limit: HISTORY_PAGE_SIZE,
         offset: historyPage * HISTORY_PAGE_SIZE,
@@ -350,7 +391,7 @@ export default function Purchases() {
     } finally {
       if (reqId === historyReqRef.current) setHistoryLoading(false);
     }
-  }, [historySearch, historyStatus, historyFrom, historyTo, historyPage, timezone]);
+  }, [historySearch, historyStatus, historyRange, historyPage, timezone]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => void loadHistory(), 220);
@@ -359,7 +400,7 @@ export default function Purchases() {
 
   useEffect(() => {
     setHistoryPage(0);
-  }, [historySearch, historyStatus, historyFrom, historyTo]);
+  }, [historySearch, historyStatus, historyPeriod, historyCustomStart, historyCustomEnd]);
 
   const selectedPurchase =
     selectedDetail?.id === selectedId
@@ -468,6 +509,7 @@ export default function Purchases() {
           toast({ title: 'Item not found', variant: 'destructive' });
           return;
         }
+        setCreateOpen(true);
         mergeProducts([product]);
         addProductLine(product, s.suggestQty);
         toast({
@@ -545,7 +587,7 @@ export default function Purchases() {
     setLines((prev) => prev.filter((l) => l.key !== key));
   };
 
-  const handleNew = () => {
+  const resetCreateForm = () => {
     setSupplierId('');
     setWalkInName('');
     setLines([]);
@@ -555,8 +597,17 @@ export default function Purchases() {
     setDueDate('');
     setNotes('');
     setSearchTerm('');
-    setSelectedId(null);
+    setProductMatches([]);
     setTimeout(() => searchRef.current?.focus(), 40);
+  };
+
+  const openNewPurchase = () => {
+    resetCreateForm();
+    setCreateOpen(true);
+  };
+
+  const handleNew = () => {
+    resetCreateForm();
   };
 
   const handleSave = async () => {
@@ -706,7 +757,8 @@ export default function Purchases() {
         notes: notes.trim() || undefined,
       });
 
-      handleNew();
+      resetCreateForm();
+      setCreateOpen(false);
       void loadHistory();
       toast({
         title: `Saved ${result.purchaseNumber}`,
@@ -785,7 +837,7 @@ export default function Purchases() {
   };
 
   useEffect(() => {
-    if (returnMode) return;
+    if (returnMode || !createOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (deleteTarget) return;
       if (e.key === 'F2') {
@@ -807,6 +859,7 @@ export default function Purchases() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     returnMode,
+    createOpen,
     deleteTarget,
     lines,
     saving,
@@ -824,11 +877,25 @@ export default function Purchases() {
     return (
       <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
         <PageTitleBar
-          title="Purchase Return"
+          title="Returns History"
           icon={RotateCcw}
-          subtitle="Return stock to supplier · Reduce on-hand · F9 to save"
+          subtitle="Past purchase returns · New Return opens a dialog"
           actions={
             <>
+              {can('purchaseReturns.create') && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8"
+                  onClick={() => {
+                    setCreateReturnPurchase(null);
+                    setCreateReturnOpen(true);
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                  New Return
+                </Button>
+              )}
               {showStockIn && (
                 <Button
                   type="button"
@@ -841,28 +908,29 @@ export default function Purchases() {
                   Back to Purchases
                 </Button>
               )}
-              {returnsActions && can('purchaseReturns.create') && (
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-8 font-bold"
-                  disabled={returnsActions.saving || !returnsActions.canSave}
-                  onClick={returnsActions.onSave}
-                >
-                  {returnsActions.saving ? (
-                    <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5 mr-1" />
-                  )}
-                  Save Return
-                </Button>
-              )}
             </>
           }
         />
         <PurchaseReturnsPanel
-          initialPurchase={returnPurchase}
-          onActionsChange={setReturnsActions}
+          initialPurchase={
+            createReturnOpen
+              ? createReturnPurchase
+              : createReturnPurchase ?? returnPurchase
+          }
+          createOpen={createReturnOpen}
+          onCreateOpenChange={(open) => {
+            setCreateReturnOpen(open);
+            if (!open) setCreateReturnPurchase(null);
+          }}
+          onClearInitial={() => {
+            setCreateReturnPurchase(null);
+            setReturnPurchase(null);
+            returnPurchaseIdRef.current = null;
+            setReturnQuery(null);
+          }}
+          onSaved={() => {
+            /* history reloads inside panel */
+          }}
         />
       </PageShell>
     );
@@ -880,33 +948,27 @@ export default function Purchases() {
       <PageTitleBar
         title="Purchases"
         icon={PackagePlus}
-        subtitle={
-          showBatchExpiry
-            ? 'Buy stock · Update trade price · Batch / expiry'
-            : 'Buy stock · Update trade price'
-        }
+        subtitle="Purchase register · New Purchase opens a dialog"
         actions={
           <>
             {can('purchases.create') && (
+              <Button type="button" size="sm" className="h-8 font-bold" onClick={openNewPurchase}>
+                <PackagePlus className="h-3.5 w-3.5 mr-1" />
+                New Purchase
+              </Button>
+            )}
+            {showReturns && (
               <Button
                 type="button"
                 size="sm"
-                className="h-8 font-bold"
-                disabled={saving || lines.length === 0 || (dayClosed && !isAdmin)}
-                onClick={() => void handleSave()}
+                variant="outline"
+                className="h-8"
+                onClick={startReturnsHistory}
               >
-                {saving ? (
-                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-                ) : (
-                  <Save className="h-3.5 w-3.5 mr-1" />
-                )}
-                Save Purchase
+                <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                Returns history
               </Button>
             )}
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleNew}>
-              <Eraser className="h-3.5 w-3.5 mr-1" />
-              Clear
-            </Button>
             <Button
               type="button"
               size="sm"
@@ -917,390 +979,9 @@ export default function Purchases() {
               <Users className="h-3.5 w-3.5 mr-1" />
               Suppliers
             </Button>
-            {showReturns && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-8 text-muted-foreground"
-                onClick={startReturnsHistory}
-              >
-                <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                Returns history
-              </Button>
-            )}
           </>
         }
       />
-
-      {can('purchases.create') && (
-        <StockInsightsPanel
-          data={stockInsights}
-          loading={stockInsightsLoading}
-          mode="purchase"
-          layout="compact"
-          onAddSuggestion={(s) => void handleAddSuggestion(s)}
-          className="shrink-0"
-        />
-      )}
-
-      <SectionPanel
-        tone="inbound"
-        title="Purchase Entry"
-        icon={Truck}
-        headerRight={
-          lines.length > 0 ? (
-            <Badge variant="secondary" className="ml-1 normal-case font-normal">
-              {lines.length} line{lines.length === 1 ? '' : 's'}
-            </Badge>
-          ) : null
-        }
-        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5"
-      >
-          <Field label="Supplier" className="col-span-2 md:col-span-1">
-            <AppSelect
-              value={supplierId || '__walkin__'}
-              onChange={(v) => {
-                if (v === '__walkin__') {
-                  setSupplierId('');
-                  // Walk-in defaults to full cash pay (empty = bill total on save)
-                  if (paidAmount === '0') setPaidAmount('');
-                } else {
-                  setSupplierId(v);
-                  // Credit supplier bill: empty paid means unpaid, not silently paid
-                  if (paidAmount.trim() === '') setPaidAmount('0');
-                }
-              }}
-              options={supplierOptions}
-              placeholder="Select supplier"
-            />
-          </Field>
-          {!supplierId && (
-            <Field label="Supplier Name" className="col-span-2 md:col-span-1">
-              <Input
-                value={walkInName}
-                onChange={(e) => setWalkInName(e.target.value)}
-                placeholder="Optional name"
-                className="h-9"
-              />
-            </Field>
-          )}
-          <Field
-            label={`Discount (${discountMode === 'percent' ? '%' : currency})`}
-            className={`relative ${supplierId ? 'col-span-1' : 'col-span-1'}`}
-          >
-            <Input
-              type="number"
-              min={0}
-              max={discountMode === 'percent' ? 100 : undefined}
-              step="0.01"
-              value={discount}
-              onChange={(e) => setDiscount(e.target.value)}
-              className="h-9"
-              disabled={!can('discount.apply')}
-            />
-            {can('discount.apply') && discountMode === 'percent' && discountNum > 0 ? (
-              <p className="pointer-events-none absolute left-0 top-full z-10 mt-0.5 whitespace-nowrap px-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">
-                = {formatMoney(discountNum)}
-              </p>
-            ) : null}
-          </Field>
-          <Field label="Paid amount">
-            <Input
-              type="number"
-              min={0}
-              step="0.01"
-              value={paidAmount}
-              onChange={(e) => setPaidAmount(e.target.value)}
-              placeholder={supplierId ? '0 (credit / unpaid)' : String(total || 0)}
-              className="h-9"
-            />
-          </Field>
-          <Field label="Pay method">
-            <AppSelect
-              value={payMethod}
-              onChange={(v) => setPayMethod((v as 'cash' | 'card' | 'bank') || 'cash')}
-              options={[
-                { value: 'cash', label: 'Cash' },
-                { value: 'card', label: 'Card' },
-                { value: 'bank', label: 'Bank' },
-              ]}
-              disabled={
-                (paidAmount.trim() === '' ? (supplierId ? 0 : total) : parseFloat(paidAmount) || 0) <=
-                0
-              }
-            />
-          </Field>
-          <Field label="Due date">
-            <Input
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              className="h-9"
-            />
-          </Field>
-          <Field label="Item search" className="col-span-2 md:col-span-2 relative">
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                ref={searchRef}
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    resolveAndAdd();
-                  }
-                }}
-                placeholder="Scan barcode or type code / name, then Enter"
-                className="h-9 pl-9"
-                disabled={!can('purchases.create')}
-              />
-              {matchesLoading && (
-                <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
-              )}
-            </div>
-            {searchTerm.trim() && productMatches.length > 0 && (
-              <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-56 overflow-auto">
-                {productMatches.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="w-full text-left px-3 py-2 text-sm hover:bg-muted flex justify-between gap-2 border-b last:border-0"
-                    onClick={() => addProductLine(p, 1)}
-                  >
-                    <span>
-                      <span className="font-medium">{p.name}</span>
-                      <span className="text-muted-foreground text-xs ml-2">
-                        {p.sku}
-                        {p.barcode ? ` · ${p.barcode}` : ''}
-                      </span>
-                    </span>
-                    <span className="text-xs tabular-nums text-muted-foreground shrink-0">
-                      Stock {formatProductStockLabel(p)} · TP {formatMoney(p.costPrice)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </Field>
-          <Field label="Remarks" className="col-span-2 md:col-span-4">
-            <Input
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="h-9"
-              placeholder="Invoice # from supplier, notes…"
-            />
-          </Field>
-      </SectionPanel>
-
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex justify-between">
-          <span>Purchase Items</span>
-          <span className="normal-case font-semibold tabular-nums">
-            Subtotal {formatMoney(subtotal)}
-            {discountNum > 0
-              ? ` · ${discountLabel(
-                  discountMode,
-                  discountMode === 'percent'
-                    ? discountInput
-                    : discountPercentOfSubtotal(discountNum, subtotal)
-                )} −${formatMoney(discountNum)}`
-              : ''}{' '}
-            · Total {formatMoney(total)}
-          </span>
-        </div>
-        <div className="app-h-scroll min-h-0 flex-1">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="h-8 text-xs w-8">#</TableHead>
-                <TableHead className="h-8 text-xs">Item</TableHead>
-                <TableHead className="h-8 text-xs text-center w-28">Ordered</TableHead>
-                <TableHead className="h-8 text-xs text-center w-24">Received</TableHead>
-                <TableHead className="h-8 text-xs text-center w-20">Tabs</TableHead>
-                <TableHead className="h-8 text-xs text-right w-28">Trade</TableHead>
-                {showBatchExpiry && (
-                  <>
-                    <TableHead className="h-8 text-xs w-28">Batch</TableHead>
-                    <TableHead className="h-8 text-xs w-32">Expiry</TableHead>
-                  </>
-                )}
-                <TableHead className="h-8 text-xs text-center hidden sm:table-cell w-16">TP↑</TableHead>
-                <TableHead className="h-8 text-xs text-right w-28">Amount</TableHead>
-                <TableHead className="h-8 text-xs w-10" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {lines.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={purchaseItemColSpan} className="h-24 text-center text-sm text-muted-foreground">
-                    Scan or search items above to stock in.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                lines.map((line, idx) => (
-                  <TableRow key={line.key} className="text-sm">
-                    <TableCell className="py-1.5 text-muted-foreground">{idx + 1}</TableCell>
-                    <TableCell className="py-1.5">
-                      <div className="font-medium leading-tight">{line.productName}</div>
-                      <div className="text-[10px] text-muted-foreground">
-                        {line.sku}
-                        {line.unit ? ` · ${line.unit}` : ''} · On hand{' '}
-                        {formatProductStockLabel({
-                          stock: line.currentStock,
-                          looseQty: line.currentLooseQty,
-                          unit: line.unit,
-                          unitsPerPack: line.unitsPerPack,
-                          packSize: undefined,
-                        })}
-                      </div>
-                    </TableCell>
-                    <TableCell className="py-1.5">
-                      <div className="flex items-center justify-center gap-0.5">
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="outline"
-                          className="h-7 w-7"
-                          onClick={() =>
-                            updateLine(line.key, {
-                              quantity: Math.max(1, line.quantity - 1),
-                            })
-                          }
-                        >
-                          <Minus className="h-3 w-3" />
-                        </Button>
-                        <Input
-                          type="number"
-                          min={1}
-                          value={line.quantity}
-                          onChange={(e) =>
-                            updateLine(line.key, {
-                              quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
-                            })
-                          }
-                          className="h-7 w-14 text-center px-1"
-                        />
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="outline"
-                          className="h-7 w-7"
-                          onClick={() => updateLine(line.key, { quantity: line.quantity + 1 })}
-                        >
-                          <Plus className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                    <TableCell className="py-1.5">
-                      <Input
-                        type="number"
-                        min={0}
-                        value={line.receivedQty ?? line.quantity}
-                        onChange={(e) =>
-                          updateLine(line.key, {
-                            receivedQty: Math.max(0, parseInt(e.target.value, 10) || 0),
-                          })
-                        }
-                        className="h-7 w-16 text-center px-1 mx-auto"
-                      />
-                    </TableCell>
-                    <TableCell className="py-1.5">
-                      {(Number(line.unitsPerPack) || 0) > 1 ? (
-                        <Input
-                          type="number"
-                          min={0}
-                          value={line.looseQty ?? 0}
-                          onChange={(e) =>
-                            updateLine(line.key, {
-                              looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
-                            })
-                          }
-                          className="h-7 w-14 text-center px-1 mx-auto"
-                          title="Loose tablets received"
-                        />
-                      ) : (
-                        <span className="block text-center text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="py-1.5">
-                      <Input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={line.tradePrice}
-                        onChange={(e) =>
-                          updateLine(line.key, {
-                            tradePrice: Math.max(0, parseFloat(e.target.value) || 0),
-                          })
-                        }
-                        className="h-7 text-right"
-                      />
-                    </TableCell>
-                    {showBatchExpiry && (
-                      <>
-                        <TableCell className="py-1.5">
-                          <Input
-                            value={line.batchNo || ''}
-                            onChange={(e) => updateLine(line.key, { batchNo: e.target.value })}
-                            className="h-7"
-                            placeholder="—"
-                          />
-                        </TableCell>
-                        <TableCell className="py-1.5">
-                          <Input
-                            type="date"
-                            value={line.expiryDate || ''}
-                            onChange={(e) => updateLine(line.key, { expiryDate: e.target.value })}
-                            className="h-7"
-                          />
-                        </TableCell>
-                      </>
-                    )}
-                    <TableCell className="py-1.5 text-center hidden sm:table-cell">
-                      <Checkbox
-                        checked={
-                          !!line.updateTradePrice &&
-                          canViewCostPrice &&
-                          Number.isFinite(Number(line.tradePrice)) &&
-                          Number(line.tradePrice) > 0
-                        }
-                        disabled={
-                          !canViewCostPrice ||
-                          !(Number.isFinite(Number(line.tradePrice)) && Number(line.tradePrice) > 0)
-                        }
-                        onCheckedChange={(v) => updateLine(line.key, { updateTradePrice: !!v })}
-                        title={
-                          !canViewCostPrice
-                            ? 'Trade price update requires cost visibility'
-                            : !(Number(line.tradePrice) > 0)
-                              ? 'Enter a trade price greater than 0'
-                              : 'Update item master trade price'
-                        }
-                      />
-                    </TableCell>
-                    <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                      {formatMoney(line.total)}
-                    </TableCell>
-                    <TableCell className="py-1.5">
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7 text-destructive"
-                        onClick={() => removeLine(line.key)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
-      </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
         <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5">
@@ -1310,15 +991,44 @@ export default function Purchases() {
               {historyLoading ? ' · …' : ''}
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
-              <div className="relative w-full sm:w-44">
-                <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <div className="relative w-full sm:w-96">
+                <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={historySearch}
                   onChange={(e) => setHistorySearch(e.target.value)}
-                  placeholder="Search purchases…"
-                  className="h-7 pl-7 text-xs"
+                  placeholder="Search bill # / supplier…"
+                  className="h-8 pl-9 text-sm"
                 />
               </div>
+              <Select value={historyPeriod} onValueChange={(v) => setHistoryPeriod(v as DateRange)}>
+                <SelectTrigger className="h-8 w-[140px]" aria-label="Period">
+                  <SelectValue placeholder="Period" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="today">Today</SelectItem>
+                  <SelectItem value="week">Last 7 Days</SelectItem>
+                  <SelectItem value="month">This Month</SelectItem>
+                  <SelectItem value="custom">Custom Range</SelectItem>
+                </SelectContent>
+              </Select>
+              {historyPeriod === 'custom' && (
+                <>
+                  <Input
+                    type="date"
+                    value={historyCustomStart}
+                    onChange={(e) => setHistoryCustomStart(e.target.value)}
+                    className="h-8 w-[140px]"
+                    aria-label="From"
+                  />
+                  <Input
+                    type="date"
+                    value={historyCustomEnd}
+                    onChange={(e) => setHistoryCustomEnd(e.target.value)}
+                    className="h-8 w-[140px]"
+                    aria-label="To"
+                  />
+                </>
+              )}
               <AppSelect
                 value={historyStatus}
                 onChange={setHistoryStatus}
@@ -1328,22 +1038,8 @@ export default function Purchases() {
                   { value: 'partial', label: 'Partial' },
                   { value: 'paid', label: 'Paid' },
                 ]}
-                className="w-[8.5rem]"
+                className="w-[9.5rem]"
                 variant="filter"
-              />
-              <Input
-                type="date"
-                value={historyFrom}
-                onChange={(e) => setHistoryFrom(e.target.value)}
-                className="h-7 w-[8.5rem] text-xs"
-                title="From date"
-              />
-              <Input
-                type="date"
-                value={historyTo}
-                onChange={(e) => setHistoryTo(e.target.value)}
-                className="h-7 w-[8.5rem] text-xs"
-                title="To date"
               />
             </div>
           </div>
@@ -1643,12 +1339,448 @@ export default function Purchases() {
         </div>
       </div>
 
-      <HotkeyBar hint="Purchase / Stock In">
-        <Hotkey keys="F2" label="Item Search" />
-        <Hotkey keys="F8" label="Clear" />
-        <Hotkey keys="F9" label="Save Purchase" />
-        <Hotkey keys="Enter" label="Add Item" />
-      </HotkeyBar>
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) resetCreateForm();
+          else window.setTimeout(() => searchRef.current?.focus(), 50);
+        }}
+      >
+        <DialogContent
+          className="flex h-[min(92vh,920px)] w-[min(1100px,96vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:rounded-lg"
+          onPointerDownOutside={dialogSelectOutsideGuard}
+          onInteractOutside={dialogSelectOutsideGuard}
+        >
+          <DialogHeader className="shrink-0 space-y-1 border-b px-4 py-3 text-left">
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <PackagePlus className="h-4 w-4" />
+              New Purchase
+            </DialogTitle>
+            <DialogDescription>
+              Buy stock · F2 item search · F8 clear · F9 save. Long lists scroll inside the dialog.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogSelectPortal className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+            {can('purchases.create') && (
+              <StockInsightsPanel
+                data={stockInsights}
+                loading={stockInsightsLoading}
+                mode="purchase"
+                layout="compact"
+                onAddSuggestion={(s) => void handleAddSuggestion(s)}
+                className="shrink-0"
+              />
+            )}
+
+            <SectionPanel
+              tone="inbound"
+              title="Purchase Entry"
+              icon={Truck}
+              headerRight={
+                lines.length > 0 ? (
+                  <Badge variant="secondary" className="ml-1 normal-case font-normal">
+                    {lines.length} line{lines.length === 1 ? '' : 's'}
+                  </Badge>
+                ) : null
+              }
+              bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5"
+            >
+                <Field label="Supplier" className="col-span-2 md:col-span-1 relative z-[600]">
+                  <Select
+                    value={supplierId || '__walkin__'}
+                    onValueChange={(v) => {
+                      if (v === '__walkin__') {
+                        setSupplierId('');
+                        if (paidAmount === '0') setPaidAmount('');
+                      } else {
+                        setSupplierId(v);
+                        if (paidAmount.trim() === '') setPaidAmount('0');
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="h-9">
+                      <SelectValue placeholder="Select supplier" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="z-[300] max-h-72">
+                      {supplierOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                {!supplierId && (
+                  <Field label="Supplier Name" className="col-span-2 md:col-span-1">
+                    <Input
+                      value={walkInName}
+                      onChange={(e) => setWalkInName(e.target.value)}
+                      placeholder="Optional name"
+                      className="h-9"
+                    />
+                  </Field>
+                )}
+                <Field
+                  label={`Discount (${discountMode === 'percent' ? '%' : currency})`}
+                  className={`relative ${supplierId ? 'col-span-1' : 'col-span-1'}`}
+                >
+                  <Input
+                    type="number"
+                    min={0}
+                    max={discountMode === 'percent' ? 100 : undefined}
+                    step="0.01"
+                    value={discount}
+                    onChange={(e) => setDiscount(e.target.value)}
+                    className="h-9"
+                    disabled={!can('discount.apply')}
+                  />
+                  {can('discount.apply') && discountMode === 'percent' && discountNum > 0 ? (
+                    <p className="pointer-events-none absolute left-0 top-full z-10 mt-0.5 whitespace-nowrap px-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">
+                      = {formatMoney(discountNum)}
+                    </p>
+                  ) : null}
+                </Field>
+                <Field label="Paid amount">
+                  <Input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={paidAmount}
+                    onChange={(e) => setPaidAmount(e.target.value)}
+                    placeholder={supplierId ? '0 (credit / unpaid)' : String(total || 0)}
+                    className="h-9"
+                  />
+                </Field>
+                <Field label="Pay method" className="relative z-[600]">
+                  <Select
+                    value={payMethod}
+                    onValueChange={(v) => setPayMethod((v as 'cash' | 'card' | 'bank') || 'cash')}
+                    disabled={
+                      (paidAmount.trim() === '' ? (supplierId ? 0 : total) : parseFloat(paidAmount) || 0) <=
+                      0
+                    }
+                  >
+                    <SelectTrigger className="h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="z-[300]">
+                      <SelectItem value="cash">Cash</SelectItem>
+                      <SelectItem value="card">Card</SelectItem>
+                      <SelectItem value="bank">Bank</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Due date">
+                  <Input
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    className="h-9"
+                  />
+                </Field>
+                <Field label="Item search" className="col-span-2 md:col-span-2 relative">
+                  <div className="relative">
+                    <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      ref={searchRef}
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          resolveAndAdd();
+                        }
+                      }}
+                      placeholder="Scan barcode or type code / name, then Enter"
+                      className="h-9 pl-9"
+                      disabled={!can('purchases.create')}
+                    />
+                    {matchesLoading && (
+                      <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
+                    )}
+                  </div>
+                  {searchTerm.trim() && productMatches.length > 0 && (
+                    <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-56 overflow-auto">
+                      {productMatches.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="w-full text-left px-3 py-2 text-sm hover:bg-muted flex justify-between gap-2 border-b last:border-0"
+                          onClick={() => addProductLine(p, 1)}
+                        >
+                          <span>
+                            <span className="font-medium">{p.name}</span>
+                            <span className="text-muted-foreground text-xs ml-2">
+                              {p.sku}
+                              {p.barcode ? ` · ${p.barcode}` : ''}
+                            </span>
+                          </span>
+                          <span className="text-xs tabular-nums text-muted-foreground shrink-0">
+                            Stock {formatProductStockLabel(p)} · TP {formatMoney(p.costPrice)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </Field>
+                <Field label="Remarks" className="col-span-2 md:col-span-4">
+                  <Input
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    className="h-9"
+                    placeholder="Invoice # from supplier, notes…"
+                  />
+                </Field>
+            </SectionPanel>
+
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+              <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex justify-between">
+                <span>Purchase Items</span>
+                <span className="normal-case font-semibold tabular-nums">
+                  Subtotal {formatMoney(subtotal)}
+                  {discountNum > 0
+                    ? ` · ${discountLabel(
+                        discountMode,
+                        discountMode === 'percent'
+                          ? discountInput
+                          : discountPercentOfSubtotal(discountNum, subtotal)
+                      )} −${formatMoney(discountNum)}`
+                    : ''}{' '}
+                  · Total {formatMoney(total)}
+                </span>
+              </div>
+              <div className="app-h-scroll min-h-0 flex-1">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                      <TableHead className="h-8 text-xs w-8">#</TableHead>
+                      <TableHead className="h-8 text-xs">Item</TableHead>
+                      <TableHead className="h-8 text-xs text-center w-28">Ordered</TableHead>
+                      <TableHead className="h-8 text-xs text-center w-24">Received</TableHead>
+                      {showLooseCol && (
+                        <LooseTableHead className="w-20" />
+                      )}
+                      <TableHead className="h-8 text-xs text-right w-28">Trade</TableHead>
+                      {showBatchExpiry && (
+                        <>
+                          <TableHead className="h-8 text-xs w-28">Batch</TableHead>
+                          <TableHead className="h-8 text-xs w-32">Expiry</TableHead>
+                        </>
+                      )}
+                      <TableHead className="h-8 text-xs text-center hidden sm:table-cell w-16">TP↑</TableHead>
+                      <TableHead className="h-8 text-xs text-right w-28">Amount</TableHead>
+                      <TableHead className="h-8 text-xs w-10" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {lines.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={purchaseItemColSpan} className="h-24 text-center text-sm text-muted-foreground">
+                          Scan or search items above to stock in.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      lines.map((line, idx) => (
+                        <TableRow key={line.key} className="text-sm">
+                          <TableCell className="py-1.5 text-muted-foreground">{idx + 1}</TableCell>
+                          <TableCell className="py-1.5">
+                            <div className="font-medium leading-tight">{line.productName}</div>
+                            <div className="text-[10px] text-muted-foreground">
+                              {line.sku}
+                              {line.unit ? ` · ${line.unit}` : ''} · On hand{' '}
+                              {formatProductStockLabel({
+                                stock: line.currentStock,
+                                looseQty: line.currentLooseQty,
+                                unit: line.unit,
+                                unitsPerPack: line.unitsPerPack,
+                                packSize: undefined,
+                              })}
+                            </div>
+                          </TableCell>
+                          <TableCell className="py-1.5">
+                            <div className="flex items-center justify-center gap-0.5">
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="outline"
+                                className="h-7 w-7"
+                                onClick={() =>
+                                  updateLine(line.key, {
+                                    quantity: Math.max(1, line.quantity - 1),
+                                  })
+                                }
+                              >
+                                <Minus className="h-3 w-3" />
+                              </Button>
+                              <Input
+                                type="number"
+                                min={1}
+                                value={line.quantity}
+                                onChange={(e) =>
+                                  updateLine(line.key, {
+                                    quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
+                                  })
+                                }
+                                className="h-7 w-14 text-center px-1"
+                              />
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="outline"
+                                className="h-7 w-7"
+                                onClick={() => updateLine(line.key, { quantity: line.quantity + 1 })}
+                              >
+                                <Plus className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                          <TableCell className="py-1.5">
+                            <Input
+                              type="number"
+                              min={0}
+                              value={line.receivedQty ?? line.quantity}
+                              onChange={(e) =>
+                                updateLine(line.key, {
+                                  receivedQty: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                })
+                              }
+                              className="h-7 w-16 text-center px-1 mx-auto"
+                            />
+                          </TableCell>
+                          {showLooseCol && (
+                          <TableCell className="py-1.5">
+                            {(Number(line.unitsPerPack) || 0) > 1 ? (
+                              <Input
+                                type="number"
+                                min={0}
+                                value={line.looseQty ?? 0}
+                                onChange={(e) =>
+                                  updateLine(line.key, {
+                                    looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                  })
+                                }
+                                className="h-7 w-14 text-center px-1 mx-auto"
+                                title={looseQtyInputTitle('receive')}
+                              />
+                            ) : (
+                              <span className="block text-center text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+                          )}
+                          <TableCell className="py-1.5">
+                            <Input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={line.tradePrice}
+                              onChange={(e) =>
+                                updateLine(line.key, {
+                                  tradePrice: Math.max(0, parseFloat(e.target.value) || 0),
+                                })
+                              }
+                              className="h-7 text-right"
+                            />
+                          </TableCell>
+                          {showBatchExpiry && (
+                            <>
+                              <TableCell className="py-1.5">
+                                <Input
+                                  value={line.batchNo || ''}
+                                  onChange={(e) => updateLine(line.key, { batchNo: e.target.value })}
+                                  className="h-7"
+                                  placeholder="—"
+                                />
+                              </TableCell>
+                              <TableCell className="py-1.5">
+                                <Input
+                                  type="date"
+                                  value={line.expiryDate || ''}
+                                  onChange={(e) => updateLine(line.key, { expiryDate: e.target.value })}
+                                  className="h-7"
+                                />
+                              </TableCell>
+                            </>
+                          )}
+                          <TableCell className="py-1.5 text-center hidden sm:table-cell">
+                            <Checkbox
+                              checked={
+                                !!line.updateTradePrice &&
+                                canViewCostPrice &&
+                                Number.isFinite(Number(line.tradePrice)) &&
+                                Number(line.tradePrice) > 0
+                              }
+                              disabled={
+                                !canViewCostPrice ||
+                                !(Number.isFinite(Number(line.tradePrice)) && Number(line.tradePrice) > 0)
+                              }
+                              onCheckedChange={(v) => updateLine(line.key, { updateTradePrice: !!v })}
+                              title={
+                                !canViewCostPrice
+                                  ? 'Trade price update requires cost visibility'
+                                  : !(Number(line.tradePrice) > 0)
+                                    ? 'Enter a trade price greater than 0'
+                                    : 'Update item master trade price'
+                              }
+                            />
+                          </TableCell>
+                          <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                            {formatMoney(line.total)}
+                          </TableCell>
+                          <TableCell className="py-1.5">
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-destructive"
+                              onClick={() => removeLine(line.key)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </div>
+
+
+          </DialogSelectPortal>
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-4 py-3">
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleNew}>
+              <Eraser className="h-3.5 w-3.5 mr-1" />
+              Clear
+            </Button>
+            {can('purchases.create') && (
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 font-bold"
+                disabled={saving || lines.length === 0 || (dayClosed && !isAdmin)}
+                onClick={() => void handleSave()}
+              >
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5 mr-1" />
+                )}
+                Save Purchase (F9)
+              </Button>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <PurchaseReturnDialog
+        open={createReturnOpen && !returnMode}
+        onOpenChange={(open) => {
+          setCreateReturnOpen(open);
+          if (!open) setCreateReturnPurchase(null);
+        }}
+        initialPurchase={createReturnPurchase}
+      />
 
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
         <AlertDialogContent>

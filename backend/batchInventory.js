@@ -90,6 +90,19 @@ export function getProductBatches(db, productId, { inStockOnly = false } = {}) {
   return db.prepare(sql).all(productId).map(mapBatchRow);
 }
 
+/** Remove zero-qty batch shells so item master is not stuck locked. */
+export function pruneEmptyBatches(db, productId) {
+  db.prepare(
+    `DELETE FROM product_batches
+     WHERE product_id = ? AND quantity <= 0 AND COALESCE(loose_qty, 0) <= 0`
+  ).run(productId);
+}
+
+export function hasInStockBatches(db, productId) {
+  if (!isBatchInventoryEnabled(db)) return false;
+  return getProductBatches(db, productId, { inStockOnly: true }).length > 0;
+}
+
 function findMatchingBatch(db, productId, batchNo, expiryDate) {
   const { batchNo: bn, expiryDate: exp } = normalizeBatchKey(batchNo, expiryDate);
   if (exp) {
@@ -122,6 +135,7 @@ export function syncProductFromBatches(db, productId) {
     `UPDATE products SET batch_no = ?, expiry_date = ?, updated_at = datetime('now') WHERE id = ?`
   ).run(head?.batch_no || '', head?.expiry_date || null, productId);
   const row = db.prepare('SELECT stock, loose_qty FROM products WHERE id = ?').get(productId);
+  pruneEmptyBatches(db, productId);
   return (Number(row?.stock) || 0) * pack + (Number(row?.loose_qty) || 0);
 }
 
@@ -437,6 +451,11 @@ export function upsertProductOpeningBatch(db, productId, { batchNo, expiryDate, 
   }
   if (batches.length === 1) {
     const only = batches[0];
+    if (qty <= 0 && loose <= 0) {
+      db.prepare('DELETE FROM product_batches WHERE id = ?').run(only.id);
+      syncProductFromBatches(db, productId);
+      return null;
+    }
     const { batchNo: bn, expiryDate: exp } = normalizeBatchKey(batchNo, expiryDate);
     db.prepare(
       `UPDATE product_batches SET batch_no = ?, expiry_date = ?, quantity = ?, loose_qty = ?, cost_price = ?, updated_at = datetime('now') WHERE id = ?`

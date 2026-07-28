@@ -59,7 +59,7 @@ type ProfitLossData = {
 
 export default function ProfitLoss() {
   const { canViewProfit } = usePermissions();
-  const { formatMoney, formatDate, todayKey: shopToday, monthStartKey, timezone } = useShopLocale();
+  const { formatMoney, formatDate, todayKey: shopToday, monthStartKey, timezone, enablePurchases, taxEnabled, showBatchExpiry } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
   const [from, setFrom] = useState(() => monthStartKey());
@@ -110,28 +110,47 @@ export default function ProfitLoss() {
   const handlePreview = () => {
     if (!data || !s) return;
     const summaryRows = [
-      { line: 'Gross sales (ex-tax, after discounts)', amount: formatMoney(s.grossSales) },
-      { line: 'Tax collected', amount: formatMoney(s.taxCollected || 0) },
+      {
+        line: taxEnabled
+          ? 'Gross sales (ex-tax, after discounts)'
+          : 'Gross sales (after discounts)',
+        amount: formatMoney(s.grossSales),
+      },
+      ...(taxEnabled
+        ? [{ line: 'Tax collected', amount: formatMoney(s.taxCollected || 0) }]
+        : []),
       { line: 'Discounts given (informational)', amount: formatMoney(s.discountsTotal || 0) },
-      { line: 'Sale returns (ex-tax)', amount: formatMoney(s.saleReturnsTotal) },
+      {
+        line: taxEnabled ? 'Sale returns (ex-tax)' : 'Sale returns',
+        amount: formatMoney(s.saleReturnsTotal),
+      },
       { line: 'Net sales (after returns)', amount: formatMoney(s.netSales) },
-      { line: 'Purchases (net stock-in)', amount: formatMoney(s.purchasesTotal) },
+      ...(enablePurchases
+        ? [{ line: 'Purchases (net stock-in)', amount: formatMoney(s.purchasesTotal) }]
+        : []),
       { line: 'Expenses', amount: formatMoney(s.expensesTotal) },
-      { line: 'Expiry loss (disposed)', amount: formatMoney(s.expiryLossTotal ?? 0) },
+      ...(showBatchExpiry
+        ? [{ line: 'Expiry loss (disposed)', amount: formatMoney(s.expiryLossTotal ?? 0) }]
+        : []),
       ...(showProfit
         ? [
             { line: 'Gross profit', amount: formatMoney(s.grossProfit ?? 0) },
             { line: 'Net profit', amount: formatMoney(s.netProfit ?? 0) },
-            { line: 'Net after expenses & expiry loss', amount: formatMoney(s.netAfterExpenses ?? 0) },
+            {
+              line: showBatchExpiry
+                ? 'Net after expenses & expiry loss'
+                : 'Net after expenses',
+              amount: formatMoney(s.netAfterExpenses ?? 0),
+            },
           ]
         : []),
     ];
     setPreviewHtml(
       buildSimpleA4TableHtml({
         title: 'Profit & Loss',
-        subtitle: `${from} → ${to} · ${s.invoiceCount} invoices · ${s.expenseCount} expenses · Purchases = stock-in spend, not COGS${
-          categoryFilter ? ` · Expense detail filtered: ${categoryFilter}` : ''
-        }`,
+        subtitle: `${from} → ${to} · ${s.invoiceCount} invoices · ${s.expenseCount} expenses${
+          enablePurchases ? ' · Purchases = stock-in spend, not COGS' : ''
+        }${categoryFilter ? ` · Expense detail filtered: ${categoryFilter}` : ''}`,
         shopName: settings?.companyName || 'Payilo POS',
         columns: [
           { key: 'line', label: 'Line' },
@@ -196,19 +215,38 @@ export default function ProfitLoss() {
               onClick={() => {
                 if (!data || !s) return;
                 const summaryRows = [
-                  { line: 'Gross sales (ex-tax, after discounts)', amount: s.grossSales },
-                  { line: 'Tax collected', amount: s.taxCollected || 0 },
+                  {
+                    line: taxEnabled
+                      ? 'Gross sales (ex-tax, after discounts)'
+                      : 'Gross sales (after discounts)',
+                    amount: s.grossSales,
+                  },
+                  ...(taxEnabled
+                    ? [{ line: 'Tax collected', amount: s.taxCollected || 0 }]
+                    : []),
                   { line: 'Discounts given (informational)', amount: s.discountsTotal || 0 },
-                  { line: 'Sale returns (ex-tax)', amount: s.saleReturnsTotal },
+                  {
+                    line: taxEnabled ? 'Sale returns (ex-tax)' : 'Sale returns',
+                    amount: s.saleReturnsTotal,
+                  },
                   { line: 'Net sales (after returns)', amount: s.netSales },
-                  { line: 'Purchases (stock-in)', amount: s.purchasesTotal },
+                  ...(enablePurchases
+                    ? [{ line: 'Purchases (stock-in)', amount: s.purchasesTotal }]
+                    : []),
                   { line: 'Expenses', amount: s.expensesTotal },
-                  { line: 'Expiry loss (disposed)', amount: s.expiryLossTotal ?? 0 },
+                  ...(showBatchExpiry
+                    ? [{ line: 'Expiry loss (disposed)', amount: s.expiryLossTotal ?? 0 }]
+                    : []),
                   ...(showProfit
                     ? [
                         { line: 'Gross profit', amount: s.grossProfit ?? 0 },
                         { line: 'Net profit', amount: s.netProfit ?? 0 },
-                        { line: 'Net after expenses & expiry loss', amount: s.netAfterExpenses ?? 0 },
+                        {
+                          line: showBatchExpiry
+                            ? 'Net after expenses & expiry loss'
+                            : 'Net after expenses',
+                          amount: s.netAfterExpenses ?? 0,
+                        },
                       ]
                     : []),
                 ];
@@ -281,12 +319,16 @@ export default function ProfitLoss() {
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Gross Sales</p>
             <p className="text-sm font-bold tabular-nums">{formatMoney(s.grossSales)}</p>
-            <p className="text-[9px] text-muted-foreground">Ex-tax · after discounts</p>
+            <p className="text-[9px] text-muted-foreground">
+              {taxEnabled ? 'Ex-tax · after discounts' : 'After discounts'}
+            </p>
           </div>
-          <div className="rounded-md border bg-card px-3 py-2">
-            <p className="text-[10px] uppercase font-bold text-muted-foreground">Tax Collected</p>
-            <p className="text-sm font-bold tabular-nums">{formatMoney(s.taxCollected || 0)}</p>
-          </div>
+          {taxEnabled && (
+            <div className="rounded-md border bg-card px-3 py-2">
+              <p className="text-[10px] uppercase font-bold text-muted-foreground">Tax Collected</p>
+              <p className="text-sm font-bold tabular-nums">{formatMoney(s.taxCollected || 0)}</p>
+            </div>
+          )}
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Discounts</p>
             <p className="text-sm font-bold tabular-nums">{formatMoney(s.discountsTotal || 0)}</p>
@@ -295,27 +337,31 @@ export default function ProfitLoss() {
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Sale Returns</p>
             <p className="text-sm font-bold tabular-nums">{formatMoney(s.saleReturnsTotal)}</p>
-            <p className="text-[9px] text-muted-foreground">Ex-tax</p>
+            {taxEnabled && <p className="text-[9px] text-muted-foreground">Ex-tax</p>}
           </div>
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Net Sales</p>
             <p className="text-sm font-bold tabular-nums">{formatMoney(s.netSales)}</p>
             <p className="text-[9px] text-muted-foreground">After returns</p>
           </div>
-          <div className="rounded-md border bg-card px-3 py-2">
-            <p className="text-[10px] uppercase font-bold text-muted-foreground">Purchases</p>
-            <p className="text-sm font-bold tabular-nums">{formatMoney(s.purchasesTotal)}</p>
-          </div>
+          {enablePurchases && (
+            <div className="rounded-md border bg-card px-3 py-2">
+              <p className="text-[10px] uppercase font-bold text-muted-foreground">Purchases</p>
+              <p className="text-sm font-bold tabular-nums">{formatMoney(s.purchasesTotal)}</p>
+            </div>
+          )}
           <div className="rounded-md border bg-card px-3 py-2">
             <p className="text-[10px] uppercase font-bold text-muted-foreground">Expenses</p>
             <p className="text-sm font-bold tabular-nums">{formatMoney(s.expensesTotal)}</p>
           </div>
-          <div className="rounded-md border bg-card px-3 py-2 border-amber-500/30">
-            <p className="text-[10px] uppercase font-bold text-muted-foreground">Expiry Loss</p>
-            <p className="text-sm font-bold tabular-nums text-amber-800 dark:text-amber-200">
-              {formatMoney(s.expiryLossTotal ?? 0)}
-            </p>
-          </div>
+          {showBatchExpiry && (
+            <div className="rounded-md border bg-card px-3 py-2 border-amber-500/30">
+              <p className="text-[10px] uppercase font-bold text-muted-foreground">Expiry Loss</p>
+              <p className="text-sm font-bold tabular-nums text-amber-800 dark:text-amber-200">
+                {formatMoney(s.expiryLossTotal ?? 0)}
+              </p>
+            </div>
+          )}
           {showProfit ? (
             <>
               <div className="rounded-md border bg-card px-3 py-2">
@@ -329,7 +375,9 @@ export default function ProfitLoss() {
               <div className="rounded-md border bg-card px-3 py-2">
                 <p className="text-[10px] uppercase font-bold text-muted-foreground">Net after Exp.</p>
                 <p className="text-sm font-bold tabular-nums">{formatMoney(s.netAfterExpenses ?? 0)}</p>
-                <p className="text-[9px] text-muted-foreground">After expenses & expiry</p>
+                <p className="text-[9px] text-muted-foreground">
+                  {showBatchExpiry ? 'After expenses & expiry' : 'After expenses'}
+                </p>
               </div>
             </>
           ) : (

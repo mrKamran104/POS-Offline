@@ -20,7 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Loader2, Eye, RefreshCw, ScrollText } from 'lucide-react';
+import { Loader2, Eye, RefreshCw, ScrollText, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
@@ -29,6 +29,8 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { cn } from '@/lib/utils';
+
+const PAGE_SIZE = 50;
 
 type AuditRow = {
   id: string;
@@ -104,6 +106,7 @@ export default function AuditReport() {
   const [userFilter, setUserFilter] = useState('');
   const [qInput, setQInput] = useState('');
   const [q, setQ] = useState('');
+  const [page, setPage] = useState(0);
   const [data, setData] = useState<AuditData | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -125,7 +128,8 @@ export default function AuditReport() {
         entity: entity || undefined,
         action: action || undefined,
         q: q.trim() || undefined,
-        limit: 500,
+        limit: PAGE_SIZE,
+        offset: page * PAGE_SIZE,
         tz: timezone,
       })) as AuditData;
       if (requestIdRef.current === requestId) setData(result);
@@ -140,7 +144,7 @@ export default function AuditReport() {
     } finally {
       if (requestIdRef.current === requestId) setLoading(false);
     }
-  }, [from, to, entity, action, q, timezone, toast]);
+  }, [from, to, entity, action, q, page, timezone, toast]);
 
   useEffect(() => {
     void load();
@@ -161,10 +165,14 @@ export default function AuditReport() {
     return rows.filter((r) => (r.userName || '') === userFilter);
   }, [data, userFilter]);
 
+  const total = typeof data?.total === 'number' ? data.total : data?.count ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
+
   const selected = filteredRows.find((r) => r.id === selectedId) ?? null;
 
   const applySearch = () => {
     const next = qInput.trim();
+    setPage(0);
     if (next === q) void load();
     else setQ(next);
   };
@@ -209,6 +217,7 @@ export default function AuditReport() {
               variant="outline"
               className="h-8"
               onClick={() => {
+                setPage(0);
                 setQ(qInput.trim());
                 if (qInput.trim() === q) void load();
               }}
@@ -227,15 +236,21 @@ export default function AuditReport() {
       <div className="shrink-0 rounded-md border bg-card p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-2">
         <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold">From</Label>
-          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-9" />
+          <Input type="date" value={from} onChange={(e) => { setPage(0); setFrom(e.target.value); }} className="h-9" />
         </div>
         <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold">To</Label>
-          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-9" />
+          <Input type="date" value={to} onChange={(e) => { setPage(0); setTo(e.target.value); }} className="h-9" />
         </div>
         <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold">Entity</Label>
-          <Select value={entity || '__all__'} onValueChange={(v) => setEntity(v === '__all__' ? '' : v)}>
+          <Select
+            value={entity || '__all__'}
+            onValueChange={(v) => {
+              setPage(0);
+              setEntity(v === '__all__' ? '' : v);
+            }}
+          >
             <SelectTrigger className="h-9">
               <SelectValue />
             </SelectTrigger>
@@ -251,7 +266,13 @@ export default function AuditReport() {
         </div>
         <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold">Action</Label>
-          <Select value={action || '__all__'} onValueChange={(v) => setAction(v === '__all__' ? '' : v)}>
+          <Select
+            value={action || '__all__'}
+            onValueChange={(v) => {
+              setPage(0);
+              setAction(v === '__all__' ? '' : v);
+            }}
+          >
             <SelectTrigger className="h-9">
               <SelectValue />
             </SelectTrigger>
@@ -300,19 +321,26 @@ export default function AuditReport() {
 
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.4fr_1fr]">
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
-          <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex items-center gap-1">
-            <ScrollText className="h-3.5 w-3.5" />
-            Log
-            {data && (
-              <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-[10px] tabular-nums">
-                {typeof data.total === 'number' && data.total > data.rows.length
-                  ? `Showing ${data.rows.length} of ${data.total}`
-                  : `Events ${filteredRows.length}`}
-                {userFilter && filteredRows.length !== data.rows.length
-                  ? ` · filtered ${filteredRows.length}`
-                  : ''}
-              </Badge>
-            )}
+          <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1">
+              <ScrollText className="h-3.5 w-3.5" />
+              Log
+              {userFilter && data && filteredRows.length !== data.rows.length ? (
+                <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-[10px] tabular-nums">
+                  filtered {filteredRows.length}
+                </Badge>
+              ) : null}
+            </span>
+            <span className="text-xs font-normal normal-case text-muted-foreground">
+              {total === 0 ? (
+                '0'
+              ) : (
+                <>
+                  {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
+                  <b className="text-foreground">{total}</b>
+                </>
+              )}
+            </span>
           </div>
           <div className="app-h-scroll min-h-0 flex-1">
             {loading ? (
@@ -370,6 +398,37 @@ export default function AuditReport() {
               </Table>
             )}
           </div>
+          {total > 0 && (
+            <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+              <span className="text-xs text-muted-foreground">
+                Page {page + 1} of {totalPages}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  disabled={loading || page <= 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Prev
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  disabled={loading || page >= totalPages - 1}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">

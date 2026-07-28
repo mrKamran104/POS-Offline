@@ -191,14 +191,14 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
       now <= nextDate && daysRemaining <= VALIDATION_WARNING_DAYS;
 
     if (now <= nextDate) {
-      let message = `${daysRemaining} day(s) until online validation required`;
+      let message = `${daysRemaining} day(s) until offline check-in`;
       if (validationWarning) {
         message =
           daysRemaining === 0
-            ? 'Online validation due today. Connect to the internet soon — the app will lock after expiry.'
+            ? 'Check-in due today. Go online if license is active. Renewal: contact developer.'
             : daysRemaining === 1
-              ? '1 day left until online validation. Connect to the internet before the app locks.'
-              : `${daysRemaining} days left until online validation. Connect to the internet before the app locks.`;
+              ? 'Check-in in 1 day. Go online if license is active. Renewal: contact developer.'
+              : `Check-in in ${daysRemaining} days. Go online if license is active. Renewal: contact developer.`;
       }
 
       return {
@@ -227,8 +227,7 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
       locked: true,
       requiresOnline: true,
       validationWarning: false,
-      message:
-        'Offline validation period ended. Connect to the internet and tap Validate to continue.',
+      message: 'Check-in overdue. Validate online if license is active, or contact developer.',
       licenseKey: payload.licenseKey || stored.licenseKey,
       nextValidationAt,
       planName: payload.planName || stored.planName,

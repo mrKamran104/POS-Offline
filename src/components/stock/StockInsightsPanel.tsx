@@ -182,7 +182,7 @@ function OverviewAlertChips({
             count: data.counts.expiring,
             filter: 'expiring',
             tone: 'warn',
-            href: '/stock-report?filter=expiring',
+            href: `/stock-report?filter=expiring&expiryDays=${data.expiryWarnDays}`,
           })}
           {chip({
             label: 'Missing expiry',
@@ -354,7 +354,7 @@ export function StockInsightsPanel({
                 label={`Expiring (${data.expiryWarnDays}d)`}
                 count={data.counts.expiring}
                 tone="warn"
-                href="/stock-report?filter=expiring"
+                href={`/stock-report?filter=expiring&expiryDays=${data.expiryWarnDays}`}
               />
               <CountCard
                 label="Missing expiry"

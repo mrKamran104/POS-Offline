@@ -5,8 +5,14 @@ export type StringOption = { value: string; label: string };
 export function buildReactSelectStyles(
   hasValue: boolean,
   variant: 'default' | 'filter' = 'default',
+  size: 'default' | 'sm' = 'default',
 ): StylesConfig<StringOption, false> {
   const isFilter = variant === 'filter';
+  const isSm = size === 'sm';
+  const controlHeight = isSm ? 28 : 36;
+  const valueHeight = isSm ? 26 : 34;
+  const fontSize = isSm ? '0.75rem' : '0.875rem';
+  const hPad = isSm ? 8 : isFilter ? 12 : 8;
 
   return {
     container: (base) => ({
@@ -16,8 +22,8 @@ export function buildReactSelectStyles(
     }),
     control: (base, state) => ({
       ...base,
-      minHeight: 36,
-      height: 36,
+      minHeight: controlHeight,
+      height: controlHeight,
       ...(isFilter ? { minWidth: 0, width: '100%' } : {}),
       borderRadius: 'calc(var(--radius) - 2px)',
       borderWidth: 1,
@@ -54,8 +60,8 @@ export function buildReactSelectStyles(
     }),
     valueContainer: (base) => ({
       ...base,
-      height: 34,
-      padding: isFilter ? '0 0 0 12px' : '0 8px',
+      height: valueHeight,
+      padding: isFilter ? `0 0 0 ${hPad}px` : `0 ${isSm ? 6 : 8}px`,
       ...(isFilter ? { minWidth: 0, flexWrap: 'nowrap' as const } : {}),
     }),
     input: (base) => ({
@@ -67,12 +73,12 @@ export function buildReactSelectStyles(
     placeholder: (base) => ({
       ...base,
       color: 'hsl(var(--muted-foreground) / 0.8)',
-      fontSize: '0.875rem',
+      fontSize,
     }),
     singleValue: (base) => ({
       ...base,
       color: 'hsl(var(--foreground))',
-      fontSize: '0.875rem',
+      fontSize,
       ...(isFilter
         ? {
             maxWidth: '100%',
@@ -85,7 +91,7 @@ export function buildReactSelectStyles(
     indicatorSeparator: () => ({ display: 'none' }),
     dropdownIndicator: (base) => ({
       ...base,
-      padding: isFilter ? '0 12px 0 4px' : '0 8px 0 4px',
+      padding: isFilter ? `0 ${hPad}px 0 4px` : isSm ? '0 6px 0 2px' : '0 8px 0 4px',
       color: 'hsl(var(--muted-foreground))',
     }),
     clearIndicator: (base) => ({
@@ -109,7 +115,7 @@ export function buildReactSelectStyles(
     }),
     option: (base, state) => ({
       ...base,
-      fontSize: '0.875rem',
+      fontSize,
       borderRadius: 'calc(var(--radius) - 4px)',
       padding: isFilter ? '6px 8px 6px 32px' : '6px 8px',
       cursor: 'pointer',

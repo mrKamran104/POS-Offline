@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
+import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -25,7 +26,20 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Save, Trash2, Eraser, Search, Loader2, PackagePlus, Truck, HandCoins, Download, RefreshCw } from 'lucide-react';
+import {
+  Save,
+  Trash2,
+  Eraser,
+  Search,
+  Loader2,
+  PackagePlus,
+  Truck,
+  HandCoins,
+  Download,
+  RefreshCw,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
@@ -35,9 +49,11 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { Supplier } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
-import { ListEmptyRow } from '@/components/list';
+import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import { SupplierPayablesPanel } from '@/pages/Payables';
+
+const PAGE_SIZE = 50;
 
 type FormState = {
   name: string;
@@ -80,7 +96,7 @@ export default function Suppliers() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   useEnsurePOSData('suppliers');
-  const { suppliers, addSupplier, updateSupplier, deleteSupplier } = usePOS();
+  const { addSupplier, updateSupplier, deleteSupplier } = usePOS();
   const { can, canAccessPage } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
@@ -93,38 +109,62 @@ export default function Suppliers() {
   const payablesMode = showPayables && (Boolean(urlSupplierId) || wantsPayments || !showMaster);
   const [form, setForm] = useState<FormState>(EMPTY);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [openingLocked, setOpeningLocked] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [payablesRefreshKey, setPayablesRefreshKey] = useState(0);
   const nameRef = useRef<HTMLInputElement>(null);
+  const requestIdRef = useRef(0);
 
-  const selected = selectedId ? suppliers.find((s) => s.id === selectedId) : null;
-  const openingLocked = !!(selected?.openingLocked);
+  const [pageItems, setPageItems] = useState<Supplier[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
 
-  const filtered = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    return suppliers
-      .filter(
-        (s) =>
-          !term ||
-          s.name.toLowerCase().includes(term) ||
-          s.phone.includes(term) ||
-          (s.company || '').toLowerCase().includes(term) ||
-          (s.email || '').toLowerCase().includes(term) ||
-          (s.address || '').toLowerCase().includes(term) ||
-          (s.notes || '').toLowerCase().includes(term)
-      )
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [suppliers, searchTerm]);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
+  const selected = selectedId ? pageItems.find((s) => s.id === selectedId) || null : null;
+
+  const loadPage = useCallback(async (nextPage: number, q: string) => {
+    const reqId = ++requestIdRef.current;
+    setListLoading(true);
+    setListError(null);
+    try {
+      const result = await api.getSuppliersPage({
+        q: q.trim() || undefined,
+        limit: PAGE_SIZE,
+        offset: nextPage * PAGE_SIZE,
+      });
+      if (reqId !== requestIdRef.current) return;
+      const items = (result.items || []) as Supplier[];
+      const nextTotal = Number(result.total) || 0;
+      const maxPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1);
+      if (nextPage > maxPage && nextTotal > 0) {
+        setPage(maxPage);
+        return;
+      }
+      setPageItems(items);
+      setTotal(nextTotal);
+    } catch (error: unknown) {
+      if (reqId !== requestIdRef.current) return;
+      setListError(getErrorMessage(error, 'Failed to load suppliers'));
+      setPageItems([]);
+      setTotal(0);
+    } finally {
+      if (reqId === requestIdRef.current) setListLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (selectedId && !suppliers.some((s) => s.id === selectedId)) {
-      setSelectedId(null);
-      setForm(EMPTY);
-    }
-  }, [suppliers, selectedId]);
+    if (payablesMode) return;
+    const delay = searchTerm.trim() ? 250 : 0;
+    const handle = window.setTimeout(() => {
+      void loadPage(page, searchTerm);
+    }, delay);
+    return () => window.clearTimeout(handle);
+  }, [page, searchTerm, loadPage, payablesMode]);
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -132,12 +172,14 @@ export default function Suppliers() {
 
   const handleClear = () => {
     setSelectedId(null);
+    setOpeningLocked(false);
     setForm(EMPTY);
     setTimeout(() => nameRef.current?.focus(), 40);
   };
 
   const load = (s: Supplier) => {
     setSelectedId(s.id);
+    setOpeningLocked(!!s.openingLocked);
     setForm({
       name: s.name,
       phone: s.phone,
@@ -177,10 +219,13 @@ export default function Suppliers() {
       if (selectedId) {
         await updateSupplier(selectedId, payload);
         toast({ title: 'Supplier updated' });
+        await loadPage(page, searchTerm);
       } else {
         await addSupplier(payload);
         toast({ title: 'Supplier saved' });
         handleClear();
+        if (page !== 0) setPage(0);
+        else await loadPage(0, searchTerm);
       }
     } catch (error: unknown) {
       toast({
@@ -200,6 +245,11 @@ export default function Suppliers() {
       await deleteSupplier(selectedId);
       toast({ title: 'Supplier deleted' });
       handleClear();
+      const nextTotal = Math.max(0, total - 1);
+      const maxPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1);
+      const nextPage = Math.min(page, maxPage);
+      if (nextPage !== page) setPage(nextPage);
+      else await loadPage(nextPage, searchTerm);
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -211,32 +261,51 @@ export default function Suppliers() {
     }
   };
 
-  const handleExport = () => {
-    downloadCsv(
-      `suppliers-${todayCsvStamp()}.csv`,
-      [
-        { key: 'name', label: 'Name' },
-        { key: 'phone', label: 'Phone' },
-        { key: 'company', label: 'Company' },
-        { key: 'email', label: 'Email' },
-        { key: 'address', label: 'Address' },
-        { key: 'opening', label: 'Opening' },
-        { key: 'bills', label: 'Purchases' },
-        { key: 'amount', label: 'Amount' },
-        { key: 'due', label: 'Due' },
-      ],
-      filtered.map((s) => ({
-        name: s.name,
-        phone: s.phone,
-        company: s.company || '',
-        email: s.email || '',
-        address: s.address || '',
-        opening: String(s.openingBalance ?? 0),
-        bills: String(s.bills ?? 0),
-        amount: String(s.purchaseAmount ?? 0),
-        due: String(s.due ?? 0),
-      }))
-    );
+  const handleExport = async () => {
+    try {
+      const result = await api.getSuppliersPage({
+        q: searchTerm.trim() || undefined,
+        limit: 5000,
+        offset: 0,
+      });
+      const items = (result.items || []) as Supplier[];
+      const n = downloadCsv(
+        `suppliers-${todayCsvStamp()}.csv`,
+        [
+          { key: 'name', label: 'Name' },
+          { key: 'phone', label: 'Phone' },
+          { key: 'company', label: 'Company' },
+          { key: 'email', label: 'Email' },
+          { key: 'address', label: 'Address' },
+          { key: 'opening', label: 'Opening' },
+          { key: 'bills', label: 'Purchases' },
+          { key: 'amount', label: 'Amount' },
+          { key: 'due', label: 'Due' },
+        ],
+        items.map((s) => ({
+          name: s.name,
+          phone: s.phone,
+          company: s.company || '',
+          email: s.email || '',
+          address: s.address || '',
+          opening: String(s.openingBalance ?? 0),
+          bills: String(s.bills ?? 0),
+          amount: String(s.purchaseAmount ?? 0),
+          due: String(s.due ?? 0),
+        }))
+      );
+      const capNote =
+        (result.total || 0) > items.length
+          ? ` · capped ${items.length}/${result.total} — narrow search for full export`
+          : '';
+      toast({ title: 'CSV exported', description: `${n} supplier(s)${capNote}` });
+    } catch (error: unknown) {
+      toast({
+        title: 'Export failed',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    }
   };
 
   useEffect(() => {
@@ -355,7 +424,7 @@ export default function Suppliers() {
                 Delete
               </Button>
             )}
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleExport}>
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void handleExport()}>
               <Download className="h-3.5 w-3.5 mr-1" />
               Export CSV
             </Button>
@@ -374,27 +443,13 @@ export default function Suppliers() {
       />
       <SectionPanel
         tone={selectedId ? 'edit' : 'inbound'}
-        title={selectedId ? `Editing: ${selected?.name}` : 'New Supplier Entry'}
+        title={selectedId ? `Editing: ${selected?.name || form.name}` : 'New Supplier Entry'}
         icon={Truck}
         headerRight={
           selectedId ? (
-            <div className="flex items-center gap-2">
-              {showPayables && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className="h-7"
-                  onClick={() => openPayables(selectedId)}
-                >
-                  <HandCoins className="h-3.5 w-3.5 mr-1" />
-                  Payments
-                </Button>
-              )}
-              <Badge variant="secondary" className="normal-case font-normal">
-                Edit Mode
-              </Badge>
-            </div>
+            <Badge variant="secondary" className="normal-case font-normal">
+              Edit Mode
+            </Badge>
           ) : null
         }
         bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5"
@@ -471,15 +526,33 @@ export default function Suppliers() {
         <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
+          onChange={(e) => {
+            setSearchTerm(e.target.value);
+            setPage(0);
+          }}
           placeholder="Search supplier, phone, company, address…"
           className="h-9 pl-9"
         />
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col rounded-md border overflow-hidden bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
-          Supplier List · {filtered.length}
+      {listError && (
+        <ListErrorBanner message={listError} onRetry={() => void loadPage(page, searchTerm)} />
+      )}
+
+      <div className="relative flex min-h-0 flex-1 flex-col rounded-md border overflow-hidden bg-card">
+        {listLoading && <ListLoadingOverlay />}
+        <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+          <span className="text-xs font-bold uppercase text-muted-foreground">Supplier List</span>
+          <span className="text-xs text-muted-foreground">
+            {total === 0 ? (
+              '0'
+            ) : (
+              <>
+                {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
+                <b className="text-foreground">{total}</b>
+              </>
+            )}
+          </span>
         </div>
         <div className="app-h-scroll min-h-0 flex-1">
           <Table>
@@ -496,13 +569,19 @@ export default function Suppliers() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.length === 0 ? (
+              {pageItems.length === 0 && !listLoading ? (
                 <ListEmptyRow
                   colSpan={showPayables ? 8 : 7}
-                  message="No suppliers yet. Save a supplier above."
+                  message={
+                    listError
+                      ? 'Could not load suppliers.'
+                      : searchTerm.trim()
+                        ? 'No suppliers match search.'
+                        : 'No suppliers yet. Save a supplier above.'
+                  }
                 />
               ) : (
-                filtered.map((s) => {
+                pageItems.map((s) => {
                   const due = Number(s.due) || 0;
                   return (
                     <TableRow
@@ -559,6 +638,37 @@ export default function Suppliers() {
             </TableBody>
           </Table>
         </div>
+        {total > 0 && (
+          <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+            <span className="text-xs text-muted-foreground">
+              Page {page + 1} of {totalPages}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listLoading || page <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Prev
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listLoading || page >= totalPages - 1}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       <HotkeyBar hint="Suppliers">
@@ -573,7 +683,7 @@ export default function Suppliers() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete supplier?</AlertDialogTitle>
             <AlertDialogDescription>
-              Delete <strong>{selected?.name}</strong>? Blocked if purchases, returns, payments, or
+              Delete <strong>{selected?.name || form.name}</strong>? Blocked if purchases, returns, payments, or
               open due exist — clear payables first.
             </AlertDialogDescription>
           </AlertDialogHeader>

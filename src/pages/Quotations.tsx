@@ -42,6 +42,8 @@ import {
   Pencil,
   Ban,
   Eraser,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
@@ -60,6 +62,7 @@ import {
   formatProductStockLabel,
   formatSaleQtyLabel,
   resolvePackQty,
+  saleUnitToggleLabel,
   stripPriceToTabletPrice,
   type SaleUnit,
 } from '@/lib/looseStock';
@@ -68,6 +71,8 @@ import { cn } from '@/lib/utils';
 import { PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
 
 type Line = QuotationItem & { key: string; unit?: string; pack?: number | null };
+
+const PAGE_SIZE = 50;
 
 function newKey() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -93,6 +98,9 @@ export default function Quotations() {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const [list, setList] = useState<Quotation[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [listSearch, setListSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingNumber, setEditingNumber] = useState<string | null>(null);
@@ -114,27 +122,59 @@ export default function Quotations() {
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewTitle, setPreviewTitle] = useState('Quotation');
   const requestIdRef = useRef(0);
+  const listRequestIdRef = useRef(0);
   const savingRef = useRef(false);
   const convertingRef = useRef(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setList(await api.getQuotations());
-    } catch (error: unknown) {
-      toast({
-        title: 'Failed to load quotations',
-        description: getErrorMessage(error),
-        variant: 'destructive',
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, [toast]);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
+
+  const loadPage = useCallback(
+    async (nextPage: number, q: string) => {
+      const reqId = ++listRequestIdRef.current;
+      setLoading(true);
+      try {
+        const result = await api.getQuotationsPage({
+          q: q.trim() || undefined,
+          limit: PAGE_SIZE,
+          offset: nextPage * PAGE_SIZE,
+        });
+        if (reqId !== listRequestIdRef.current) return;
+        const items = (result.items || []) as Quotation[];
+        const nextTotal = Number(result.total) || 0;
+        const maxPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1);
+        if (nextPage > maxPage && nextTotal > 0) {
+          setPage(maxPage);
+          return;
+        }
+        setList(items);
+        setTotal(nextTotal);
+      } catch (error: unknown) {
+        if (reqId !== listRequestIdRef.current) return;
+        setList([]);
+        setTotal(0);
+        toast({
+          title: 'Failed to load quotations',
+          description: getErrorMessage(error),
+          variant: 'destructive',
+        });
+      } finally {
+        if (reqId === listRequestIdRef.current) setLoading(false);
+      }
+    },
+    [toast]
+  );
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    setPage(0);
+  }, [listSearch]);
+
+  useEffect(() => {
+    const delay = listSearch.trim() ? 250 : 0;
+    const handle = window.setTimeout(() => {
+      void loadPage(page, listSearch);
+    }, delay);
+    return () => window.clearTimeout(handle);
+  }, [page, listSearch, loadPage]);
 
   useEffect(() => {
     if (!enableCustomers) setCustomerId('');
@@ -386,12 +426,15 @@ export default function Quotations() {
       if (editingId) {
         await api.updateQuotation(editingId, payload);
         toast({ title: `Updated ${editingNumber || 'quote'}` });
+        clearForm();
+        await loadPage(page, listSearch);
       } else {
         await api.createQuotation(payload);
         toast({ title: 'Quotation saved' });
+        clearForm();
+        setPage(0);
+        await loadPage(0, listSearch);
       }
-      clearForm();
-      await load();
     } catch (error: unknown) {
       toast({
         title: 'Save failed',
@@ -436,7 +479,7 @@ export default function Quotations() {
           : undefined,
       });
       setConvertTarget(null);
-      await Promise.all([load(), refreshData()]);
+      await Promise.all([loadPage(page, listSearch), refreshData()]);
       if (result?.invoice?.id) {
         navigate(`/sales?id=${result.invoice.id}`);
       } else {
@@ -461,7 +504,7 @@ export default function Quotations() {
       toast({ title: 'Quotation deleted' });
       if (selectedQuote?.id === deleteTarget.id) setSelectedQuote(null);
       if (editingId === deleteTarget.id) clearForm();
-      await load();
+      await loadPage(page, listSearch);
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -478,7 +521,7 @@ export default function Quotations() {
     try {
       await api.updateQuotation(q.id, { status: 'cancelled' });
       toast({ title: 'Quote cancelled' });
-      await load();
+      await loadPage(page, listSearch);
     } catch (error: unknown) {
       toast({
         title: 'Cancel failed',
@@ -509,7 +552,7 @@ export default function Quotations() {
         ],
         rows: q.items.map((item) => ({
           item: `${item.productName}${
-            item.saleUnit === 'loose' ? ' (Tab)' : item.saleUnit === 'strip' ? ' (Str)' : ''
+            item.saleUnit === 'loose' ? ' (Loose)' : item.saleUnit === 'strip' ? ' (Units)' : ''
           }`,
           qty:
             item.saleUnit && item.unitsPerPack
@@ -750,9 +793,9 @@ export default function Quotations() {
                             variant={saleUnit === 'loose' ? 'default' : 'secondary'}
                             className="h-6 px-2 text-[10px]"
                             onClick={() => toggleSaleUnit(line)}
-                            title="Toggle Strip / Tablet"
+                            title="Toggle Units / Loose"
                           >
-                            {saleUnit === 'loose' ? 'Tab' : 'Str'}
+                            {saleUnitToggleLabel(saleUnit)}
                           </Button>
                         ) : (
                           <span className="text-[10px] text-muted-foreground">{line.unit || '—'}</span>
@@ -873,8 +916,31 @@ export default function Quotations() {
 
       <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
         <div className="flex min-h-0 flex-col overflow-hidden rounded-md border bg-card">
-          <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
-            Saved Quotes · {list.length}
+          <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/50 px-3 py-1.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                Saved Quotes
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {total === 0 ? (
+                  '0'
+                ) : (
+                  <>
+                    {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
+                    <b className="text-foreground">{total}</b>
+                  </>
+                )}
+              </span>
+            </div>
+            <div className="relative w-full sm:w-56">
+              <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={listSearch}
+                onChange={(e) => setListSearch(e.target.value)}
+                placeholder="Search quote # / customer…"
+                className="h-7 pl-7 text-xs"
+              />
+            </div>
           </div>
           <div className="app-h-scroll min-h-0 flex-1">
             {loading ? (
@@ -1003,6 +1069,37 @@ export default function Quotations() {
               </Table>
             )}
           </div>
+          {total > 0 && (
+            <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+              <span className="text-xs text-muted-foreground">
+                Page {page + 1} of {totalPages}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  disabled={loading || page <= 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Prev
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  disabled={loading || page >= totalPages - 1}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="flex min-h-0 flex-col overflow-hidden rounded-md border bg-card">
@@ -1049,9 +1146,9 @@ export default function Quotations() {
                         <TableCell className="py-1 text-xs">
                           {item.productName}
                           {item.saleUnit === 'loose'
-                            ? ' · Tab'
+                            ? ' · Loose'
                             : item.saleUnit === 'strip'
-                              ? ' · Str'
+                              ? ' · Units'
                               : ''}
                         </TableCell>
                         <TableCell className="py-1 text-center tabular-nums text-xs">
@@ -1172,7 +1269,7 @@ export default function Quotations() {
                     {convertTarget.items.map((item, i) => (
                       <li key={`${item.productId}-${i}`}>
                         {item.productName} × {item.quantity}
-                        {item.saleUnit === 'loose' ? ' Tab' : item.saleUnit === 'strip' ? ' Str' : ''}{' '}
+                        {item.saleUnit === 'loose' ? ' Loose' : item.saleUnit === 'strip' ? ' Units' : ''}{' '}
                         · {formatMoney(item.total)}
                       </li>
                     ))}

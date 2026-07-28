@@ -3,7 +3,7 @@
  * expenses, quotations, price list, and computed reports.
  */
 import { writeAudit } from './audit.js';
-import { getDefaultReorderLevel, isProductLowStock } from './stockAlerts.js';
+import { getDefaultExpiryWarnDays, getDefaultReorderLevel, isProductLowStock } from './stockAlerts.js';
 import { canAccessPage, stripInvoice } from './permissions.js';
 import { computeStockInsights } from './stockInsights.js';
 import { buildStockReport } from './stockReport.js';
@@ -469,12 +469,45 @@ export function registerAbuzarRoutes(app, db, {
   // ---------- Purchase returns ----------
   app.get('/api/purchase-returns', attachUser, requirePage('purchaseReturns'), (req, res) => {
     try {
-      const limit = Math.min(5000, Math.max(1, Number(req.query.limit) || 2000));
-      const offset = Math.max(0, Number(req.query.offset) || 0);
+      const q = String(req.query.q || '').trim();
+      const limitRaw = parseInt(String(req.query.limit || ''), 10);
+      const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+      const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
+      const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+      const paged = limit > 0 || String(req.query.paged || '') === '1';
+
+      const where = [];
+      const params = [];
+      if (q) {
+        where.push(
+          `(return_number LIKE ? COLLATE NOCASE OR IFNULL(purchase_number,'') LIKE ? COLLATE NOCASE OR supplier_name LIKE ? COLLATE NOCASE OR IFNULL(notes,'') LIKE ? COLLATE NOCASE)`
+        );
+        const like = `%${q}%`;
+        params.push(like, like, like, like);
+      }
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const orderSql = 'ORDER BY created_at DESC';
+
+      if (!paged) {
+        const UNPAGED_CAP = Math.min(5000, Math.max(1, Number(req.query.limit) || 2000));
+        const rows = db
+          .prepare(`SELECT * FROM purchase_returns ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
+          .all(...params, UNPAGED_CAP, offset);
+        return res.json(rows.map((r) => mapPurchaseReturn(r, req.perms)));
+      }
+
+      const total =
+        Number(db.prepare(`SELECT COUNT(*) AS c FROM purchase_returns ${whereSql}`).get(...params)?.c) ||
+        0;
       const rows = db
-        .prepare('SELECT * FROM purchase_returns ORDER BY created_at DESC LIMIT ? OFFSET ?')
-        .all(limit, offset);
-      res.json(rows.map((r) => mapPurchaseReturn(r, req.perms)));
+        .prepare(`SELECT * FROM purchase_returns ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
+        .all(...params, limit || 50, offset);
+      res.json({
+        items: rows.map((r) => mapPurchaseReturn(r, req.perms)),
+        total,
+        limit: limit || 50,
+        offset,
+      });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -538,7 +571,13 @@ export function registerAbuzarRoutes(app, db, {
           for (const it of list) {
             const batchKey = `${it.productId}|${it.batchId || ''}`;
             const productKey = `${it.productId}|`;
-            const key = purchasedCaps.has(batchKey) ? batchKey : productKey;
+            let key = purchasedCaps.has(batchKey) ? batchKey : productKey;
+            if (!purchasedCaps.has(key)) {
+              const alt = [...purchasedCaps.keys()].find((k) =>
+                k === productKey || k.startsWith(`${it.productId}|`)
+              );
+              if (alt) key = alt;
+            }
             const prev = already.get(key) || { qty: 0, loose: 0 };
             prev.qty += Number(it.quantity) || 0;
             prev.loose += Number(it.looseQty) || 0;
@@ -567,29 +606,73 @@ export function registerAbuzarRoutes(app, db, {
         }
         if (qty <= 0 && looseQty <= 0) continue;
 
-        // Only honor client batchId when the purchase line actually had that batch.
-        // Otherwise cap/credit against productId| and deduct FEFO (ignore client batchId).
+        // Cap keys are productId|batchId (or productId| when purchase had no batch).
+        // Resolve client batchId against purchase caps — missing/wrong batchId used to
+        // fall through to productId| with qty 0 and falsely "exceed" a valid 1-strip return.
         const clientBatchId = item.batchId ? String(item.batchId) : '';
         const batchKey = `${item.productId}|${clientBatchId}`;
         const productKey = `${item.productId}|`;
-        const purchaseHadThisBatch = Boolean(clientBatchId && purchasedCaps.has(batchKey));
-        const capKey = purchaseHadThisBatch ? batchKey : productKey;
-        const effectiveBatchId = purchaseHadThisBatch ? clientBatchId : undefined;
+        const productCapKeys = [...purchasedCaps.keys()].filter(
+          (k) => k === productKey || k.startsWith(`${item.productId}|`)
+        );
+
+        let capKey = null;
+        if (clientBatchId && purchasedCaps.has(batchKey)) {
+          capKey = batchKey;
+        } else if (productCapKeys.length === 1) {
+          capKey = productCapKeys[0];
+        } else if (purchasedCaps.has(productKey) && productCapKeys.length <= 1) {
+          capKey = productKey;
+        } else if (productCapKeys.length > 1) {
+          // Prefer a purchase line batch that still has enough remaining capacity.
+          for (const pit of purchaseItems) {
+            if (pit.productId !== item.productId) continue;
+            const k = `${pit.productId}|${pit.batchId || ''}`;
+            if (!purchasedCaps.has(k)) continue;
+            const capTry = purchasedCaps.get(k) || { qty: 0, loose: 0 };
+            const usedTry = already.get(k) || { qty: 0, loose: 0 };
+            const leftQ = Math.max(0, capTry.qty - usedTry.qty);
+            const leftL = Math.max(0, capTry.loose - usedTry.loose);
+            if (pack > 1) {
+              if (leftQ * pack + leftL + 0.001 >= qty * pack + looseQty) {
+                capKey = k;
+                break;
+              }
+            } else if (leftQ + 0.001 >= qty) {
+              capKey = k;
+              break;
+            }
+          }
+        }
+
+        const capBid = capKey ? capKey.slice(item.productId.length + 1) : '';
+        const effectiveBatchId = capBid || undefined;
 
         if (purchaseId) {
-          const cap = purchasedCaps.get(capKey) || { qty: 0, loose: 0 };
-          const used = already.get(capKey) || { qty: 0, loose: 0 };
-          const leftQty = Math.max(0, cap.qty - used.qty);
-          const leftLoose = Math.max(0, cap.loose - used.loose);
+          let leftQty = 0;
+          let leftLoose = 0;
+          if (capKey) {
+            const cap = purchasedCaps.get(capKey) || { qty: 0, loose: 0 };
+            const used = already.get(capKey) || { qty: 0, loose: 0 };
+            leftQty = Math.max(0, cap.qty - used.qty);
+            leftLoose = Math.max(0, cap.loose - used.loose);
+          } else {
+            for (const k of productCapKeys) {
+              const cap = purchasedCaps.get(k) || { qty: 0, loose: 0 };
+              const used = already.get(k) || { qty: 0, loose: 0 };
+              leftQty += Math.max(0, cap.qty - used.qty);
+              leftLoose += Math.max(0, cap.loose - used.loose);
+            }
+          }
           if (pack > 1) {
             const leftTabs = leftQty * pack + leftLoose;
             const needTabs = qty * pack + looseQty;
-            if (needTabs > leftTabs + 0.001) {
+            if (!capKey || needTabs > leftTabs + 0.001) {
               throw new Error(
                 `${product.name}: return exceeds purchased (left ${leftQty} str + ${leftLoose} tab)`
               );
             }
-          } else if (qty > leftQty + 0.001) {
+          } else if (!capKey || qty > leftQty + 0.001) {
             throw new Error(`${product.name}: return exceeds purchased (left ${leftQty})`);
           }
           const cur = already.get(capKey) || { qty: 0, loose: 0 };
@@ -1576,7 +1659,13 @@ export function registerAbuzarRoutes(app, db, {
       const to = String(req.query.to || '').trim().slice(0, 10);
       const tz = reportTz(req);
       const canViewCost = canViewCostPrice(req);
-      let rows = db.prepare('SELECT * FROM stock_adjustments ORDER BY created_at DESC LIMIT 1000').all();
+      const limitRaw = parseInt(String(req.query.limit || ''), 10);
+      const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+      const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
+      const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+      const paged = limit > 0 || String(req.query.paged || '') === '1';
+
+      let rows = db.prepare('SELECT * FROM stock_adjustments ORDER BY created_at DESC').all();
       if (reason && STOCK_ADJUST_REASONS.has(reason)) {
         rows = rows.filter((r) => r.reason === reason);
       }
@@ -1589,7 +1678,18 @@ export function registerAbuzarRoutes(app, db, {
           return hay.includes(q);
         });
       }
-      res.json(rows.slice(0, 500).map((r) => mapStockAdjustment(r, canViewCost)));
+      const total = rows.length;
+      if (!paged) {
+        return res.json(rows.slice(0, 2000).map((r) => mapStockAdjustment(r, canViewCost)));
+      }
+      const pageLimit = limit || 50;
+      const page = rows.slice(offset, offset + pageLimit);
+      res.json({
+        items: page.map((r) => mapStockAdjustment(r, canViewCost)),
+        total,
+        limit: pageLimit,
+        offset,
+      });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -1804,45 +1904,73 @@ export function registerAbuzarRoutes(app, db, {
       const to = String(req.query.to || '').trim() || null;
       const category = String(req.query.category || '').trim().toLowerCase() || null;
       const method = String(req.query.method || '').trim().toLowerCase() || null;
-      let rows = db
-        .prepare('SELECT * FROM expenses ORDER BY expense_date DESC, created_at DESC')
-        .all();
-      if (from) rows = rows.filter((r) => String(r.expense_date || '').slice(0, 10) >= from);
-      if (to) rows = rows.filter((r) => String(r.expense_date || '').slice(0, 10) <= to);
+      const limitRaw = parseInt(String(req.query.limit || ''), 10);
+      const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+      const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
+      const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+      const paged = limit > 0 || String(req.query.paged || '') === '1';
+
+      const where = [];
+      const params = [];
+      if (from) {
+        where.push(`expense_date >= ?`);
+        params.push(from);
+      }
+      if (to) {
+        where.push(`expense_date <= ?`);
+        params.push(to);
+      }
       if (category && category !== 'all') {
-        rows = rows.filter((r) => String(r.category || '').toLowerCase() === category);
+        where.push(`lower(category) = ?`);
+        params.push(category);
       }
       if (method && method !== 'all') {
-        rows = rows.filter((r) => String(r.method || 'cash').toLowerCase() === method);
+        where.push(`lower(IFNULL(method, 'cash')) = ?`);
+        params.push(method);
       }
-      const mapped = rows.map(mapExpense);
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const orderSql = 'ORDER BY expense_date DESC, created_at DESC';
+
+      const allRows = db.prepare(`SELECT * FROM expenses ${whereSql} ${orderSql}`).all(...params);
+      const mappedAll = allRows.map(mapExpense);
       const byMethod = { cash: 0, card: 0, bank: 0, other: 0 };
       const byCategory = {};
-      let total = 0;
-      for (const r of mapped) {
+      let totalAmt = 0;
+      for (const r of mappedAll) {
         const amt = Number(r.amount) || 0;
-        total += amt;
+        totalAmt += amt;
         const m = String(r.method || 'cash').toLowerCase();
         if (m === 'cash' || m === 'card' || m === 'bank') byMethod[m] += amt;
         else byMethod.other += amt;
         const cat = r.category || 'misc';
         byCategory[cat] = (byCategory[cat] || 0) + amt;
       }
+      const totals = {
+        count: mappedAll.length,
+        total: roundMoney2(totalAmt),
+        cashTotal: roundMoney2(byMethod.cash),
+        cardTotal: roundMoney2(byMethod.card),
+        bankTotal: roundMoney2(byMethod.bank),
+        byMethod,
+        byCategory: Object.entries(byCategory)
+          .map(([category, amount]) => ({ category, amount: roundMoney2(amount) }))
+          .sort((a, b) => b.amount - a.amount),
+      };
+
+      if (!paged) {
+        return res.json({ from, to, rows: mappedAll, totals });
+      }
+
+      const pageLimit = limit || 50;
+      const pageRows = mappedAll.slice(offset, offset + pageLimit);
       res.json({
         from,
         to,
-        rows: mapped,
-        totals: {
-          count: mapped.length,
-          total: roundMoney2(total),
-          cashTotal: roundMoney2(byMethod.cash),
-          cardTotal: roundMoney2(byMethod.card),
-          bankTotal: roundMoney2(byMethod.bank),
-          byMethod,
-          byCategory: Object.entries(byCategory)
-            .map(([category, amount]) => ({ category, amount: roundMoney2(amount) }))
-            .sort((a, b) => b.amount - a.amount),
-        },
+        rows: pageRows,
+        total: mappedAll.length,
+        limit: pageLimit,
+        offset,
+        totals,
       });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -1955,8 +2083,43 @@ export function registerAbuzarRoutes(app, db, {
   // ---------- Quotations ----------
   app.get('/api/quotations', attachUser, requirePage('quotations'), (req, res) => {
     try {
-      const rows = db.prepare('SELECT * FROM quotations ORDER BY created_at DESC').all();
-      res.json(rows.map((row) => mapQuotation(row, req.perms)));
+      const q = String(req.query.q || '').trim();
+      const limitRaw = parseInt(String(req.query.limit || ''), 10);
+      const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+      const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
+      const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+      const paged = limit > 0 || String(req.query.paged || '') === '1';
+
+      const where = [];
+      const params = [];
+      if (q) {
+        where.push(
+          `(quotation_number LIKE ? COLLATE NOCASE OR customer_name LIKE ? COLLATE NOCASE OR IFNULL(notes,'') LIKE ? COLLATE NOCASE OR IFNULL(status,'') LIKE ? COLLATE NOCASE)`
+        );
+        const like = `%${q}%`;
+        params.push(like, like, like, like);
+      }
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const orderSql = 'ORDER BY created_at DESC';
+
+      if (!paged) {
+        const rows = db
+          .prepare(`SELECT * FROM quotations ${whereSql} ${orderSql} LIMIT 5000`)
+          .all(...params);
+        return res.json(rows.map((row) => mapQuotation(row, req.perms)));
+      }
+
+      const total =
+        Number(db.prepare(`SELECT COUNT(*) AS c FROM quotations ${whereSql}`).get(...params)?.c) || 0;
+      const rows = db
+        .prepare(`SELECT * FROM quotations ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
+        .all(...params, limit || 50, offset);
+      res.json({
+        items: rows.map((row) => mapQuotation(row, req.perms)),
+        total,
+        limit: limit || 50,
+        offset,
+      });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -2529,7 +2692,11 @@ export function registerAbuzarRoutes(app, db, {
     try {
       const filter = req.query.filter || 'all';
       const deadDays = Math.max(1, Math.min(3650, Number(req.query.deadDays) || 90));
-      const expiryDays = Math.max(1, Math.min(3650, Number(req.query.expiryDays) || 30));
+      const defaultExpiryDays = getDefaultExpiryWarnDays(db);
+      const expiryDays = Math.max(
+        1,
+        Math.min(3650, Number(req.query.expiryDays) || defaultExpiryDays)
+      );
       const canViewCost =
         req.user?.role === 'admin' || canPerformAction(req.perms, 'view.costPrice');
       res.json(buildStockReport(db, { filter, deadDays, expiryDays, canViewCost }));

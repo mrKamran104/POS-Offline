@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -6,7 +6,6 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
 import {
   Table,
   TableBody,
@@ -24,7 +23,6 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { Invoice, InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
@@ -41,12 +39,17 @@ import {
   Eraser,
   Loader2,
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { sectionPanelClass, sectionHeaderClass, sectionIconClass } from '@/components/SectionPanel';
 import { BatchDetailLines } from '@/components/stock/BatchDetailLines';
 import { sliceBatchAllocationsForReturn } from '@/lib/batchDisplay';
+import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/list';
+
+const PAGE_SIZE = 50;
 
 interface ReturnCartItem extends ReturnItem {
   maxQuantity: number;
@@ -65,13 +68,24 @@ type SaleReturnsPanelProps = {
   onBack?: () => void;
   /** Parent should drop locked invoice (URL/state) so Clear fully resets. */
   onClearInitial?: () => void;
+  /** Only render the create dialog (Sale Register overlay). */
+  dialogOnly?: boolean;
+  /** Controlled create-dialog open (dialogOnly or history page). */
+  createOpen?: boolean;
+  onCreateOpenChange?: (open: boolean) => void;
+  /** Called after a return is saved successfully. */
+  onSaved?: () => void;
 };
 
-/** Sale returns editor — embedded from Sale Register bill detail / Returns history. */
+/** Sale returns — history list on page, new return in a large scrollable dialog. */
 export function SaleReturnsPanel({
   initialInvoice = null,
   focusHistory = false,
   onClearInitial,
+  dialogOnly = false,
+  createOpen: createOpenProp,
+  onCreateOpenChange,
+  onSaved,
 }: SaleReturnsPanelProps) {
   useEnsurePOSData('returns');
   const { returns, addReturn, deleteReturn } = usePOS();
@@ -95,10 +109,26 @@ export function SaleReturnsPanel({
   const [deleteTarget, setDeleteTarget] = useState<ProductReturn | null>(null);
   const [lookupInvoices, setLookupInvoices] = useState<Invoice[]>([]);
   const [returnInvoice, setReturnInvoice] = useState<Invoice | null>(null);
+  const [page, setPage] = useState(0);
+  const [pageItems, setPageItems] = useState<ProductReturn[]>([]);
+  const [total, setTotal] = useState(0);
+  const [historySummary, setHistorySummary] = useState({ count: 0, lines: 0, refund: 0 });
+  const [listLoading, setListLoading] = useState(!dialogOnly);
+  const [listError, setListError] = useState<string | null>(null);
+  const [listTick, setListTick] = useState(0);
+  const [createOpenUncontrolled, setCreateOpenUncontrolled] = useState(
+    () => !dialogOnly && !!initialInvoice && !focusHistory
+  );
+  const createOpen = createOpenProp ?? createOpenUncontrolled;
+  const setCreateOpen = (open: boolean) => {
+    onCreateOpenChange?.(open);
+    if (createOpenProp === undefined) setCreateOpenUncontrolled(open);
+  };
   const searchRef = useRef<HTMLInputElement>(null);
   const historyRef = useRef<HTMLDivElement>(null);
   const submittingRef = useRef(false);
   const deletingRef = useRef(false);
+  const listRequestIdRef = useRef(0);
   /** Seed each initial invoice id once so Clear is not overwritten by the prop. */
   const seededInitialIdRef = useRef<string | null>(null);
 
@@ -117,6 +147,9 @@ export function SaleReturnsPanel({
     setLookupInvoices([]);
     if (focusHistory) {
       setHistorySearch(initialInvoice.invoiceNumber);
+      setCreateOpen(false);
+    } else {
+      setCreateOpen(true);
     }
   }, [initialInvoice, focusHistory]);
 
@@ -257,7 +290,7 @@ export function SaleReturnsPanel({
   const refundNet = Math.max(0, Math.round((refundItemsGross - refundDiscount) * 100) / 100);
   const refundWithTaxHint = refundNet + returnTaxEstimate;
 
-  const resetForm = () => {
+  const resetCreateForm = () => {
     seededInitialIdRef.current = initialInvoice?.id ?? seededInitialIdRef.current;
     setSelectedInvoice(null);
     setSearchInvoice('');
@@ -265,11 +298,9 @@ export function SaleReturnsPanel({
     setReturnCart([]);
     setNotes('');
     setReturnedQty({});
-    setHistorySearch('');
-    setSelectedReturnId(null);
+    setInvoiceReturnDiscount(0);
     setReturnInvoice(null);
     onClearInitial?.();
-    searchRef.current?.focus();
   };
 
   const handleSubmitReturn = async () => {
@@ -317,12 +348,14 @@ export function SaleReturnsPanel({
         notes: notes || undefined,
       });
 
-      resetForm();
+      resetCreateForm();
+      setCreateOpen(false);
+      setListTick((t) => t + 1);
+      onSaved?.();
       toast({
         title: `Saved ${returnNumber}`,
         description: `Refund ${formatMoney(refund)} · Stock restored`,
       });
-      searchRef.current?.focus();
     } catch (error: unknown) {
       const message = getErrorMessage(error, 'Failed to process return');
       toast({ title: message, variant: 'destructive' });
@@ -347,6 +380,7 @@ export function SaleReturnsPanel({
       toast({ title: 'Return deleted', description: 'Stock & sales adjusted' });
       if (selectedReturnId === deleteTarget.id) setSelectedReturnId(null);
       setDeleteTarget(null);
+      setListTick((t) => t + 1);
     } catch {
       toast({ title: 'Failed to delete return', variant: 'destructive' });
     } finally {
@@ -354,42 +388,86 @@ export function SaleReturnsPanel({
     }
   };
 
-  const filteredReturns = useMemo(() => {
-    const term = historySearch.trim().toLowerCase();
-    const focusId = focusHistory && initialInvoice ? initialInvoice.id : null;
-    return returns
-      .filter((r) => {
-        if (focusId && r.invoiceId !== focusId) return false;
-        return (
-          !term ||
-          r.returnNumber.toLowerCase().includes(term) ||
-          r.invoiceNumber.toLowerCase().includes(term) ||
-          r.customerName.toLowerCase().includes(term)
-        );
-      })
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [returns, historySearch, focusHistory, initialInvoice]);
+  const focusInvoiceId = focusHistory && initialInvoice ? initialInvoice.id : undefined;
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
+
+  const loadHistoryPage = useCallback(
+    async (nextPage: number, q: string, invoiceId?: string) => {
+      const reqId = ++listRequestIdRef.current;
+      setListLoading(true);
+      setListError(null);
+      try {
+        const result = await api.getReturnsPage({
+          q: invoiceId ? undefined : q.trim() || undefined,
+          invoiceId,
+          limit: PAGE_SIZE,
+          offset: nextPage * PAGE_SIZE,
+        });
+        if (reqId !== listRequestIdRef.current) return;
+        const items = result.items || [];
+        const nextTotal = Number(result.total) || 0;
+        const maxPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1);
+        if (nextPage > maxPage && nextTotal > 0) {
+          setPage(maxPage);
+          return;
+        }
+        setPageItems(items);
+        setTotal(nextTotal);
+        const s = result.summary;
+        setHistorySummary({
+          count: Number(s?.count ?? result.total) || 0,
+          refund: Number(s?.refund) || 0,
+          lines: Number(s?.lines) || 0,
+        });
+      } catch (error: unknown) {
+        if (reqId !== listRequestIdRef.current) return;
+        setListError(getErrorMessage(error, 'Failed to load returns'));
+        setPageItems([]);
+        setTotal(0);
+        setHistorySummary({ count: 0, lines: 0, refund: 0 });
+      } finally {
+        if (reqId === listRequestIdRef.current) setListLoading(false);
+      }
+    },
+    []
+  );
+
+  // Reset to first page when search / bill focus changes.
+  useEffect(() => {
+    if (dialogOnly) return;
+    setPage(0);
+  }, [dialogOnly, historySearch, focusInvoiceId]);
+
+  useEffect(() => {
+    if (dialogOnly) return;
+    const delay = historySearch.trim() && !focusInvoiceId ? 250 : 0;
+    const handle = window.setTimeout(() => {
+      void loadHistoryPage(page, historySearch, focusInvoiceId);
+    }, delay);
+    return () => window.clearTimeout(handle);
+  }, [dialogOnly, page, historySearch, focusInvoiceId, listTick, loadHistoryPage]);
 
   // From bill detail "View returns": select first return for this invoice.
   useEffect(() => {
     if (!focusHistory || !initialInvoice) return;
-    if (filteredReturns.length === 0) {
+    if (pageItems.length === 0) {
       setSelectedReturnId(null);
       return;
     }
     setSelectedReturnId((prev) => {
-      if (prev && filteredReturns.some((r) => r.id === prev)) return prev;
-      return filteredReturns[0].id;
+      if (prev && pageItems.some((r) => r.id === prev)) return prev;
+      return pageItems[0].id;
     });
     const t = window.setTimeout(() => {
       historyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 50);
     return () => window.clearTimeout(t);
-  }, [focusHistory, initialInvoice, filteredReturns]);
+  }, [focusHistory, initialInvoice, pageItems]);
 
   const selectedReturn = useMemo(
-    () => filteredReturns.find((r) => r.id === selectedReturnId) || null,
-    [filteredReturns, selectedReturnId]
+    () => pageItems.find((r) => r.id === selectedReturnId) || null,
+    [pageItems, selectedReturnId]
   );
 
   useEffect(() => {
@@ -420,14 +498,6 @@ export function SaleReturnsPanel({
 
   const batchSourceInvoice = selectedInvoice ?? returnInvoice;
 
-  const historySummary = useMemo(() => {
-    const count = filteredReturns.length;
-    const refund = filteredReturns.reduce((s, r) => s + r.total, 0);
-    // Don't sum raw qty across strip+loose — units are not comparable.
-    const lines = filteredReturns.reduce((s, r) => s + (r.items?.length || 0), 0);
-    return { count, refund, lines };
-  }, [filteredReturns]);
-
   const pickInvoiceBySearch = async () => {
     const term = searchInvoice.trim();
     if (!term) {
@@ -455,6 +525,7 @@ export function SaleReturnsPanel({
   };
 
   useEffect(() => {
+    if (!createOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (deleteTarget) return;
       if (e.key === 'F2') {
@@ -464,7 +535,8 @@ export function SaleReturnsPanel({
       }
       if (e.key === 'F8') {
         e.preventDefault();
-        resetForm();
+        resetCreateForm();
+        searchRef.current?.focus();
       }
       if (e.key === 'F9') {
         e.preventDefault();
@@ -474,10 +546,32 @@ export function SaleReturnsPanel({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, selectedInvoice, returnCart, isSubmitting, canCreate, dayClosed, refundWithTaxHint, notes]);
+  }, [createOpen, deleteTarget, selectedInvoice, returnCart, isSubmitting, canCreate, dayClosed, refundWithTaxHint, notes]);
 
-  return (
-    <>
+  const createDialog = (
+    <Dialog
+      open={createOpen}
+      onOpenChange={(open) => {
+        setCreateOpen(open);
+        if (!open) {
+          resetCreateForm();
+          onClearInitial?.();
+        } else {
+          window.setTimeout(() => searchRef.current?.focus(), 50);
+        }
+      }}
+    >
+      <DialogContent className="flex h-[min(92vh,920px)] w-[min(1100px,96vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:rounded-lg">
+        <DialogHeader className="shrink-0 space-y-1 border-b px-4 py-3 text-left">
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <RotateCcw className="h-4 w-4" />
+            New Sale Return
+          </DialogTitle>
+          <DialogDescription>
+            Load an invoice, pick items, Process (F9). Long bills scroll inside each panel.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-3">
       {/* Invoice lookup */}
       <div className="shrink-0 rounded-md border bg-card p-2.5">
         <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_auto_1fr]">
@@ -514,7 +608,16 @@ export function SaleReturnsPanel({
               ) : null}
               Load Invoice
             </Button>
-            <Button type="button" size="sm" variant="outline" className="h-9" onClick={resetForm}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-9"
+              onClick={() => {
+                resetCreateForm();
+                searchRef.current?.focus();
+              }}
+            >
               <Eraser className="h-3.5 w-3.5 mr-1" />
               Clear
             </Button>
@@ -538,7 +641,7 @@ export function SaleReturnsPanel({
 
         {/* Quick invoice pick list when searching */}
         {!selectedInvoice && searchInvoice.trim() && lookupInvoices.length > 0 && (
-          <div className="mt-2 max-h-36 overflow-auto rounded border">
+          <div className="mt-2 max-h-40 overflow-auto rounded border">
             <Table>
               <TableBody>
                 {lookupInvoices.map((inv) => (
@@ -606,7 +709,6 @@ export function SaleReturnsPanel({
                       returnedQty[lineKey] ??
                       (item.lineId ? 0 : returnedQty[item.productId]) ??
                       0;
-                    const inCart = returnCart.find((c) => c.lineKey === lineKey);
                     return (
                       <TableRow
                         key={lineKey}
@@ -618,14 +720,9 @@ export function SaleReturnsPanel({
                       >
                         <TableCell className="py-1.5">
                           <p className="font-medium leading-tight">{item.productName}</p>
-                          {inCart && (
-                            <Badge variant="secondary" className="text-[10px] mt-0.5">
-                              {inCart.quantity} in return
-                            </Badge>
-                          )}
                         </TableCell>
                         {showBatchExpiry && (
-                          <TableCell className="py-1.5 hidden lg:table-cell align-top">
+                          <TableCell className="py-1.5 hidden lg:table-cell align-middle">
                             <BatchDetailLines
                               allocations={item.batchAllocations}
                               formatDate={formatDate}
@@ -725,9 +822,6 @@ export function SaleReturnsPanel({
                       <TableCell className="py-1 text-xs text-muted-foreground">{idx + 1}</TableCell>
                       <TableCell className="py-1">
                         <p className="font-medium leading-tight">{item.productName}</p>
-                        <p className="text-[11px] text-muted-foreground">
-                          {formatMoney(item.sellingPrice)} × max {item.maxQuantity}
-                        </p>
                         {showBatchExpiry && selectedInvoice && (() => {
                           const sold =
                             selectedInvoice.items.find((s) => s.lineId && s.lineId === item.lineId) ||
@@ -866,7 +960,47 @@ export function SaleReturnsPanel({
           </div>
         </div>
       </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
 
+  const deleteDialog = (
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <AlertTriangle className="w-5 h-5" />
+              Delete Return?
+            </DialogTitle>
+            <DialogDescription>
+              Delete <strong>{deleteTarget?.returnNumber}</strong>? Stock will reverse and sales
+              totals will update.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={handleDeleteReturn}>
+              Delete Return
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+  );
+
+  if (dialogOnly) {
+    return (
+      <>
+        {createDialog}
+        {deleteDialog}
+      </>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
       {/* Return register */}
       <div className="shrink-0 grid gap-2 sm:grid-cols-3">
         <div className="rounded border bg-muted/30 px-3 py-2">
@@ -885,15 +1019,35 @@ export function SaleReturnsPanel({
         </div>
       </div>
 
+      {listError && (
+        <ListErrorBanner
+          message={listError}
+          onRetry={() => void loadHistoryPage(page, historySearch, focusInvoiceId)}
+        />
+      )}
+
       <div
         ref={historyRef}
         className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.2fr_1fr]"
       >
-        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+        <div className="relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+          {listLoading && <ListLoadingOverlay />}
           <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/50 px-3 py-1.5 sm:flex-row sm:items-center sm:justify-between">
-            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-              Return Register
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                Return Register
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {total === 0 ? (
+                  '0'
+                ) : (
+                  <>
+                    {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
+                    <b className="text-foreground">{total}</b>
+                  </>
+                )}
+              </span>
+            </div>
             <div className="relative w-full sm:w-56">
               <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -901,6 +1055,7 @@ export function SaleReturnsPanel({
                 onChange={(e) => setHistorySearch(e.target.value)}
                 placeholder="Search return / invoice..."
                 className="h-7 pl-7 text-xs"
+                disabled={!!focusInvoiceId}
               />
             </div>
           </div>
@@ -916,14 +1071,13 @@ export function SaleReturnsPanel({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredReturns.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
-                      No returns yet
-                    </TableCell>
-                  </TableRow>
+                {pageItems.length === 0 && !listLoading ? (
+                  <ListEmptyRow
+                    colSpan={5}
+                    message={listError ? 'Could not load returns.' : 'No returns yet'}
+                  />
                 ) : (
-                  filteredReturns.map((ret) => (
+                  pageItems.map((ret) => (
                     <TableRow
                       key={ret.id}
                       onClick={() => setSelectedReturnId(ret.id)}
@@ -949,6 +1103,37 @@ export function SaleReturnsPanel({
               </TableBody>
             </Table>
           </div>
+          {total > 0 && (
+            <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+              <span className="text-xs text-muted-foreground">
+                Page {page + 1} of {totalPages}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  disabled={listLoading || page <= 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Prev
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  disabled={listLoading || page >= totalPages - 1}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
@@ -1075,35 +1260,31 @@ export function SaleReturnsPanel({
         </div>
       </div>
 
-      <HotkeyBar hint="Sale Return Mode">
-        <Hotkey keys="F2" label="Invoice Search" />
-        <Hotkey keys="F8" label="Clear" />
-        <Hotkey keys="F9" label="Process Return" />
-        <Hotkey keys="Enter" label="Load Invoice" />
-      </HotkeyBar>
+      {createDialog}
+      {deleteDialog}
+    </div>
+  );
+}
 
-      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-destructive">
-              <AlertTriangle className="w-5 h-5" />
-              Delete Return?
-            </DialogTitle>
-            <DialogDescription>
-              Delete <strong>{deleteTarget?.returnNumber}</strong>? Stock will reverse and sales
-              totals will update.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
-              Cancel
-            </Button>
-            <Button variant="destructive" onClick={handleDeleteReturn}>
-              Delete Return
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
+/** Overlay dialog for New Return from Sale Register (no history chrome). */
+export function SaleReturnDialog({
+  open,
+  onOpenChange,
+  initialInvoice = null,
+  onSaved,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  initialInvoice?: Invoice | null;
+  onSaved?: () => void;
+}) {
+  return (
+    <SaleReturnsPanel
+      dialogOnly
+      createOpen={open}
+      onCreateOpenChange={onOpenChange}
+      initialInvoice={initialInvoice}
+      onSaved={onSaved}
+    />
   );
 }

@@ -616,6 +616,33 @@ export const api = {
     return fetchAPI('/returns');
   },
 
+  async getReturnsPage(params?: {
+    q?: string;
+    invoiceId?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{
+    items: import('@/types/pos').ProductReturn[];
+    total: number;
+    summary?: { count: number; refund: number; lines: number };
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.invoiceId) qs.set('invoiceId', params.invoiceId);
+    qs.set('paged', '1');
+    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('offset', String(params?.offset ?? 0));
+    const data = await fetchAPI(`/returns?${qs.toString()}`);
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length };
+    }
+    return {
+      items: (data?.items ?? []) as import('@/types/pos').ProductReturn[],
+      total: Number(data?.total) || 0,
+      summary: data?.summary,
+    };
+  },
+
   async getReturnedQuantities(invoiceId: string): Promise<{
     returned: Record<string, number>;
     returns?: import('@/types/pos').ProductReturn[];
@@ -646,8 +673,36 @@ export const api = {
   },
 
   // Suppliers
-  async getSuppliers() {
-    return fetchAPI('/suppliers');
+  async getSuppliers(params?: { q?: string; limit?: number; offset?: number; paged?: boolean }) {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    if (params?.paged) qs.set('paged', '1');
+    const q = qs.toString();
+    const data = await fetchAPI(`/suppliers${q ? `?${q}` : ''}`);
+    if (Array.isArray(data)) return data;
+    return data?.items ?? [];
+  },
+
+  async getSuppliersPage(params?: {
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: unknown[]; total: number }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('offset', String(params?.offset ?? 0));
+    qs.set('stats', '1');
+    const data = await fetchAPI(`/suppliers?${qs.toString()}`);
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length };
+    }
+    return {
+      items: data?.items ?? [],
+      total: Number(data?.total) || 0,
+    };
   },
 
   async createSupplier(supplier: {
@@ -764,8 +819,35 @@ export const api = {
   },
 
   // Purchase returns
-  async getPurchaseReturns() {
-    return fetchAPI('/purchase-returns');
+  async getPurchaseReturns(params?: { q?: string; limit?: number; offset?: number; paged?: boolean }) {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    if (params?.paged) qs.set('paged', '1');
+    const q = qs.toString();
+    const data = await fetchAPI(`/purchase-returns${q ? `?${q}` : ''}`);
+    if (Array.isArray(data)) return data;
+    return data?.items ?? [];
+  },
+  async getPurchaseReturnsPage(params?: {
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: unknown[]; total: number }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    qs.set('paged', '1');
+    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('offset', String(params?.offset ?? 0));
+    const data = await fetchAPI(`/purchase-returns?${qs.toString()}`);
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length };
+    }
+    return {
+      items: data?.items ?? [],
+      total: Number(data?.total) || 0,
+    };
   },
   async createPurchaseReturn(data: Record<string, unknown>) {
     return fetchAPI('/purchase-returns', { method: 'POST', body: JSON.stringify(data) });
@@ -803,14 +885,47 @@ export const api = {
     reason?: string;
     from?: string;
     to?: string;
+    limit?: number;
+    offset?: number;
+    paged?: boolean;
   }) {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.reason) qs.set('reason', params.reason);
     if (params?.from) qs.set('from', params.from);
     if (params?.to) qs.set('to', params.to);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    if (params?.paged) qs.set('paged', '1');
     const q = qs.toString();
-    return fetchAPI(`/stock-adjustments${q ? `?${q}` : ''}`);
+    const data = await fetchAPI(`/stock-adjustments${q ? `?${q}` : ''}`);
+    if (Array.isArray(data)) return data;
+    return data?.items ?? [];
+  },
+  async getStockAdjustmentsPage(params?: {
+    q?: string;
+    reason?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: unknown[]; total: number }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.reason) qs.set('reason', params.reason);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    qs.set('paged', '1');
+    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('offset', String(params?.offset ?? 0));
+    const data = await fetchAPI(`/stock-adjustments?${qs.toString()}`);
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length };
+    }
+    return {
+      items: data?.items ?? [],
+      total: Number(data?.total) || 0,
+    };
   },
   async createStockAdjustment(data: {
     productId: string;
@@ -861,14 +976,57 @@ export const api = {
     to?: string;
     category?: string;
     method?: string;
+    limit?: number;
+    offset?: number;
+    paged?: boolean;
   }) {
     const q = new URLSearchParams();
     if (params?.from) q.set('from', params.from);
     if (params?.to) q.set('to', params.to);
     if (params?.category) q.set('category', params.category);
     if (params?.method) q.set('method', params.method);
+    if (params?.limit != null) q.set('limit', String(params.limit));
+    if (params?.offset != null) q.set('offset', String(params.offset));
+    if (params?.paged) q.set('paged', '1');
     const s = q.toString();
     return fetchAPI(`/expenses${s ? `?${s}` : ''}`);
+  },
+  async getExpensesPage(params?: {
+    from?: string;
+    to?: string;
+    category?: string;
+    method?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{
+    rows: unknown[];
+    total: number;
+    totals?: unknown;
+    from?: string | null;
+    to?: string | null;
+  }> {
+    const data = (await this.getExpenses({
+      ...params,
+      limit: params?.limit ?? 50,
+      offset: params?.offset ?? 0,
+      paged: true,
+    })) as {
+      rows?: unknown[];
+      total?: number;
+      totals?: unknown;
+      from?: string | null;
+      to?: string | null;
+    };
+    if (Array.isArray(data)) {
+      return { rows: data, total: data.length };
+    }
+    return {
+      rows: data?.rows ?? [],
+      total: Number(data?.total) || (data?.rows?.length ?? 0),
+      totals: data?.totals,
+      from: data?.from,
+      to: data?.to,
+    };
   },
   async createExpense(data: Record<string, unknown>) {
     return fetchAPI('/expenses', { method: 'POST', body: JSON.stringify(data) });
@@ -881,8 +1039,35 @@ export const api = {
   },
 
   // Quotations
-  async getQuotations() {
-    return fetchAPI('/quotations');
+  async getQuotations(params?: { q?: string; limit?: number; offset?: number; paged?: boolean }) {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    if (params?.paged) qs.set('paged', '1');
+    const q = qs.toString();
+    const data = await fetchAPI(`/quotations${q ? `?${q}` : ''}`);
+    if (Array.isArray(data)) return data;
+    return data?.items ?? [];
+  },
+  async getQuotationsPage(params?: {
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: unknown[]; total: number }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    qs.set('paged', '1');
+    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('offset', String(params?.offset ?? 0));
+    const data = await fetchAPI(`/quotations?${qs.toString()}`);
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length };
+    }
+    return {
+      items: data?.items ?? [],
+      total: Number(data?.total) || 0,
+    };
   },
   async getQuotation(id: string) {
     return fetchAPI(`/quotations/${id}`);

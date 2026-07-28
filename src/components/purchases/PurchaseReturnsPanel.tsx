@@ -6,7 +6,6 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
 import {
   Table,
   TableBody,
@@ -15,7 +14,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { AppSelect } from '@/components/AppSelect';
+import { DialogSelectPortal, dialogSelectOutsideGuard } from '@/components/AppSelect';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,18 +32,26 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Search, Save, Trash2, Loader2, RotateCcw, Minus, Plus } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Search, Save, Trash2, Loader2, RotateCcw, Minus, Plus, ChevronLeft, ChevronRight, Eraser } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
-import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
-import { BatchPickDialog } from '@/components/pos/BatchPickDialog';
-import type { Product, ProductBatch, Purchase, PurchaseItem, PurchaseReturn } from '@/types/pos';
-import { cn } from '@/lib/utils';
+import type { Product, Purchase, PurchaseItem, PurchaseReturn } from '@/types/pos';
 import { getErrorMessage } from '@/lib/errors';
-import { formatProductStockLabel, resolvePackQty } from '@/lib/looseStock';
+import { cn } from '@/lib/utils';
+import { formatProductStockLabel, looseQtyInputTitle, resolvePackQty, usesLooseQtyColumn } from '@/lib/looseStock';
+import { LooseTableHead, UnitsTableHead } from '@/components/UnitQtyColumnHeaders';
+
+const PAGE_SIZE = 50;
 
 type Line = PurchaseItem & {
   key: string;
@@ -45,21 +59,10 @@ type Line = PurchaseItem & {
   currentLooseQty?: number;
   unitsPerPack?: number;
   unit?: string;
+  /** Remaining returnable strips on this bill (after prior returns + other cart lines). */
+  maxQuantity: number;
+  maxLoose?: number;
 };
-
-function sortFefoBatches(batches: ProductBatch[]) {
-  return [...batches]
-    .filter((b) => (Number(b.quantity) || 0) > 0 || (Number(b.looseQty) || 0) > 0)
-    .sort((a, b) => {
-      const ea = a.expiryDate ? String(a.expiryDate).slice(0, 10) : '9999-12-31';
-      const eb = b.expiryDate ? String(b.expiryDate).slice(0, 10) : '9999-12-31';
-      return ea.localeCompare(eb) || (a.batchNo || '').localeCompare(b.batchNo || '');
-    });
-}
-
-function newKey() {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
 
 function lineReturnAmount(
   line: Pick<Line, 'quantity' | 'looseQty' | 'tradePrice' | 'unitsPerPack'>
@@ -73,95 +76,147 @@ function lineReturnAmount(
   return Math.round(amt * 100) / 100;
 }
 
-function batchFromPurchaseItem(item: PurchaseItem): ProductBatch | undefined {
-  if (!item.batchId) return undefined;
-  return {
-    id: item.batchId,
-    productId: item.productId,
-    batchNo: item.batchNo || '',
-    expiryDate: item.expiryDate,
-    quantity: item.receivedQty ?? item.quantity,
-    looseQty: item.looseQty,
-    costPrice: item.tradePrice,
-  };
+function purchaseLineKey(item: Pick<PurchaseItem, 'productId' | 'batchId'>) {
+  return `${item.productId}|${item.batchId || ''}`;
 }
 
-function purchaseItemToProduct(item: PurchaseItem): Product {
-  return {
-    id: item.productId,
-    name: item.productName,
-    sku: item.sku,
-    costPrice: item.tradePrice,
-    sellingPrice: 0,
-    stock: 0,
-    category: '',
-    createdAt: '',
-    updatedAt: '',
-  };
+function purchasedStripLoose(item: PurchaseItem) {
+  const qty = Number(item.receivedQty != null ? item.receivedQty : item.quantity) || 0;
+  const loose = Math.max(0, Number(item.looseQty) || 0);
+  return { qty, loose };
+}
+
+function lineHasReturnQty(line: Pick<Line, 'quantity' | 'looseQty'>) {
+  return (Number(line.quantity) || 0) > 0 || (Number(line.looseQty) || 0) > 0;
+}
+
+function buildReturnLinesFromPurchase(
+  purchase: Purchase,
+  returnedByKey: Record<string, { qty: number; loose: number }>,
+  products: Product[]
+): Line[] {
+  const seen = new Set<string>();
+  const out: Line[] = [];
+  for (const item of purchase.items || []) {
+    const lineKey = purchaseLineKey(item);
+    if (seen.has(lineKey)) continue;
+    seen.add(lineKey);
+    const bought = purchasedStripLoose(item);
+    const used = returnedByKey[lineKey] || { qty: 0, loose: 0 };
+    const maxQuantity = Math.max(0, bought.qty - used.qty);
+    const maxLoose = Math.max(0, bought.loose - used.loose);
+    const live = products.find((x) => x.id === item.productId);
+    const pack = resolvePackQty(live || item) || live?.unitsPerPack || item.unitsPerPack;
+    const tradePrice = item.tradePrice ?? live?.costPrice ?? 0;
+    out.push({
+      key: lineKey,
+      productId: item.productId,
+      productName: item.productName,
+      sku: item.sku,
+      quantity: 0,
+      looseQty: 0,
+      tradePrice,
+      total: 0,
+      batchId: item.batchId,
+      batchNo: item.batchNo,
+      expiryDate: item.expiryDate,
+      currentStock: live?.stock ?? 0,
+      currentLooseQty: live?.looseQty ?? 0,
+      unitsPerPack: pack,
+      unit: live?.unit,
+      maxQuantity,
+      maxLoose,
+    });
+  }
+  return out;
 }
 
 type PurchaseReturnsPanelProps = {
   /** Pre-load purchase from Purchases bill detail (or URL deep link). */
   initialPurchase?: Purchase | null;
-  /** Lift Save into parent PageTitleBar. */
-  onActionsChange?: (actions: {
-    canSave: boolean;
-    saving: boolean;
-    onSave: () => void;
-  } | null) => void;
+  /** Only render the create dialog (Purchase Register overlay). */
+  dialogOnly?: boolean;
+  /** Controlled create-dialog open (dialogOnly or history page). */
+  createOpen?: boolean;
+  onCreateOpenChange?: (open: boolean) => void;
+  onClearInitial?: () => void;
+  /** Called after a return is saved successfully. */
+  onSaved?: () => void;
 };
 
-/** Purchase returns editor — embedded from Purchases bill detail / Returns history. */
+/** Purchase returns — history list on page, new return in a large scrollable dialog. */
 export function PurchaseReturnsPanel({
   initialPurchase = null,
-  onActionsChange,
+  dialogOnly = false,
+  createOpen: createOpenProp,
+  onCreateOpenChange,
+  onClearInitial,
+  onSaved,
 }: PurchaseReturnsPanelProps) {
   useEnsurePOSData('suppliers', 'purchases');
-  const { suppliers, purchases, products, mergeProducts, patchProductStock, ensureLoaded } =
-    usePOS();
+  const { suppliers, purchases, products, patchProductStock, ensureLoaded } = usePOS();
   const { can, isAdmin } = usePermissions();
+  const canCreate = can('purchaseReturns.create');
   const { formatMoney, formatDate, showBatchExpiry, dateKey } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { toast } = useToast();
-  const searchRef = useRef<HTMLInputElement>(null);
   const savingRef = useRef(false);
   const deletingRef = useRef(false);
 
-  const [history, setHistory] = useState<PurchaseReturn[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [pageItems, setPageItems] = useState<PurchaseReturn[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [listLoading, setListLoading] = useState(!dialogOnly);
+  const [historySearch, setHistorySearch] = useState('');
   const [purchaseId, setPurchaseId] = useState('');
-  const [supplierId, setSupplierId] = useState('');
-  const [walkInName, setWalkInName] = useState('');
+  const [loadedPurchase, setLoadedPurchase] = useState<Purchase | null>(null);
+  const [returnedByKey, setReturnedByKey] = useState<Record<string, { qty: number; loose: number }>>(
+    {}
+  );
   const [lines, setLines] = useState<Line[]>([]);
-  const [searchTerm, setSearchTerm] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PurchaseReturn | null>(null);
-  const [apiMatches, setApiMatches] = useState<Product[]>([]);
-  const [matchesLoading, setMatchesLoading] = useState(false);
   const [purchaseSearch, setPurchaseSearch] = useState('');
   const [purchaseHits, setPurchaseHits] = useState<Purchase[]>([]);
-  const requestIdRef = useRef(0);
+  const [purchaseLoading, setPurchaseLoading] = useState(false);
+  const listRequestIdRef = useRef(0);
   const purchaseSearchReqRef = useRef(0);
+  const purchaseLoadReqRef = useRef(0);
   const seededPurchaseIdRef = useRef<string | null>(null);
-  const [batchPick, setBatchPick] = useState<{
-    product: Product;
-    qty: number;
-    batches: ProductBatch[];
-  } | null>(null);
+
+  const [createOpenUncontrolled, setCreateOpenUncontrolled] = useState(
+    () => !dialogOnly && !!initialPurchase
+  );
+  const createOpen = createOpenProp ?? createOpenUncontrolled;
+  const setCreateOpen = (open: boolean) => {
+    onCreateOpenChange?.(open);
+    if (createOpenProp === undefined) setCreateOpenUncontrolled(open);
+  };
+
+  const resetCreateForm = useCallback(() => {
+    seededPurchaseIdRef.current = null;
+    setPurchaseId('');
+    setLoadedPurchase(null);
+    setReturnedByKey({});
+    setLines([]);
+    setNotes('');
+    setPurchaseSearch('');
+    setPurchaseLoading(false);
+  }, []);
 
   useEffect(() => {
     const term = purchaseSearch.trim();
     const reqId = ++purchaseSearchReqRef.current;
     const handle = window.setTimeout(async () => {
       try {
-        const page = await api.getPurchasesPage({
+        const pageRes = await api.getPurchasesPage({
           q: term || undefined,
           limit: 40,
           offset: 0,
         });
         if (reqId !== purchaseSearchReqRef.current) return;
-        setPurchaseHits(page.items as Purchase[]);
+        setPurchaseHits(pageRes.items as Purchase[]);
       } catch {
         if (reqId === purchaseSearchReqRef.current) setPurchaseHits([]);
       }
@@ -177,232 +232,182 @@ export function PurchaseReturnsPanel({
     const list = [...byId.values()].sort((a, b) =>
       String(b.createdAt).localeCompare(String(a.createdAt))
     );
-    return [
-      { value: '__none__', label: 'Manual / no bill' },
-      ...list.map((p) => ({
-        value: p.id,
-        label: `${p.purchaseNumber} · ${p.supplierName}`,
-      })),
-    ];
+    return list.map((p) => ({
+      value: p.id,
+      label: `${p.purchaseNumber} · ${p.supplierName}`,
+    }));
   }, [purchaseHits, purchases, initialPurchase]);
 
-  const supplierOptions = useMemo(
-    () => [
-      { value: '__walkin__', label: 'Other' },
-      ...suppliers.map((s) => ({ value: s.id, label: s.name })),
-    ],
-    [suppliers],
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
+
+  const loadHistoryPage = useCallback(
+    async (nextPage: number, q: string) => {
+      if (dialogOnly) return;
+      const reqId = ++listRequestIdRef.current;
+      setListLoading(true);
+      try {
+        const result = await api.getPurchaseReturnsPage({
+          q: q.trim() || undefined,
+          limit: PAGE_SIZE,
+          offset: nextPage * PAGE_SIZE,
+        });
+        if (reqId !== listRequestIdRef.current) return;
+        const items = (result.items || []) as PurchaseReturn[];
+        const nextTotal = Number(result.total) || 0;
+        const maxPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1);
+        if (nextPage > maxPage && nextTotal > 0) {
+          setPage(maxPage);
+          return;
+        }
+        setPageItems(items);
+        setTotal(nextTotal);
+      } catch (error: unknown) {
+        if (reqId !== listRequestIdRef.current) return;
+        toast({
+          title: 'Failed to load returns',
+          description: getErrorMessage(error),
+          variant: 'destructive',
+        });
+        setPageItems([]);
+        setTotal(0);
+      } finally {
+        if (reqId === listRequestIdRef.current) setListLoading(false);
+      }
+    },
+    [dialogOnly, toast]
   );
 
-  const loadHistory = useCallback(async () => {
-    setLoading(true);
-    try {
-      setHistory(await api.getPurchaseReturns());
-    } catch (error: unknown) {
-      toast({
-        title: 'Failed to load returns',
-        description: getErrorMessage(error),
-        variant: 'destructive',
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, [toast]);
-
   useEffect(() => {
-    void loadHistory();
-  }, [loadHistory]);
+    if (dialogOnly) return;
+    const delay = historySearch.trim() ? 250 : 0;
+    const handle = window.setTimeout(() => {
+      void loadHistoryPage(page, historySearch);
+    }, delay);
+    return () => window.clearTimeout(handle);
+  }, [dialogOnly, page, historySearch, loadHistoryPage]);
 
   const applyPurchase = useCallback((p: Purchase | null) => {
     if (!p) {
       setPurchaseId('');
-      setSupplierId('');
-      setWalkInName('');
+      setLoadedPurchase(null);
+      setReturnedByKey({});
       setLines([]);
       setNotes('');
-      setSearchTerm('');
       return;
     }
     setPurchaseId(p.id);
-    setSupplierId(p.supplierId || '');
-    setWalkInName('');
+    setLoadedPurchase(p);
     setNotes('');
-    setSearchTerm('');
-    // Prefill lines at qty 0 — user enters return qty (avoids accidental full return)
-    setLines(
-      p.items.map((item) => {
-        const product = products.find((x) => x.id === item.productId);
-        const pack = resolvePackQty(product) || Number(product?.unitsPerPack) || 0;
-        const draft: Line = {
-          key: newKey(),
-          productId: item.productId,
-          productName: item.productName,
-          sku: item.sku,
-          quantity: 0,
-          looseQty: 0,
-          tradePrice: item.tradePrice,
-          total: 0,
-          currentStock: product?.stock ?? 0,
-          currentLooseQty: product?.looseQty ?? 0,
-          unitsPerPack: pack || product?.unitsPerPack,
-          unit: product?.unit,
-          batchId: item.batchId,
-          batchNo: item.batchNo,
-          expiryDate: item.expiryDate,
-        };
-        return draft;
-      })
-    );
-  }, [products]);
+    setLines([]);
+  }, []);
 
-  // Pre-load purchase from Purchases bill detail (or URL deep link).
+  const loadPurchaseForReturn = useCallback(
+    async (id: string, seed?: Purchase | null) => {
+      const reqId = ++purchaseLoadReqRef.current;
+      setPurchaseLoading(true);
+      if (seed?.id === id) {
+        applyPurchase(seed);
+      } else {
+        setPurchaseId(id);
+        setLines([]);
+      }
+      try {
+        const raw = (await api.getPurchase(id)) as Purchase;
+        if (reqId !== purchaseLoadReqRef.current) return;
+        applyPurchase(raw);
+
+        // Prior returns for this bill — caps what can still be returned.
+        let prior: PurchaseReturn[] = [];
+        try {
+          const list = (await api.getPurchaseReturns({
+            q: raw.purchaseNumber,
+            limit: 500,
+          })) as PurchaseReturn[];
+          prior = (list || []).filter((r) => r.purchaseId === raw.id);
+        } catch {
+          prior = [];
+        }
+        if (reqId !== purchaseLoadReqRef.current) return;
+        const used: Record<string, { qty: number; loose: number }> = {};
+        const capKeys = new Set(
+          (raw.items || []).map((it) => purchaseLineKey(it))
+        );
+        for (const r of prior) {
+          for (const it of r.items || []) {
+            const batchKey = purchaseLineKey(it);
+            const productKey = `${it.productId}|`;
+            const key = capKeys.has(batchKey)
+              ? batchKey
+              : [...capKeys].find((k) => k.startsWith(`${it.productId}|`)) || productKey;
+            const prev = used[key] || { qty: 0, loose: 0 };
+            prev.qty += Number(it.quantity) || 0;
+            prev.loose += Number(it.looseQty) || 0;
+            used[key] = prev;
+          }
+        }
+        setReturnedByKey(used);
+        setLines(buildReturnLinesFromPurchase(raw, used, products));
+      } catch (err) {
+        if (reqId !== purchaseLoadReqRef.current) return;
+        toast({
+          title: 'Purchase not found',
+          description: getErrorMessage(err),
+          variant: 'destructive',
+        });
+        applyPurchase(null);
+      } finally {
+        if (reqId === purchaseLoadReqRef.current) setPurchaseLoading(false);
+      }
+    },
+    [applyPurchase, toast, products]
+  );
+
+  // Pre-load purchase from Purchases bill detail (or URL deep link) — once per id.
   useEffect(() => {
-    if (initialPurchase) {
-      if (seededPurchaseIdRef.current === initialPurchase.id) return;
-      seededPurchaseIdRef.current = initialPurchase.id;
-      applyPurchase(initialPurchase);
+    if (!initialPurchase) {
+      seededPurchaseIdRef.current = null;
       return;
     }
-    if (seededPurchaseIdRef.current !== null) {
-      seededPurchaseIdRef.current = null;
-      applyPurchase(null);
-    }
-  }, [initialPurchase, applyPurchase]);
+    if (seededPurchaseIdRef.current === initialPurchase.id) return;
+    seededPurchaseIdRef.current = initialPurchase.id;
+    void loadPurchaseForReturn(initialPurchase.id, initialPurchase);
+    setCreateOpen(true);
+  }, [initialPurchase, loadPurchaseForReturn]);
 
   const selectedPurchase: Purchase | undefined =
+    (loadedPurchase?.id === purchaseId ? loadedPurchase : undefined) ||
     purchases.find((p) => p.id === purchaseId) ||
     purchaseHits.find((p) => p.id === purchaseId) ||
     (initialPurchase?.id === purchaseId ? initialPurchase : undefined);
+
   const supplierName =
     selectedPurchase?.supplierName ||
-    suppliers.find((s) => s.id === supplierId)?.name ||
-    walkInName.trim() ||
+    suppliers.find((s) => s.id === selectedPurchase?.supplierId)?.name ||
     'Supplier';
 
   const subtotal = useMemo(() => lines.reduce((s, l) => s + lineReturnAmount(l), 0), [lines]);
 
-  const purchaseItemMatches = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    if (!term || !selectedPurchase) return [];
-    return selectedPurchase.items
-      .filter(
-        (item) =>
-          item.productName.toLowerCase().includes(term) ||
-          item.sku.toLowerCase().includes(term)
-      )
-      .slice(0, 10)
-      .map(purchaseItemToProduct);
-  }, [searchTerm, selectedPurchase]);
-
-  const productMatches = selectedPurchase ? purchaseItemMatches : apiMatches;
-
-  useEffect(() => {
-    const term = searchTerm.trim();
-    if (selectedPurchase || !term) {
-      setApiMatches([]);
-      setMatchesLoading(false);
-      return;
-    }
-    const reqId = ++requestIdRef.current;
-    setMatchesLoading(true);
-    const handle = window.setTimeout(async () => {
-      try {
-        const page = await api.getProductsPage({ q: term, limit: 12 });
-        if (reqId !== requestIdRef.current) return;
-        const items = page.items as Product[];
-        setApiMatches(items);
-        mergeProducts(items);
-      } catch {
-        if (reqId === requestIdRef.current) setApiMatches([]);
-      } finally {
-        if (reqId === requestIdRef.current) setMatchesLoading(false);
-      }
-    }, 220);
-    return () => window.clearTimeout(handle);
-  }, [searchTerm, selectedPurchase, mergeProducts]);
-
-  const addProductLine = (product: Product, qty = 1, batch?: ProductBatch) => {
-    const fromPurchase = selectedPurchase?.items.find(
-      (i) => i.productId === product.id && (!batch || i.batchId === batch.id)
-    );
-    const tradePrice = fromPurchase?.tradePrice ?? product.costPrice ?? 0;
-    const batchId = batch?.id ?? fromPurchase?.batchId;
-    const batchNo = batch?.batchNo ?? fromPurchase?.batchNo;
-    const expiryDate = batch?.expiryDate ?? fromPurchase?.expiryDate;
-    setLines((prev) => {
-      const existing = prev.find(
-        (l) => l.productId === product.id && (l.batchId || '') === (batchId || '')
-      );
-      if (existing) {
-        return prev.map((l) => {
-          if (l.key !== existing.key) return l;
-          const next = { ...l, quantity: l.quantity + qty };
-          return { ...next, total: lineReturnAmount(next) };
-        });
-      }
-      const draft: Line = {
-        key: newKey(),
-        productId: product.id,
-        productName: product.name,
-        sku: product.sku,
-        quantity: qty,
-        looseQty: 0,
-        tradePrice,
-        total: 0,
-        currentStock: product.stock,
-        currentLooseQty: product.looseQty ?? 0,
-        unitsPerPack: resolvePackQty(product) || product.unitsPerPack,
-        unit: product.unit,
-        batchId,
-        batchNo,
-        expiryDate,
-      };
-      draft.total = lineReturnAmount(draft);
-      return [...prev, draft];
-    });
-    setSearchTerm('');
-    setTimeout(() => searchRef.current?.focus(), 40);
-  };
-
-  const beginAddProduct = (product: Product, qty = 1) => {
-    void (async () => {
-      const purchaseItems =
-        selectedPurchase?.items.filter((i) => i.productId === product.id) || [];
-      const purchaseBatches = purchaseItems
-        .map((i) => batchFromPurchaseItem(i))
-        .filter(Boolean) as ProductBatch[];
-      if (purchaseBatches.length > 1) {
-        setBatchPick({ product, qty, batches: purchaseBatches });
-        return;
-      }
-      if (purchaseBatches.length === 1) {
-        addProductLine(product, qty, purchaseBatches[0]);
-        return;
-      }
-      if (showBatchExpiry) {
-        try {
-          const batches = sortFefoBatches((await api.getProductBatches(product.id)) as ProductBatch[]);
-          if (batches.length > 1) {
-            setBatchPick({ product, qty, batches });
-            return;
-          }
-          if (batches.length === 1) {
-            addProductLine(product, qty, batches[0]);
-            return;
-          }
-        } catch {
-          // fall through without batch
-        }
-      }
-      addProductLine(product, qty);
-    })();
-  };
+  const hasReturnQty = useMemo(() => lines.some(lineHasReturnQty), [lines]);
+  const showLooseCol = usesLooseQtyColumn(lines);
+  const returnItemColSpan = (showBatchExpiry ? 5 : 4) + (showLooseCol ? 1 : 0);
+  const canSave = canCreate && !!purchaseId && hasReturnQty && !purchaseLoading;
 
   const updateLine = (key: string, patch: Partial<Line>) => {
     setLines((prev) =>
       prev.map((l) => {
         if (l.key !== key) return l;
         const next = { ...l, ...patch };
+        if (patch.quantity != null) {
+          next.quantity = Math.max(0, Math.min(l.maxQuantity, Number(patch.quantity) || 0));
+        }
+        if (patch.looseQty != null) {
+          const pack = Number(next.unitsPerPack) || 0;
+          let loose = Math.max(0, Number(patch.looseQty) || 0);
+          const cap = Number(l.maxLoose) || 0;
+          if (pack > 1) loose = Math.min(loose, pack - 1, cap);
+          else loose = 0;
+          next.looseQty = loose;
+        }
         next.total = lineReturnAmount(next);
         return next;
       })
@@ -415,29 +420,12 @@ export function PurchaseReturnsPanel({
       applyPurchase(null);
       return;
     }
-    const p =
-      purchases.find((x) => x.id === id) ||
-      purchaseHits.find((x) => x.id === id) ||
-      (initialPurchase?.id === id ? initialPurchase : undefined);
-    if (p) {
-      applyPurchase(p);
-      return;
-    }
-    void api
-      .getPurchase(id)
-      .then((raw) => applyPurchase(raw as Purchase))
-      .catch((err) =>
-        toast({ title: 'Purchase not found', description: getErrorMessage(err), variant: 'destructive' })
-      );
+    void loadPurchaseForReturn(id);
   };
 
   const handleSave = async () => {
-    if (!can('purchaseReturns.create')) return;
+    if (!canCreate) return;
     if (savingRef.current) return;
-    if (lines.length === 0) {
-      toast({ title: 'Add at least one item', variant: 'destructive' });
-      return;
-    }
     if (!purchaseId) {
       toast({
         title: 'Select a purchase bill',
@@ -446,8 +434,8 @@ export function PurchaseReturnsPanel({
       });
       return;
     }
-    if (lines.every((l) => (Number(l.quantity) || 0) <= 0 && (Number(l.looseQty) || 0) <= 0)) {
-      toast({ title: 'Enter strips or tablets to return', variant: 'destructive' });
+    if (!hasReturnQty) {
+      toast({ title: 'Enter units or loose (tabs) to return', variant: 'destructive' });
       return;
     }
     const badLoose = lines.find((l) => {
@@ -457,7 +445,7 @@ export function PurchaseReturnsPanel({
     if (badLoose) {
       toast({
         title: 'Loose qty too high',
-        description: `${badLoose.productName}: tablets must be less than pack (${badLoose.unitsPerPack}).`,
+        description: `${badLoose.productName}: loose (tabs) must be less than pack (${badLoose.unitsPerPack}).`,
         variant: 'destructive',
       });
       return;
@@ -479,35 +467,33 @@ export function PurchaseReturnsPanel({
     savingRef.current = true;
     setSaving(true);
     try {
-      const items: PurchaseItem[] = lines
-        .filter((l) => (Number(l.quantity) || 0) > 0 || (Number(l.looseQty) || 0) > 0)
-        .map(
-          ({
-            productId,
-            productName,
-            sku,
-            quantity,
-            looseQty,
-            tradePrice,
-            total,
-            batchId,
-            batchNo,
-            expiryDate,
-          }) => ({
-            productId,
-            productName,
-            sku,
-            quantity,
-            looseQty: Math.max(0, Number(looseQty) || 0) || undefined,
-            tradePrice,
-            total,
-            ...(batchId ? { batchId, batchNo, expiryDate } : {}),
-          })
-        );
+      const items: PurchaseItem[] = lines.filter(lineHasReturnQty).map(
+        ({
+          productId,
+          productName,
+          sku,
+          quantity,
+          looseQty,
+          tradePrice,
+          total,
+          batchId,
+          batchNo,
+          expiryDate,
+        }) => ({
+          productId,
+          productName,
+          sku,
+          quantity,
+          looseQty: Math.max(0, Number(looseQty) || 0) || undefined,
+          tradePrice,
+          total,
+          ...(batchId ? { batchId, batchNo, expiryDate } : {}),
+        })
+      );
       await api.createPurchaseReturn({
-        purchaseId: purchaseId || undefined,
+        purchaseId,
         purchaseNumber: selectedPurchase?.purchaseNumber,
-        supplierId: purchaseId ? selectedPurchase?.supplierId : supplierId || undefined,
+        supplierId: selectedPurchase?.supplierId,
         supplierName,
         items,
         subtotal,
@@ -516,19 +502,22 @@ export function PurchaseReturnsPanel({
         notes: notes.trim() || undefined,
       });
       patchProductStock(
-        lines.map((l) => ({
+        items.map((l) => ({
           productId: l.productId,
           delta: -l.quantity,
           looseDelta: -(Number(l.looseQty) || 0) || undefined,
         }))
       );
       toast({ title: 'Purchase return saved' });
-      setPurchaseId('');
-      setSupplierId('');
-      setWalkInName('');
-      setLines([]);
-      setNotes('');
-      await Promise.all([loadHistory(), ensureLoaded(['purchases', 'suppliers'], true)]);
+      resetCreateForm();
+      setCreateOpen(false);
+      onClearInitial?.();
+      onSaved?.();
+      if (!dialogOnly) {
+        if (page !== 0) setPage(0);
+        else await loadHistoryPage(0, historySearch);
+      }
+      await ensureLoaded(['purchases', 'suppliers'], true);
     } catch (error: unknown) {
       toast({
         title: 'Return failed',
@@ -570,7 +559,12 @@ export function PurchaseReturnsPanel({
         }))
       );
       toast({ title: 'Return deleted · stock restored' });
-      await Promise.all([loadHistory(), ensureLoaded(['purchases', 'suppliers'], true)]);
+      const nextTotal = Math.max(0, total - 1);
+      const maxPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1);
+      const nextPage = Math.min(page, maxPage);
+      if (nextPage !== page) setPage(nextPage);
+      else await loadHistoryPage(nextPage, historySearch);
+      await ensureLoaded(['purchases', 'suppliers'], true);
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -584,12 +578,12 @@ export function PurchaseReturnsPanel({
   };
 
   useEffect(() => {
+    if (!createOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (deleteTarget) return;
-      if (e.key === 'F2') {
+      if (e.key === 'F8') {
         e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        resetCreateForm();
       }
       if (e.key === 'F9') {
         e.preventDefault();
@@ -599,245 +593,348 @@ export function PurchaseReturnsPanel({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deleteTarget, lines, saving, notes, subtotal, supplierId, supplierName, purchaseId, selectedPurchase, dayClosed]);
+  }, [createOpen, deleteTarget, lines, saving, notes, subtotal, purchaseId, selectedPurchase, dayClosed, hasReturnQty]);
 
-  useEffect(() => {
-    if (!onActionsChange) return;
-    onActionsChange({
-      canSave: can('purchaseReturns.create') && lines.length > 0 && !!purchaseId,
-      saving,
-      onSave: () => void handleSave(),
-    });
-    return () => onActionsChange(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onActionsChange, lines, saving, notes, subtotal, supplierId, supplierName, purchaseId, selectedPurchase, dayClosed]);
+  const createDialog = (
+    <Dialog
+      open={createOpen}
+      onOpenChange={(open) => {
+        setCreateOpen(open);
+        if (!open) {
+          resetCreateForm();
+          onClearInitial?.();
+        }
+      }}
+    >
+      <DialogContent
+        className="flex h-[min(92vh,920px)] w-[min(1100px,96vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:rounded-lg"
+        onPointerDownOutside={dialogSelectOutsideGuard}
+        onInteractOutside={dialogSelectOutsideGuard}
+      >
+        <DialogHeader className="shrink-0 space-y-1 border-b px-4 py-3 text-left">
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <RotateCcw className="h-4 w-4" />
+            New Purchase Return
+          </DialogTitle>
+          <DialogDescription>
+            Select a purchase bill — all bill lines load below. Enter return qty and Save (F9).
+          </DialogDescription>
+        </DialogHeader>
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <SectionPanel
-        tone="return"
-        title="Return Entry"
-        icon={RotateCcw}
-        headerRight={
-          <>
-            {lines.length > 0 && (
-              <Badge variant="secondary" className="ml-1 normal-case font-normal">
-                {lines.length} line{lines.length === 1 ? '' : 's'}
-              </Badge>
-            )}
-            {!onActionsChange && can('purchaseReturns.create') && (
+        <DialogSelectPortal className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+          <div className="shrink-0 grid grid-cols-1 gap-2 rounded-md border bg-card p-2.5 md:grid-cols-[1fr_auto_1fr]">
+            <div className="relative z-[600] space-y-1">
+              <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+                From purchase
+              </Label>
+              <Input
+                value={purchaseSearch}
+                onChange={(e) => setPurchaseSearch(e.target.value)}
+                placeholder="Search bill # / supplier…"
+                className="h-8 text-xs"
+              />
+              <Select
+                value={purchaseId || undefined}
+                onValueChange={(v) => onPickPurchase(v)}
+              >
+                <SelectTrigger className="h-9">
+                  <SelectValue placeholder="Select purchase bill" />
+                </SelectTrigger>
+                <SelectContent position="popper" className="z-[300] max-h-72">
+                  {purchaseOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-end gap-2">
               <Button
                 type="button"
                 size="sm"
-                className="h-7 font-bold shrink-0 ml-auto"
-                disabled={saving || lines.length === 0}
+                variant="outline"
+                className="h-9"
+                onClick={() => {
+                  resetCreateForm();
+                  onClearInitial?.();
+                }}
+              >
+                <Eraser className="h-3.5 w-3.5 mr-1" />
+                Clear
+              </Button>
+            </div>
+            <div className="min-h-[52px] flex flex-col justify-center rounded border bg-muted/30 px-3 py-1.5 text-sm">
+              {purchaseLoading ? (
+                <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Loading bill…
+                </p>
+              ) : selectedPurchase ? (
+                <>
+                  <p className="truncate font-semibold">
+                    {selectedPurchase.purchaseNumber} · {selectedPurchase.supplierName}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {formatDate(selectedPurchase.createdAt, 'datetime')} · Bill{' '}
+                    {formatMoney(selectedPurchase.total)} · {selectedPurchase.items.length} line
+                    {selectedPurchase.items.length === 1 ? '' : 's'}
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">Select a purchase bill to continue</p>
+              )}
+            </div>
+          </div>
+
+          <div className="shrink-0 space-y-1">
+            <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Notes</Label>
+            <Input
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="h-9"
+              placeholder="Optional"
+            />
+          </div>
+
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+            <div className="flex shrink-0 justify-between border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
+              <span>Return Items</span>
+              <span className="normal-case font-semibold tabular-nums">
+                Total {formatMoney(subtotal)}
+              </span>
+            </div>
+            <div className="app-h-scroll min-h-0 flex-1">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableHead className="h-8 text-xs">Item</TableHead>
+                    {showBatchExpiry && (
+                      <TableHead className="h-8 text-xs hidden md:table-cell">Batch / Exp</TableHead>
+                    )}
+                    <UnitsTableHead className="w-28" />
+                    {showLooseCol && <LooseTableHead className="w-20" />}
+                    <TableHead className="h-8 w-28 text-right text-xs">Trade</TableHead>
+                    <TableHead className="h-8 w-28 text-right text-xs">Amount</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {lines.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={returnItemColSpan}
+                        className="h-20 text-center text-sm text-muted-foreground"
+                      >
+                        {selectedPurchase
+                          ? purchaseLoading
+                            ? 'Loading bill items…'
+                            : 'All items on this bill are already fully returned.'
+                          : 'Select a purchase bill first.'}
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    lines.map((line) => {
+                      const rowLocked =
+                        line.maxQuantity <= 0 && (Number(line.maxLoose) || 0) <= 0;
+                      return (
+                      <TableRow
+                        key={line.key}
+                        className={cn('text-sm', rowLocked && 'opacity-50')}
+                      >
+                        <TableCell className="py-1.5">
+                          <div className="font-medium">{line.productName}</div>
+                          <div className="text-[10px] text-muted-foreground">
+                            {line.sku} · On hand{' '}
+                            {formatProductStockLabel({
+                              stock: line.currentStock,
+                              looseQty: line.currentLooseQty,
+                              unit: line.unit,
+                              unitsPerPack: line.unitsPerPack,
+                              packSize: undefined,
+                            })}
+                          </div>
+                        </TableCell>
+                        {showBatchExpiry && (
+                          <TableCell className="hidden py-1.5 text-xs md:table-cell align-middle">
+                            <div className="font-mono">{line.batchNo || '—'}</div>
+                            <div className="text-[10px] tabular-nums text-muted-foreground">
+                              {line.expiryDate
+                                ? formatDate(String(line.expiryDate).slice(0, 10), 'date')
+                                : '—'}
+                            </div>
+                          </TableCell>
+                        )}
+                        <TableCell className="py-1.5">
+                          <div className="flex items-center justify-center gap-0.5">
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="outline"
+                              className="h-7 w-7"
+                              disabled={rowLocked}
+                              onClick={() =>
+                                updateLine(line.key, { quantity: Math.max(0, line.quantity - 1) })
+                              }
+                            >
+                              <Minus className="h-3 w-3" />
+                            </Button>
+                            <Input
+                              type="number"
+                              min={0}
+                              max={line.maxQuantity}
+                              value={line.quantity}
+                              disabled={rowLocked}
+                              onChange={(e) =>
+                                updateLine(line.key, {
+                                  quantity: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                })
+                              }
+                              className="h-7 w-14 px-1 text-center"
+                            />
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="outline"
+                              className="h-7 w-7"
+                              disabled={rowLocked || line.quantity >= line.maxQuantity}
+                              onClick={() => updateLine(line.key, { quantity: line.quantity + 1 })}
+                            >
+                              <Plus className="h-3 w-3" />
+                            </Button>
+                          </div>
+                          <p className="mt-0.5 text-center text-[10px] text-muted-foreground">
+                            max {line.maxQuantity}
+                          </p>
+                        </TableCell>
+                        {showLooseCol && (
+                        <TableCell className="py-1.5">
+                          {(Number(line.unitsPerPack) || 0) > 1 ? (
+                            <Input
+                              type="number"
+                              min={0}
+                              value={line.looseQty ?? 0}
+                              disabled={rowLocked}
+                              onChange={(e) =>
+                                updateLine(line.key, {
+                                  looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                })
+                              }
+                              className="mx-auto h-7 w-14 px-1 text-center"
+                              title={looseQtyInputTitle('return')}
+                            />
+                          ) : (
+                            <span className="block text-center text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                        )}
+                        <TableCell className="py-1.5 text-right tabular-nums">
+                          {formatMoney(line.tradePrice)}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                          {formatMoney(line.total)}
+                        </TableCell>
+                      </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        </DialogSelectPortal>
+
+        <DialogFooter className="shrink-0 gap-2 border-t px-4 py-3 sm:justify-between">
+          <p className="text-xs text-muted-foreground self-center">F8 clear · F9 save</p>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setCreateOpen(false);
+                resetCreateForm();
+                onClearInitial?.();
+              }}
+            >
+              Cancel
+            </Button>
+            {canCreate && (
+              <Button
+                type="button"
+                disabled={saving || !canSave}
                 onClick={() => void handleSave()}
               >
                 {saving ? (
-                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                  <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Save className="h-3.5 w-3.5 mr-1" />
+                  <Save className="mr-1 h-3.5 w-3.5" />
                 )}
-                Save Return
+                Save Return (F9)
               </Button>
             )}
-          </>
-        }
-        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5"
-      >
-          <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
-            <Label className="text-xs font-semibold">From purchase</Label>
-            <Input
-              value={purchaseSearch}
-              onChange={(e) => setPurchaseSearch(e.target.value)}
-              placeholder="Search bill # / supplier…"
-              className="h-8 mb-1 text-xs"
-            />
-            <AppSelect
-              value={purchaseId || '__none__'}
-              onChange={(v) => onPickPurchase(v === '__none__' ? '' : v)}
-              options={purchaseOptions}
-              placeholder="Select purchase bill"
-              isSearchable
-            />
           </div>
-          {!purchaseId && (
-            <p className="col-span-2 md:col-span-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
-              Select a purchase bill — returns must be linked to received stock.
-            </p>
-          )}
-          <div className="flex flex-col gap-1 col-span-2 relative">
-            <Label className="text-xs font-semibold">Item search</Label>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                ref={searchRef}
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Scan / search item…"
-                className="h-9 pl-9"
-                disabled={!can('purchaseReturns.create')}
-              />
-              {matchesLoading && (
-                <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
-              )}
-            </div>
-            {searchTerm.trim() && productMatches.length > 0 && (
-              <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-48 overflow-auto">
-                {productMatches.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="w-full text-left px-3 py-2 text-sm hover:bg-muted border-b last:border-0"
-                    onClick={() => beginAddProduct(p, 1)}
-                  >
-                    <span className="font-medium">{p.name}</span>
-                    <span className="text-xs text-muted-foreground ml-2">
-                      {p.sku} · {formatProductStockLabel(p)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          <div className="flex flex-col gap-1 col-span-2 md:col-span-4">
-            <Label className="text-xs font-semibold">Notes</Label>
-            <Input value={notes} onChange={(e) => setNotes(e.target.value)} className="h-9" placeholder="Optional" />
-          </div>
-      </SectionPanel>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 
-      <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-      <div className="flex min-h-0 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex justify-between">
-          <span>Return Items</span>
-          <span className="normal-case font-semibold tabular-nums">Total {formatMoney(subtotal)}</span>
-        </div>
-        <div className="app-h-scroll min-h-0 flex-1">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="h-8 text-xs">Item</TableHead>
-                {showBatchExpiry && (
-                  <TableHead className="h-8 text-xs hidden md:table-cell">Batch / Exp</TableHead>
-                )}
-                <TableHead className="h-8 text-xs text-center w-28">Strips</TableHead>
-                <TableHead className="h-8 text-xs text-center w-20">Tabs</TableHead>
-                <TableHead className="h-8 text-xs text-right w-28">Trade</TableHead>
-                <TableHead className="h-8 text-xs text-right w-28">Amount</TableHead>
-                <TableHead className="h-8 w-10" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {lines.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={showBatchExpiry ? 7 : 6} className="h-20 text-center text-sm text-muted-foreground">
-                    Select a purchase or search items to return.
-                  </TableCell>
-                </TableRow>
+  const deleteDialog = (
+    <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete purchase return?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Delete <strong>{deleteTarget?.returnNumber}</strong> and restore stock quantities?
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={() => void handleDelete()}
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+          >
+            Delete
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
+  if (dialogOnly) {
+    return createDialog;
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+        <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/50 px-3 py-1.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold uppercase text-muted-foreground">Return Register</span>
+            <span className="text-xs font-normal normal-case text-muted-foreground">
+              {total === 0 ? (
+                '0'
               ) : (
-                lines.map((line) => (
-                  <TableRow key={line.key} className="text-sm">
-                    <TableCell className="py-1.5">
-                      <div className="font-medium">{line.productName}</div>
-                      <div className="text-[10px] text-muted-foreground">
-                        {line.sku} · On hand{' '}
-                        {formatProductStockLabel({
-                          stock: line.currentStock,
-                          looseQty: line.currentLooseQty,
-                          unit: line.unit,
-                          unitsPerPack: line.unitsPerPack,
-                          packSize: undefined,
-                        })}
-                      </div>
-                    </TableCell>
-                    {showBatchExpiry && (
-                      <TableCell className="py-1.5 text-xs hidden md:table-cell">
-                        <div className="font-mono">{line.batchNo || 'FEFO'}</div>
-                        <div className="text-[10px] text-muted-foreground tabular-nums">
-                          {line.expiryDate
-                            ? formatDate(String(line.expiryDate).slice(0, 10), 'date')
-                            : '—'}
-                        </div>
-                      </TableCell>
-                    )}
-                    <TableCell className="py-1.5">
-                      <div className="flex items-center justify-center gap-0.5">
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="outline"
-                          className="h-7 w-7"
-                          onClick={() => updateLine(line.key, { quantity: Math.max(0, line.quantity - 1) })}
-                        >
-                          <Minus className="h-3 w-3" />
-                        </Button>
-                        <Input
-                          type="number"
-                          min={0}
-                          value={line.quantity}
-                          onChange={(e) =>
-                            updateLine(line.key, { quantity: Math.max(0, parseInt(e.target.value, 10) || 0) })
-                          }
-                          className="h-7 w-14 text-center px-1"
-                        />
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="outline"
-                          className="h-7 w-7"
-                          onClick={() => updateLine(line.key, { quantity: line.quantity + 1 })}
-                        >
-                          <Plus className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                    <TableCell className="py-1.5">
-                      {(Number(line.unitsPerPack) || 0) > 1 ? (
-                        <Input
-                          type="number"
-                          min={0}
-                          value={line.looseQty ?? 0}
-                          onChange={(e) =>
-                            updateLine(line.key, {
-                              looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
-                            })
-                          }
-                          className="h-7 w-14 text-center px-1 mx-auto"
-                          title="Loose tablets to return"
-                        />
-                      ) : (
-                        <span className="block text-center text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="py-1.5 text-right tabular-nums">{formatMoney(line.tradePrice)}</TableCell>
-                    <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                      {formatMoney(line.total)}
-                    </TableCell>
-                    <TableCell className="py-1.5">
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7 text-destructive"
-                        onClick={() => setLines((prev) => prev.filter((l) => l.key !== line.key))}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))
+                <>
+                  {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
+                  <b className="text-foreground">{total}</b>
+                </>
               )}
-            </TableBody>
-          </Table>
+            </span>
+          </div>
+          <div className="relative w-full sm:w-96">
+            <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={historySearch}
+              onChange={(e) => {
+                setHistorySearch(e.target.value);
+                setPage(0);
+              }}
+              placeholder="Search returns…"
+              className="h-8 pl-7 text-sm"
+            />
+          </div>
         </div>
-      </div>
-
-      <div className="flex min-h-[180px] flex-col overflow-hidden rounded-md border bg-card lg:min-h-0">
-        <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
-          Return History · {history.length}
-        </div>
-        <div className="app-h-scroll min-h-0 flex-1">
-          {loading ? (
+        <div className="app-h-scroll relative min-h-0 flex-1">
+          {listLoading ? (
             <div className="flex h-20 items-center justify-center">
               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
             </div>
@@ -854,24 +951,24 @@ export function PurchaseReturnsPanel({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {history.length === 0 ? (
+                {pageItems.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} className="h-16 text-center text-sm text-muted-foreground">
-                      No purchase returns yet.
+                      {historySearch.trim() ? 'No returns match search.' : 'No purchase returns yet.'}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  history.map((r) => (
-                    <TableRow key={r.id} className={cn('text-sm')}>
+                  pageItems.map((r) => (
+                    <TableRow key={r.id} className="text-sm">
                       <TableCell className="py-1.5 font-mono text-xs">{r.returnNumber}</TableCell>
                       <TableCell className="py-1.5">{r.supplierName}</TableCell>
-                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
+                      <TableCell className="hidden py-1.5 text-xs text-muted-foreground sm:table-cell">
                         {r.purchaseNumber || '—'}
                       </TableCell>
                       <TableCell className="py-1.5 text-right font-semibold tabular-nums">
                         {formatMoney(r.total)}
                       </TableCell>
-                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden md:table-cell">
+                      <TableCell className="hidden py-1.5 text-xs text-muted-foreground md:table-cell">
                         {formatDate(r.createdAt, 'short')}
                       </TableCell>
                       <TableCell className="py-1.5">
@@ -894,48 +991,64 @@ export function PurchaseReturnsPanel({
             </Table>
           )}
         </div>
+        {total > 0 && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+            <span className="text-xs text-muted-foreground">
+              Page {page + 1} of {totalPages}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listLoading || page <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Prev
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listLoading || page >= totalPages - 1}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
-      </div>
 
-      <HotkeyBar hint="Purchase Returns · F9 saves">
-        <Hotkey keys="F2" label="Item Search" />
-        <Hotkey keys="F9" label="Save Return" />
-        <Hotkey keys="Enter" label="Add Item" />
-      </HotkeyBar>
-
-      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete purchase return?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete <strong>{deleteTarget?.returnNumber}</strong> and restore stock quantities?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => void handleDelete()}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <BatchPickDialog
-        open={!!batchPick}
-        productName={batchPick?.product.name || ''}
-        product={batchPick?.product || null}
-        batches={batchPick?.batches || []}
-        formatDate={formatDate}
-        onCancel={() => setBatchPick(null)}
-        onPick={(batch) => {
-          if (!batchPick) return;
-          addProductLine(batchPick.product, batchPick.qty, batch);
-          setBatchPick(null);
-        }}
-      />
+      {createDialog}
+      {deleteDialog}
     </div>
+  );
+}
+
+/** Overlay dialog for New Return from Purchase Register (no history chrome). */
+export function PurchaseReturnDialog({
+  open,
+  onOpenChange,
+  initialPurchase = null,
+  onSaved,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  initialPurchase?: Purchase | null;
+  onSaved?: () => void;
+}) {
+  return (
+    <PurchaseReturnsPanel
+      dialogOnly
+      createOpen={open}
+      onCreateOpenChange={onOpenChange}
+      initialPurchase={initialPurchase}
+      onSaved={onSaved}
+    />
   );
 }

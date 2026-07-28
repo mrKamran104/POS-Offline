@@ -28,12 +28,14 @@ export function useShopLocale() {
   const timezone = tpl.timezone || DEFAULT_TIMEZONE;
   const shopType = tpl.shopType;
   const showBatchExpiry = tpl.showBatchExpiry;
+  const expiryWarnDays = tpl.expiryWarnDays ?? 30;
   const defaultReorderLevel = tpl.lowStockThreshold;
   const enableDayClose = tpl.enableDayClose;
   const enableSuppliers = tpl.enableSuppliers;
   const enablePurchases = tpl.enablePurchases;
   const enableCustomers = tpl.enableCustomers;
   const enableQuotations = tpl.enableQuotations;
+  const taxEnabled = tpl.taxEnabled;
 
   return useMemo(
     () => ({
@@ -45,6 +47,8 @@ export function useShopLocale() {
       timezone,
       shopType,
       showBatchExpiry,
+      /** Days ahead for "expiring soon" alerts and default stock report filter. */
+      expiryWarnDays,
       /** Shop-wide default reorder — new products & fallback when item level is 0. */
       defaultReorderLevel,
       /** @deprecated alias */
@@ -58,6 +62,8 @@ export function useShopLocale() {
       enableCustomers,
       /** When false, Quotations page hidden. */
       enableQuotations,
+      /** When false, tax collected / ex-tax labels stay hidden on reports. */
+      taxEnabled,
       /** Shop default for discount field: amount (Rs) or percent (%). */
       discountMode: tpl.discountMode,
       /** Prefill on new POS bills (0 = none). */
@@ -87,6 +93,6 @@ export function useShopLocale() {
       subDaysFromKey: (key: string, days: number) => subShopDateKey(key, days),
       nowParts: () => getShopNowParts(timezone),
     }),
-    [settings, loading, updateSettings, refetch, currency, timezone, shopType, showBatchExpiry, defaultReorderLevel, enableDayClose, enableSuppliers, enablePurchases, enableCustomers, enableQuotations, tpl.discountMode, tpl.discountDefault]
+    [settings, loading, updateSettings, refetch, currency, timezone, shopType, showBatchExpiry, expiryWarnDays, defaultReorderLevel, enableDayClose, enableSuppliers, enablePurchases, enableCustomers, enableQuotations, taxEnabled, tpl.discountMode, tpl.discountDefault]
   );
 }

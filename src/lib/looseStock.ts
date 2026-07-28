@@ -2,6 +2,30 @@ import type { Product, ProductBatch } from '@/types/pos';
 
 export type SaleUnit = 'strip' | 'loose';
 
+/** Table column / form labels — generic (Pcs, Strip, Box, etc.). */
+export const UNITS_COLUMN_LABEL = 'Units';
+export const LOOSE_COLUMN_LABEL = 'Loose (tabs)';
+
+export const UNITS_COLUMN_HELP =
+  'full pack count on the bill — pcs, strip, box, etc.';
+
+export const LOOSE_COLUMN_HELP =
+  'open tablets inside a pack — less than pack size. only when pack size is greater than 1.';
+
+/** True when any line needs a separate loose-qty column (pharmacy pack > 1). */
+export function usesLooseQtyColumn(lines: { unitsPerPack?: number }[]): boolean {
+  return lines.some((l) => (Number(l.unitsPerPack) || 0) > 1);
+}
+
+export function looseQtyInputTitle(action = 'enter'): string {
+  return `Loose (tabs) to ${action} — less than pack size`;
+}
+
+/** POS / quotation toggle — compact unit mode label. */
+export function saleUnitToggleLabel(saleUnit: SaleUnit): string {
+  return saleUnit === 'loose' ? 'Loose' : UNITS_COLUMN_LABEL;
+}
+
 export function resolvePackQty(
   product: Pick<Product, 'unit' | 'packSize' | 'unitsPerPack'> | undefined
 ): number | null {
@@ -78,10 +102,41 @@ export function formatLooseStockDisplay(
   const s = Math.max(0, Math.floor(strips));
   const lo = Math.max(0, Math.round(looseQty * 100) / 100);
   if (pack <= 1) return `${s} ${unit}`;
-  if (s > 0 && lo > 0) return `${s} Str + ${lo} Tab`;
-  if (s > 0) return `${s} Str`;
+  if (s > 0 && lo > 0) return `${s} ${UNITS_COLUMN_LABEL} + ${lo} Loose`;
+  if (s > 0) return `${s} ${UNITS_COLUMN_LABEL}`;
+  if (lo > 0) return `${lo} Loose`;
+  return '0';
+}
+
+/** Pharmacy screens — Strip / Tab (Products, Stock Report, Stock Adjust). */
+export function formatStripTabStockDisplay(
+  strips: number,
+  looseQty: number,
+  pack: number,
+  unit = 'Pcs'
+): string {
+  const s = Math.max(0, Math.floor(strips));
+  const lo = Math.max(0, Math.round(looseQty * 100) / 100);
+  if (pack <= 1) return `${s} ${unit}`;
+  if (s > 0 && lo > 0) return `${s} Strip + ${lo} Tab`;
+  if (s > 0) return `${s} Strip`;
   if (lo > 0) return `${lo} Tab`;
   return '0';
+}
+
+export function formatProductStripTabStockLabel(
+  product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>
+): string {
+  const pack = resolvePackQty(product);
+  if (usesStripLooseStock(product) && pack) {
+    return formatStripTabStockDisplay(
+      Number(product.stock) || 0,
+      Number(product.looseQty) || 0,
+      pack,
+      product.unit || 'Tab'
+    );
+  }
+  return String(Number(product.stock) || 0);
 }
 
 export function productTabletsAvailable(
@@ -100,10 +155,10 @@ export function batchTabletsAvailable(batch: Pick<ProductBatch, 'quantity' | 'lo
 export function formatSaleQtyLabel(qty: number, saleUnit: SaleUnit, pack: number): string {
   if (saleUnit === 'loose' && pack > 1) {
     const tabs = Math.round(qty * 100) / 100;
-    return `${tabs} Tab (Loose)`;
+    return `${tabs} Loose`;
   }
   if (pack > 1 && saleUnit === 'strip') {
-    return `${qty} Str`;
+    return `${qty} ${UNITS_COLUMN_LABEL}`;
   }
   return `${qty}`;
 }

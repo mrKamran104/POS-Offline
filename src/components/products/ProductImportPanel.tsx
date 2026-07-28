@@ -720,7 +720,7 @@ export function ProductImportPanel() {
             ? 'Columns: Name, Generic, Manufacturer, Pack Size, Tablets per Strip, Unit, SKU, Barcode, Trade, Retail/MRP, Stock, Loose Qty, Batch, Expiry (YYYY-MM-DD). Strip items need Tablets per Strip. SKU auto-generated if empty.'
             : 'Columns: Name, Alt Name, Company, Pack Size, Unit, SKU, Barcode, Trade, Retail, Stock, Batch, Expiry (optional). SKU auto-generated if empty.'}
         </p>
-        <div className="flex flex-wrap gap-2 items-center">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             ref={fileRef}
             type="file"
@@ -748,7 +748,8 @@ export function ProductImportPanel() {
               { value: 'upsert', label: 'Update if SKU exists' },
               { value: 'create', label: 'Skip existing SKU' },
             ]}
-            className="h-7 w-[160px]"
+            size="sm"
+            className="h-7 w-[12.5rem] shrink-0"
           />
           <Button
             type="button"
@@ -804,7 +805,7 @@ export function ProductImportPanel() {
                 ) : (
                   <>
                     <TableHead className="h-8 text-xs">Unit</TableHead>
-                    <TableHead className="h-8 text-xs">Tabs/strip</TableHead>
+                    <TableHead className="h-8 text-xs">Loose / unit</TableHead>
                     <TableHead className="h-8 text-xs text-right">Stock</TableHead>
                     <TableHead className="h-8 text-xs text-right">Loose</TableHead>
                     <TableHead className="h-8 text-xs text-right">{isPharmacy ? 'MRP' : 'Retail'}</TableHead>

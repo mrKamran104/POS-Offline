@@ -3,6 +3,25 @@ import { SETTINGS_FIELD_LIMITS } from './printLimits.js';
 /** Keep in sync with DEFAULT_LOW_STOCK_THRESHOLD in src/lib/print/types.ts */
 export const DEFAULT_REORDER_LEVEL = 10;
 
+/** Keep in sync with DEFAULT_PRINT_TEMPLATE.expiryWarnDays in src/lib/print/types.ts */
+export const DEFAULT_EXPIRY_WARN_DAYS = 30;
+
+export function getDefaultExpiryWarnDays(db) {
+  try {
+    const row = db.prepare('SELECT template_config FROM invoice_settings LIMIT 1').get();
+    if (!row?.template_config) return DEFAULT_EXPIRY_WARN_DAYS;
+    const tpl = JSON.parse(row.template_config);
+    const n = Number(tpl.expiryWarnDays);
+    if (!Number.isFinite(n)) return DEFAULT_EXPIRY_WARN_DAYS;
+    return Math.min(
+      SETTINGS_FIELD_LIMITS.expiryMax,
+      Math.max(SETTINGS_FIELD_LIMITS.expiryMin, Math.floor(n))
+    );
+  } catch {
+    return DEFAULT_EXPIRY_WARN_DAYS;
+  }
+}
+
 export function getDefaultReorderLevel(db) {
   try {
     const row = db.prepare('SELECT template_config FROM invoice_settings LIMIT 1').get();

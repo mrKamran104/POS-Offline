@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { useToast } from '@/hooks/use-toast';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
-import { formatLooseStockDisplay, formatSaleQtyLabel, type SaleUnit } from '@/lib/looseStock';
+import { formatLooseStockDisplay, formatSaleQtyLabel, formatStripTabStockDisplay, type SaleUnit } from '@/lib/looseStock';
 
 type DateRange = 'today' | 'week' | 'month' | 'custom';
 type TabId = 'trend' | 'products' | 'bills' | 'returns' | 'compare';
@@ -216,10 +216,11 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'compare', label: 'Sale vs Purchase' },
 ];
 
-function parseTab(raw: string | null): TabId {
-  if (raw === 'products' || raw === 'bills' || raw === 'returns' || raw === 'compare' || raw === 'trend') {
+function parseTab(raw: string | null, allowCompare = true): TabId {
+  if (raw === 'products' || raw === 'bills' || raw === 'returns' || raw === 'trend') {
     return raw;
   }
+  if (raw === 'compare' && allowCompare) return 'compare';
   return 'trend';
 }
 
@@ -228,12 +229,15 @@ export default function Analytics() {
   const { settings, logoUrl } = usePrintAssets();
   const { canViewProfit } = usePermissions();
   const { toast } = useToast();
-  const { formatMoney, formatDate, nowParts, todayKey, subDaysFromKey, timezone } = useShopLocale();
+  const { formatMoney, formatDate, nowParts, todayKey, subDaysFromKey, timezone, enablePurchases } =
+    useShopLocale();
 
   const [dateRange, setDateRange] = useState<DateRange>('month');
   const [customStart, setCustomStart] = useState(() => subDaysFromKey(todayKey(), 30));
   const [customEnd, setCustomEnd] = useState(() => todayKey());
-  const [activeTab, setActiveTab] = useState<TabId>(() => parseTab(searchParams.get('tab')));
+  const [activeTab, setActiveTab] = useState<TabId>(() =>
+    parseTab(searchParams.get('tab'), true)
+  );
   const [data, setData] = useState<AnalyticsSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [saleReturns, setSaleReturns] = useState<SaleReturnsData | null>(null);
@@ -248,9 +252,22 @@ export default function Analytics() {
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
-    const t = parseTab(searchParams.get('tab'));
+    const t = parseTab(searchParams.get('tab'), enablePurchases);
     setActiveTab(t);
-  }, [searchParams]);
+  }, [searchParams, enablePurchases]);
+
+  useEffect(() => {
+    if (!enablePurchases && activeTab === 'compare') {
+      setTab('trend');
+    }
+    // Only bounce when purchases flag flips off while on compare.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enablePurchases]);
+
+  const visibleTabs = useMemo(
+    () => TABS.filter((t) => t.id !== 'compare' || enablePurchases),
+    [enablePurchases]
+  );
 
   const setTab = (id: TabId) => {
     setActiveTab(id);
@@ -350,7 +367,7 @@ export default function Analytics() {
   }, [range.from, range.to, refreshKey, timezone]);
 
   useEffect(() => {
-    if (activeTab !== 'compare') return;
+    if (activeTab !== 'compare' || !enablePurchases) return;
     let cancelled = false;
     setCompareLoading(true);
     api
@@ -374,7 +391,7 @@ export default function Analytics() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, range.from, range.to, refreshKey, timezone]);
+  }, [activeTab, enablePurchases, range.from, range.to, refreshKey, timezone]);
 
   const showProfit = canViewProfit && (data ? data.showProfit : true);
   const metrics = data?.metrics ?? EMPTY_METRICS;
@@ -462,7 +479,7 @@ export default function Analytics() {
       return;
     }
 
-    if (activeTab === 'compare' && compare) {
+    if (activeTab === 'compare' && enablePurchases && compare) {
       setPreviewTitle('Sale vs Purchase');
       setPreviewHtml(
         buildSimpleA4TableHtml({
@@ -680,7 +697,7 @@ export default function Analytics() {
                   toast({ title: 'CSV exported', description: `${n} return(s)` });
                   return;
                 }
-                if (activeTab === 'compare' && compare) {
+                if (activeTab === 'compare' && enablePurchases && compare) {
                   const n = downloadCsv(
                     `sale-vs-purchase-${todayCsvStamp()}.csv`,
                     [
@@ -787,11 +804,11 @@ export default function Analytics() {
                   const pack = Number(p.unitsPerPack) || 0;
                   const stockLabel =
                     pack > 1
-                      ? formatLooseStockDisplay(
+                      ? formatStripTabStockDisplay(
                           Number(p.stock) || 0,
                           Number(p.looseQty) || 0,
                           pack,
-                          'Tab'
+                          'Strip'
                         )
                       : String(Number(p.stock) || 0);
                   return (
@@ -816,7 +833,7 @@ export default function Analytics() {
       )}
 
       <div className="flex shrink-0 flex-wrap gap-1 border-b pb-1">
-        {TABS.map((t) => (
+        {visibleTabs.map((t) => (
           <Button
             key={t.id}
             type="button"
@@ -1097,7 +1114,7 @@ export default function Analytics() {
           </div>
         )}
 
-        {activeTab === 'compare' && (
+        {activeTab === 'compare' && enablePurchases && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {compare?.summary && (
               <div className="grid shrink-0 grid-cols-2 gap-2 border-b p-2 md:grid-cols-5">

@@ -48,6 +48,10 @@ export function InventoryAlertMenu({
   if (total === 0) return null;
 
   const go = (filter: string) => {
+    if (filter === 'expiring') {
+      navigate(`/stock-report?filter=expiring&expiryDays=${expiryWarnDays}`);
+      return;
+    }
     navigate(`/stock-report?filter=${encodeURIComponent(filter)}`);
   };
 

@@ -93,6 +93,8 @@ import {
   restoreSaleReturn,
   deductStoredAllocations,
   applyStockDeltaBatchMode,
+  hasInStockBatches,
+  pruneEmptyBatches,
 } from './batchInventory.js';
 import { getDefaultReorderLevel } from './stockAlerts.js';
 import {
@@ -984,9 +986,15 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
     }
 
     const batchMode = isBatchInventoryEnabled(db);
+    const batchNoVal = String(batchNo || '').trim();
     if (batchMode && (stockVal > 0 || looseQtyVal > 0) && !expiryDate) {
       return res.status(400).json({
         error: 'Expiry date is required when batch tracking is on and opening stock is entered.',
+      });
+    }
+    if (batchMode && (stockVal > 0 || looseQtyVal > 0) && !batchNoVal) {
+      return res.status(400).json({
+        error: 'Batch number is required when batch tracking is on and opening stock is entered.',
       });
     }
 
@@ -1048,7 +1056,7 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
         category || '',
         String(location || '').trim(),
         description || null,
-        batchNo || '',
+        batchNoVal,
         expiryDate || null,
         trackImeiOn ? 1 : 0,
         modelKeyVal,
@@ -1058,7 +1066,7 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
       if (batchMode && (stockVal > 0 || looseQtyVal > 0)) {
         addBatchStock(db, {
           productId: id,
-          batchNo: batchNo || '',
+          batchNo: batchNoVal,
           expiryDate: expiryDate || null,
           quantity: stockVal,
           looseQty: looseQtyVal,
@@ -1116,8 +1124,8 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
       req.body[key] !== undefined ? req.body[key] : existing[column];
 
     const batchMode = isBatchInventoryEnabled(db);
-    const hasBatches =
-      batchMode && getProductBatches(db, id).length > 0;
+    if (batchMode) pruneEmptyBatches(db, id);
+    const hasBatches = batchMode && hasInStockBatches(db, id);
 
     const name = pick('name');
     const skuRaw = pick('sku');
@@ -1234,6 +1242,29 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
       });
     }
 
+    if (
+      batchMode &&
+      !hasBatches &&
+      !trackImeiOn &&
+      (nextStock > 0 || nextLoose > 0) &&
+      isMissingExpiry(expiryDate)
+    ) {
+      return res.status(400).json({
+        error: 'Expiry date is required when batch tracking is on and opening stock is entered.',
+      });
+    }
+    if (
+      batchMode &&
+      !hasBatches &&
+      !trackImeiOn &&
+      (nextStock > 0 || nextLoose > 0) &&
+      !String(batchNo || '').trim()
+    ) {
+      return res.status(400).json({
+        error: 'Batch number is required when batch tracking is on and opening stock is entered.',
+      });
+    }
+
     for (const code of [barcode, barcodeAlt]) {
       const c = String(code || '').trim();
       if (!c) continue;
@@ -1342,6 +1373,7 @@ app.get('/api/products/:id/batches', attachUser, (req, res) => {
     }
     const product = db.prepare('SELECT id FROM products WHERE id = ?').get(req.params.id);
     if (!product) return res.status(404).json({ error: 'Item not found' });
+    pruneEmptyBatches(db, req.params.id);
     res.json(getProductBatches(db, req.params.id).map((b) => stripBatch(b, req.perms)));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1555,7 +1587,35 @@ app.get('/api/suppliers', attachUser, (req, res) => {
     if (!canReadSuppliers(req.perms)) {
       return res.status(403).json({ error: 'Access denied' });
     }
-    const rows = db.prepare('SELECT * FROM suppliers ORDER BY name ASC').all();
+
+    const q = String(req.query.q || '').trim();
+    const limitRaw = parseInt(String(req.query.limit || ''), 10);
+    const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+    const limit = Number.isFinite(limitRaw) ? Math.min(5000, Math.max(1, limitRaw)) : 0;
+    const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+    const paged = limit > 0 || String(req.query.paged || '') === '1';
+    const withStats = paged || String(req.query.stats || '') === '1';
+
+    const where = [];
+    const params = [];
+    if (q) {
+      const like = `%${q}%`;
+      const digitsOnly = q.replace(/\D/g, '');
+      if (digitsOnly) {
+        where.push(
+          `(name LIKE ? COLLATE NOCASE OR phone LIKE ? OR REPLACE(REPLACE(REPLACE(IFNULL(phone,''), '-', ''), ' ', ''), '+', '') LIKE ? OR IFNULL(email,'') LIKE ? COLLATE NOCASE OR IFNULL(company,'') LIKE ? COLLATE NOCASE OR IFNULL(address,'') LIKE ? COLLATE NOCASE OR IFNULL(notes,'') LIKE ? COLLATE NOCASE)`
+        );
+        params.push(like, like, `%${digitsOnly}%`, like, like, like, like);
+      } else {
+        where.push(
+          `(name LIKE ? COLLATE NOCASE OR phone LIKE ? OR IFNULL(email,'') LIKE ? COLLATE NOCASE OR IFNULL(company,'') LIKE ? COLLATE NOCASE OR IFNULL(address,'') LIKE ? COLLATE NOCASE OR IFNULL(notes,'') LIKE ? COLLATE NOCASE)`
+        );
+        params.push(like, like, like, like, like, like);
+      }
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const orderSql = 'ORDER BY name ASC';
+
     const purchaseAgg = db
       .prepare(
         `SELECT supplier_id as sid,
@@ -1568,18 +1628,38 @@ app.get('/api/suppliers', attachUser, (req, res) => {
       )
       .all();
     const aggMap = new Map(purchaseAgg.map((r) => [r.sid, r]));
-    res.json(
-      rows.map((s) => {
-        const st = aggMap.get(s.id);
-        return mapSupplier(s, {
-          due: calcSupplierDue(db, s.id),
-          bills: Number(st?.bills) || 0,
-          purchaseAmount: Number(st?.amount) || 0,
-          lastPurchaseAt: st?.lastAt || undefined,
-          openingLocked: supplierHasLedgerActivity(db, s.id),
-        });
-      })
-    );
+
+    const mapWithStats = (s) => {
+      const st = aggMap.get(s.id);
+      return mapSupplier(s, {
+        due: calcSupplierDue(db, s.id),
+        bills: Number(st?.bills) || 0,
+        purchaseAmount: Number(st?.amount) || 0,
+        lastPurchaseAt: st?.lastAt || undefined,
+        openingLocked: supplierHasLedgerActivity(db, s.id),
+      });
+    };
+
+    if (!paged) {
+      const rows = db
+        .prepare(`SELECT * FROM suppliers ${whereSql} ${orderSql} LIMIT 5000`)
+        .all(...params);
+      return res.json(rows.map(mapWithStats));
+    }
+
+    const total =
+      Number(db.prepare(`SELECT COUNT(*) AS c FROM suppliers ${whereSql}`).get(...params)?.c) || 0;
+    const pageLimit = limit || 100;
+    const rows = db
+      .prepare(`SELECT * FROM suppliers ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
+      .all(...params, pageLimit, offset);
+    const items = withStats ? rows.map(mapWithStats) : rows.map((s) => mapSupplier(s));
+    res.json({
+      items,
+      total,
+      limit: pageLimit,
+      offset,
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -3622,17 +3702,65 @@ app.get('/api/returns/invoice/:invoiceId', attachUser, (req, res) => {
   }
 });
 
-// Get all returns
+// Get returns — array (legacy) or paged { items, total, summary } when paged=1 / limit set with paged
 app.get('/api/returns', attachUser, requirePage('returns', 'pos', 'analytics'), (req, res) => {
   try {
-    // Default-capped (not fully unbounded) so return history can't grow into a request
-    // that loads the entire table on every page visit; pass ?limit= for an explicit cap.
-    const limit = Math.min(5000, Math.max(1, Number(req.query.limit) || 2000));
-    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const q = String(req.query.q || '').trim();
+    const invoiceId = String(req.query.invoiceId || '').trim();
+    const limitRaw = parseInt(String(req.query.limit || ''), 10);
+    const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+    const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
+    const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+    const paged = limit > 0 || String(req.query.paged || '') === '1';
+
+    const where = [];
+    const params = [];
+    if (invoiceId) {
+      where.push('invoice_id = ?');
+      params.push(invoiceId);
+    }
+    if (q) {
+      where.push(
+        `(return_number LIKE ? COLLATE NOCASE OR invoice_number LIKE ? COLLATE NOCASE OR customer_name LIKE ? COLLATE NOCASE OR IFNULL(notes,'') LIKE ? COLLATE NOCASE)`
+      );
+      const like = `%${q}%`;
+      params.push(like, like, like, like);
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const orderSql = 'ORDER BY created_at DESC';
+
+    if (!paged) {
+      // Legacy shape for POSContext preload — capped so history can't unbounded-load.
+      const UNPAGED_CAP = Math.min(5000, Math.max(1, Number(req.query.limit) || 2000));
+      const rows = db
+        .prepare(`SELECT * FROM returns ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
+        .all(...params, UNPAGED_CAP, offset);
+      return res.json(rows.map((r) => formatReturn(r, req.perms)));
+    }
+
+    const aggregates = db
+      .prepare(
+        `SELECT COUNT(*) AS count,
+                COALESCE(SUM(total), 0) AS refund,
+                COALESCE(SUM(json_array_length(items)), 0) AS lines
+         FROM returns ${whereSql}`
+      )
+      .get(...params);
     const rows = db
-      .prepare('SELECT * FROM returns ORDER BY created_at DESC LIMIT ? OFFSET ?')
-      .all(limit, offset);
-    res.json(rows.map((r) => formatReturn(r, req.perms)));
+      .prepare(`SELECT * FROM returns ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
+      .all(...params, limit || 50, offset);
+    const items = rows.map((r) => formatReturn(r, req.perms));
+    res.json({
+      items,
+      total: Number(aggregates.count) || 0,
+      limit: limit || 50,
+      offset,
+      summary: {
+        count: Number(aggregates.count) || 0,
+        refund: Number(aggregates.refund) || 0,
+        lines: Number(aggregates.lines) || 0,
+      },
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

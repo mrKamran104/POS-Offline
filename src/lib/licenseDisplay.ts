@@ -89,22 +89,32 @@ export function showValidationWarning(status: LicenseStatus): boolean {
   return status.status === 'valid' && Boolean(status.validationWarning);
 }
 
+/** Detail copy for the amber warning — always from the app, not stale Electron status.message. */
+export function getValidationWarningDetail(status: LicenseStatus): string {
+  const days = Math.max(0, status.daysRemaining ?? 0);
+  if (days === 0) return 'Check-in due today. Go online if license is active. Renewal: contact developer.';
+  if (days === 1) return 'Check-in in 1 day. Go online if license is active. Renewal: contact developer.';
+  return `Check-in in ${days} days. Go online if license is active. Renewal: contact developer.`;
+}
+
+/** Detail copy when validation/check-in is required (app locked). */
+export function getValidationRequiredDetail(status: LicenseStatus): string {
+  if (status.status === 'clock_tamper') return 'Clock error — connect online to check in.';
+  return 'Check-in overdue. Validate online if license is active, or contact developer.';
+}
+
 export function getRemainingLabel(status: LicenseStatus): string {
   if (status.status === 'valid') {
     const days = status.daysRemaining ?? 0;
     if (status.validationWarning) {
-      if (days === 0) return 'Validation due today — connect soon';
-      return days === 1
-        ? '1 day left — connect before lock'
-        : `${days} days left — connect before lock`;
+      if (days === 0) return 'Check-in today';
+      return days === 1 ? '1 day left' : `${days} days left`;
     }
-    if (days === 0) return 'Validation due today';
-    return days === 1
-      ? '1 day until online validation'
-      : `${days} days until online validation`;
+    if (days === 0) return 'Check-in today';
+    return days === 1 ? '1 day to check-in' : `${days} days to check-in`;
   }
   if (needsOnlineValidation(status.status)) {
-    return 'Connect to the internet to validate';
+    return 'Check-in required';
   }
   if (status.status === 'missing') {
     return 'Enter your license key to activate';

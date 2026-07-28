@@ -1,4 +1,4 @@
-import { getErrorMessage } from '@/lib/errors';
+import { LooseTableHead } from '@/components/UnitQtyColumnHeaders';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -22,18 +22,23 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Loader2, Save, Search, ClipboardList } from 'lucide-react';
+import { Loader2, Save, Search, ClipboardList, ChevronDown } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { SectionPanel } from '@/components/SectionPanel';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { useShopLocale } from '@/hooks/useShopLocale';
-import { formatLooseStockDisplay, resolvePackQty } from '@/lib/looseStock';
+import { formatStripTabStockDisplay, resolvePackQty } from '@/lib/looseStock';
+import { getErrorMessage } from '@/lib/errors';
 import type { Product } from '@/types/pos';
 
 type Props = {
   onPosted?: (products?: { id: string; stock: number; looseQty?: number }[]) => void;
+  /** Collapsed by default — avoids loading the full catalog on page open. */
+  defaultOpen?: boolean;
+  hideDayBanner?: boolean;
 };
 
 type CountRow = Product & {
@@ -65,7 +70,7 @@ function formatVar(stripDelta: number, looseDelta: number, stripMode: boolean) {
   return parts.length ? parts.join(' · ') : '0';
 }
 
-export function StockCountPanel({ onPosted }: Props) {
+export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner = false }: Props) {
   const { can } = usePermissions();
   const { isAdmin } = useAuth();
   const { dayClosed } = useDayClosedStatus();
@@ -78,6 +83,8 @@ export function StockCountPanel({ onPosted }: Props) {
   const [search, setSearch] = useState('');
   const [postScope, setPostScope] = useState<'filtered' | 'all'>('filtered');
   const [rows, setRows] = useState<CountRow[]>([]);
+  const [open, setOpen] = useState(defaultOpen);
+  const [loadedOnce, setLoadedOnce] = useState(defaultOpen);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -114,8 +121,10 @@ export function StockCountPanel({ onPosted }: Props) {
   }, [toast]);
 
   useEffect(() => {
+    if (!open || loadedOnce) return;
+    setLoadedOnce(true);
     void load();
-  }, [load]);
+  }, [open, loadedOnce, load]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -207,7 +216,7 @@ export function StockCountPanel({ onPosted }: Props) {
   const formatSystemStock = (p: Product) => {
     const pack = resolvePackQty(p);
     if (pack && pack > 1) {
-      return formatLooseStockDisplay(p.stock, p.looseQty ?? 0, pack, p.unit || 'Strip');
+      return formatStripTabStockDisplay(p.stock, p.looseQty ?? 0, pack, p.unit || 'Strip');
     }
     return String(p.stock ?? 0);
   };
@@ -296,22 +305,23 @@ export function StockCountPanel({ onPosted }: Props) {
   const colSpan = (anyStripCapable ? 5 : 4) + (showBatchExpiry ? 1 : 0);
 
   return (
-    <SectionPanel
-      tone="neutral"
-      title={
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span>Physical Stock Count</span>
-          <span className="h-3.5 w-px bg-border/80" aria-hidden />
-          <span className="normal-case font-normal tracking-normal text-muted-foreground/90">
-            Enter physical count for pack items. Post adjusts variances only.
-            {showBatchExpiry ? ' Surplus needs an expiry date.' : ''}
-          </span>
-        </div>
-      }
-      icon={ClipboardList}
-      bodyClassName="p-3 space-y-2.5"
-    >
-      {dayClosed && (
+    <Collapsible open={open} onOpenChange={setOpen} className="shrink-0">
+      <SectionPanel
+        tone="neutral"
+        title={
+          <CollapsibleTrigger className="flex w-full items-center gap-2 text-left [&[data-state=open]>svg.chevron]:rotate-180">
+            <ChevronDown className="chevron h-4 w-4 shrink-0 text-muted-foreground transition-transform" />
+            <span>Physical Stock Count</span>
+            <span className="normal-case font-normal tracking-normal text-muted-foreground/90">
+              — expand to count shelf stock and post variances
+            </span>
+          </CollapsibleTrigger>
+        }
+        icon={ClipboardList}
+        bodyClassName="p-0"
+      >
+        <CollapsibleContent className="p-3 space-y-2.5">
+      {dayClosed && !hideDayBanner && (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
           {isAdmin
             ? 'Today is day-closed — count still posts; reopen Day Close if this date should stay open.'
@@ -379,7 +389,11 @@ export function StockCountPanel({ onPosted }: Props) {
         )}
       </div>
       <div className="rounded-md border max-h-64 overflow-auto">
-        {loading ? (
+        {!loadedOnce ? (
+          <div className="flex h-16 items-center justify-center text-xs text-muted-foreground">
+            Open this section to load products.
+          </div>
+        ) : loading ? (
           <div className="flex h-24 items-center justify-center">
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
           </div>
@@ -389,12 +403,12 @@ export function StockCountPanel({ onPosted }: Props) {
               <TableRow className="bg-muted/40 hover:bg-muted/40">
                 <TableHead className="h-8 text-xs">Item</TableHead>
                 <TableHead className="h-8 text-xs text-center">System</TableHead>
-                <TableHead className="h-8 text-xs text-center w-20">
-                  {anyStripCapable ? 'Strips' : 'Physical'}
-                </TableHead>
-                {anyStripCapable && (
-                  <TableHead className="h-8 text-xs text-center w-20">Tabs</TableHead>
+                {anyStripCapable ? (
+                  <TableHead className="h-8 w-20 text-xs text-center">Unit (strip/pcs)</TableHead>
+                ) : (
+                  <TableHead className="h-8 w-20 text-xs text-center">Physical</TableHead>
                 )}
+                {anyStripCapable && <LooseTableHead className="w-20" />}
                 {showBatchExpiry && (
                   <TableHead className="h-8 text-xs text-center w-32">Surplus exp.</TableHead>
                 )}
@@ -441,26 +455,26 @@ export function StockCountPanel({ onPosted }: Props) {
                       <TableCell className="py-1.5 text-center tabular-nums text-xs">
                         {formatSystemStock(r)}
                       </TableCell>
-                      <TableCell className="py-1.5">
+                      <TableCell className="py-1.5 w-20">
                         <Input
                           type="number"
                           step="1"
                           min={0}
-                          className="h-8 text-center tabular-nums"
+                          className="mx-auto h-8 w-14 px-1 text-center tabular-nums"
                           value={r.physicalStrips}
                           onChange={(e) => setPhysicalStrips(r.id, e.target.value)}
                           disabled={!can('stockAdjust.create')}
-                          aria-label={stripMode ? 'Physical strips' : 'Physical qty'}
+                          aria-label={stripMode ? 'Physical unit (strip/pcs)' : 'Physical qty'}
                         />
                       </TableCell>
                       {anyStripCapable && (
-                        <TableCell className="py-1.5">
+                        <TableCell className="py-1.5 w-20">
                           {stripMode ? (
                             <Input
                               type="number"
                               step="1"
                               min={0}
-                              className="h-8 text-center tabular-nums"
+                              className="mx-auto h-8 w-14 px-1 text-center tabular-nums"
                               value={r.physicalLoose}
                               onChange={(e) => setPhysicalLoose(r.id, e.target.value)}
                               disabled={!can('stockAdjust.create')}
@@ -528,6 +542,8 @@ export function StockCountPanel({ onPosted }: Props) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </SectionPanel>
+        </CollapsibleContent>
+      </SectionPanel>
+    </Collapsible>
   );
 }

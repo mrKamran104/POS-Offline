@@ -34,8 +34,17 @@ import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { StockInsightsPanel } from '@/components/stock/StockInsightsPanel';
 import { ExpiryLossReportPanel } from '@/components/stock/ExpiryLossReportPanel';
 import type { StockInsights } from '@/lib/stockInsights';
-import { formatLooseStockDisplay } from '@/lib/looseStock';
 import { cn } from '@/lib/utils';
+
+function formatStockReportQty(strips: number, loose: number, pack: number, unit = 'Pcs'): string {
+  const s = Math.max(0, Math.floor(strips));
+  const lo = Math.max(0, Math.round(loose * 100) / 100);
+  if (pack <= 1) return `${s} ${unit}`;
+  if (s > 0 && lo > 0) return `${s} Strip + ${lo} Tab`;
+  if (s > 0) return `${s} Strip`;
+  if (lo > 0) return `${lo} Tab`;
+  return '0';
+}
 
 type StockRow = {
   id: string;
@@ -122,7 +131,7 @@ function formatStockQty(r: StockRow): string {
   const loose = Number(r.looseQty) || 0;
   const pack = Number(r.unitsPerPack) || 0;
   if (pack > 1) {
-    return formatLooseStockDisplay(strips, loose, pack, 'Tab');
+    return formatStockReportQty(strips, loose, pack, r.unit || 'Tab');
   }
   if (loose > 0) {
     if (strips > 0) return `${strips} + ${loose} Tab`;
@@ -131,9 +140,15 @@ function formatStockQty(r: StockRow): string {
   return String(strips);
 }
 
+function parseDaysParam(raw: string | null, fallback: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(3650, Math.floor(n));
+}
+
 export default function StockReport() {
   const { canViewCostPrice } = usePermissions();
-  const { formatMoney, formatDate, showBatchExpiry, todayKey, monthStartKey, timezone } =
+  const { formatMoney, formatDate, showBatchExpiry, expiryWarnDays, todayKey, monthStartKey, timezone } =
     useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -144,8 +159,12 @@ export default function StockReport() {
     const f = searchParams.get('filter') || 'all';
     return STOCK_FILTERS.includes(f as (typeof STOCK_FILTERS)[number]) ? f : 'all';
   });
-  const [deadDays, setDeadDays] = useState(90);
-  const [expiryDays, setExpiryDays] = useState(30);
+  const [deadDays, setDeadDays] = useState(() => parseDaysParam(searchParams.get('deadDays'), 90));
+  const [expiryDays, setExpiryDays] = useState(() =>
+    searchParams.get('expiryDays')
+      ? parseDaysParam(searchParams.get('expiryDays'), expiryWarnDays)
+      : expiryWarnDays
+  );
   const [inventorySearch, setInventorySearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [data, setData] = useState<StockReportData | null>(null);
@@ -164,6 +183,9 @@ export default function StockReport() {
   const [stockInsights, setStockInsights] = useState<StockInsights | null>(null);
   const [stockInsightsLoading, setStockInsightsLoading] = useState(true);
 
+  /** Settings expiry window — prefer live insights (same source as alert counts). */
+  const configuredExpiryDays = stockInsights?.expiryWarnDays ?? expiryWarnDays;
+
   const loadStockInsights = useCallback(async () => {
     setStockInsightsLoading(true);
     try {
@@ -181,10 +203,22 @@ export default function StockReport() {
       const next = STOCK_FILTERS.includes(f as (typeof STOCK_FILTERS)[number]) ? f : 'all';
       setFilter(next);
       setMode('inventory');
-      if (next === 'all') setSearchParams({}, { replace: true });
-      else setSearchParams({ filter: next }, { replace: true });
+      if (next === 'all') {
+        setSearchParams({}, { replace: true });
+        return;
+      }
+      if (next === 'expiring') {
+        setExpiryDays(configuredExpiryDays);
+        setSearchParams({ filter: next, expiryDays: String(configuredExpiryDays) }, { replace: true });
+        return;
+      }
+      if (next === 'dead') {
+        setSearchParams({ filter: next, deadDays: String(deadDays) }, { replace: true });
+        return;
+      }
+      setSearchParams({ filter: next }, { replace: true });
     },
-    [setSearchParams]
+    [setSearchParams, configuredExpiryDays, deadDays]
   );
 
   useEffect(() => {
@@ -195,7 +229,24 @@ export default function StockReport() {
     } else if (!f) {
       setFilter('all');
     }
-  }, [searchParams]);
+    const deadFromUrl = searchParams.get('deadDays');
+    if (deadFromUrl) setDeadDays(parseDaysParam(deadFromUrl, 90));
+    const expiryFromUrl = searchParams.get('expiryDays');
+    if (expiryFromUrl) {
+      setExpiryDays(parseDaysParam(expiryFromUrl, configuredExpiryDays));
+    } else {
+      setExpiryDays(configuredExpiryDays);
+    }
+  }, [searchParams, configuredExpiryDays]);
+
+  useEffect(() => {
+    if (
+      !showBatchExpiry &&
+      (filter === 'expired' || filter === 'expiring' || filter === 'missingExpiry')
+    ) {
+      applyInventoryFilter('all');
+    }
+  }, [showBatchExpiry, filter, applyInventoryFilter]);
 
   const loadInventory = useCallback(async () => {
     setLoading(true);
@@ -342,7 +393,7 @@ export default function StockReport() {
           : []),
         { key: 'sellingPrice', label: 'Retail', align: 'right' as const },
         ...(showBatchExpiry ? [{ key: 'batchNo', label: 'Batch' }] : []),
-        { key: 'expiry', label: 'Expiry' },
+        ...(showBatchExpiry ? [{ key: 'expiry', label: 'Expiry' }] : []),
         { key: 'status', label: 'Status' },
       ];
       const hasLoose = filteredInventory.some(
@@ -368,7 +419,7 @@ export default function StockReport() {
             status: stockStatus(r, filter),
           })),
           footerNote: hasLoose
-            ? `Qty shown as Str + Tab · ${filteredInventory.length} line(s)${
+            ? `Qty shown as Strip + Tab · ${filteredInventory.length} line(s)${
                 canViewCostPrice ? ` · Stock value ${formatMoney(filteredTotals.stockValue)}` : ''
               } · Retail ${formatMoney(filteredTotals.retailValue)}`
             : `Total qty ${Math.round(filteredTotals.qty * 1000) / 1000}${
@@ -406,7 +457,7 @@ export default function StockReport() {
         })),
         footerNote: `Closing balance ${round3(ledger.closingBalance)} · On hand ${
           Number(ledger.product.looseQty) > 0
-            ? `${ledger.product.stock} Str + ${ledger.product.looseQty} Tab`
+            ? `${ledger.product.stock} Strip + ${ledger.product.looseQty} Tab`
             : ledger.product.stock
         }`,
       })
@@ -421,7 +472,9 @@ export default function StockReport() {
       <PageTitleBar
         title="Stock Report"
         icon={Boxes}
-        subtitle="Inventory · Ledger · Expiry loss"
+        subtitle={
+          showBatchExpiry ? 'Inventory · Ledger · Expiry loss' : 'Inventory · Ledger'
+        }
         actions={
           <>
             <div className="flex rounded-md border overflow-hidden">
@@ -504,7 +557,7 @@ export default function StockReport() {
                       { key: 'stock', label: 'Stock' },
                       { key: 'sellingPrice', label: 'Retail' },
                       ...(showBatchExpiry ? [{ key: 'batchNo', label: 'Batch' }] : []),
-                      { key: 'expiry', label: 'Expiry' },
+                      ...(showBatchExpiry ? [{ key: 'expiry', label: 'Expiry' }] : []),
                       { key: 'status', label: 'Status' },
                       ...(canViewCostPrice
                         ? [
@@ -564,49 +617,50 @@ export default function StockReport() {
       {mode === 'inventory' && (
         <>
           <div className="shrink-0 rounded-md border bg-card p-3 space-y-2">
-            <div className="flex flex-wrap gap-2 items-end">
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-end gap-2">
+            <div className="flex flex-col gap-1 shrink-0">
               <Label className="text-xs font-semibold">Filter</Label>
               <Select value={filter} onValueChange={applyInventoryFilter}>
-                <SelectTrigger className="h-9 w-[160px]">
-                  <SelectValue />
+                <SelectTrigger className="h-9 w-[11.5rem]">
+                  <SelectValue placeholder="Filter" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All items</SelectItem>
                   <SelectItem value="low">Low stock</SelectItem>
                   <SelectItem value="out">Out of stock</SelectItem>
-                  <SelectItem value="expired">Expired (in stock)</SelectItem>
-                  <SelectItem value="expiring">Expiring soon (FEFO)</SelectItem>
                   {showBatchExpiry && (
-                    <SelectItem value="missingExpiry">Missing expiry</SelectItem>
+                    <>
+                      <SelectItem value="expired">Expired (in stock)</SelectItem>
+                      <SelectItem value="expiring">Expiring soon (FEFO)</SelectItem>
+                      <SelectItem value="missingExpiry">Missing expiry</SelectItem>
+                    </>
                   )}
                   <SelectItem value="dead">Dead stock</SelectItem>
                 </SelectContent>
               </Select>
             </div>
-            {filter === 'dead' && (
-              <div className="flex flex-col gap-1">
-                <Label className="text-xs font-semibold">No sales (days)</Label>
+            {(filter === 'dead' || filter === 'expiring') && (
+              <div className="flex flex-col gap-1 w-[7.5rem] shrink-0">
+                <Label className="text-xs font-semibold">
+                  {filter === 'dead' ? 'No sales (days)' : 'Within (days)'}
+                </Label>
                 <Input
                   type="number"
                   min={1}
                   max={3650}
-                  value={deadDays}
-                  onChange={(e) => setDeadDays(Math.max(1, Number(e.target.value) || 90))}
-                  className="h-9 w-[120px]"
-                />
-              </div>
-            )}
-            {filter === 'expiring' && (
-              <div className="flex flex-col gap-1">
-                <Label className="text-xs font-semibold">Within (days)</Label>
-                <Input
-                  type="number"
-                  min={1}
-                  max={3650}
-                  value={expiryDays}
-                  onChange={(e) => setExpiryDays(Math.max(1, Number(e.target.value) || 30))}
-                  className="h-9 w-[120px]"
+                  value={filter === 'dead' ? deadDays : expiryDays}
+                  onChange={(e) => {
+                    const fallback = filter === 'dead' ? 90 : configuredExpiryDays;
+                    const n = parseDaysParam(e.target.value, fallback);
+                    if (filter === 'dead') {
+                      setDeadDays(n);
+                      setSearchParams({ filter: 'dead', deadDays: String(n) }, { replace: true });
+                    } else {
+                      setExpiryDays(n);
+                      setSearchParams({ filter: 'expiring', expiryDays: String(n) }, { replace: true });
+                    }
+                  }}
+                  className="h-9"
                 />
               </div>
             )}
@@ -697,14 +751,21 @@ export default function StockReport() {
                       {showBatchExpiry && (
                         <TableHead className="h-8 text-xs hidden md:table-cell">Batch</TableHead>
                       )}
-                      <TableHead className="h-8 text-xs hidden sm:table-cell">Expiry</TableHead>
+                      {showBatchExpiry && (
+                        <TableHead className="h-8 text-xs hidden sm:table-cell">Expiry</TableHead>
+                      )}
                       <TableHead className="h-8 text-xs">Status</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {!filteredInventory.length ? (
                       <TableRow>
-                        <TableCell colSpan={showBatchExpiry ? 9 : 8} className="h-20 text-center text-sm text-muted-foreground">
+                        <TableCell
+                          colSpan={
+                            5 + (canViewCostPrice ? 2 : 0) + (showBatchExpiry ? 2 : 0)
+                          }
+                          className="h-20 text-center text-sm text-muted-foreground"
+                        >
                           No items for this filter.
                         </TableCell>
                       </TableRow>
@@ -741,16 +802,18 @@ export default function StockReport() {
                               {r.batchNo || '—'}
                             </TableCell>
                           )}
-                          <TableCell
-                            className={cn(
-                              'py-1.5 text-xs tabular-nums hidden sm:table-cell',
-                              r.expired && 'text-destructive font-medium',
-                              r.missingExpiry && !r.expired && 'text-destructive font-medium',
-                              r.expiring && !r.expired && !r.missingExpiry && 'text-amber-700 dark:text-amber-400'
-                            )}
-                          >
-                            {r.expiryDate || '—'}
-                          </TableCell>
+                          {showBatchExpiry && (
+                            <TableCell
+                              className={cn(
+                                'py-1.5 text-xs tabular-nums hidden sm:table-cell',
+                                r.expired && 'text-destructive font-medium',
+                                r.missingExpiry && !r.expired && 'text-destructive font-medium',
+                                r.expiring && !r.expired && !r.missingExpiry && 'text-amber-700 dark:text-amber-400'
+                              )}
+                            >
+                              {r.expiryDate || '—'}
+                            </TableCell>
+                          )}
                           <TableCell className="py-1.5 text-xs text-muted-foreground">
                             {stockStatus(r, filter)}
                           </TableCell>

@@ -14,7 +14,12 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { isExpiredProduct, parseExpiryLocal } from '@/lib/expiry';
 import { shopTypeLabel } from '@/lib/shopType';
 import { normalizeModelKeyClient } from '@/lib/posMobile';
-import { formatLooseStockDisplay, formatProductStockLabel, isProductOutOfStock, resolvePackQty } from '@/lib/looseStock';
+import {
+  formatProductStockLabel,
+  isProductOutOfStock,
+  resolvePackQty,
+  usesStripLooseStock,
+} from '@/lib/looseStock';
 import { Product, type ProductBatch } from '@/types/pos';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -121,6 +126,34 @@ const EMPTY_FORM: FormState = {
   compatibleModels: '',
 };
 
+/** Products page — pharmacy-style Strip / Tab stock labels. */
+function productStockForProductsPage(
+  product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>
+): string {
+  const pack = resolvePackQty(product);
+  if (usesStripLooseStock(product) && pack) {
+    const strips = Number(product.stock) || 0;
+    const loose = Number(product.looseQty) || 0;
+    const s = Math.max(0, Math.floor(strips));
+    const lo = Math.max(0, Math.round(loose * 100) / 100);
+    if (s > 0 && lo > 0) return `${s} Strip + ${lo} Tab`;
+    if (s > 0) return `${s} Strip`;
+    if (lo > 0) return `${lo} Tab`;
+    return '0';
+  }
+  return formatProductStockLabel(product);
+}
+
+function formatProductsPageStock(strips: number, loose: number, pack: number, unit = 'Strip'): string {
+  if (pack <= 1) return `${Math.max(0, Math.floor(strips))} ${unit}`;
+  const s = Math.max(0, Math.floor(strips));
+  const lo = Math.max(0, Math.round(loose * 100) / 100);
+  if (s > 0 && lo > 0) return `${s} Strip + ${lo} Tab`;
+  if (s > 0) return `${s} Strip`;
+  if (lo > 0) return `${lo} Tab`;
+  return '0';
+}
+
 function isStripSaleUnit(unit: string): boolean {
   const u = unit.toLowerCase();
   return u === 'strip' || u === 'tablet' || u === 'loose';
@@ -184,12 +217,14 @@ function formatExpiry(expiryDate?: string | null) {
 
 function Field({
   label,
+  required,
   tip,
   trailing,
   children,
   className,
 }: {
   label: string;
+  required?: boolean;
   tip?: string;
   trailing?: React.ReactNode;
   children: React.ReactNode;
@@ -199,7 +234,10 @@ function Field({
     <div className={cn('flex flex-col gap-1 min-w-0', className)}>
       <div className="flex items-center justify-between gap-2 min-h-[16px]">
         <div className="flex items-center gap-1 min-w-0">
-          <Label className="text-xs font-semibold text-foreground/80 whitespace-nowrap">{label}</Label>
+          <Label className="text-xs font-semibold text-foreground/80 whitespace-nowrap">
+            {label}
+            {required ? <span className="text-destructive ml-0.5">*</span> : null}
+          </Label>
           {tip ? <FormFieldTip text={tip} /> : null}
         </div>
         {trailing}
@@ -303,13 +341,13 @@ export default function Products() {
     selectedProduct ||
     (selectedId ? pageItems.find((p) => p.id === selectedId) || null : null);
   const multiBatch = showBatchExpiry && batches.length > 1;
-  /** Any batch row exists — stock fields are read-only in item master. Fail closed on load error. */
-  const batchStockLocked =
-    showBatchExpiry && (batches.length > 0 || batchesLoadFailed || batchesLoading);
   const batchesInStock = useMemo(
     () => batches.filter((b) => b.quantity > 0 || (Number(b.looseQty) || 0) > 0),
     [batches]
   );
+  /** In-stock batches only — empty batch shells must not lock item master. */
+  const batchStockLocked =
+    showBatchExpiry && (batchesInStock.length > 0 || batchesLoadFailed || batchesLoading);
 
   const loadBatches = useCallback(async (productId: string) => {
     if (!showBatchExpiry) {
@@ -548,6 +586,14 @@ export default function Products() {
         });
         return null;
       }
+      if (openingStock && !form.batchNo.trim()) {
+        toast({
+          title: 'Batch number required',
+          description: 'Enter batch / lot when batch tracking is on and opening stock is entered.',
+          variant: 'destructive',
+        });
+        return null;
+      }
     }
 
     if (batchStockLocked && selectedProduct) {
@@ -716,8 +762,16 @@ export default function Products() {
     if (!stripMode || stripPackPreview <= 1) return null;
     const strips = parseInt(form.stock, 10) || 0;
     const loose = parseFloat(form.looseQty) || 0;
-    return formatLooseStockDisplay(strips, loose, stripPackPreview, form.unit || 'Strip');
+    return formatProductsPageStock(strips, loose, stripPackPreview, form.unit || 'Strip');
   }, [stripMode, stripPackPreview, form.stock, form.looseQty, form.unit]);
+
+  const expiryRequired = useMemo(() => {
+    if (!showBatchExpiry || batchStockLocked || form.trackImei) return false;
+    const stock = parseInt(form.stock, 10) || 0;
+    const loose = parseFloat(form.looseQty) || 0;
+    return stock > 0 || (stripMode && loose > 0);
+  }, [showBatchExpiry, batchStockLocked, form.trackImei, form.stock, form.looseQty, stripMode]);
+
   const reorderCounter = getLowStockCounterProps(form.reorderLevel);
 
   useEffect(() => {
@@ -882,7 +936,7 @@ export default function Products() {
         bodyClassName="p-3 space-y-3"
       >
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-x-3 gap-y-2.5">
-            <Field label="Item Name *" className="col-span-2">
+            <Field label="Item Name" required className="col-span-2">
               <Input
                 ref={nameRef}
                 value={form.name}
@@ -922,7 +976,7 @@ export default function Products() {
                 </Field>
               </>
             )}
-            <Field label="Item Code *">
+            <Field label="Item Code" required>
               <Input
                 value={form.sku}
                 onChange={(e) => setField('sku', e.target.value.toUpperCase())}
@@ -996,7 +1050,8 @@ export default function Products() {
 
             {stripMode && (
               <Field
-                label="Tablets per strip *"
+                label="Tablets per strip"
+                required
                 tip={
                   batchStockLocked
                     ? 'Locked while batch stock exists.'
@@ -1134,7 +1189,14 @@ export default function Products() {
               <>
                 <Field
                   label={multiBatch ? 'FEFO batch (read-only head)' : 'Batch No.'}
-                  tip={batchStockLocked ? 'Read-only — edit batch via Purchases or Stock Adjust.' : undefined}
+                  required={expiryRequired}
+                  tip={
+                    batchStockLocked
+                      ? 'Read-only — edit batch via Purchases or Stock Adjust.'
+                      : expiryRequired
+                        ? 'Required when opening stock is entered.'
+                        : undefined
+                  }
                 >
                   <Input
                     value={form.batchNo}
@@ -1146,7 +1208,14 @@ export default function Products() {
                 </Field>
                 <Field
                   label={multiBatch ? 'FEFO expiry (read-only head)' : 'Expiry Date'}
-                  tip={batchStockLocked ? 'Read-only — edit batch via Purchases or Stock Adjust.' : undefined}
+                  required={expiryRequired}
+                  tip={
+                    batchStockLocked
+                      ? 'Read-only — edit batch via Purchases or Stock Adjust.'
+                      : expiryRequired
+                        ? 'Required when opening stock is entered.'
+                        : undefined
+                  }
                 >
                   <Input
                     type="date"
@@ -1160,13 +1229,9 @@ export default function Products() {
             )}
           </div>
 
-          {showBatchExpiry && selectedId && batchStockLocked && batchesInStock.length === 0 && !batchesLoading && (
+          {showBatchExpiry && selectedId && batchStockLocked && batchesLoadFailed && !batchesLoading && (
             <p className="text-[11px] text-muted-foreground rounded-md border bg-muted/20 px-2.5 py-2">
-              {batchesLoadFailed
-                ? 'Batch load failed — stock fields stay locked. Retry by re-selecting the item.'
-                : batches.length > 0
-                  ? `${batches.length} empty batch(es) — stock is locked. Add stock via Purchases or Stock Adjust.`
-                  : null}
+              Batch load failed — stock fields stay locked. Retry by re-selecting the item.
             </p>
           )}
 
@@ -1200,7 +1265,7 @@ export default function Products() {
                         <td className="py-1 font-mono">{b.batchNo || '—'}</td>
                         <td className="py-1 tabular-nums">{formatExpiry(b.expiryDate) || '—'}</td>
                         <td className="py-1 text-right font-semibold tabular-nums text-[11px] whitespace-nowrap">
-                          {formatProductStockLabel({
+                          {productStockForProductsPage({
                             stock: b.quantity,
                             looseQty: b.looseQty ?? 0,
                             unitsPerPack: stripPackPreview > 1 ? stripPackPreview : selected?.unitsPerPack,
@@ -1412,7 +1477,7 @@ export default function Products() {
                           (low || out) && 'text-destructive'
                         )}
                       >
-                        {formatProductStockLabel(product)}
+                        {productStockForProductsPage(product)}
                       </TableCell>
                       {canViewCostPrice && (
                         <TableCell className="py-1.5 text-right tabular-nums text-muted-foreground hidden sm:table-cell">
