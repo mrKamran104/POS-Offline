@@ -3,15 +3,9 @@ import { Link, Navigate } from 'react-router-dom';
 import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
 import { usePermissions } from '@/hooks/usePermissions';
 import { mergePrintTemplate, DEFAULT_LOW_STOCK_THRESHOLD } from '@/lib/print/types';
-import type { DiscountInputMode } from '@/lib/discount';
-import { normalizeDiscountMode } from '@/lib/discount';
 import { DEFAULT_CURRENCY, DEFAULT_TIMEZONE } from '@/lib/shopLocale';
-import {
-  getShopTypeDefaults,
-  normalizeShopType,
-  type ShopType,
-} from '@/lib/shopType';
-import { ShopTypeSelect } from '@/components/setup/ShopTypeSelect';
+import { getBuiltEdition, shopTypeLabel } from '@/lib/shopType';
+import { EditionReadonly } from '@/components/setup/EditionReadonly';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -48,12 +42,10 @@ export default function SettingsPage() {
     updateSettings: updateInvoice,
     refetch,
   } = useInvoiceSettings();
-  const [shopType, setShopType] = useState<ShopType>('general');
   const [showBatchExpiry, setShowBatchExpiry] = useState(true);
   const [lowStockThreshold, setLowStockThreshold] = useState(String(DEFAULT_LOW_STOCK_THRESHOLD));
   const [enableDayClose, setEnableDayClose] = useState(true);
   const [taxEnabled, setTaxEnabled] = useState(false);
-  const [discountMode, setDiscountMode] = useState<DiscountInputMode>('percent');
   const [discountDefault, setDiscountDefault] = useState('');
   const [taxRatePercent, setTaxRatePercent] = useState('0');
   const [taxLabel, setTaxLabel] = useState('VAT');
@@ -91,12 +83,10 @@ export default function SettingsPage() {
     if (invoiceLoading || loadError || !invoiceSettings.id || !hydrated) return null;
     const tpl = mergePrintTemplate(invoiceSettings.templateConfig);
     return {
-      shopType: normalizeShopType(tpl.shopType),
       showBatchExpiry: tpl.showBatchExpiry,
       lowStockThreshold: String(tpl.lowStockThreshold),
       enableDayClose: tpl.enableDayClose,
       taxEnabled: tpl.taxEnabled,
-      discountMode: tpl.discountMode,
       discountDefault: (tpl.discountDefault ?? 0) > 0 ? String(tpl.discountDefault) : '',
       taxRatePercent: String(tpl.taxRatePercent),
       taxLabel: tpl.taxLabel || 'VAT',
@@ -110,12 +100,10 @@ export default function SettingsPage() {
       ? Number(taxRatePercent) !== Number(savedSnapshot.taxRatePercent)
       : false;
     return (
-      shopType !== savedSnapshot.shopType ||
       showBatchExpiry !== savedSnapshot.showBatchExpiry ||
       lowStockThreshold !== savedSnapshot.lowStockThreshold ||
       enableDayClose !== savedSnapshot.enableDayClose ||
       taxEnabled !== savedSnapshot.taxEnabled ||
-      discountMode !== savedSnapshot.discountMode ||
       (discountDefault.trim() || '') !== (savedSnapshot.discountDefault || '') ||
       taxRateDirty ||
       (taxLabel.trim() || 'VAT') !== savedSnapshot.taxLabel ||
@@ -125,12 +113,10 @@ export default function SettingsPage() {
     );
   }, [
     savedSnapshot,
-    shopType,
     showBatchExpiry,
     lowStockThreshold,
     enableDayClose,
     taxEnabled,
-    discountMode,
     discountDefault,
     taxRatePercent,
     taxLabel,
@@ -144,13 +130,16 @@ export default function SettingsPage() {
     if (invoiceLoading || loadError || !invoiceSettings.id) return;
     if (hydratedRef.current) return;
     const tpl = mergePrintTemplate(invoiceSettings.templateConfig);
-    setShopType(normalizeShopType(tpl.shopType));
     setShowBatchExpiry(tpl.showBatchExpiry);
     setLowStockThreshold(String(tpl.lowStockThreshold));
     setEnableDayClose(tpl.enableDayClose);
     setTaxEnabled(tpl.taxEnabled);
-    setDiscountMode(normalizeDiscountMode(tpl.discountMode));
-    setDiscountDefault((tpl.discountDefault ?? 0) > 0 ? String(tpl.discountDefault) : '');
+    // Settings only configures a default % — amount mode is not offered here.
+    setDiscountDefault(
+      tpl.discountMode === 'percent' && (tpl.discountDefault ?? 0) > 0
+        ? String(tpl.discountDefault)
+        : ''
+    );
     setTaxRatePercent(String(tpl.taxRatePercent));
     setTaxLabel(tpl.taxLabel || 'VAT');
     setExpiryWarnDays(String(tpl.expiryWarnDays));
@@ -191,10 +180,11 @@ export default function SettingsPage() {
     const nextErrors: typeof fieldErrors = {};
     const { lowStockMin, lowStockMax, expiryMin, expiryMax, taxRateMin, taxRateMax } = SETTINGS_FIELD_LIMITS;
 
+    const batchOn = getBuiltEdition() === 'pharmacy' || showBatchExpiry;
     if (lowParsed == null || lowParsed < lowStockMin || lowParsed > lowStockMax) {
       nextErrors.lowStock = `Use ${lowStockMin}–${lowStockMax} units`;
     }
-    if (expiryParsed == null || expiryParsed < expiryMin || expiryParsed > expiryMax) {
+    if (batchOn && (expiryParsed == null || expiryParsed < expiryMin || expiryParsed > expiryMax)) {
       nextErrors.expiry = `Use ${expiryMin}–${expiryMax} days`;
     }
     if (taxEnabled && (taxParsed == null || taxParsed < taxRateMin || taxParsed > taxRateMax)) {
@@ -202,7 +192,7 @@ export default function SettingsPage() {
     }
     if (discountDefaultParsed == null || discountDefaultParsed < 0) {
       nextErrors.discountDefault = 'Enter a valid number, or leave blank';
-    } else if (discountMode === 'percent' && discountDefaultParsed > 100) {
+    } else if (discountDefaultParsed > 100) {
       nextErrors.discountDefault = 'Use 0–100%';
     }
     setFieldErrors(nextErrors);
@@ -211,19 +201,18 @@ export default function SettingsPage() {
       return;
     }
 
-    const parsedDiscountDefault =
-      discountMode === 'percent'
-        ? Math.min(100, Math.max(0, discountDefaultParsed!))
-        : Math.min(1_000_000, Math.max(0, discountDefaultParsed!));
+    const parsedDiscountDefault = Math.min(100, Math.max(0, discountDefaultParsed!));
     const parsedThreshold = Math.min(
       SETTINGS_FIELD_LIMITS.lowStockMax,
       Math.max(SETTINGS_FIELD_LIMITS.lowStockMin, Math.floor(lowParsed!))
     );
-    const parsedExpiryWarn = Math.min(
-      SETTINGS_FIELD_LIMITS.expiryMax,
-      Math.max(SETTINGS_FIELD_LIMITS.expiryMin, Math.floor(expiryParsed!))
-    );
     const tpl = mergePrintTemplate(invoiceSettings.templateConfig);
+    const parsedExpiryWarn = batchOn
+      ? Math.min(
+          SETTINGS_FIELD_LIMITS.expiryMax,
+          Math.max(SETTINGS_FIELD_LIMITS.expiryMin, Math.floor(expiryParsed!))
+        )
+      : tpl.expiryWarnDays;
     const clampedText = clampSettingsText({
       currencySymbol: tpl.currencySymbol || DEFAULT_CURRENCY,
       taxLabel: taxLabel.trim() || 'VAT',
@@ -247,12 +236,12 @@ export default function SettingsPage() {
           ...tpl,
           currencySymbol: clampedText.currencySymbol,
           timezone: tpl.timezone || DEFAULT_TIMEZONE,
-          shopType: normalizeShopType(shopType),
-          showBatchExpiry,
+          shopType: getBuiltEdition(),
+          showBatchExpiry: getBuiltEdition() === 'pharmacy' ? true : showBatchExpiry,
           lowStockThreshold: parsedThreshold,
           enableDayClose,
           taxEnabled,
-          discountMode,
+          discountMode: 'percent',
           discountDefault: parsedDiscountDefault,
           taxRatePercent: rateToKeep,
           taxLabel: clampedText.taxLabel,
@@ -319,13 +308,8 @@ export default function SettingsPage() {
   const currencySymbol =
     mergePrintTemplate(invoiceSettings.templateConfig).currencySymbol || DEFAULT_CURRENCY;
 
-  const handleShopTypeChange = (next: ShopType) => {
-    const defaults = getShopTypeDefaults(next);
-    setShopType(next);
-    setShowBatchExpiry(defaults.showBatchExpiry);
-    setExpiryWarnDays(String(defaults.expiryWarnDays));
-    setLowStockThreshold(String(defaults.lowStockThreshold));
-  };
+  const shopEdition = getBuiltEdition();
+  const batchLockedOn = shopEdition === 'pharmacy';
 
   const confirmLeaveIfDirty = (e: React.MouseEvent) => {
     if (!isDirty) return;
@@ -339,7 +323,7 @@ export default function SettingsPage() {
       <PageTitleBar
         title="Settings"
         icon={Settings}
-        subtitle="Shop type · sales · stock alerts"
+        subtitle="Shop rules · stock · alerts"
         notice={
           isDirty ? (
             <span className="text-amber-700 dark:text-amber-400">Unsaved changes — click Save to apply.</span>
@@ -380,35 +364,18 @@ export default function SettingsPage() {
         <div className="grid grid-cols-1 items-start gap-2 pt-2 pb-3 lg:grid-cols-[minmax(0,1fr)_minmax(380px,560px)]">
           <form id="shop-settings-form" onSubmit={handleSubmit} className="min-w-0 space-y-2">
             <SetupPageIntro>
-              Choose your shop type below, then set sales and stock rules. Shop name, logo and bills are in{' '}
+              Day close, tax, discount default, and stock alerts. Shop name, logo and bills are in{' '}
               <Link to="/templates" onClick={confirmLeaveIfDirty} className="font-medium text-primary hover:underline">
                 Invoice Setup
               </Link>
-              . Change these only when you need different rules for sales or stock.
+              .
             </SetupPageIntro>
 
-            <SetupPanel title="Shop type" description="Pick your business — adjust batch & expiry below if needed.">
-              <div className="space-y-2.5">
-                <SetupField label="Business type" htmlFor="shopType" className="gap-2">
-                  <ShopTypeSelect id="shopType" value={shopType} onValueChange={handleShopTypeChange} />
-                </SetupField>
-                <SetupToggleRow
-                    id="showBatchExpiry"
-                    label="Batch & expiry on items"
-                    hint={
-                      shopType === 'pharmacy'
-                        ? 'On for pharmacy — expired or no-expiry items blocked at POS; soon-to-expire shows FEFO warning'
-                        : 'Off by default for retail — turn on to track batch/expiry and block bad sales'
-                    }
-                    checked={showBatchExpiry}
-                    onCheckedChange={setShowBatchExpiry}
-                />
-              </div>
-            </SetupPanel>
+            <EditionReadonly id="shopEdition" />
 
             <SetupPanel
-              title="Sales"
-              description="Checkout rules for POS and bills — day close, tax, discounts, and related options."
+              title="General"
+              description="Day close, tax, default discount %, and batch & expiry."
             >
               <div>
                 <SetupToggleRow
@@ -424,6 +391,18 @@ export default function SettingsPage() {
                   hint="Shows a tax line on printed bills after discount"
                   checked={taxEnabled}
                   onCheckedChange={setTaxEnabled}
+                />
+                <SetupToggleRow
+                  id="showBatchExpiry"
+                  label="Batch & expiry on items"
+                  hint={
+                    batchLockedOn
+                      ? `Required for ${shopTypeLabel(shopEdition)} — cannot turn off in this installer`
+                      : 'Turn on to track batch/expiry and block bad sales'
+                  }
+                  checked={batchLockedOn ? true : showBatchExpiry}
+                  onCheckedChange={batchLockedOn ? () => undefined : setShowBatchExpiry}
+                  disabled={batchLockedOn}
                 />
               </div>
 
@@ -477,90 +456,47 @@ export default function SettingsPage() {
                 </div>
               )}
 
-              <div className="mt-2.5 border-t border-border/60 pt-2.5">
+              <div className="mt-2.5 flex flex-wrap items-end gap-3 border-t border-border/60 pt-2.5">
                 <SetupField
-                  label="Discount input"
-                  hint="How cashiers type discount on POS, quotations, and purchases. The bill always stores the final money amount."
+                  label="Default discount (%)"
+                  htmlFor="discountDefault"
+                  hint="Optional prefill on new POS bills. Leave blank for no automatic discount."
+                  error={fieldErrors.discountDefault}
+                  className="w-full max-w-[160px]"
                 >
-                  <div
-                    role="radiogroup"
-                    aria-label="Discount input mode"
-                    className="mt-0.5 grid grid-cols-1 gap-2 sm:grid-cols-2"
-                  >
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={discountMode === 'percent'}
-                      onClick={() => setDiscountMode('percent')}
-                      className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
-                        discountMode === 'percent'
-                          ? 'border-primary bg-primary/[0.06] ring-1 ring-primary/30'
-                          : 'border-border bg-background hover:bg-muted/40'
-                      }`}
-                    >
-                      <p className="text-xs font-semibold text-foreground">Percent (%)</p>
-                      <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground">
-                        Type <span className="font-semibold tabular-nums text-foreground">10</span> for
-                        10% off a bill.
-                      </p>
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={discountMode === 'amount'}
-                      onClick={() => setDiscountMode('amount')}
-                      className={`rounded-md border px-3 py-2.5 text-left transition-colors ${
-                        discountMode === 'amount'
-                          ? 'border-primary bg-primary/[0.06] ring-1 ring-primary/30'
-                          : 'border-border bg-background hover:bg-muted/40'
-                      }`}
-                    >
-                      <p className="text-xs font-semibold text-foreground">
-                        Amount ({currencySymbol})
-                      </p>
-                      <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground">
-                        Type <span className="font-semibold tabular-nums text-foreground">50</span> for{' '}
-                        {currencySymbol} 50 off a bill.
-                      </p>
-                    </button>
+                  <div className="relative">
+                    <Input
+                      id="discountDefault"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.01"
+                      value={discountDefault}
+                      onChange={(e) => setDiscountDefault(e.target.value)}
+                      className="h-9 pr-10 text-sm"
+                      placeholder="None"
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                      %
+                    </span>
                   </div>
                 </SetupField>
-                <div className="mt-2.5 flex flex-wrap items-end gap-3">
-                  <SetupField
-                    label="POS default"
-                    htmlFor="discountDefault"
-                    hint="Optional prefill on new bills. Leave blank so the cashier starts at zero and types their own."
-                    error={fieldErrors.discountDefault}
-                    className="w-full max-w-[160px]"
-                  >
-                    <div className="relative">
-                      <Input
-                        id="discountDefault"
-                        type="number"
-                        min={0}
-                        max={discountMode === 'percent' ? 100 : undefined}
-                        step={discountMode === 'percent' ? '0.01' : '1'}
-                        value={discountDefault}
-                        onChange={(e) => setDiscountDefault(e.target.value)}
-                        className="h-9 pr-10 text-sm"
-                        placeholder="None"
-                      />
-                      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
-                        {discountMode === 'percent' ? '%' : currencySymbol}
-                      </span>
-                    </div>
-                  </SetupField>
-                  <p className="pb-2 text-[10px] leading-snug text-muted-foreground">
-                    {discountDefault.trim() && Number(discountDefault) > 0
-                      ? `New POS bills start with ${discountDefault.trim()}${discountMode === 'percent' ? '%' : ` ${currencySymbol}`} — editable per sale.`
-                      : 'No automatic discount — cashier enters it when needed.'}
-                  </p>
-                </div>
+                <p className="pb-2 text-[10px] leading-snug text-muted-foreground">
+                  {discountDefault.trim() && Number(discountDefault) > 0
+                    ? `New POS bills start with ${discountDefault.trim()}% — editable per sale.`
+                    : 'No automatic discount — cashier enters it when needed.'}
+                </p>
               </div>
             </SetupPanel>
 
             <SetupPanel title="Stock alerts" description="Warnings on the dashboard and in Products.">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div
+                className={
+                  batchLockedOn || showBatchExpiry
+                    ? 'grid grid-cols-1 gap-3 sm:grid-cols-2'
+                    : 'grid grid-cols-1 gap-3'
+                }
+              >
                 <SetupField
                   label="Default reorder level"
                   htmlFor="lowStockThreshold"
@@ -582,31 +518,33 @@ export default function SettingsPage() {
                     </span>
                   </div>
                 </SetupField>
-                <SetupField
-                  label="Expiry warning (days)"
-                  htmlFor="expiryWarnDays"
-                  hint="Highlight items expiring within this many days"
-                  error={fieldErrors.expiry}
-                >
-                  <div className="relative w-full max-w-[180px]">
-                    <Input
-                      id="expiryWarnDays"
-                      type="number"
-                      min={SETTINGS_FIELD_LIMITS.expiryMin}
-                      max={SETTINGS_FIELD_LIMITS.expiryMax}
-                      value={expiryWarnDays}
-                      onChange={(e) => setExpiryWarnDays(e.target.value)}
-                      className="h-9 w-full pr-12 text-sm"
-                    />
-                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
-                      days
-                    </span>
-                  </div>
-                </SetupField>
+                {(batchLockedOn || showBatchExpiry) && (
+                  <SetupField
+                    label="Expiry warning (days)"
+                    htmlFor="expiryWarnDays"
+                    hint="Highlight items expiring within this many days"
+                    error={fieldErrors.expiry}
+                  >
+                    <div className="relative w-full max-w-[180px]">
+                      <Input
+                        id="expiryWarnDays"
+                        type="number"
+                        min={SETTINGS_FIELD_LIMITS.expiryMin}
+                        max={SETTINGS_FIELD_LIMITS.expiryMax}
+                        value={expiryWarnDays}
+                        onChange={(e) => setExpiryWarnDays(e.target.value)}
+                        className="h-9 w-full pr-12 text-sm"
+                      />
+                      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                        days
+                      </span>
+                    </div>
+                  </SetupField>
+                )}
               </div>
             </SetupPanel>
 
-            {showBatchExpiry && (
+            {(batchLockedOn || showBatchExpiry) && (
               <SetupPanel
                 title="Manager override"
                 description="PIN allows selling expired or missing-expiry items at POS — logged in audit."

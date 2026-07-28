@@ -1,4 +1,4 @@
-import { normalizeShopType, defaultShowBatchExpiry, type ShopType } from '@/lib/shopType';
+import { defaultShowBatchExpiry, getBuiltEdition, type ShopType } from '@/lib/shopType';
 import { normalizeDiscountMode, type DiscountInputMode } from '@/lib/discount';
 
 export type { DiscountInputMode };
@@ -180,11 +180,13 @@ export function mergePrintTemplate(
         ? a4Partial.showLogo
         : DEFAULT_PRINT_TEMPLATE.a4.reportShowLogo;
 
-  const shopType = normalizeShopType(partial.shopType ?? DEFAULT_PRINT_TEMPLATE.shopType);
+  const shopType = getBuiltEdition();
   const showBatchExpiry =
-    typeof partial.showBatchExpiry === 'boolean'
-      ? partial.showBatchExpiry
-      : defaultShowBatchExpiry(shopType);
+    shopType === 'pharmacy'
+      ? true
+      : typeof partial.showBatchExpiry === 'boolean'
+        ? partial.showBatchExpiry
+        : defaultShowBatchExpiry(shopType);
 
   return {
     currencySymbol: partial.currencySymbol ?? DEFAULT_PRINT_TEMPLATE.currencySymbol,

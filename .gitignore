@@ -17,6 +17,7 @@ dist-ssr
 backend-dist
 release
 build/icon.iconset
+build/electron-builder.*.json
 *.local
 .env
 # .env.license

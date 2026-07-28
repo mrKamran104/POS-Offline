@@ -16,10 +16,14 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const origin = siteOrigin(env);
   const ogImage = origin ? `${origin}/PayiloLogo.jpg` : "/PayiloLogo.jpg";
+  const shopEdition = (env.VITE_SHOP_EDITION || process.env.VITE_SHOP_EDITION || "general")
+    .trim()
+    .toLowerCase();
 
   return {
     define: {
       "import.meta.env.VITE_APP_VERSION": JSON.stringify(pkg.version),
+      "import.meta.env.VITE_SHOP_EDITION": JSON.stringify(shopEdition),
     },
     server: {
       host: "::",

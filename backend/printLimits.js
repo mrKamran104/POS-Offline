@@ -1,6 +1,6 @@
 /** Keep in sync with src/lib/fieldLimits.ts */
 import { UPLOADED_LOGO_URL } from './logoStorage.js';
-import { normalizeShopType, defaultShowBatchExpiry } from './shopType.js';
+import { defaultShowBatchExpiry, applyBuiltEditionToTemplate } from './shopType.js';
 
 export const PRINT_FIELD_LIMITS = {
   companyName: 48,
@@ -74,14 +74,13 @@ export function sanitizeTemplateConfig(raw) {
       0
     );
   }
-  if (tpl.shopType !== undefined) {
-    tpl.shopType = normalizeShopType(tpl.shopType);
-  }
   if (tpl.showBatchExpiry !== undefined) {
     tpl.showBatchExpiry = Boolean(tpl.showBatchExpiry);
   } else if (tpl.shopType !== undefined) {
     tpl.showBatchExpiry = defaultShowBatchExpiry(tpl.shopType);
   }
+  // Edition is build-locked — ignore client shopType overrides
+  applyBuiltEditionToTemplate(tpl);
   if (tpl.discountMode !== undefined) {
     tpl.discountMode = tpl.discountMode === 'percent' ? 'percent' : 'amount';
   }

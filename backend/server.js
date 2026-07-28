@@ -74,7 +74,7 @@ import {
   UPLOADED_LOGO_URL,
 } from './logoStorage.js';
 import { sanitizeInvoiceSettingsBody, sanitizeAboutSettingsBody, sanitizeTemplateConfig } from './printLimits.js';
-import { getShopTypeDefaults, normalizeShopType } from './shopType.js';
+import { getShopTypeDefaults, normalizeShopType, getBuiltEdition } from './shopType.js';
 import { isExpiredProduct, expiryBlockMessage, expiryMissingBlockMessage, isMissingExpiry } from './expiry.js';
 import {
   isBatchInventoryEnabled,
@@ -423,7 +423,6 @@ app.post('/api/auth/setup', (req, res) => {
       address = '',
       currencySymbol = 'Rs',
       timezone = 'Asia/Karachi',
-      shopType = 'general',
       loadDemo = true,
     } = req.body || {};
 
@@ -460,7 +459,7 @@ app.post('/api/auth/setup', (req, res) => {
           templateConfig = {};
         }
       }
-      const type = normalizeShopType(shopType);
+      const type = normalizeShopType(getBuiltEdition());
       const typeDefaults = getShopTypeDefaults(type);
       templateConfig = {
         ...templateConfig,

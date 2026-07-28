@@ -9,12 +9,22 @@ const root = path.join(__dirname, '..');
 
 require('../electron/loadEnv.cjs').loadLicenseEnv();
 
+const editionArg = process.argv.find((a) => a.startsWith('--edition='));
+const shopEdition = (editionArg?.slice('--edition='.length) || process.env.VITE_SHOP_EDITION || 'general')
+  .trim()
+  .toLowerCase();
+
+const editionEnv = {
+  VITE_SHOP_EDITION: shopEdition,
+  SHOP_EDITION: shopEdition,
+};
+
 function run(command, args, label, envOverrides = {}) {
   const child = spawn(command, args, {
     cwd: root,
     stdio: 'inherit',
     shell: true,
-    env: { ...process.env, ...envOverrides },
+    env: { ...process.env, ...editionEnv, ...envOverrides },
   });
   child.on('exit', (code) => {
     if (code !== 0 && code !== null) {
@@ -38,7 +48,7 @@ async function waitForUrl(url, maxAttempts = 60) {
   throw new Error(`Timeout waiting for ${url}`);
 }
 
-console.log('Starting Vite (frontend)...');
+console.log(`Starting Vite (frontend, edition=${shopEdition})...`);
 // Force development so Vite prebundles react-jsx-dev-runtime with jsxDEV
 // (NODE_ENV=production makes jsxDEV undefined → blank white screen).
 // Keep backend/proxy on 3001 so Electron → Vite → /api login works.

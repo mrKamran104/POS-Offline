@@ -1,30 +1,43 @@
+import { Check, Coffee, Pill, Smartphone, Store } from 'lucide-react';
 import { SHOP_TYPE_OPTIONS, normalizeShopType, type ShopType } from '@/lib/shopType';
 import { cn } from '@/lib/utils';
-import { Check, Pill, Store } from 'lucide-react';
 
 const SHOP_TYPE_ICONS: Record<ShopType, typeof Store> = {
   general: Store,
   pharmacy: Pill,
+  mobile: Smartphone,
+  cafe: Coffee,
 };
 
+/**
+ * @deprecated Prefer EditionReadonly — shop type is build-locked.
+ * Kept for any leftover callers / docs.
+ */
 export function ShopTypeSelect({
   id,
   value,
   onValueChange,
   className,
+  options = SHOP_TYPE_OPTIONS.filter((o) => o.buildable),
 }: {
   id?: string;
   value: ShopType;
   onValueChange: (value: ShopType) => void;
   className?: string;
+  options?: typeof SHOP_TYPE_OPTIONS;
   /** @deprecated Cards layout — ignored */
   triggerClassName?: string;
 }) {
   const type = normalizeShopType(value);
 
   return (
-    <div id={id} role="radiogroup" aria-label="Shop type" className={cn('grid grid-cols-1 gap-2 sm:grid-cols-2', className)}>
-      {SHOP_TYPE_OPTIONS.map((option) => {
+    <div
+      id={id}
+      role="radiogroup"
+      aria-label="Shop type"
+      className={cn('grid grid-cols-1 gap-2 sm:grid-cols-2', className)}
+    >
+      {options.map((option) => {
         const selected = type === option.value;
         const Icon = SHOP_TYPE_ICONS[option.value];
 
@@ -55,11 +68,11 @@ export function ShopTypeSelect({
             <span className="min-w-0 flex-1 pt-0.5">
               <span className="flex items-center gap-1.5">
                 <span className="text-sm font-semibold text-foreground">{option.label}</span>
-                {selected ? (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
-                ) : null}
+                {selected ? <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden /> : null}
               </span>
-              <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">{option.description}</span>
+              <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">
+                {option.description}
+              </span>
             </span>
           </button>
         );

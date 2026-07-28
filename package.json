@@ -28,8 +28,14 @@
     "icons:prepare": "node scripts/prepare-icons.mjs",
     "electron:publish": "node scripts/build-and-publish.mjs",
     "electron:restore-node-native": "node scripts/restore-node-native.cjs",
-    "electron:build": "npm run license:assert-release-env && npm run packaging:assert && npm run icons:prepare && npm run build && npm run frontend:assert-dist && npm run license:copy-public-key && npm run electron:rebuild-native && npm run backend:obfuscate && npm run backend:assert-dist && electron-builder && npm run electron:restore-node-native",
-    "electron:build:dir": "npm run license:assert-release-env && npm run packaging:assert && npm run icons:prepare && npm run build && npm run frontend:assert-dist && npm run license:copy-public-key && npm run electron:rebuild-native && npm run backend:obfuscate && npm run backend:assert-dist && electron-builder --dir && npm run electron:restore-node-native",
+    "electron:build": "node scripts/build-edition.mjs general",
+    "electron:build:dir": "node scripts/build-edition.mjs general --dir",
+    "electron:build:general": "node scripts/build-edition.mjs general",
+    "electron:build:pharmacy": "node scripts/build-edition.mjs pharmacy",
+    "electron:build:general:dir": "node scripts/build-edition.mjs general --dir",
+    "electron:build:pharmacy:dir": "node scripts/build-edition.mjs pharmacy --dir",
+    "dev:pharmacy": "node scripts/dev.mjs --edition=pharmacy",
+    "electron:dev:pharmacy": "node scripts/electron-dev.mjs --edition=pharmacy",
     "postinstall": "electron-builder install-app-deps"
   },
   "dependencies": {
