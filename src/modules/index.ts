@@ -9,5 +9,6 @@ export {
   getEnabledFeatures,
   getEnabledReports,
   hasFeature,
+  editionSupportsBatchExpiry,
 } from './registry';
 export type { EditionModuleDef, ModuleFeature, ModuleReportId } from './types';

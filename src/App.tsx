@@ -72,6 +72,17 @@ function CustomersGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function QuotationsGate({ children }: { children: ReactNode }) {
+  const { enableQuotations, loading } = useShopLocale();
+  if (loading) {
+    return <PageFallback />;
+  }
+  if (!enableQuotations) {
+    return <Navigate to="/pos" replace />;
+  }
+  return <>{children}</>;
+}
+
 function AppPage({ children }: { children: ReactNode }) {
   return (
     <Layout>
@@ -192,7 +203,11 @@ function AppRoutes() {
       } />
       <Route path="/quotations" element={
         <ProtectedRoute page="quotations">
-          <AppPage><Quotations /></AppPage>
+          <AppPage>
+            <QuotationsGate>
+              <Quotations />
+            </QuotationsGate>
+          </AppPage>
         </ProtectedRoute>
       } />
       <Route path="/day-close" element={

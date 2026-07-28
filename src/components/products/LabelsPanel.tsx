@@ -73,7 +73,7 @@ function SegmentedToggle<T extends string | boolean>({
   );
 }
 
-/** Shelf label picker — batch, expiry, MRP when pharmacy mode is on. */
+/** Shelf label picker — batch/expiry when enabled; pharmacy shows generic + MRP. */
 export function LabelsPanel() {
   const { mergeProducts } = usePOS();
   const { formatMoney, showBatchExpiry, shopType } = useShopLocale();
@@ -182,7 +182,9 @@ export function LabelsPanel() {
         sku: fresh.sku,
         barcode: fresh.barcode,
         packSize: fresh.packSize || undefined,
-        priceLabel: `MRP ${formatMoney(fresh.sellingPrice)}`,
+        priceLabel: isPharmacy
+          ? `MRP ${formatMoney(fresh.sellingPrice)}`
+          : formatMoney(fresh.sellingPrice),
         genericName:
           isPharmacy && includeGeneric && fresh.genericName ? fresh.genericName : undefined,
       };

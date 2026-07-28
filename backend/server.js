@@ -3774,6 +3774,7 @@ const SETTINGS_ONLY_TEMPLATE_FIELDS = [
   'lowStockThreshold',
   'enableDayClose',
   'enableCustomers',
+  'enableQuotations',
   'taxEnabled',
   'taxRatePercent',
   'taxLabel',

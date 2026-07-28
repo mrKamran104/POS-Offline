@@ -1,3 +1,5 @@
+import { getEditionMeta } from '@/lib/shopType';
+
 /** Human titles for layout chrome / status bar */
 export const ROUTE_TITLES: Record<string, string> = {
   '/pos': 'Point of Sale',
@@ -27,5 +29,5 @@ export const ROUTE_TITLES: Record<string, string> = {
 };
 
 export function getRouteTitle(pathname: string): string {
-  return ROUTE_TITLES[pathname] || 'Payilo POS';
+  return ROUTE_TITLES[pathname] || getEditionMeta().productName;
 }

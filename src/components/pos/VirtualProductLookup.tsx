@@ -14,18 +14,19 @@ type Props = {
   getUnitPrice: (product: Product, mode: 'retail' | 'wholesale') => number;
   onPick: (productId: string) => void;
   emptyLabel?: string;
-  /** When true, expired in-stock items are not selectable (pharmacy mode). */
+  /** When true, expired in-stock items are not selectable. */
   enforceExpiry?: boolean;
   /** Shop calendar YYYY-MM-DD — expiry checks use shop TZ, not browser local. */
   shopTodayKey?: string;
-  /** Pharmacy layout: generic, expiry column, strip+tab stock. */
+  /** Pharmacy edition: generic-first name, Medicine/MRP labels. */
   pharmacyMode?: boolean;
+  /** Show expiry column (batch & expiry setting) — independent of pharmacy branding. */
+  showExpiry?: boolean;
   expiryWarnDays?: number;
   formatDate?: (value: string, mode?: 'short' | 'long' | 'datetime') => string;
 };
 
-const ROW_H_DEFAULT = 40;
-const ROW_H_PHARMACY = 54;
+const ROW_H_TALL = 54;
 
 /** Virtualized item master rows for POS (smooth with thousands of matches). */
 export function VirtualProductLookup({
@@ -39,11 +40,13 @@ export function VirtualProductLookup({
   enforceExpiry = false,
   shopTodayKey,
   pharmacyMode = false,
+  showExpiry = false,
   expiryWarnDays = 30,
   formatDate,
 }: Props) {
   const parentRef = useRef<HTMLDivElement>(null);
-  const rowH = pharmacyMode ? ROW_H_PHARMACY : ROW_H_DEFAULT;
+  /** Keep row height consistent so name-only vs name+meta rows stay aligned. */
+  const rowH = ROW_H_TALL;
 
   const virtualizer = useVirtualizer({
     count: products.length,
@@ -60,7 +63,7 @@ export function VirtualProductLookup({
     );
   }
 
-  const gridCols = pharmacyMode
+  const gridCols = showExpiry
     ? 'grid-cols-[72px_minmax(0,1fr)_64px_56px_68px]'
     : 'grid-cols-[88px_1fr_56px_72px]';
 
@@ -75,8 +78,10 @@ export function VirtualProductLookup({
         <span>Code</span>
         <span>{pharmacyMode ? 'Medicine' : 'Name'}</span>
         <span className="text-right">Stock</span>
-        {pharmacyMode && <span className="text-right">Exp</span>}
-        <span className="text-right">{priceMode === 'wholesale' ? 'W.Sale' : pharmacyMode ? 'MRP' : 'Retail'}</span>
+        {showExpiry && <span className="text-right">Exp</span>}
+        <span className="text-right">
+          {priceMode === 'wholesale' ? 'W.Sale' : pharmacyMode ? 'MRP' : 'Retail'}
+        </span>
       </div>
       <div className="relative w-full" style={{ height: `${virtualizer.getTotalSize()}px` }}>
         {virtualizer.getVirtualItems().map((row) => {
@@ -95,7 +100,7 @@ export function VirtualProductLookup({
                 ? 'NoExp'
                 : formatPosStockLabel(product);
           const expiryChip =
-            pharmacyMode && formatDate
+            showExpiry && formatDate
               ? posExpiryChip(product.expiryDate, formatDate, expiryWarnDays)
               : null;
 
@@ -141,15 +146,13 @@ export function VirtualProductLookup({
                       product.genericName ||
                       '—'}
                   </span>
-                ) : product.location ? (
-                  <span className="block text-[10px] text-muted-foreground truncate">
-                    {[product.company || product.genericName, product.location].filter(Boolean).join(' · ')}
+                ) : (
+                  <span className="block text-[10px] text-muted-foreground truncate leading-tight min-h-[14px]">
+                    {[product.company || product.genericName, product.location, product.packSize]
+                      .filter(Boolean)
+                      .join(' · ') || '\u00A0'}
                   </span>
-                ) : product.genericName ? (
-                  <span className="block text-[10px] text-primary/80 truncate">{product.genericName}</span>
-                ) : product.company ? (
-                  <span className="block text-[10px] text-muted-foreground truncate">{product.company}</span>
-                ) : null}
+                )}
               </span>
               <span
                 className={cn(
@@ -160,7 +163,7 @@ export function VirtualProductLookup({
               >
                 {stockLabel}
               </span>
-              {pharmacyMode && (
+              {showExpiry && (
                 <span
                   className={cn(
                     'text-right tabular-nums text-[10px] leading-tight truncate',
@@ -173,7 +176,7 @@ export function VirtualProductLookup({
               )}
               <span className="text-right leading-tight">
                 <span className="block font-semibold tabular-nums text-xs">{formatMoney(price)}</span>
-                {pharmacyMode && pack && pack > 1 && (
+                {pack && pack > 1 && (
                   <span className="block text-[9px] text-muted-foreground tabular-nums">
                     {formatMoney(stripPriceToTabletPrice(price, pack))}/tab
                   </span>

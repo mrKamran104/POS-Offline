@@ -450,6 +450,8 @@ export default function TemplatesPage() {
           showBatchExpiry: shopTpl.showBatchExpiry,
           lowStockThreshold: shopTpl.lowStockThreshold,
           enableDayClose: shopTpl.enableDayClose,
+          enableCustomers: shopTpl.enableCustomers,
+          enableQuotations: shopTpl.enableQuotations,
           taxEnabled: shopTpl.taxEnabled,
           taxRatePercent: shopTpl.taxRatePercent,
           taxLabel: shopTpl.taxLabel,

@@ -70,6 +70,16 @@ function readShopEdition() {
   return process.env.SHOP_EDITION || process.env.VITE_SHOP_EDITION || 'general';
 }
 
+function editionWindowTitle(edition) {
+  const map = {
+    general: 'Payilo General',
+    pharmacy: 'Payilo Pharmacy',
+    mobile: 'Payilo Mobile',
+    cafe: 'Payilo Cafe',
+  };
+  return map[edition] || 'Payilo POS';
+}
+
 function startBackend() {
   return new Promise((resolve, reject) => {
     const userData = getUserDataDir();
@@ -231,7 +241,7 @@ function createWindow() {
     height: 800,
     minWidth: 1024,
     minHeight: 640,
-    title: 'Payilo POS',
+    title: editionWindowTitle(readShopEdition()),
     show: false,
     autoHideMenuBar: true,
     ...(iconPath ? { icon: iconPath } : {}),

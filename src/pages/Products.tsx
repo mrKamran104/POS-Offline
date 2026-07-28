@@ -731,12 +731,18 @@ export default function Products() {
         }
       : activeTab === 'labels'
         ? {
-            subtitle: 'Select items · Print shelf labels (batch, expiry, MRP)',
+            subtitle: isPharmacy
+              ? 'Select items · Print shelf labels (batch, expiry, MRP)'
+              : showBatchExpiry
+                ? 'Select items · Print shelf labels (batch, expiry, price)'
+                : 'Select items · Print shelf labels',
             icon: Tags,
           }
         : activeTab === 'import'
           ? {
-              subtitle: 'CSV import · Starter medicine list for new shops',
+              subtitle: isPharmacy
+                ? 'CSV import · Starter medicine list for new shops'
+                : 'CSV import · Starter items for new shops',
               icon: Upload,
             }
           : {
@@ -933,7 +939,7 @@ export default function Products() {
                 value={form.category}
                 onChange={(v) => setField('category', v)}
                 options={categoryChoices}
-                placeholder="Medicines, Grocery…"
+                placeholder={isPharmacy ? 'Medicines, OTC…' : 'Grocery, Household…'}
                 clearOptionLabel="No category"
                 emptyHint="No categories yet — type a name and tap Add"
               />

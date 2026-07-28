@@ -47,4 +47,13 @@ export function getEnabledReports(edition: ShopType = getBuiltEdition()): Module
   return out;
 }
 
+/**
+ * Operational batch/expiry is Settings `showBatchExpiry` (pharmacy forces on).
+ * Edition features (`batch_expiry`, `loose_stock`) mark what the installer ships —
+ * prefer `hasFeature` for future gates; do not infer pharmacy labels from batch alone.
+ */
+export function editionSupportsBatchExpiry(edition: ShopType = getBuiltEdition()): boolean {
+  return hasFeature('batch_expiry', edition) || edition === 'pharmacy';
+}
+
 export type { EditionModuleDef, ModuleFeature, ModuleReportId };

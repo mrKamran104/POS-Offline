@@ -84,6 +84,9 @@ export function sanitizeTemplateConfig(raw) {
   if (tpl.enableCustomers !== undefined) {
     tpl.enableCustomers = Boolean(tpl.enableCustomers);
   }
+  if (tpl.enableQuotations !== undefined) {
+    tpl.enableQuotations = Boolean(tpl.enableQuotations);
+  }
   if (tpl.enableDayClose !== undefined) {
     tpl.enableDayClose = Boolean(tpl.enableDayClose);
   }

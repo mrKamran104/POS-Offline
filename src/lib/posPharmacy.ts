@@ -2,8 +2,9 @@ import type { Product } from '@/types/pos';
 import { getExpiryStatus, type ExpiryStatus } from '@/lib/expiry';
 import { formatProductStockLabel, isProductOutOfStock } from '@/lib/looseStock';
 
-export function isPharmacyPos(shopType: string, showBatchExpiry: boolean): boolean {
-  return shopType === 'pharmacy' || showBatchExpiry;
+/** Pharmacy edition branding / search UX — not tied to batch & expiry toggle. */
+export function isPharmacyPos(shopType: string, _showBatchExpiry?: boolean): boolean {
+  return shopType === 'pharmacy';
 }
 
 /** Stock label for POS lookup / cart — strips + loose tablets when applicable. */

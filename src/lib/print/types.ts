@@ -66,6 +66,8 @@ export interface PrintTemplateConfig {
    * (not saved to Customer Master). Credit sales require this on.
    */
   enableCustomers: boolean;
+  /** When false, Quotations is hidden from nav and the route redirects away. */
+  enableQuotations: boolean;
   /** Add exclusive tax/VAT on (subtotal − discount). */
   taxEnabled: boolean;
   /**
@@ -98,8 +100,9 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   lowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
   enableDayClose: true,
   enableCustomers: true,
+  enableQuotations: true,
   taxEnabled: false,
-  /** Pharmacy-style default; shops can switch to amount in Settings. */
+  /** Default discount input mode; shops can switch to amount in Settings. */
   discountMode: 'percent',
   discountDefault: 0,
   taxRatePercent: 0,
@@ -208,6 +211,10 @@ export function mergePrintTemplate(
       typeof partial.enableCustomers === 'boolean'
         ? partial.enableCustomers
         : getShopTypeDefaults(shopType).enableCustomers ?? DEFAULT_PRINT_TEMPLATE.enableCustomers,
+    enableQuotations:
+      typeof partial.enableQuotations === 'boolean'
+        ? partial.enableQuotations
+        : DEFAULT_PRINT_TEMPLATE.enableQuotations,
     taxEnabled:
       typeof partial.taxEnabled === 'boolean'
         ? partial.taxEnabled

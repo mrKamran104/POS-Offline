@@ -14,14 +14,15 @@ import {
 import { AppSelect } from '@/components/AppSelect';
 import { Download, FileUp, Loader2, Upload } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { useShopLocale } from '@/hooks/useShopLocale';
 import { downloadCsv } from '@/lib/csvExport';
 import { parseCsvText } from '@/lib/csvParse';
 import { getErrorMessage } from '@/lib/errors';
 
-const TEMPLATE_COLUMNS = [
+const TEMPLATE_COLUMNS_BASE = [
   { key: 'name', label: 'Name' },
   { key: 'genericName', label: 'Generic Name' },
-  { key: 'company', label: 'Manufacturer' },
+  { key: 'company', label: 'Company' },
   { key: 'packSize', label: 'Pack Size' },
   { key: 'unitsPerPack', label: 'Tablets per Strip' },
   { key: 'unit', label: 'Unit' },
@@ -31,16 +32,31 @@ const TEMPLATE_COLUMNS = [
   { key: 'category', label: 'Category' },
   { key: 'location', label: 'Location' },
   { key: 'costPrice', label: 'Trade Price' },
-  { key: 'sellingPrice', label: 'Retail / MRP' },
+  { key: 'sellingPrice', label: 'Retail' },
   { key: 'wholesalePrice', label: 'Wholesale' },
   { key: 'stock', label: 'Stock' },
   { key: 'looseQty', label: 'Loose Qty' },
   { key: 'reorderLevel', label: 'Reorder Level' },
   { key: 'batchNo', label: 'Batch No' },
   { key: 'expiryDate', label: 'Expiry (YYYY-MM-DD)' },
-];
+] as const;
 
-const STARTER_ROWS = [
+function templateColumns(isPharmacy: boolean) {
+  return TEMPLATE_COLUMNS_BASE.map((col) => {
+    if (col.key === 'company') {
+      return { ...col, label: isPharmacy ? 'Manufacturer' : 'Company / Brand' };
+    }
+    if (col.key === 'sellingPrice') {
+      return { ...col, label: isPharmacy ? 'Retail / MRP' : 'Retail' };
+    }
+    if (col.key === 'genericName') {
+      return { ...col, label: isPharmacy ? 'Generic Name' : 'Alt Name / Generic' };
+    }
+    return { ...col };
+  });
+}
+
+const PHARMACY_STARTER_ROWS = [
   {
     name: 'Panadol 500mg Tab',
     genericName: 'Paracetamol',
@@ -243,6 +259,89 @@ const STARTER_ROWS = [
   },
 ];
 
+const GENERAL_STARTER_ROWS = [
+  {
+    name: 'Basmati Rice 5kg',
+    genericName: '',
+    company: '',
+    packSize: '5kg',
+    unitsPerPack: '',
+    unit: 'Bag',
+    sku: '',
+    barcode: '',
+    barcodeAlt: '',
+    category: 'Grocery',
+    costPrice: 900,
+    sellingPrice: 1100,
+    wholesalePrice: 1000,
+    stock: 0,
+    looseQty: 0,
+    reorderLevel: '',
+    batchNo: '',
+    expiryDate: '',
+  },
+  {
+    name: 'Cooking Oil 1L',
+    genericName: '',
+    company: '',
+    packSize: '1L',
+    unitsPerPack: '',
+    unit: 'Bottle',
+    sku: '',
+    barcode: '',
+    barcodeAlt: '',
+    category: 'Grocery',
+    costPrice: 420,
+    sellingPrice: 480,
+    wholesalePrice: 450,
+    stock: 0,
+    looseQty: 0,
+    reorderLevel: '',
+    batchNo: '',
+    expiryDate: '',
+  },
+  {
+    name: 'Dish Wash Liquid 500ml',
+    genericName: '',
+    company: '',
+    packSize: '500ml',
+    unitsPerPack: '',
+    unit: 'Bottle',
+    sku: '',
+    barcode: '',
+    barcodeAlt: '',
+    category: 'Household',
+    costPrice: 180,
+    sellingPrice: 250,
+    wholesalePrice: 220,
+    stock: 0,
+    looseQty: 0,
+    reorderLevel: '',
+    batchNo: '',
+    expiryDate: '',
+  },
+  {
+    name: 'Tea Pack 900g',
+    genericName: '',
+    company: '',
+    packSize: '900g',
+    unitsPerPack: '',
+    unit: 'Pack',
+    sku: '',
+    barcode: '',
+    barcodeAlt: '',
+    category: 'Grocery',
+    costPrice: 650,
+    sellingPrice: 780,
+    wholesalePrice: 720,
+    stock: 0,
+    looseQty: 0,
+    reorderLevel: '',
+    batchNo: '',
+    expiryDate: '',
+  },
+];
+
 type ImportMode = 'upsert' | 'create';
 
 type PreviewRow = Record<string, string | number>;
@@ -315,6 +414,8 @@ function gridToPreviewRows(grid: string[][]): PreviewRow[] {
 
 export function ProductImportPanel() {
   const { refreshData } = usePOS();
+  const { shopType } = useShopLocale();
+  const isPharmacy = shopType === 'pharmacy';
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [csvText, setCsvText] = useState('');
@@ -328,6 +429,8 @@ export function ProductImportPanel() {
     errors: { rowNum: number; message: string }[];
   } | null>(null);
 
+  const columns = templateColumns(isPharmacy);
+  const starterRows = isPharmacy ? PHARMACY_STARTER_ROWS : GENERAL_STARTER_ROWS;
   const previewRows = csvText ? gridToPreviewRows(parseCsvText(csvText.replace(/^\uFEFF/, ''))) : [];
 
   const handleFile = async (file: File) => {
@@ -339,9 +442,15 @@ export function ProductImportPanel() {
 
   const downloadTemplate = (withSamples: boolean) => {
     downloadCsv(
-      withSamples ? 'medicine-import-starter.csv' : 'medicine-import-template.csv',
-      TEMPLATE_COLUMNS,
-      withSamples ? STARTER_ROWS : []
+      withSamples
+        ? isPharmacy
+          ? 'medicine-import-starter.csv'
+          : 'item-import-starter.csv'
+        : isPharmacy
+          ? 'medicine-import-template.csv'
+          : 'item-import-template.csv',
+      columns,
+      withSamples ? starterRows : []
     );
     toast({
       title: withSamples ? 'Starter list downloaded' : 'Template downloaded',
@@ -389,7 +498,7 @@ export function ProductImportPanel() {
         <div className="flex flex-wrap items-center gap-2 justify-between">
           <span className="text-xs font-bold uppercase text-muted-foreground flex items-center gap-1">
             <Upload className="h-3.5 w-3.5" />
-            Medicine / item import (CSV)
+            {isPharmacy ? 'Medicine import (CSV)' : 'Item import (CSV)'}
           </span>
           <div className="flex flex-wrap gap-1.5">
             <Button type="button" size="sm" variant="outline" className="h-7" onClick={() => downloadTemplate(false)}>
@@ -398,13 +507,14 @@ export function ProductImportPanel() {
             </Button>
             <Button type="button" size="sm" variant="outline" className="h-7" onClick={() => downloadTemplate(true)}>
               <Download className="h-3.5 w-3.5 mr-1" />
-              Starter medicines
+              {isPharmacy ? 'Starter medicines' : 'Starter items'}
             </Button>
           </div>
         </div>
         <p className="text-[11px] text-muted-foreground leading-snug">
-          Columns: Name, Generic, Manufacturer, Pack Size, Tablets per Strip, Unit, SKU, Barcode, Trade, Retail/MRP,
-          Stock, Loose Qty, Batch, Expiry (YYYY-MM-DD). Strip items need Tablets per Strip. SKU auto-generated if empty.
+          {isPharmacy
+            ? 'Columns: Name, Generic, Manufacturer, Pack Size, Tablets per Strip, Unit, SKU, Barcode, Trade, Retail/MRP, Stock, Loose Qty, Batch, Expiry (YYYY-MM-DD). Strip items need Tablets per Strip. SKU auto-generated if empty.'
+            : 'Columns: Name, Alt Name, Company, Pack Size, Unit, SKU, Barcode, Trade, Retail, Stock, Batch, Expiry (optional). SKU auto-generated if empty.'}
         </p>
         <div className="flex flex-wrap gap-2 items-center">
           <input
@@ -483,7 +593,7 @@ export function ProductImportPanel() {
                 <TableHead className="h-8 text-xs">Tabs/strip</TableHead>
                 <TableHead className="h-8 text-xs text-right">Stock</TableHead>
                 <TableHead className="h-8 text-xs text-right">Loose</TableHead>
-                <TableHead className="h-8 text-xs text-right">MRP</TableHead>
+                <TableHead className="h-8 text-xs text-right">{isPharmacy ? 'MRP' : 'Retail'}</TableHead>
                 <TableHead className="h-8 text-xs">Expiry</TableHead>
               </TableRow>
             </TableHeader>

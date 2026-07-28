@@ -189,7 +189,7 @@ export default function POS() {
     discountDefault,
     loading: localeLoading,
   } = useShopLocale();
-  const pharmacyUx = isPharmacyPos(shopType, showBatchExpiry);
+  const pharmacyUx = isPharmacyPos(shopType);
   const { toast } = useToast();
   const { can, canViewProfit } = usePermissions();
   const canApplyDiscount = can('discount.apply');
@@ -627,7 +627,7 @@ export default function POS() {
       setHighlightProductId(product.id);
       window.setTimeout(() => setHighlightProductId(null), 600);
 
-      if (pharmacyUx && showBatchExpiry) {
+      if (showBatchExpiry) {
         const tpl = mergePrintTemplate(settings?.templateConfig);
         const chip = posExpiryChip(lineExpiryDate, formatDate, tpl.expiryWarnDays);
         const detail: string[] = [];
@@ -645,7 +645,7 @@ export default function POS() {
         });
       }
     },
-    [products, priceMode, toast, mergeProducts, pharmacyUx, showBatchExpiry, settings, formatDate, formatMoney]
+    [products, priceMode, toast, mergeProducts, showBatchExpiry, settings, formatDate, formatMoney]
   );
 
   const addToCart = useCallback(
@@ -1713,8 +1713,8 @@ export default function POS() {
       {/* Scan + customer row */}
       <div className="grid shrink-0 grid-cols-1 gap-2 lg:grid-cols-[1.1fr_minmax(200px,1fr)_minmax(220px,1.15fr)]">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 min-h-[16px]">
-            <Label className="text-[11px] font-semibold uppercase text-muted-foreground shrink-0">
+          <div className={cn('flex items-center gap-2', pharmacyUx && 'min-h-6')}>
+            <Label className="text-[11px] font-semibold uppercase leading-none text-muted-foreground shrink-0">
               {pharmacyUx ? 'Generic / Brand / Barcode' : 'Item Code / Barcode / Name'}
             </Label>
             {pharmacyUx && (
@@ -1751,7 +1751,12 @@ export default function POS() {
         <div className="min-w-0 space-y-1">
           {enableCustomers ? (
             <>
-              <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+              <Label
+                className={cn(
+                  'block text-[11px] font-semibold uppercase leading-none text-muted-foreground',
+                  pharmacyUx && 'flex min-h-6 items-center'
+                )}
+              >
                 Customer (F7)
               </Label>
               <Popover
@@ -1955,10 +1960,13 @@ export default function POS() {
               </Popover>
             </>
           ) : (
-            <div className="space-y-1 min-w-0">
+            <div className="min-w-0 space-y-1">
               <Label
                 htmlFor="pos-bill-name"
-                className="text-[11px] font-semibold uppercase text-muted-foreground"
+                className={cn(
+                  'block text-[11px] font-semibold uppercase leading-none text-muted-foreground',
+                  pharmacyUx && 'flex min-h-6 items-center'
+                )}
               >
                 Name on bill (F7)
               </Label>
@@ -1974,7 +1982,14 @@ export default function POS() {
           )}
         </div>
         <div className="space-y-1 min-w-0 lg:min-w-[220px]">
-          <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Hold label</Label>
+          <Label
+            className={cn(
+              'block text-[11px] font-semibold uppercase leading-none text-muted-foreground',
+              pharmacyUx && 'flex min-h-6 items-center'
+            )}
+          >
+            Hold label
+          </Label>
           <Input
             ref={holdLabelRef}
             value={holdLabel}
@@ -2006,12 +2021,12 @@ export default function POS() {
           </div>
 
           <div className="app-h-scroll min-h-0 flex-1">
-            <Table className={cn('min-w-[480px]', pharmacyUx && showBatchExpiry && 'min-w-[560px]')}>
+            <Table className={cn('min-w-[480px]', showBatchExpiry && 'min-w-[560px]')}>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="h-8 w-10 text-xs">#</TableHead>
                   <TableHead className="h-8 text-xs">{pharmacyUx ? 'Medicine' : 'Item Name'}</TableHead>
-                  {pharmacyUx && showBatchExpiry && (
+                  {showBatchExpiry && (
                     <TableHead className="h-8 w-[72px] text-xs">Exp</TableHead>
                   )}
                   <TableHead className="h-8 w-[88px] text-center text-xs">Qty</TableHead>
@@ -2026,7 +2041,7 @@ export default function POS() {
                 {cart.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={pharmacyUx && showBatchExpiry ? 7 : 6}
+                      colSpan={showBatchExpiry ? 7 : 6}
                       className="h-28 text-center text-sm text-muted-foreground"
                     >
                       {pharmacyUx ? 'Scan medicine or search by generic name' : 'Scan item to start sale'}
@@ -2098,7 +2113,7 @@ export default function POS() {
                           )}
                         </div>
                       </TableCell>
-                      {pharmacyUx && showBatchExpiry && (
+                      {showBatchExpiry && (
                         <TableCell className="py-1 text-[10px] tabular-nums">
                           <span className={cn('block leading-tight', expiryChip?.className)}>
                             {expiryChip?.label ?? '—'}
@@ -2177,7 +2192,7 @@ export default function POS() {
                             item.rateLocked && canEditLineRate && 'border-amber-500/60 bg-amber-50 dark:bg-amber-950/30'
                           )}
                         />
-                        {pharmacyUx && packQty && packQty > 1 && item.sellingPrice > 0 && (
+                        {packQty && packQty > 1 && item.sellingPrice > 0 && (
                           <p className="text-[9px] text-muted-foreground text-right mt-0.5 tabular-nums leading-tight">
                             {saleUnit === 'loose'
                               ? `${formatMoney(item.sellingPrice)}/tab`
@@ -2395,6 +2410,7 @@ export default function POS() {
             enforceExpiry={showBatchExpiry}
             shopTodayKey={todayKey()}
             pharmacyMode={pharmacyUx}
+            showExpiry={showBatchExpiry}
             expiryWarnDays={taxTpl.expiryWarnDays}
             formatDate={formatDate}
             emptyLabel={

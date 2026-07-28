@@ -15,7 +15,6 @@ import { Save, Loader2, Settings, LayoutTemplate } from 'lucide-react';
 import { LicenseInfoCard } from '@/components/LicenseInfoCard';
 import { SoftwareInfoCard } from '@/components/SoftwareInfoCard';
 import { SetupPanel, SetupField, SetupToggleRow } from '@/components/setup/SetupForm';
-import { SetupPageIntro } from '@/components/setup/SetupPageIntro';
 import {
   SETTINGS_FIELD_LIMITS,
   clampSettingsText,
@@ -42,10 +41,11 @@ export default function SettingsPage() {
     updateSettings: updateInvoice,
     refetch,
   } = useInvoiceSettings();
-  const [showBatchExpiry, setShowBatchExpiry] = useState(true);
+  const [showBatchExpiry, setShowBatchExpiry] = useState(false);
   const [lowStockThreshold, setLowStockThreshold] = useState(String(DEFAULT_LOW_STOCK_THRESHOLD));
   const [enableDayClose, setEnableDayClose] = useState(true);
   const [enableCustomers, setEnableCustomers] = useState(true);
+  const [enableQuotations, setEnableQuotations] = useState(true);
   const [taxEnabled, setTaxEnabled] = useState(false);
   const [discountDefault, setDiscountDefault] = useState('');
   const [taxRatePercent, setTaxRatePercent] = useState('0');
@@ -88,6 +88,7 @@ export default function SettingsPage() {
       lowStockThreshold: String(tpl.lowStockThreshold),
       enableDayClose: tpl.enableDayClose,
       enableCustomers: tpl.enableCustomers,
+      enableQuotations: tpl.enableQuotations,
       taxEnabled: tpl.taxEnabled,
       discountDefault: (tpl.discountDefault ?? 0) > 0 ? String(tpl.discountDefault) : '',
       taxRatePercent: String(tpl.taxRatePercent),
@@ -106,6 +107,7 @@ export default function SettingsPage() {
       lowStockThreshold !== savedSnapshot.lowStockThreshold ||
       enableDayClose !== savedSnapshot.enableDayClose ||
       enableCustomers !== savedSnapshot.enableCustomers ||
+      enableQuotations !== savedSnapshot.enableQuotations ||
       taxEnabled !== savedSnapshot.taxEnabled ||
       (discountDefault.trim() || '') !== (savedSnapshot.discountDefault || '') ||
       taxRateDirty ||
@@ -120,6 +122,7 @@ export default function SettingsPage() {
     lowStockThreshold,
     enableDayClose,
     enableCustomers,
+    enableQuotations,
     taxEnabled,
     discountDefault,
     taxRatePercent,
@@ -138,6 +141,7 @@ export default function SettingsPage() {
     setLowStockThreshold(String(tpl.lowStockThreshold));
     setEnableDayClose(tpl.enableDayClose);
     setEnableCustomers(tpl.enableCustomers);
+    setEnableQuotations(tpl.enableQuotations);
     setTaxEnabled(tpl.taxEnabled);
     // Settings only configures a default % — amount mode is not offered here.
     setDiscountDefault(
@@ -246,6 +250,7 @@ export default function SettingsPage() {
           lowStockThreshold: parsedThreshold,
           enableDayClose,
           enableCustomers,
+          enableQuotations,
           taxEnabled,
           discountMode: 'percent',
           discountDefault: parsedDiscountDefault,
@@ -369,39 +374,38 @@ export default function SettingsPage() {
       <PageScroll>
         <div className="grid grid-cols-1 items-start gap-2 pt-2 pb-3 lg:grid-cols-[minmax(0,1fr)_minmax(380px,560px)]">
           <form id="shop-settings-form" onSubmit={handleSubmit} className="min-w-0 space-y-2">
-            <SetupPageIntro>
-              Day close, tax, discount default, and stock alerts. Shop name, logo and bills are in{' '}
-              <Link to="/templates" onClick={confirmLeaveIfDirty} className="font-medium text-primary hover:underline">
-                Invoice Setup
-              </Link>
-              .
-            </SetupPageIntro>
-
             <EditionReadonly id="shopEdition" />
 
             <SetupPanel
               title="General"
-              description="Day close, customers, tax, default discount %, and batch & expiry."
+              description="How sales work day to day — close the day, customers, quotes, tax, and stock rules."
             >
               <div>
                 <SetupToggleRow
                   id="enableDayClose"
                   label="Day close"
-                  hint="Cashier counts the drawer and closes the business day"
+                  hint="End-of-day drawer count and close"
                   checked={enableDayClose}
                   onCheckedChange={setEnableDayClose}
                 />
                 <SetupToggleRow
                   id="enableCustomers"
                   label="Customer master"
-                  hint="Off = hide Customers page; POS only writes a name on the bill (not saved). Credit sales need this on."
+                  hint="Saved customers & credit. Off = name on bill only"
                   checked={enableCustomers}
                   onCheckedChange={setEnableCustomers}
                 />
                 <SetupToggleRow
+                  id="enableQuotations"
+                  label="Quotations"
+                  hint="Estimates that convert to a sale"
+                  checked={enableQuotations}
+                  onCheckedChange={setEnableQuotations}
+                />
+                <SetupToggleRow
                   id="taxEnabled"
                   label="Tax on bills"
-                  hint="Shows a tax line on printed bills after discount"
+                  hint="Tax line on bills after discount"
                   checked={taxEnabled}
                   onCheckedChange={setTaxEnabled}
                 />
@@ -410,8 +414,8 @@ export default function SettingsPage() {
                   label="Batch & expiry on items"
                   hint={
                     batchLockedOn
-                      ? `Required for ${shopTypeLabel(shopEdition)} — cannot turn off in this installer`
-                      : 'Turn on to track batch/expiry and block bad sales'
+                      ? `Locked on for ${shopTypeLabel(shopEdition)}`
+                      : 'Track batch/expiry and block bad sales'
                   }
                   checked={batchLockedOn ? true : showBatchExpiry}
                   onCheckedChange={batchLockedOn ? () => undefined : setShowBatchExpiry}
