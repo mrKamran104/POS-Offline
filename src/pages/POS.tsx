@@ -33,6 +33,8 @@ import {
   getPack,
   normalizePosQty,
   qtyStep,
+  exceedsStockCap,
+  maxQtyForSaleUnit,
 } from '@/lib/posLooseCart';
 import { cartUnitsReserved, formatSaleQtyLabel, productAfterCartReservation, stripPriceToTabletPrice } from '@/lib/looseStock';
 import { formatStripQtyHint } from '@/lib/packQty';
@@ -509,11 +511,13 @@ export default function POS() {
 
       const stripPrice = getUnitPrice(product, priceMode);
       const unitPrice = unitPriceForSale(stripPrice, saleUnit, pack);
-      const addQty = initialAddQty(qty, saleUnit, pack, stockCap);
-      if (addQty <= 0) return;
 
       const batchId = batch?.id;
       const batchNo = batch?.batchNo;
+      const availLabel = (tabs: number) =>
+        pack && pack > 1
+          ? `Available: ${tabs} tabs (${maxQtyForSaleUnit(tabs, saleUnit, pack)} ${saleUnit === 'strip' ? 'str' : 'tab'})`
+          : `Available: ${tabs}`;
 
       setCart((prev) => {
         const existing = prev.find(
@@ -525,11 +529,19 @@ export default function POS() {
             (item.saleUnit || defaultSaleUnit(product)) === saleUnit
         );
         if (existing) {
-          const nextQty = existing.quantity + addQty;
-          if (nextQty > stockCap) {
+          const reservedExcl = cartUnitsReserved(
+            prev.filter((item) => item.lineId !== existing.lineId),
+            product
+          );
+          const avail = Math.max(0, stockCap - reservedExcl);
+          const nextQty =
+            pack && pack > 1
+              ? normalizePosQty(existing.quantity + (qty || 1), avail, saleUnit, pack)
+              : Math.min(avail, existing.quantity + Math.max(1, Math.floor(qty || 1)));
+          if (nextQty <= existing.quantity + 1e-9) {
             toast({
               title: 'Insufficient stock',
-              description: pack && pack > 1 ? `Available: ${stockCap} tabs` : `Available: ${stockCap}`,
+              description: availLabel(avail),
               variant: 'destructive',
             });
             return prev;
@@ -547,10 +559,14 @@ export default function POS() {
               : item
           );
         }
-        if (addQty > stockCap) {
+
+        const reservedExcl = cartUnitsReserved(prev, product);
+        const avail = Math.max(0, stockCap - reservedExcl);
+        const addQty = initialAddQty(qty, saleUnit, pack, avail);
+        if (addQty <= 0 || exceedsStockCap(addQty, saleUnit, pack, avail)) {
           toast({
-            title: 'Insufficient stock',
-            description: pack && pack > 1 ? `Available: ${stockCap} tabs` : `Available: ${stockCap}`,
+            title: avail < 1 ? 'Out of stock' : 'Insufficient stock',
+            description: availLabel(avail),
             variant: 'destructive',
           });
           return prev;
@@ -595,11 +611,11 @@ export default function POS() {
         const detail: string[] = [];
         if (batch?.batchNo) detail.push(`Batch ${batch.batchNo}`);
         if (chip) detail.push(`Exp ${chip.label}`);
-        detail.push(
+        const added =
           pack && pack > 1
-            ? formatSaleQtyLabel(addQty, saleUnit, pack)
-            : `${addQty} × ${formatMoney(unitPrice)}`
-        );
+            ? formatSaleQtyLabel(Math.max(1, qty || 1), saleUnit, pack)
+            : `${Math.max(1, qty || 1)} × ${formatMoney(unitPrice)}`;
+        detail.push(added);
         toast({
           title: (product.genericName || product.name).slice(0, 48),
           description: detail.join(' · '),
@@ -741,11 +757,16 @@ export default function POS() {
     const pack = getPack(product);
     const saleUnit = line.saleUnit || defaultSaleUnit(product);
     const stockCap = stockCapForLine(product, undefined, pack);
+    const reservedOthers = cartUnitsReserved(
+      cart.filter((item) => (item.lineId || item.productId) !== lineId),
+      product
+    );
+    const availableTablets = Math.max(0, stockCap - reservedOthers);
     const minQ = minLineQty(saleUnit, pack);
     const rawQty =
       pack && pack > 1
-        ? normalizePosQty(nextQty, stockCap, saleUnit, pack)
-        : Math.max(0, Math.min(stockCap, Math.floor(nextQty)));
+        ? normalizePosQty(nextQty, availableTablets, saleUnit, pack)
+        : Math.max(0, Math.min(availableTablets, Math.floor(nextQty)));
     // Floor at min qty — do not auto-remove; use trash / Delete to clear the line
     const qty = Math.max(minQ, rawQty);
     setCart((prev) =>
@@ -768,7 +789,20 @@ export default function POS() {
     const from = line.saleUnit || 'loose';
     const target = from === 'loose' ? 'strip' : 'loose';
     const stripCatalog = getUnitPrice(product!, priceMode);
-    const converted = convertSaleUnit(line, product!, stripCatalog, target, pack);
+    const stockCap = stockCapForLine(product!, undefined, pack);
+    const reservedOthers = cartUnitsReserved(
+      cart.filter((item) => (item.lineId || item.productId) !== lineId),
+      product!
+    );
+    const availableTablets = Math.max(0, stockCap - reservedOthers);
+    const converted = convertSaleUnit(
+      line,
+      product!,
+      stripCatalog,
+      target,
+      pack,
+      availableTablets
+    );
     setCart((prev) =>
       prev.map((item) =>
         (item.lineId || item.productId) === lineId ? { ...item, ...converted } : item

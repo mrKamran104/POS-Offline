@@ -6,9 +6,16 @@ import {
   batchTabletsAvailable,
   stripPriceToTabletPrice,
   lineTotal,
+  saleQtyToTablets,
   type SaleUnit,
 } from '@/lib/looseStock';
-import { normalizePosQty, qtyStep, tabletsFromStripQty, stripQtyFromTablets } from '@/lib/packQty';
+import {
+  normalizePosQty,
+  maxQtyForSaleUnit,
+  qtyStep,
+  tabletsFromStripQty,
+  stripQtyFromTablets,
+} from '@/lib/packQty';
 
 export function getPack(product: Product | undefined): number | null {
   return resolvePackQty(product);
@@ -18,6 +25,7 @@ export function defaultSaleUnit(product: Product): SaleUnit {
   return isLooseCapableProduct(product) ? 'loose' : 'strip';
 }
 
+/** Tablet (or plain unit) stock available for a line — full on-hand, not cart-adjusted. */
 export function stockCapForLine(
   product: Product,
   batch: ProductBatch | undefined,
@@ -44,12 +52,12 @@ export function initialAddQty(
   requestedQty: number,
   saleUnit: SaleUnit,
   pack: number | null,
-  stockCap: number
+  stockCapTablets: number
 ): number {
   if (pack && pack > 1) {
     const raw =
       saleUnit === 'loose' ? Math.max(1, requestedQty || 1) : Math.max(1, Math.floor(requestedQty || 1));
-    return normalizePosQty(raw, stockCap, saleUnit, pack);
+    return normalizePosQty(raw, stockCapTablets, saleUnit, pack);
   }
   return Math.max(1, Math.floor(requestedQty || 1));
 }
@@ -57,6 +65,19 @@ export function initialAddQty(
 export function minLineQty(saleUnit: SaleUnit, pack: number | null): number {
   if (pack && pack > 1) return saleUnit === 'loose' ? 1 : 1;
   return 1;
+}
+
+/** True when line qty (in sale unit) exceeds tablet/plain stock cap. */
+export function exceedsStockCap(
+  qty: number,
+  saleUnit: SaleUnit,
+  pack: number | null,
+  stockCapTablets: number
+): boolean {
+  if (pack && pack > 1) {
+    return saleQtyToTablets(qty, saleUnit, pack) > stockCapTablets + 1e-9;
+  }
+  return qty > stockCapTablets;
 }
 
 export function convertSaleUnit(
@@ -70,19 +91,25 @@ export function convertSaleUnit(
   product: Product,
   stripCatalogPrice: number,
   target: SaleUnit,
-  pack: number
+  pack: number,
+  /** Optional tablet stock cap — clamps after unit conversion (strip ↔ tab). */
+  stockCapTablets?: number
 ) {
   const from = line.saleUnit || 'loose';
   const stripCost = Number(product.costPrice) || 0;
   const tabCost = pack > 1 ? stripCost / pack : stripCost;
   if (from === target) {
+    let quantity = line.quantity;
+    if (stockCapTablets != null) {
+      quantity = normalizePosQty(quantity, stockCapTablets, target, pack);
+    }
     return {
       saleUnit: target,
       unitsPerPack: pack,
-      quantity: line.quantity,
+      quantity,
       sellingPrice: line.sellingPrice,
       costPrice: target === 'loose' ? tabCost : stripCost,
-      total: lineTotal(line.quantity, line.sellingPrice),
+      total: lineTotal(quantity, line.sellingPrice),
       rateLocked: line.rateLocked,
     };
   }
@@ -100,6 +127,10 @@ export function convertSaleUnit(
       : stripPriceToTabletPrice(stripCatalogPrice, pack);
   }
 
+  if (stockCapTablets != null) {
+    quantity = normalizePosQty(quantity, stockCapTablets, target, pack);
+  }
+
   return {
     saleUnit: target,
     unitsPerPack: pack,
@@ -110,4 +141,11 @@ export function convertSaleUnit(
   };
 }
 
-export { qtyStep, normalizePosQty, tabletsFromStripQty, stripQtyFromTablets };
+export {
+  qtyStep,
+  normalizePosQty,
+  maxQtyForSaleUnit,
+  tabletsFromStripQty,
+  stripQtyFromTablets,
+  saleQtyToTablets,
+};

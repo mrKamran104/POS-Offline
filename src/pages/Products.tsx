@@ -53,7 +53,6 @@ import {
   Upload,
 } from 'lucide-react';
 import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
-import { createAfterDemoMutex } from '@/lib/demoCleared';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
@@ -624,10 +623,7 @@ export default function Products() {
         void loadCategories();
         void loadCompanies();
       } else {
-        const created = await createAfterDemoMutex(
-          () => api.createProduct(payload) as Promise<Product>,
-          toast
-        );
+        const created = (await api.createProduct(payload)) as Product;
         mergeProducts([created]);
         toast({ title: 'Item saved', description: payload.name });
         handleClear();

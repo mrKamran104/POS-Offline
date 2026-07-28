@@ -142,30 +142,11 @@ export const api = {
     currencySymbol?: string;
     timezone?: string;
     shopType?: string;
-    loadDemo?: boolean;
   }) {
     return fetchAPI('/auth/setup', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-  },
-
-  async getDemoStatus() {
-    return fetchAPI('/demo/status') as Promise<{
-      loaded: boolean;
-      productCount: number;
-      customerCount: number;
-      supplierCount: number;
-      invoiceCount?: number;
-    }>;
-  },
-
-  async seedDemoCatalog() {
-    return fetchAPI('/demo/seed', { method: 'POST' });
-  },
-
-  async clearDemoCatalog() {
-    return fetchAPI('/demo/clear', { method: 'POST' });
   },
 
   async me() {

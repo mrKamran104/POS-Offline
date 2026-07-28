@@ -36,20 +36,40 @@ export function formatStripQtyHint(
 
 export function normalizePosQty(
   nextQty: number,
-  stockCap: number,
+  /** When packQty > 1 this is always total tablets available (strips*pack + loose). */
+  stockCapTablets: number,
   saleUnit: 'strip' | 'loose',
   packQty: number
 ): number {
-  if (packQty > 1 && (saleUnit === 'loose' || saleUnit === 'strip')) {
-    const raw =
-      saleUnit === 'loose'
-        ? Math.round(Math.max(0, nextQty) * 100) / 100
-        : Math.round(Math.max(0, nextQty) * 1000) / 1000;
-    return Math.min(stockCap, raw);
+  if (packQty > 1 && saleUnit === 'loose') {
+    const raw = Math.round(Math.max(0, nextQty) * 100) / 100;
+    return Math.min(stockCapTablets, raw);
+  }
+  if (packQty > 1 && saleUnit === 'strip') {
+    // Cart qty is in strips; stockCap is in tablets — convert before clamping.
+    const maxStrips = Math.round((Math.max(0, stockCapTablets) / packQty) * 1000) / 1000;
+    const raw = Math.round(Math.max(0, nextQty) * 1000) / 1000;
+    return Math.min(maxStrips, raw);
   }
   const raw = Math.max(0, Math.floor(nextQty));
-  return Math.min(stockCap, raw);
+  return Math.min(stockCapTablets, raw);
 }
+
+/** Max sellable qty in the line's sale unit given tablet (or plain) stock. */
+export function maxQtyForSaleUnit(
+  stockCapTablets: number,
+  saleUnit: 'strip' | 'loose',
+  packQty: number | null
+): number {
+  if (packQty && packQty > 1) {
+    if (saleUnit === 'strip') {
+      return Math.round((Math.max(0, stockCapTablets) / packQty) * 1000) / 1000;
+    }
+    return Math.max(0, stockCapTablets);
+  }
+  return Math.max(0, Math.floor(stockCapTablets));
+}
+
 
 export function qtyStep(saleUnit: 'strip' | 'loose', packQty: number): number {
   if (packQty <= 1) return 1;

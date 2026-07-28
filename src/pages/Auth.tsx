@@ -17,7 +17,6 @@ import { getBuiltEdition } from '@/lib/shopType';
 import { EditionReadonly } from '@/components/setup/EditionReadonly';
 import { z } from 'zod';
 import { cn } from '@/lib/utils';
-import { Switch } from '@/components/ui/switch';
 
 const loginSchema = z.object({
   email: z.string().email('Please enter a valid email'),
@@ -137,7 +136,6 @@ export default function Auth() {
   const [fullName, setFullName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [shopPhone, setShopPhone] = useState('');
-  const [loadDemo, setLoadDemo] = useState(true);
   const [setupStep, setSetupStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -268,7 +266,6 @@ export default function Auth() {
         currencySymbol: DEFAULT_CURRENCY,
         timezone: DEFAULT_TIMEZONE,
         shopType: getBuiltEdition(),
-        loadDemo,
       });
 
       const { error } = await signIn(email, password);
@@ -284,9 +281,7 @@ export default function Auth() {
 
       toast({
         title: 'Shop ready',
-        description: loadDemo
-          ? 'Demo catalog loaded — open POS to try a sale.'
-          : 'You can add items from Products.',
+        description: 'You can add items from Products.',
       });
     } catch (error: unknown) {
       notifyError(error, 'Setup Failed', 'Failed to complete setup');
@@ -395,20 +390,15 @@ export default function Auth() {
             {setupStep === 3 && (
               <>
                 <p className="text-xs text-muted-foreground pb-1">
-                  Sample catalog fills Products so POS is not empty. Clear anytime from Settings.
+                  After sign-in, add products from Products. Configure the receipt printer later under
+                  Templates.
                 </p>
-                <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2.5">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold">Load demo catalog</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      ~20 items, 2 customers, 1 supplier (marked Demo)
-                    </p>
-                  </div>
-                  <Switch checked={loadDemo} onCheckedChange={setLoadDemo} />
+                <div className="rounded-md border bg-muted/30 px-3 py-2.5 text-sm">
+                  <p className="font-semibold">Ready to finish</p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    No sample catalog is loaded — start with your own items.
+                  </p>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Receipt printer: configure later under Templates after you sign in.
-                </p>
               </>
             )}
 

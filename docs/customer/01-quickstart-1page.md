@@ -18,7 +18,7 @@
 |------|----------------|
 | 1 | Admin name, email, password |
 | 2 | Shop name, currency, timezone |
-| 3 | Optional: load **demo items** (practice), or skip |
+| 3 | Confirm ready — then add your own products |
 
 Login with the admin account you just created.  
 Add cashiers later under **Shop Accounts** (max 4 cashiers + 1 admin).

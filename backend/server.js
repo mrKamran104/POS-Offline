@@ -102,15 +102,6 @@ import {
   applyManagerPinToTemplate,
 } from './managerPin.js';
 import { validateSaleItemExpiry, describeExpiryOverrideItem } from './saleExpiry.js';
-import {
-  clearDemoCatalog,
-  refuseLiveCreateIfDemoLoaded,
-  getDemoStatus,
-  isDemoCustomerPayload,
-  isDemoProductPayload,
-  isDemoSupplierPayload,
-  seedDemoCatalog,
-} from './demoSeed.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -404,7 +395,7 @@ app.post('/api/auth/register', (req, res) => {
 });
 
 /**
- * First-run setup: create admin + shop profile + optional demo catalog.
+ * First-run setup: create admin + shop profile.
  * Only when no admin exists yet.
  */
 app.post('/api/auth/setup', (req, res) => {
@@ -423,7 +414,6 @@ app.post('/api/auth/setup', (req, res) => {
       address = '',
       currencySymbol = 'Rs',
       timezone = 'Asia/Karachi',
-      loadDemo = true,
     } = req.body || {};
 
     if (!email || !password || !fullName) {
@@ -445,7 +435,7 @@ app.post('/api/auth/setup', (req, res) => {
     const id = uuidv4();
     const { hash: passwordHash, salt: passwordSalt } = hashPassword(password);
 
-    const apply = db.transaction(() => {
+    db.transaction(() => {
       db.prepare(
         'INSERT INTO users (id, email, password_hash, password_salt, full_name, role) VALUES (?, ?, ?, ?, ?, ?)'
       ).run(id, email, passwordHash, passwordSalt, fullName, 'admin');
@@ -482,22 +472,15 @@ app.post('/api/auth/setup', (req, res) => {
           settings.id
         );
       }
+    })();
 
-      let demo = null;
-      if (loadDemo) {
-        demo = seedDemoCatalog(db);
-      }
-      return demo;
-    });
-
-    const demo = apply();
     const created = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
     const session = createSession(id);
     writeAudit(db, { user: created }, {
       action: 'create',
       entity: 'user',
       entityId: id,
-      summary: `First-run setup: admin ${email}${loadDemo ? ' + demo catalog' : ''}`,
+      summary: `First-run setup: admin ${email}`,
     });
 
     res.status(201).json({
@@ -505,56 +488,7 @@ app.post('/api/auth/setup', (req, res) => {
       token: session.token,
       expiresAt: session.expiresAt,
       loginAt: session.createdAt,
-      demo,
     });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.get('/api/demo/status', attachUser, requireAdmin, (req, res) => {
-  try {
-    res.json(getDemoStatus(db));
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.post('/api/demo/seed', attachUser, requireAdmin, (req, res) => {
-  try {
-    const result = seedDemoCatalog(db);
-    if (result.refused) {
-      return res.status(400).json({
-        code: 'LIVE_DATA_BLOCKS_DEMO',
-        error: result.reason || 'Demo seed blocked',
-        ...result,
-      });
-    }
-    writeAudit(db, req, {
-      action: 'create',
-      entity: 'demo_catalog',
-      summary: result.alreadyLoaded ? 'Demo catalog already present' : 'Loaded demo catalog',
-      meta: result,
-    });
-    res.json(result);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-app.post('/api/demo/clear', attachUser, requireAdmin, (req, res) => {
-  try {
-    const result = clearDemoCatalog(db);
-    if (!result.cleared && result.reason && result.reason !== 'No demo data loaded') {
-      return res.status(400).json({ error: result.reason, ...result });
-    }
-    writeAudit(db, req, {
-      action: 'delete',
-      entity: 'demo_catalog',
-      summary: result.cleared ? 'Cleared demo catalog' : result.reason || 'Clear demo',
-      meta: result,
-    });
-    res.json(result);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1030,14 +964,6 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
       if (clash) {
         return res.status(400).json({ error: `Alternate barcode already used by ${clash.sku}` });
       }
-    }
-
-    const demoBlock = refuseLiveCreateIfDemoLoaded(
-      db,
-      isDemoProductPayload({ name: nameVal, sku: skuVal, description })
-    );
-    if (demoBlock) {
-      return res.status(409).json(demoBlock);
     }
 
     const id = uuidv4();
@@ -1519,13 +1445,6 @@ app.post('/api/suppliers', attachUser, requireAction('suppliers.create'), (req, 
       .get(nameTrim);
     if (dupName) {
       return res.status(400).json({ error: 'A supplier with this name already exists' });
-    }
-    const demoBlock = refuseLiveCreateIfDemoLoaded(
-      db,
-      isDemoSupplierPayload({ name, phone, notes })
-    );
-    if (demoBlock) {
-      return res.status(409).json(demoBlock);
     }
     const opening = Math.max(0, Number(openingBalance) || 0);
     const id = uuidv4();
@@ -2355,10 +2274,6 @@ app.post('/api/customers', attachUser, requireAction('customers.create'), (req, 
     // Note: intentionally no duplicate-name block — many unrelated pharmacy customers
     // legitimately share common names. Phone number is the real uniqueness check above.
 
-    const demoBlock = refuseLiveCreateIfDemoLoaded(db, isDemoCustomerPayload({ name, phone }));
-    if (demoBlock) {
-      return res.status(409).json(demoBlock);
-    }
     const id = uuidv4();
 
     db.prepare(

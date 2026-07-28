@@ -12,7 +12,6 @@ import { Product, Customer, Invoice, ProductReturn, Supplier, Purchase, Purchase
 import { api } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
-import { createAfterDemoMutex } from '@/lib/demoCleared';
 import {
   deductTabletsFromProductCopy,
   resolvePackQty,
@@ -359,9 +358,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
     setSyncStatus('saving');
     setSyncMessage('Saving product…');
     try {
-      const created = await createAfterDemoMutex(
-        () =>
-          api.createProduct({
+      const created = (await api.createProduct({
             name: product.name,
             sku: product.sku,
             barcode: product.barcode,
@@ -378,9 +375,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
             description: product.description,
             batchNo: product.batchNo,
             expiryDate: product.expiryDate ?? null,
-          }) as Promise<Product>,
-        toast
-      );
+          })) as Product;
       mergeProducts([created]);
       flashSaved('Product saved');
     } catch (e) {
@@ -427,18 +422,14 @@ export function POSProvider({ children }: { children: ReactNode }) {
   const addCustomer = async (
     customer: Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>
   ): Promise<Customer> => {
-    const created = await createAfterDemoMutex(
-      () =>
-        api.createCustomer({
-          name: customer.name,
-          email: customer.email,
-          phone: customer.phone,
-          address: customer.address,
-          notes: customer.notes,
-          openingBalance: customer.openingBalance,
-        }) as Promise<Customer>,
-      toast
-    );
+    const created = (await api.createCustomer({
+      name: customer.name,
+      email: customer.email,
+      phone: customer.phone,
+      address: customer.address,
+      notes: customer.notes,
+      openingBalance: customer.openingBalance,
+    })) as Customer;
     setCustomers((prev) => {
       const others = prev.filter((c) => c.id !== created.id);
       return [created, ...others];
@@ -469,19 +460,15 @@ export function POSProvider({ children }: { children: ReactNode }) {
   };
 
   const addSupplier = async (supplier: Omit<Supplier, 'id' | 'createdAt' | 'updatedAt'>) => {
-    await createAfterDemoMutex(
-      () =>
-        api.createSupplier({
-          name: supplier.name,
-          phone: supplier.phone,
-          email: supplier.email,
-          address: supplier.address,
-          company: supplier.company,
-          notes: supplier.notes,
-          openingBalance: supplier.openingBalance,
-        }),
-      toast
-    );
+    await api.createSupplier({
+      name: supplier.name,
+      phone: supplier.phone,
+      email: supplier.email,
+      address: supplier.address,
+      company: supplier.company,
+      notes: supplier.notes,
+      openingBalance: supplier.openingBalance,
+    });
     await fetchSuppliers();
   };
 

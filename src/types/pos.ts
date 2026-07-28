@@ -139,7 +139,7 @@ export interface InvoiceItem {
   productName: string;
   /** Stable line identity (duplicate SKUs / rates on one bill). */
   lineId?: string;
-  /** Optional — helps demo clear / reports match DEMO- skus */
+  /** Optional SKU snapshot on the line */
   sku?: string;
   /** loose = tablets; strip = full strips (when unitsPerPack set) */
   saleUnit?: 'strip' | 'loose';
