@@ -1,4 +1,4 @@
-import { defaultShowBatchExpiry, getBuiltEdition, type ShopType } from '@/lib/shopType';
+import { normalizeShopType, defaultShowBatchExpiry, getBuiltEdition, getShopTypeDefaults, type ShopType } from '@/lib/shopType';
 import { normalizeDiscountMode, type DiscountInputMode } from '@/lib/discount';
 
 export type { DiscountInputMode };
@@ -61,6 +61,11 @@ export interface PrintTemplateConfig {
   lowStockThreshold: number;
   /** When false, Day Close is hidden from nav and POS ignores close status. */
   enableDayClose: boolean;
+  /**
+   * When false, Customers master page is hidden; POS uses bill-only guest name
+   * (not saved to Customer Master). Credit sales require this on.
+   */
+  enableCustomers: boolean;
   /** Add exclusive tax/VAT on (subtotal − discount). */
   taxEnabled: boolean;
   /**
@@ -92,6 +97,7 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   showBatchExpiry: false,
   lowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
   enableDayClose: true,
+  enableCustomers: true,
   taxEnabled: false,
   /** Pharmacy-style default; shops can switch to amount in Settings. */
   discountMode: 'percent',
@@ -198,6 +204,10 @@ export function mergePrintTemplate(
       typeof partial.enableDayClose === 'boolean'
         ? partial.enableDayClose
         : DEFAULT_PRINT_TEMPLATE.enableDayClose,
+    enableCustomers:
+      typeof partial.enableCustomers === 'boolean'
+        ? partial.enableCustomers
+        : getShopTypeDefaults(shopType).enableCustomers ?? DEFAULT_PRINT_TEMPLATE.enableCustomers,
     taxEnabled:
       typeof partial.taxEnabled === 'boolean'
         ? partial.taxEnabled

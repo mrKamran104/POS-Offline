@@ -56,6 +56,7 @@ export function getShopTypeDefaults(shopType = getBuiltEdition()) {
       showBatchExpiry: true,
       expiryWarnDays: 60,
       lowStockThreshold: 15,
+      enableCustomers: false,
     };
   }
   if (type === 'mobile') {
@@ -64,6 +65,7 @@ export function getShopTypeDefaults(shopType = getBuiltEdition()) {
       showBatchExpiry: false,
       expiryWarnDays: 30,
       lowStockThreshold: 5,
+      enableCustomers: true,
     };
   }
   if (type === 'cafe') {
@@ -72,6 +74,7 @@ export function getShopTypeDefaults(shopType = getBuiltEdition()) {
       showBatchExpiry: false,
       expiryWarnDays: 14,
       lowStockThreshold: 10,
+      enableCustomers: true,
     };
   }
   return {
@@ -79,6 +82,7 @@ export function getShopTypeDefaults(shopType = getBuiltEdition()) {
     showBatchExpiry: false,
     expiryWarnDays: 30,
     lowStockThreshold: 10,
+    enableCustomers: true,
   };
 }
 
@@ -92,6 +96,9 @@ export function applyBuiltEditionToTemplate(tpl) {
     tpl.showBatchExpiry = true;
   } else if (tpl.showBatchExpiry === undefined) {
     tpl.showBatchExpiry = defaults.showBatchExpiry;
+  }
+  if (typeof tpl.enableCustomers !== 'boolean') {
+    tpl.enableCustomers = defaults.enableCustomers;
   }
   return tpl;
 }

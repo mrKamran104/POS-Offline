@@ -404,6 +404,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const { canAccessPage } = usePermissions();
   const { settings: invoiceSettings } = useInvoiceSettings();
   const enableDayClose = mergePrintTemplate(invoiceSettings.templateConfig).enableDayClose;
+  const enableCustomers = mergePrintTemplate(invoiceSettings.templateConfig).enableCustomers;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
 
@@ -443,6 +444,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           )
           .filter((item) => {
           if (item.page === 'dayClose' && !enableDayClose) return false;
+          if (item.page === 'customers' && !enableCustomers) return false;
           if (item.page === 'products') {
             return (
               canAccessPage('products') ||
@@ -472,7 +474,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           return canAccessPage(item.page);
         }),
       })).filter((g) => g.items.length > 0),
-    [canAccessPage, enableDayClose]
+    [canAccessPage, enableDayClose, enableCustomers]
   );
 
   const handleLogout = async () => {

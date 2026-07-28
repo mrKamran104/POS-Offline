@@ -86,7 +86,7 @@ export default function Quotations() {
   const { customers, mergeProducts, refreshData } = usePOS();
   const { can } = usePermissions();
   const canOverrideRate = can('discount.apply');
-  const { formatMoney, formatDate, currency, discountMode } = useShopLocale();
+  const { formatMoney, formatDate, currency, discountMode, enableCustomers } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -135,6 +135,10 @@ export default function Quotations() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!enableCustomers) setCustomerId('');
+  }, [enableCustomers]);
 
   const customerName =
     customers.find((c) => c.id === customerId)?.name || walkInName.trim() || 'Walk-in';
@@ -309,8 +313,15 @@ export default function Quotations() {
     }
     setEditingId(q.id);
     setEditingNumber(q.quotationNumber);
-    setCustomerId(q.customerId || '');
-    setWalkInName(q.customerId ? '' : q.customerName === 'Walk-in' ? '' : q.customerName);
+    if (enableCustomers) {
+      setCustomerId(q.customerId || '');
+      setWalkInName(q.customerId ? '' : q.customerName === 'Walk-in' ? '' : q.customerName);
+    } else {
+      setCustomerId('');
+      setWalkInName(
+        q.customerName && q.customerName !== 'Walk-in' ? q.customerName : ''
+      );
+    }
     const quoteSub = (q.items || []).reduce((s, i) => s + (Number(i.total) || 0), 0);
     setDiscount(discountAmountToInput(q.discount || 0, quoteSub, discountMode) || '0');
     setNotes(q.notes || '');
@@ -400,7 +411,9 @@ export default function Quotations() {
     if (convertPay === 'credit' && !convertTarget.customerId) {
       toast({
         title: 'Credit needs a customer',
-        description: 'Edit the quote and pick a customer first.',
+        description: enableCustomers
+          ? 'Edit the quote and pick a customer first.'
+          : 'Turn on Customer master in Settings to use credit sales.',
         variant: 'destructive',
       });
       return;
@@ -618,23 +631,32 @@ export default function Quotations() {
         }
       >
         <div className="p-3 grid grid-cols-2 md:grid-cols-4 gap-2.5">
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs font-semibold">Customer</Label>
-            <AppSelect
-              value={customerId || '__walkin__'}
-              onChange={(v) => setCustomerId(v === '__walkin__' ? '' : v)}
-              options={[
-                { value: '__walkin__', label: 'Walk-in' },
-                ...customers.map((c) => ({ value: c.id, label: c.name })),
-              ]}
-              className="h-9"
-              isSearchable
-            />
-          </div>
-          {!customerId && (
+          {enableCustomers && (
             <div className="flex flex-col gap-1">
-              <Label className="text-xs font-semibold">Name</Label>
-              <Input value={walkInName} onChange={(e) => setWalkInName(e.target.value)} className="h-9" />
+              <Label className="text-xs font-semibold">Customer</Label>
+              <AppSelect
+                value={customerId || '__walkin__'}
+                onChange={(v) => setCustomerId(v === '__walkin__' ? '' : v)}
+                options={[
+                  { value: '__walkin__', label: 'Walk-in' },
+                  ...customers.map((c) => ({ value: c.id, label: c.name })),
+                ]}
+                className="h-9"
+                isSearchable
+              />
+            </div>
+          )}
+          {(enableCustomers ? !customerId : true) && (
+            <div className="flex flex-col gap-1">
+              <Label className="text-xs font-semibold">
+                {enableCustomers ? 'Name' : 'Name on quote'}
+              </Label>
+              <Input
+                value={walkInName}
+                onChange={(e) => setWalkInName(e.target.value)}
+                className="h-9"
+                placeholder={enableCustomers ? undefined : 'Optional'}
+              />
             </div>
           )}
           <div className="relative flex flex-col gap-1">
@@ -1132,7 +1154,9 @@ export default function Quotations() {
                   <AppSelect
                     value={convertPay}
                     onChange={(v) => setConvertPay(v as PaymentMethod)}
-                    options={PAYMENT_METHOD_OPTIONS.map((opt) =>
+                    options={PAYMENT_METHOD_OPTIONS.filter(
+                      (opt) => enableCustomers || opt.id !== 'credit'
+                    ).map((opt) =>
                       opt.id === 'credit'
                         ? {
                             value: opt.id,

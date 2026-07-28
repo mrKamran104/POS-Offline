@@ -30,6 +30,7 @@ export function useShopLocale() {
   const showBatchExpiry = tpl.showBatchExpiry;
   const defaultReorderLevel = tpl.lowStockThreshold;
   const enableDayClose = tpl.enableDayClose;
+  const enableCustomers = tpl.enableCustomers;
 
   return useMemo(
     () => ({
@@ -46,6 +47,8 @@ export function useShopLocale() {
       /** @deprecated alias */
       lowStockThreshold: defaultReorderLevel,
       enableDayClose,
+      /** When false, Customers page hidden; POS uses bill-only guest name. */
+      enableCustomers,
       /** Shop default for discount field: amount (Rs) or percent (%). */
       discountMode: tpl.discountMode,
       /** Prefill on new POS bills (0 = none). */
@@ -75,6 +78,6 @@ export function useShopLocale() {
       subDaysFromKey: (key: string, days: number) => subShopDateKey(key, days),
       nowParts: () => getShopNowParts(timezone),
     }),
-    [settings, loading, updateSettings, refetch, currency, timezone, shopType, showBatchExpiry, defaultReorderLevel, enableDayClose, tpl.discountMode, tpl.discountDefault]
+    [settings, loading, updateSettings, refetch, currency, timezone, shopType, showBatchExpiry, defaultReorderLevel, enableDayClose, enableCustomers, tpl.discountMode, tpl.discountDefault]
   );
 }

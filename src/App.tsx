@@ -14,6 +14,7 @@ import { Layout } from "./components/Layout";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { isDesktopApp } from "./lib/isDesktop";
 import { getDefaultRoute } from "./lib/permissions";
+import { useShopLocale } from "@/hooks/useShopLocale";
 
 const Products = lazy(() => import("./pages/Products"));
 const Customers = lazy(() => import("./pages/Customers"));
@@ -60,6 +61,17 @@ function FullPageFallback() {
 }
 
 /** Keep Layout mounted; only page content suspends / crashes. */
+function CustomersGate({ children }: { children: ReactNode }) {
+  const { enableCustomers, loading } = useShopLocale();
+  if (loading) {
+    return <PageFallback />;
+  }
+  if (!enableCustomers) {
+    return <Navigate to="/pos" replace />;
+  }
+  return <>{children}</>;
+}
+
 function AppPage({ children }: { children: ReactNode }) {
   return (
     <Layout>
@@ -121,7 +133,11 @@ function AppRoutes() {
       } />
       <Route path="/customers" element={
         <ProtectedRoute page={['customers', 'credit', 'agingReport']}>
-          <AppPage><Customers /></AppPage>
+          <AppPage>
+            <CustomersGate>
+              <Customers />
+            </CustomersGate>
+          </AppPage>
         </ProtectedRoute>
       } />
       <Route path="/suppliers" element={

@@ -3773,6 +3773,7 @@ const SETTINGS_ONLY_TEMPLATE_FIELDS = [
   'showBatchExpiry',
   'lowStockThreshold',
   'enableDayClose',
+  'enableCustomers',
   'taxEnabled',
   'taxRatePercent',
   'taxLabel',

@@ -81,6 +81,12 @@ export function sanitizeTemplateConfig(raw) {
   }
   // Edition is build-locked — ignore client shopType overrides
   applyBuiltEditionToTemplate(tpl);
+  if (tpl.enableCustomers !== undefined) {
+    tpl.enableCustomers = Boolean(tpl.enableCustomers);
+  }
+  if (tpl.enableDayClose !== undefined) {
+    tpl.enableDayClose = Boolean(tpl.enableDayClose);
+  }
   if (tpl.discountMode !== undefined) {
     tpl.discountMode = tpl.discountMode === 'percent' ? 'percent' : 'amount';
   }

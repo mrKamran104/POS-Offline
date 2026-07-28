@@ -45,6 +45,7 @@ export default function SettingsPage() {
   const [showBatchExpiry, setShowBatchExpiry] = useState(true);
   const [lowStockThreshold, setLowStockThreshold] = useState(String(DEFAULT_LOW_STOCK_THRESHOLD));
   const [enableDayClose, setEnableDayClose] = useState(true);
+  const [enableCustomers, setEnableCustomers] = useState(true);
   const [taxEnabled, setTaxEnabled] = useState(false);
   const [discountDefault, setDiscountDefault] = useState('');
   const [taxRatePercent, setTaxRatePercent] = useState('0');
@@ -86,6 +87,7 @@ export default function SettingsPage() {
       showBatchExpiry: tpl.showBatchExpiry,
       lowStockThreshold: String(tpl.lowStockThreshold),
       enableDayClose: tpl.enableDayClose,
+      enableCustomers: tpl.enableCustomers,
       taxEnabled: tpl.taxEnabled,
       discountDefault: (tpl.discountDefault ?? 0) > 0 ? String(tpl.discountDefault) : '',
       taxRatePercent: String(tpl.taxRatePercent),
@@ -103,6 +105,7 @@ export default function SettingsPage() {
       showBatchExpiry !== savedSnapshot.showBatchExpiry ||
       lowStockThreshold !== savedSnapshot.lowStockThreshold ||
       enableDayClose !== savedSnapshot.enableDayClose ||
+      enableCustomers !== savedSnapshot.enableCustomers ||
       taxEnabled !== savedSnapshot.taxEnabled ||
       (discountDefault.trim() || '') !== (savedSnapshot.discountDefault || '') ||
       taxRateDirty ||
@@ -116,6 +119,7 @@ export default function SettingsPage() {
     showBatchExpiry,
     lowStockThreshold,
     enableDayClose,
+    enableCustomers,
     taxEnabled,
     discountDefault,
     taxRatePercent,
@@ -133,6 +137,7 @@ export default function SettingsPage() {
     setShowBatchExpiry(tpl.showBatchExpiry);
     setLowStockThreshold(String(tpl.lowStockThreshold));
     setEnableDayClose(tpl.enableDayClose);
+    setEnableCustomers(tpl.enableCustomers);
     setTaxEnabled(tpl.taxEnabled);
     // Settings only configures a default % — amount mode is not offered here.
     setDiscountDefault(
@@ -240,6 +245,7 @@ export default function SettingsPage() {
           showBatchExpiry: getBuiltEdition() === 'pharmacy' ? true : showBatchExpiry,
           lowStockThreshold: parsedThreshold,
           enableDayClose,
+          enableCustomers,
           taxEnabled,
           discountMode: 'percent',
           discountDefault: parsedDiscountDefault,
@@ -375,7 +381,7 @@ export default function SettingsPage() {
 
             <SetupPanel
               title="General"
-              description="Day close, tax, default discount %, and batch & expiry."
+              description="Day close, customers, tax, default discount %, and batch & expiry."
             >
               <div>
                 <SetupToggleRow
@@ -384,6 +390,13 @@ export default function SettingsPage() {
                   hint="Cashier counts the drawer and closes the business day"
                   checked={enableDayClose}
                   onCheckedChange={setEnableDayClose}
+                />
+                <SetupToggleRow
+                  id="enableCustomers"
+                  label="Customer master"
+                  hint="Off = hide Customers page; POS only writes a name on the bill (not saved). Credit sales need this on."
+                  checked={enableCustomers}
+                  onCheckedChange={setEnableCustomers}
                 />
                 <SetupToggleRow
                   id="taxEnabled"

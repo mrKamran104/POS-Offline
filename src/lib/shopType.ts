@@ -92,7 +92,7 @@ export function resolveShowBatchExpiry(tpl: Pick<PrintTemplateConfig, 'shopType'
 
 export function getShopTypeDefaults(shopType: ShopType = getBuiltEdition()): Pick<
   PrintTemplateConfig,
-  'shopType' | 'showBatchExpiry' | 'expiryWarnDays' | 'lowStockThreshold'
+  'shopType' | 'showBatchExpiry' | 'expiryWarnDays' | 'lowStockThreshold' | 'enableCustomers'
 > {
   const type = normalizeShopType(shopType);
   if (type === 'pharmacy') {
@@ -101,6 +101,7 @@ export function getShopTypeDefaults(shopType: ShopType = getBuiltEdition()): Pic
       showBatchExpiry: true,
       expiryWarnDays: 60,
       lowStockThreshold: 15,
+      enableCustomers: false,
     };
   }
   if (type === 'mobile') {
@@ -109,6 +110,7 @@ export function getShopTypeDefaults(shopType: ShopType = getBuiltEdition()): Pic
       showBatchExpiry: false,
       expiryWarnDays: 30,
       lowStockThreshold: 5,
+      enableCustomers: true,
     };
   }
   if (type === 'cafe') {
@@ -117,6 +119,7 @@ export function getShopTypeDefaults(shopType: ShopType = getBuiltEdition()): Pic
       showBatchExpiry: false,
       expiryWarnDays: 14,
       lowStockThreshold: 10,
+      enableCustomers: true,
     };
   }
   return {
@@ -124,6 +127,7 @@ export function getShopTypeDefaults(shopType: ShopType = getBuiltEdition()): Pic
     showBatchExpiry: false,
     expiryWarnDays: 30,
     lowStockThreshold: 10,
+    enableCustomers: true,
   };
 }
 
