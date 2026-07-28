@@ -1,6 +1,6 @@
 /** Keep in sync with src/lib/fieldLimits.ts */
 import { UPLOADED_LOGO_URL } from './logoStorage.js';
-import { defaultShowBatchExpiry, applyBuiltEditionToTemplate } from './shopType.js';
+import { defaultShowBatchExpiry, applyShopTypeDefaults } from './shopType.js';
 
 export const PRINT_FIELD_LIMITS = {
   companyName: 48,
@@ -79,8 +79,8 @@ export function sanitizeTemplateConfig(raw) {
   } else if (tpl.shopType !== undefined) {
     tpl.showBatchExpiry = defaultShowBatchExpiry(tpl.shopType);
   }
-  // Edition is build-locked — ignore client shopType overrides
-  applyBuiltEditionToTemplate(tpl);
+  // Shop type is chosen once at setup — fill any missing defaults, never override an explicit value.
+  applyShopTypeDefaults(tpl);
   if (tpl.enableCustomers !== undefined) {
     tpl.enableCustomers = Boolean(tpl.enableCustomers);
   }

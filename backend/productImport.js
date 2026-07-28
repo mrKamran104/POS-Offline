@@ -6,11 +6,7 @@ import { getDefaultReorderLevel } from './stockAlerts.js';
 import { writeAudit } from './audit.js';
 import { resolveUnitsPerPack } from './looseStock.js';
 import { nextPrefixedNumber } from './phoneNormalize.js';
-import {
-  normalizeModelKey,
-  parseCompatibleModels,
-  stringifyCompatibleModels,
-} from './productUnits.js';
+import { normalizeModelKey, stringifyCompatibleModels } from './productUnits.js';
 
 function insertOpeningAdjustment(db, { uuidv4, productId, productName, qtyDelta, looseDelta, notes, reason }) {
   const strips = Number(qtyDelta) || 0;
@@ -494,6 +490,18 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
               : existing.wholesale_price ?? 0
             : existing.wholesale_price ?? 0;
 
+          const trackImeiOn =
+            row.trackImei != null ? row.trackImei : Boolean(Number(existing.track_imei));
+          const modelKeyToStore = row.present?.modelKey
+            ? row.modelKey || ''
+            : existing.model_key || '';
+          const compatibleToStore = row.present?.compatibleModels
+            ? row.compatibleModels || '[]'
+            : existing.compatible_models || '[]';
+          const stockFinal = trackImeiOn ? prevStock : stockToStore;
+          const looseFinal = trackImeiOn ? 0 : looseToStore;
+          const packFinal = trackImeiOn ? 0 : packToStore > 1 ? packToStore : 0;
+
           updateStmt.run(
             row.name,
             mergeText(row.present?.barcode, row.barcode, existing.barcode),
@@ -502,17 +510,20 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
             mergeText(row.present?.company, row.company, existing.company),
             mergeText(row.present?.genericName, row.genericName, existing.generic_name),
             mergeText(row.present?.packSize, row.packSize, existing.pack_size),
-            packToStore > 1 ? packToStore : 0,
-            looseToStore,
+            packFinal,
+            looseFinal,
             costToStore,
             row.sellingPrice != null ? row.sellingPrice : existing.selling_price,
             wholesaleToStore,
-            stockToStore,
+            stockFinal,
             reorderLevel,
             mergeText(row.present?.category, row.category, existing.category),
             mergeText(row.present?.location, row.location, existing.location),
             mergeText(row.present?.batchNo, row.batchNo, existing.batch_no),
             row.present?.expiryDate ? row.expiryDate : existing.expiry_date ?? null,
+            trackImeiOn ? 1 : 0,
+            modelKeyToStore,
+            compatibleToStore,
             existing.id
           );
 
@@ -597,7 +608,8 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
           });
           continue;
         }
-        if (batchMode && (stock > 0 || looseQty > 0) && !row.expiryDate) {
+        const trackImeiOn = row.trackImei === true;
+        if (!trackImeiOn && batchMode && (stock > 0 || looseQty > 0) && !row.expiryDate) {
           result.errors.push({
             rowNum: row.rowNum,
             message: 'Expiry date required when opening stock is entered (batch mode)',
@@ -613,6 +625,11 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
 
         const createCost = allowCost ? row.costPrice ?? 0 : 0;
         const createWholesale = allowCost ? row.wholesalePrice ?? 0 : 0;
+        const modelKeyVal = row.modelKey || '';
+        const compatibleVal = row.compatibleModels || '[]';
+        const stockVal = trackImeiOn ? 0 : stock;
+        const looseVal = trackImeiOn ? 0 : looseQty;
+        const packVal = trackImeiOn ? 0 : unitsPerPack > 1 ? unitsPerPack : 0;
 
         insertStmt.run(
           id,
@@ -624,38 +641,41 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
           row.company || '',
           row.genericName || '',
           packSize,
-          unitsPerPack > 1 ? unitsPerPack : 0,
-          looseQty,
+          packVal,
+          looseVal,
           createCost,
           row.sellingPrice ?? 0,
           createWholesale,
-          stock,
+          stockVal,
           reorderLevel,
           0,
           row.category || '',
           row.location || '',
           null,
           row.batchNo || '',
-          row.expiryDate || null
+          row.expiryDate || null,
+          trackImeiOn ? 1 : 0,
+          modelKeyVal,
+          compatibleVal
         );
 
-        if (batchMode && (stock > 0 || looseQty > 0)) {
+        if (!trackImeiOn && batchMode && (stockVal > 0 || looseVal > 0)) {
           addBatchStock(db, {
             productId: id,
             batchNo: row.batchNo || '',
             expiryDate: row.expiryDate || null,
-            quantity: stock,
-            looseQty,
+            quantity: stockVal,
+            looseQty: looseVal,
             costPrice: createCost,
           });
         }
-        if (stock > 0 || looseQty > 0) {
+        if (!trackImeiOn && (stockVal > 0 || looseVal > 0)) {
           insertOpeningAdjustment(db, {
             uuidv4,
             productId: id,
             productName: row.name,
-            qtyDelta: stock,
-            looseDelta: unitsPerPack > 1 ? looseQty : 0,
+            qtyDelta: stockVal,
+            looseDelta: packVal > 1 ? looseVal : 0,
             notes: 'Opening stock from import',
             reason: 'opening',
           });

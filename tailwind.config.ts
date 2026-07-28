@@ -6,9 +6,8 @@ const root = __dirname;
 export default {
   darkMode: ["class"],
   content: [
-    path.join(root, "packages/core/src/**/*.{ts,tsx}"),
-    path.join(root, "apps/*/src/**/*.{ts,tsx}"),
-    path.join(root, "apps/*/index.html"),
+    path.join(root, "src/**/*.{ts,tsx}"),
+    path.join(root, "index.html"),
   ],
   prefix: "",
   theme: {

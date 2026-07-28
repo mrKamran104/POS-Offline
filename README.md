@@ -4,13 +4,11 @@ A complete Point of Sale (POS) system built with Express.js backend and SQLite d
 
 ## Architecture
 
-- **Monorepo**: `packages/core` (UI), `apps/{general,pharmacy,mobile}` (edition entries), shared `backend` + `electron`
-- **Frontend**: React + TypeScript + Vite + Tailwind CSS
-- **Backend**: Node.js + Express.js
+- **Frontend**: React + TypeScript + Vite + Tailwind CSS (`src/`), shop type (General / Pharmacy) chosen at first-run setup
+- **Backend**: Node.js + Express.js (`backend/`)
+- **Desktop**: Electron shell (`electron/`)
 - **Database**: SQLite (better-sqlite3)
 - **API**: RESTful API
-
-See [docs/monorepo.md](docs/monorepo.md) for workspace commands.
 
 ## Getting Started
 
@@ -153,20 +151,16 @@ PUT /api/settings/about/:id    - Update about settings
 
 ```
 project/
-├── apps/
-│   ├── general/            # Payilo General Vite app
-│   ├── pharmacy/           # Payilo Pharmacy Vite app
-│   └── mobile/             # Payilo Mobile Vite app
-├── packages/
-│   └── core/src/           # Shared React UI (components, pages, lib)
+├── src/                    # React UI (components, pages, lib)
 ├── backend/
 │   ├── data/
 │   │   └── pos.db          # SQLite database
 │   ├── server.js           # Express server
 │   └── package.json
 ├── electron/               # Desktop shell
-├── package.json            # npm workspaces root
-└── docs/monorepo.md
+├── package.json            # npm workspaces root (backend)
+├── vite.config.ts
+└── index.html
 ```
 
 ## Environment Variables

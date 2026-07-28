@@ -74,7 +74,7 @@ import {
   UPLOADED_LOGO_URL,
 } from './logoStorage.js';
 import { sanitizeInvoiceSettingsBody, sanitizeAboutSettingsBody, sanitizeTemplateConfig } from './printLimits.js';
-import { getShopTypeDefaults, normalizeShopType, getBuiltEdition } from './shopType.js';
+import { getShopTypeDefaults, normalizeShopType, DEFAULT_SHOP_TYPE } from './shopType.js';
 import { isExpiredProduct, expiryBlockMessage, expiryMissingBlockMessage, isMissingExpiry } from './expiry.js';
 import {
   isBatchInventoryEnabled,
@@ -429,6 +429,7 @@ app.post('/api/auth/setup', (req, res) => {
       address = '',
       currencySymbol = 'Rs',
       timezone = 'Asia/Karachi',
+      shopType = DEFAULT_SHOP_TYPE,
     } = req.body || {};
 
     if (!email || !password || !fullName) {
@@ -464,7 +465,7 @@ app.post('/api/auth/setup', (req, res) => {
           templateConfig = {};
         }
       }
-      const type = normalizeShopType(getBuiltEdition());
+      const type = normalizeShopType(shopType);
       const typeDefaults = getShopTypeDefaults(type);
       templateConfig = {
         ...templateConfig,
@@ -3902,7 +3903,30 @@ app.delete('/api/returns/:id', attachUser, requireAction('returns.delete'), (req
 // Get invoice settings
 app.get('/api/settings/invoice', attachUser, (req, res) => {
   try {
-    const settings = db.prepare('SELECT * FROM invoice_settings LIMIT 1').get();
+    let settings = db.prepare('SELECT * FROM invoice_settings LIMIT 1').get();
+    if (!settings) {
+      const type = normalizeShopType(DEFAULT_SHOP_TYPE);
+      const templateConfig = {
+        ...getShopTypeDefaults(type),
+        currencySymbol: 'Rs',
+        timezone: 'Asia/Karachi',
+      };
+      const id = uuidv4();
+      db.prepare(
+        `INSERT INTO invoice_settings
+         (id, company_name, address, phone, email, footer_text, template_config, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`
+      ).run(
+        id,
+        'My Shop',
+        '',
+        '',
+        '',
+        'Thank you for your business!',
+        JSON.stringify(templateConfig)
+      );
+      settings = db.prepare('SELECT * FROM invoice_settings WHERE id = ?').get(id);
+    }
     let templateConfig = {};
     if (settings.template_config) {
       try {

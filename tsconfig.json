@@ -1,18 +1,13 @@
 {
   "files": [],
   "references": [
-    { "path": "./packages/core" },
-    { "path": "./apps/general" },
-    { "path": "./apps/pharmacy" },
-    { "path": "./apps/mobile" },
+    { "path": "./tsconfig.app.json" },
     { "path": "./tsconfig.node.json" }
   ],
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./packages/core/src/*"],
-      "@payilo/core": ["./packages/core/src/main.tsx"],
-      "@payilo/core/*": ["./packages/core/src/*"]
+      "@/*": ["./src/*"]
     },
     "noImplicitAny": false,
     "noUnusedParameters": false,

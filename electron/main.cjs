@@ -48,38 +48,6 @@ function getBackendPaths() {
   };
 }
 
-function readShopEdition() {
-  const candidates = [];
-  try {
-    const { backendDir, distDir } = getBackendPaths();
-    candidates.push(path.join(backendDir, 'edition.json'));
-    candidates.push(path.join(distDir, 'edition.json'));
-  } catch {
-    // paths unavailable before app ready — ignore
-  }
-  candidates.push(path.join(__dirname, '..', 'edition.json'));
-  for (const file of candidates) {
-    try {
-      if (!fs.existsSync(file)) continue;
-      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (data?.edition) return String(data.edition).trim().toLowerCase();
-    } catch {
-      // ignore bad files
-    }
-  }
-  return process.env.SHOP_EDITION || process.env.VITE_SHOP_EDITION || 'general';
-}
-
-function editionWindowTitle(edition) {
-  const map = {
-    general: 'Payilo General',
-    pharmacy: 'Payilo Pharmacy',
-    mobile: 'Payilo Mobile',
-    cafe: 'Payilo Cafe',
-  };
-  return map[edition] || 'Payilo POS';
-}
-
 function startBackend() {
   return new Promise((resolve, reject) => {
     const userData = getUserDataDir();
@@ -103,7 +71,6 @@ function startBackend() {
       return;
     }
 
-    const shopEdition = readShopEdition();
     const backendEnv = {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
@@ -114,7 +81,6 @@ function startBackend() {
       DIST_PATH: distDir,
       ELECTRON_IS_PACKAGED: app.isPackaged ? '1' : '0',
       LICENSE_APP_PEPPER: process.env.LICENSE_APP_PEPPER || license.config.appPepper,
-      SHOP_EDITION: shopEdition,
     };
     // Packaged builds must never inherit a skip flag into the backend child
     if (app.isPackaged) {
@@ -241,7 +207,7 @@ function createWindow() {
     height: 800,
     minWidth: 1024,
     minHeight: 640,
-    title: editionWindowTitle(readShopEdition()),
+    title: 'Payilo POS',
     show: false,
     autoHideMenuBar: true,
     ...(iconPath ? { icon: iconPath } : {}),

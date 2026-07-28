@@ -18,10 +18,8 @@
     "noFallthroughCasesInSwitch": false,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./packages/core/src/*"],
-      "@payilo/core": ["./packages/core/src/main.tsx"],
-      "@payilo/core/*": ["./packages/core/src/*"]
+      "@/*": ["./src/*"]
     }
   },
-  "include": ["packages/core/src", "apps/*/src"]
+  "include": ["src"]
 }

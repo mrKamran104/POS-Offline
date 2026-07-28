@@ -1,10 +1,6 @@
 /** Keep in sync with src/lib/shopType.ts */
 
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-
-export const SHOP_TYPES = ['general', 'pharmacy', 'mobile', 'cafe'];
+export const SHOP_TYPES = ['general', 'pharmacy'];
 export const DEFAULT_SHOP_TYPE = 'general';
 
 export function normalizeShopType(raw) {
@@ -13,42 +9,11 @@ export function normalizeShopType(raw) {
   return SHOP_TYPES.includes(v) ? v : DEFAULT_SHOP_TYPE;
 }
 
-function readEditionJsonNearServer() {
-  try {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const candidates = [
-      path.join(here, 'edition.json'),
-      path.join(here, '..', 'edition.json'),
-      path.join(process.cwd(), 'edition.json'),
-    ];
-    for (const file of candidates) {
-      if (!fs.existsSync(file)) continue;
-      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (data?.edition) return normalizeShopType(data.edition);
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
-/**
- * Edition locked at build / Electron start (`SHOP_EDITION` or edition.json).
- * Not changeable via Settings API.
- */
-export function getBuiltEdition() {
-  const fromEnv = process.env.SHOP_EDITION || process.env.VITE_SHOP_EDITION;
-  if (fromEnv) return normalizeShopType(fromEnv);
-  const fromFile = readEditionJsonNearServer();
-  if (fromFile) return fromFile;
-  return DEFAULT_SHOP_TYPE;
-}
-
 export function defaultShowBatchExpiry(shopType) {
   return normalizeShopType(shopType) === 'pharmacy';
 }
 
-export function getShopTypeDefaults(shopType = getBuiltEdition()) {
+export function getShopTypeDefaults(shopType = DEFAULT_SHOP_TYPE) {
   const type = normalizeShopType(shopType);
   if (type === 'pharmacy') {
     return {
@@ -56,25 +21,9 @@ export function getShopTypeDefaults(shopType = getBuiltEdition()) {
       showBatchExpiry: true,
       expiryWarnDays: 60,
       lowStockThreshold: 15,
+      enableSuppliers: false,
+      enablePurchases: false,
       enableCustomers: false,
-    };
-  }
-  if (type === 'mobile') {
-    return {
-      shopType: 'mobile',
-      showBatchExpiry: false,
-      expiryWarnDays: 30,
-      lowStockThreshold: 5,
-      enableCustomers: true,
-    };
-  }
-  if (type === 'cafe') {
-    return {
-      shopType: 'cafe',
-      showBatchExpiry: false,
-      expiryWarnDays: 14,
-      lowStockThreshold: 10,
-      enableCustomers: true,
     };
   }
   return {
@@ -82,23 +31,31 @@ export function getShopTypeDefaults(shopType = getBuiltEdition()) {
     showBatchExpiry: false,
     expiryWarnDays: 30,
     lowStockThreshold: 10,
+    enableSuppliers: true,
+    enablePurchases: true,
     enableCustomers: true,
   };
 }
 
-/** Force template shopType (and pharmacy batch) to the built edition. */
-export function applyBuiltEditionToTemplate(tpl) {
+/** Fill in shop-type defaults for any fields the client left unset. Never overrides an explicit value. */
+export function applyShopTypeDefaults(tpl) {
   if (!tpl || typeof tpl !== 'object') return tpl;
-  const edition = getBuiltEdition();
-  const defaults = getShopTypeDefaults(edition);
-  tpl.shopType = edition;
-  if (edition === 'pharmacy') {
+  const shopType = normalizeShopType(tpl.shopType);
+  const defaults = getShopTypeDefaults(shopType);
+  tpl.shopType = shopType;
+  if (shopType === 'pharmacy') {
     tpl.showBatchExpiry = true;
   } else if (tpl.showBatchExpiry === undefined) {
     tpl.showBatchExpiry = defaults.showBatchExpiry;
   }
   if (typeof tpl.enableCustomers !== 'boolean') {
     tpl.enableCustomers = defaults.enableCustomers;
+  }
+  if (typeof tpl.enableSuppliers !== 'boolean') {
+    tpl.enableSuppliers = defaults.enableSuppliers;
+  }
+  if (typeof tpl.enablePurchases !== 'boolean') {
+    tpl.enablePurchases = defaults.enablePurchases;
   }
   return tpl;
 }
