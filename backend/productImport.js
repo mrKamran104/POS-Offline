@@ -6,6 +6,11 @@ import { getDefaultReorderLevel } from './stockAlerts.js';
 import { writeAudit } from './audit.js';
 import { resolveUnitsPerPack } from './looseStock.js';
 import { nextPrefixedNumber } from './phoneNormalize.js';
+import {
+  normalizeModelKey,
+  parseCompatibleModels,
+  stringifyCompatibleModels,
+} from './productUnits.js';
 
 function insertOpeningAdjustment(db, { uuidv4, productId, productName, qtyDelta, looseDelta, notes, reason }) {
   const strips = Number(qtyDelta) || 0;
@@ -22,12 +27,12 @@ function insertOpeningAdjustment(db, { uuidv4, productId, productName, qtyDelta,
 }
 
 const HEADER_ALIASES = {
-  name: ['name', 'item name', 'product name', 'medicine', 'brand'],
+  name: ['name', 'item name', 'product name', 'medicine'],
   sku: ['sku', 'item code', 'code', 'itemcode'],
   barcode: ['barcode', 'bar code'],
   barcodeAlt: ['barcode alt', 'barcodealt', 'alt barcode'],
   genericName: ['generic', 'generic name', 'genericname', 'salt'],
-  company: ['company', 'manufacturer', 'mfg', 'brand company'],
+  company: ['company', 'manufacturer', 'mfg', 'brand company', 'brand'],
   packSize: ['pack', 'pack size', 'packsize', 'packing'],
   unit: ['unit', 'uom'],
   category: ['category', 'cat'],
@@ -64,7 +69,21 @@ const HEADER_ALIASES = {
   ],
   looseQty: ['loose', 'loose qty', 'looseqty', 'open tabs', 'open tablets'],
   reorderLevel: ['reorder', 'reorder level'],
+  trackImei: ['track imei', 'track imei (yes/no)', 'imei', 'imei track'],
+  modelKey: ['model key', 'model', 'modelkey'],
+  compatibleModels: ['supported models', 'compatible models', 'fits', 'compatible'],
 };
+
+/** Parse yes/no cell — null means column blank (leave unchanged on upsert). */
+function parseOptionalYesNo(raw) {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase();
+  if (!s) return null;
+  if (['yes', 'y', 'true', '1', 'on'].includes(s)) return true;
+  if (['no', 'n', 'false', '0', 'off'].includes(s)) return false;
+  return null;
+}
 
 function normalizeHeader(h) {
   return String(h || '')
@@ -212,6 +231,9 @@ export function rowsFromCsvText(text) {
     const looseRaw = pickCell(cells, colMap.looseQty);
     const packRaw = pickCell(cells, colMap.unitsPerPack);
     const expiryRaw = pickCell(cells, colMap.expiryDate);
+    const trackImeiRaw = pickCell(cells, colMap.trackImei);
+    const modelKeyRaw = pickCell(cells, colMap.modelKey);
+    const compatibleRaw = pickCell(cells, colMap.compatibleModels);
     rows.push({
       rowNum: r + 1,
       name: pickCell(cells, colMap.name),
@@ -236,6 +258,11 @@ export function rowsFromCsvText(text) {
       expiryProvided: has('expiryDate') && Boolean(expiryRaw),
       expiryInvalid: Boolean(expiryRaw) && !normalizeExpiry(expiryRaw),
       reorderLevel: has('reorderLevel') ? parseOptionalNumber(pickCell(cells, colMap.reorderLevel)) : null,
+      trackImei: has('trackImei') ? parseOptionalYesNo(trackImeiRaw) : null,
+      modelKey: has('modelKey') ? normalizeModelKey(modelKeyRaw) : null,
+      compatibleModels: has('compatibleModels')
+        ? stringifyCompatibleModels(compatibleRaw)
+        : null,
       present: {
         barcode: has('barcode'),
         barcodeAlt: has('barcodeAlt'),
@@ -247,6 +274,9 @@ export function rowsFromCsvText(text) {
         location: has('location'),
         batchNo: has('batchNo'),
         expiryDate: has('expiryDate'),
+        trackImei: has('trackImei'),
+        modelKey: has('modelKey'),
+        compatibleModels: has('compatibleModels'),
       },
     });
   }
@@ -285,8 +315,9 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
       id, name, sku, barcode, barcode_alt, unit, company, generic_name, pack_size,
       units_per_pack, loose_qty,
       cost_price, selling_price, wholesale_price, stock, reorder_level, max_stock,
-      category, location, description, batch_no, expiry_date
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      category, location, description, batch_no, expiry_date,
+      track_imei, model_key, compatible_models
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   const updateStmt = db.prepare(
@@ -294,7 +325,9 @@ export function importProductsFromRows(db, parsedRows, { mode = 'upsert', uuidv4
       name = ?, barcode = ?, barcode_alt = ?, unit = ?, company = ?, generic_name = ?, pack_size = ?,
       units_per_pack = ?, loose_qty = ?,
       cost_price = ?, selling_price = ?, wholesale_price = ?, stock = ?, reorder_level = ?,
-      category = ?, location = ?, batch_no = ?, expiry_date = ?, updated_at = datetime('now')
+      category = ?, location = ?, batch_no = ?, expiry_date = ?,
+      track_imei = ?, model_key = ?, compatible_models = ?,
+      updated_at = datetime('now')
      WHERE id = ?`
   );
 

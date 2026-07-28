@@ -40,7 +40,13 @@ const EDITIONS = {
   },
 };
 
-const BUILDABLE = new Set(['general', 'pharmacy']);
+const BUILDABLE = new Set(['general', 'pharmacy', 'mobile']);
+
+const EDITION_APP = {
+  general: '@payilo/app-general',
+  pharmacy: '@payilo/app-pharmacy',
+  mobile: '@payilo/app-mobile',
+};
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const flags = new Set(process.argv.slice(2).filter((a) => a.startsWith('--')));
@@ -53,12 +59,13 @@ if (!edition || !EDITIONS[edition]) {
 
 if (!BUILDABLE.has(edition) && !flags.has('--allow-stub')) {
   console.error(
-    `Edition "${edition}" is not release-ready yet. Use general|pharmacy, or pass --allow-stub to force.`
+    `Edition "${edition}" is not release-ready yet. Use general|pharmacy|mobile, or pass --allow-stub to force.`
   );
   process.exit(1);
 }
 
 const meta = EDITIONS[edition];
+const appWorkspace = EDITION_APP[edition];
 require('../electron/loadEnv.cjs').loadLicenseEnv();
 
 const env = {
@@ -79,11 +86,11 @@ function writeEditionJson(dir) {
   console.log(`Wrote ${path.relative(root, file)}`);
 }
 
-// Same pipeline as electron:build, with edition env for Vite
+// Same pipeline as electron:build, with edition app Vite build
 run('npm run license:assert-release-env');
 run('npm run packaging:assert');
 run('npm run icons:prepare');
-run('npm run build');
+run(`npm run build -w ${appWorkspace}`);
 run('npm run frontend:assert-dist');
 writeEditionJson(path.join(root, 'dist'));
 run('npm run license:copy-public-key');

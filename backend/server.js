@@ -96,6 +96,21 @@ import {
 } from './batchInventory.js';
 import { getDefaultReorderLevel } from './stockAlerts.js';
 import {
+  normalizeImei,
+  normalizeModelKey,
+  parseCompatibleModels,
+  stringifyCompatibleModels,
+  listProductUnits,
+  addProductUnit,
+  deleteProductUnit,
+  sellProductUnit,
+  findUnitByImei,
+  syncProductStockFromUnits,
+  listDistinctModelKeys,
+  restoreProductUnit,
+  countInStockUnits,
+} from './productUnits.js';
+import {
   attemptManagerPin,
   initManagerPinLockPersist,
   publicTemplateConfig,
@@ -750,6 +765,9 @@ function mapProduct(p) {
     description: p.description,
     batchNo: p.batch_no || '',
     expiryDate: p.expiry_date || null,
+    trackImei: Boolean(Number(p.track_imei)),
+    modelKey: p.model_key || '',
+    compatibleModels: parseCompatibleModels(p.compatible_models),
     createdAt: p.created_at,
     updatedAt: p.updated_at,
   };
@@ -797,6 +815,18 @@ app.get('/api/products/companies', attachUser, (req, res) => {
   }
 });
 
+// Distinct phone model keys (compatible-models picker) — before /products/:id
+app.get('/api/products/model-keys', attachUser, (req, res) => {
+  try {
+    if (!canReadProducts(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    res.json(listDistinctModelKeys(db));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // Get products — optional q / category / limit / offset (paged response when limit set)
 app.get('/api/products', attachUser, (req, res) => {
   try {
@@ -823,14 +853,25 @@ app.get('/api/products', attachUser, (req, res) => {
           OR IFNULL(company,'') LIKE ? COLLATE NOCASE
           OR IFNULL(generic_name,'') LIKE ? COLLATE NOCASE
           OR IFNULL(pack_size,'') LIKE ? COLLATE NOCASE
-          OR IFNULL(location,'') LIKE ? COLLATE NOCASE)`
+          OR IFNULL(location,'') LIKE ? COLLATE NOCASE
+          OR IFNULL(model_key,'') LIKE ? COLLATE NOCASE
+          OR EXISTS (
+            SELECT 1 FROM product_units u
+            WHERE u.product_id = products.id AND u.imei LIKE ? COLLATE NOCASE
+          ))`
       );
       const like = `%${q}%`;
-      params.push(like, like, like, like, like, like, like, like);
+      params.push(like, like, like, like, like, like, like, like, like, like);
     }
     if (category && category !== 'all') {
       where.push(`category = ? COLLATE NOCASE`);
       params.push(category);
+    }
+    const itemType = String(req.query.type || '').trim().toLowerCase();
+    if (itemType === 'phone') {
+      where.push('track_imei = 1');
+    } else if (itemType === 'accessory') {
+      where.push('(track_imei = 0 OR track_imei IS NULL)');
     }
 
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
@@ -900,6 +941,9 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
       description,
       batchNo,
       expiryDate,
+      trackImei,
+      modelKey,
+      compatibleModels,
     } = req.body;
 
     const nameVal = String(name || '').trim();
@@ -908,9 +952,12 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
       return res.status(400).json({ error: 'Item name and item code are required' });
     }
 
-    const looseQtyVal = Math.max(0, Number(looseQty) || 0);
-    const unitsPerPackVal = Math.floor(Number(unitsPerPack) || 0);
-    const stockVal = Math.max(0, Math.floor(Number(stock) || 0));
+    const trackImeiOn = Boolean(trackImei);
+    const modelKeyVal = normalizeModelKey(modelKey);
+    const compatibleModelsJson = stringifyCompatibleModels(compatibleModels);
+    const looseQtyVal = trackImeiOn ? 0 : Math.max(0, Number(looseQty) || 0);
+    const unitsPerPackVal = trackImeiOn ? 0 : Math.floor(Number(unitsPerPack) || 0);
+    const stockVal = trackImeiOn ? 0 : Math.max(0, Math.floor(Number(stock) || 0));
     const canSetCost =
       req.user.role === 'admin' || canPerformAction(req.perms, 'view.costPrice');
     const costVal = canSetCost ? Number(costPrice) || 0 : 0;
@@ -923,7 +970,7 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
     const unitVal = unit || 'Pcs';
     const unitLower = String(unitVal).toLowerCase();
     const stripLike = unitLower === 'strip' || unitLower === 'tablet' || unitLower === 'loose';
-    if (stripLike && unitsPerPackVal < 2) {
+    if (!trackImeiOn && stripLike && unitsPerPackVal < 2) {
       return res.status(400).json({
         error: 'Tablets per strip is required for Strip / Tablet items (e.g. 10).',
       });
@@ -976,8 +1023,9 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
           id, name, sku, barcode, barcode_alt, unit, company, generic_name, pack_size,
           units_per_pack, loose_qty,
           cost_price, selling_price, wholesale_price, stock, reorder_level, max_stock,
-          category, location, description, batch_no, expiry_date
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          category, location, description, batch_no, expiry_date,
+          track_imei, model_key, compatible_models
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         nameVal,
@@ -1000,7 +1048,10 @@ app.post('/api/products', attachUser, requireAction('products.create'), (req, re
         String(location || '').trim(),
         description || null,
         batchNo || '',
-        expiryDate || null
+        expiryDate || null,
+        trackImeiOn ? 1 : 0,
+        modelKeyVal,
+        compatibleModelsJson
       );
 
       if (batchMode && (stockVal > 0 || looseQtyVal > 0)) {
@@ -1119,19 +1170,40 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
         : existing.location || '';
     const description = pick('description');
 
+    const trackImeiOn =
+      req.body.trackImei !== undefined
+        ? Boolean(req.body.trackImei)
+        : Boolean(Number(existing.track_imei));
+    const modelKeyVal =
+      req.body.modelKey !== undefined
+        ? normalizeModelKey(req.body.modelKey)
+        : existing.model_key || '';
+    const compatibleModelsJson =
+      req.body.compatibleModels !== undefined
+        ? stringifyCompatibleModels(req.body.compatibleModels)
+        : existing.compatible_models || '[]';
+
     /** When batches exist, stock/batch qty is managed via Purchases & Stock Adjust — not item master. */
-    const looseQty = hasBatches
-      ? existing.loose_qty
-      : req.body.looseQty !== undefined
-        ? Math.max(0, Number(req.body.looseQty) || 0)
-        : existing.loose_qty;
-    const stock = hasBatches ? existing.stock : pick('stock');
-    const batchNo = hasBatches ? existing.batch_no : pick('batchNo', 'batch_no');
-    const expiryDate = hasBatches
-      ? existing.expiry_date
-      : req.body.expiryDate !== undefined
-        ? req.body.expiryDate || null
-        : existing.expiry_date;
+    /** IMEI phones: stock is derived from product_units. */
+    const looseQty = trackImeiOn
+      ? 0
+      : hasBatches
+        ? existing.loose_qty
+        : req.body.looseQty !== undefined
+          ? Math.max(0, Number(req.body.looseQty) || 0)
+          : existing.loose_qty;
+    let stock = trackImeiOn
+      ? countInStockUnits(db, id)
+      : hasBatches
+        ? existing.stock
+        : pick('stock');
+    const batchNo = hasBatches || trackImeiOn ? existing.batch_no : pick('batchNo', 'batch_no');
+    const expiryDate =
+      hasBatches || trackImeiOn
+        ? existing.expiry_date
+        : req.body.expiryDate !== undefined
+          ? req.body.expiryDate || null
+          : existing.expiry_date;
 
     const prevStock = Number(existing.stock) || 0;
     const prevLoose = Number(existing.loose_qty) || 0;
@@ -1149,13 +1221,13 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
 
     const unitLower = String(unit || existing.unit || '').toLowerCase();
     const stripLike = unitLower === 'strip' || unitLower === 'tablet' || unitLower === 'loose';
-    if (stripLike && unitsPerPackPick < 2) {
+    if (!trackImeiOn && stripLike && unitsPerPackPick < 2) {
       return res.status(400).json({
         error: 'Tablets per strip is required for Strip / Tablet items (e.g. 10).',
       });
     }
 
-    if (unitsPerPackPick > 1 && looseQty >= unitsPerPackPick) {
+    if (!trackImeiOn && unitsPerPackPick > 1 && looseQty >= unitsPerPackPick) {
       return res.status(400).json({
         error: `Loose tablets must be less than ${unitsPerPackPick} (tablets per strip).`,
       });
@@ -1178,6 +1250,7 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
         generic_name = ?, pack_size = ?, units_per_pack = ?, loose_qty = ?,
         cost_price = ?, selling_price = ?, wholesale_price = ?, stock = ?, reorder_level = ?, max_stock = ?,
         category = ?, location = ?, description = ?, batch_no = ?, expiry_date = ?,
+        track_imei = ?, model_key = ?, compatible_models = ?,
         updated_at = datetime('now')
       WHERE id = ?`
     ).run(
@@ -1189,7 +1262,7 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
       company || '',
       genericName || '',
       packSize || '',
-      unitsPerPackPick > 1 ? unitsPerPackPick : 0,
+      trackImeiOn ? 0 : unitsPerPackPick > 1 ? unitsPerPackPick : 0,
       looseQty,
       costPrice,
       sellingPrice,
@@ -1202,10 +1275,15 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
       description,
       batchNo || '',
       expiryDate,
+      trackImeiOn ? 1 : 0,
+      modelKeyVal,
+      compatibleModelsJson,
       id
     );
 
-    if (batchMode && !hasBatches) {
+    if (trackImeiOn) {
+      syncProductStockFromUnits(db, id);
+    } else if (batchMode && !hasBatches) {
       upsertProductOpeningBatch(db, id, {
         batchNo: batchNo || '',
         expiryDate,
@@ -1218,7 +1296,7 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), (req, r
     }
 
     // Ledger movement when master stock/loose changes (non-batch path, or first opening batch).
-    if (!hasBatches && (stockDelta !== 0 || looseDelta !== 0)) {
+    if (!trackImeiOn && !hasBatches && (stockDelta !== 0 || looseDelta !== 0)) {
       const adjId = uuidv4();
       const adjNo = nextPrefixedNumber(db, 'stock_adjustments', 'adjustment_number', 'ADJ');
       const reason =
@@ -1266,6 +1344,83 @@ app.get('/api/products/:id/batches', attachUser, (req, res) => {
     res.json(getProductBatches(db, req.params.id).map((b) => stripBatch(b, req.perms)));
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// Lookup IMEI across catalog (POS scan)
+app.get('/api/product-units/lookup', attachUser, (req, res) => {
+  try {
+    if (!canReadProducts(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    const imei = normalizeImei(req.query.imei);
+    if (!imei) return res.status(400).json({ error: 'IMEI required' });
+    const unit = findUnitByImei(db, imei);
+    if (!unit) return res.status(404).json({ error: 'IMEI not found' });
+    res.json(unit);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/products/:id/units', attachUser, (req, res) => {
+  try {
+    if (!canReadProducts(req.perms)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    const product = db.prepare('SELECT id FROM products WHERE id = ?').get(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Item not found' });
+    const status = req.query.status ? String(req.query.status) : undefined;
+    res.json(listProductUnits(db, req.params.id, { status }));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/products/:id/units', attachUser, requireAction('products.edit'), (req, res) => {
+  try {
+    const product = db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Item not found' });
+    const unit = addProductUnit(db, {
+      productId: req.params.id,
+      imei: req.body?.imei,
+      serial: req.body?.serial,
+      costPrice: req.body?.costPrice,
+    });
+    writeAudit(db, req, {
+      action: 'create',
+      entity: 'product_unit',
+      entityId: unit.id,
+      summary: `Added IMEI ${unit.imei} to ${product.name}`,
+    });
+    res.status(201).json(unit);
+  } catch (error) {
+    const msg = error.message || 'Failed to add IMEI';
+    const status = /already exists|valid IMEI|does not track/i.test(msg) ? 400 : 500;
+    res.status(status).json({ error: msg });
+  }
+});
+
+app.delete('/api/products/:id/units/:unitId', attachUser, requireAction('products.edit'), (req, res) => {
+  try {
+    const product = db.prepare('SELECT id, name FROM products WHERE id = ?').get(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Item not found' });
+    const unit = db.prepare('SELECT * FROM product_units WHERE id = ?').get(req.params.unitId);
+    if (!unit || unit.product_id !== req.params.id) {
+      return res.status(404).json({ error: 'IMEI unit not found' });
+    }
+    deleteProductUnit(db, req.params.unitId);
+    writeAudit(db, req, {
+      action: 'delete',
+      entity: 'product_unit',
+      entityId: req.params.unitId,
+      summary: `Removed IMEI ${unit.imei} from ${product.name}`,
+    });
+    res.json({ ok: true });
+  } catch (error) {
+    const msg = error.message || 'Failed to remove IMEI';
+    const status = /Only in-stock|not found/i.test(msg) ? 400 : 500;
+    res.status(status).json({ error: msg });
   }
 });
 
@@ -2998,6 +3153,25 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
       }
     }
 
+    // IMEI phones: each line qty must be 1 and unitId/imei required
+    for (const item of items) {
+      const pid = item?.productId;
+      if (!pid) continue;
+      const productRow = db.prepare('SELECT name, track_imei FROM products WHERE id = ?').get(pid);
+      if (!productRow || !Number(productRow.track_imei)) continue;
+      const qty = Number(item.quantity) || 0;
+      if (qty !== 1) {
+        return res.status(400).json({
+          error: `${productRow.name}: sell one handset (qty 1) per IMEI line`,
+        });
+      }
+      if (!item.unitId && !item.imei) {
+        return res.status(400).json({
+          error: `${productRow.name}: scan or select IMEI before sale`,
+        });
+      }
+    }
+
     const id = uuidv4();
     const storedItems = [];
     let invoiceNumber;
@@ -3008,6 +3182,27 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
         const qty = Number(item.quantity) || 0;
         if (qty <= 0 || !item.productId) {
           storedItems.push(item);
+          continue;
+        }
+
+        const productForImei = db
+          .prepare('SELECT * FROM products WHERE id = ?')
+          .get(item.productId);
+        if (productForImei && Number(productForImei.track_imei)) {
+          const sold = sellProductUnit(db, {
+            productId: item.productId,
+            unitId: item.unitId,
+            imei: item.imei,
+            invoiceId: id,
+          });
+          storedItems.push({
+            ...item,
+            lineId: item.lineId || uuidv4(),
+            quantity: 1,
+            unitId: sold.unitId,
+            imei: sold.imei,
+            costPrice: sold.costPrice,
+          });
           continue;
         }
 
@@ -3156,7 +3351,7 @@ app.post('/api/invoices', attachUser, requirePage('pos'), (req, res) => {
     }
     res.status(201).json(mapInvoice(invoice, req.perms));
   } catch (error) {
-    const status = /insufficient stock|expired|not found|does not match|cannot exceed|closed business day/i.test(
+    const status = /insufficient stock|expired|not found|does not match|cannot exceed|closed business day|IMEI|handset/i.test(
       error.message
     )
       ? 400

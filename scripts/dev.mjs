@@ -6,10 +6,19 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, '..');
 const backendDir = path.join(root, 'backend');
 
+const EDITION_APP = {
+  general: '@payilo/app-general',
+  pharmacy: '@payilo/app-pharmacy',
+  mobile: '@payilo/app-mobile',
+};
+
 const editionArg = process.argv.find((a) => a.startsWith('--edition='));
 const shopEdition = (editionArg?.slice('--edition='.length) || process.env.VITE_SHOP_EDITION || 'general')
   .trim()
   .toLowerCase();
+
+const appWorkspace = EDITION_APP[shopEdition] || EDITION_APP.general;
+const appDir = path.join(root, 'apps', shopEdition in EDITION_APP ? shopEdition : 'general');
 
 const editionEnv = {
   VITE_SHOP_EDITION: shopEdition,
@@ -62,7 +71,7 @@ if (!ready) {
   process.exit(1);
 }
 
-console.log('Backend ready. Starting frontend...');
-run('npx', ['vite'], root, 'frontend', { NODE_ENV: 'development' });
+console.log(`Backend ready. Starting frontend (${appWorkspace})...`);
+run('npx', ['vite'], appDir, 'frontend', { NODE_ENV: 'development' });
 
 console.log(`\n✅ POS ready (${shopEdition}) — open in browser: http://localhost:8080\n`);

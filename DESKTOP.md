@@ -26,10 +26,13 @@ Before each DB schema upgrade, a backup is created: `pos.db.backup-pre-v{N}-{tim
 
 ## Development
 
+Monorepo layout: shared UI in `packages/core`, edition apps in `apps/{general,pharmacy,mobile}`. See [docs/monorepo.md](docs/monorepo.md).
+
 ### Web (browser)
 
 ```bash
 npm run dev
+# or: npm run dev:pharmacy / npm run dev:mobile
 ```
 
 Open [http://localhost:8080](http://localhost:8080) — DB in `backend/data/pos.db`.
@@ -43,9 +46,10 @@ cp .env.license.example .env.license
 # Edit .env.license — set POS_REGISTRATION_KEY (same as Render)
 npm run license:copy-public-key
 npm run electron:dev
+# or: npm run electron:dev:pharmacy / npm run electron:dev:mobile
 ```
 
-Starts Vite + Electron. DB uses Electron userData folder.
+Starts Vite (edition app) + Electron. DB uses Electron userData folder.
 
 ### License (desktop only)
 

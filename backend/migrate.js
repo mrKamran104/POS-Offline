@@ -3,7 +3,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 
 /** Bump when adding a new migration below */
-export const CURRENT_SCHEMA_VERSION = 32;
+export const CURRENT_SCHEMA_VERSION = 33;
 
 function getSchemaVersion(db) {
   const table = db
@@ -953,6 +953,39 @@ function migrationV32(db) {
   console.log('Migration v32: invoices.created_by (cashier for thermal print)');
 }
 
+function migrationV33(db) {
+  const cols = db.prepare('PRAGMA table_info(products)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('track_imei')) {
+    db.exec(`ALTER TABLE products ADD COLUMN track_imei INTEGER DEFAULT 0`);
+  }
+  if (!names.has('model_key')) {
+    db.exec(`ALTER TABLE products ADD COLUMN model_key TEXT DEFAULT ''`);
+  }
+  if (!names.has('compatible_models')) {
+    db.exec(`ALTER TABLE products ADD COLUMN compatible_models TEXT DEFAULT '[]'`);
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS product_units (
+      id TEXT PRIMARY KEY,
+      product_id TEXT NOT NULL,
+      imei TEXT NOT NULL UNIQUE,
+      serial TEXT DEFAULT '',
+      status TEXT DEFAULT 'in_stock',
+      cost_price REAL DEFAULT 0,
+      purchase_id TEXT,
+      invoice_id TEXT,
+      sold_at TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    )
+  `);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_product_units_product ON product_units(product_id)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_product_units_status ON product_units(product_id, status)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_products_model_key ON products(model_key)`);
+  console.log('Migration v33: IMEI units + compatible models (mobile shop)');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -986,6 +1019,7 @@ const MIGRATIONS = {
   30: migrationV30,
   31: migrationV31,
   32: migrationV32,
+  33: migrationV33,
 };
 
 /**
