@@ -1,6 +1,6 @@
 # Hardware checklist — Payilo POS
 
-Customer / reseller sheet. **“Tested with …”** lines ko apne real devices se update karo.
+Customer / reseller sheet. Update **“Tested with …”** lines with your real devices.
 
 ---
 
@@ -8,12 +8,12 @@ Customer / reseller sheet. **“Tested with …”** lines ko apne real devices 
 
 | Device | Spec | Notes |
 |--------|------|--------|
-| **Thermal printer** | USB, **80mm** (or 58mm) | Windows print queue; set paper width in Payilo print settings |
-| **Barcode scanner** | USB **keyboard-wedge** (HID) | Scans like typing + Enter — works in POS search without special driver |
-| **Cash drawer** | RJ11/RJ12 via printer **kick / pulse** | Drawer opens with printer cash-drawer command (when wired to printer) |
-| **PC / laptop** | Windows 10/11 | Offline-capable; keep charger on counter PC |
+| **Thermal printer** | USB, **80mm** (or 58mm) | Windows print queue; set paper width in **Invoice Setup** |
+| **Barcode scanner** | USB **keyboard-wedge** (HID) | Scans like typing + Enter — no special driver needed in POS search |
+| **Cash drawer** | RJ11/RJ12 via printer **kick / pulse** | Drawer connects to the printer cash-drawer port (not directly to PC USB) |
+| **PC / laptop** | Windows 10/11 | Offline-capable; keep charger / UPS on the counter PC |
 
-Optional: second display, UPS, external USB hub.
+Optional: second display (customer-facing total), UPS, external USB hub.
 
 ---
 
@@ -33,18 +33,38 @@ Update after you personally test:
 
 ---
 
+## Pharmacy shops (extra)
+
+- Batch / expiry labels may appear on receipts or internal reports — use a reliable printer  
+- **Strip / Tab** sale unit toggle on POS — barcode scanning works as usual  
+- Expired stock may require a **manager PIN** — have the admin set the PIN in **Settings**
+
+---
+
 ## What usually fails (avoid bad installs)
 
-- Network-only printer without working Windows driver  
-- Scanner in “serial / COM” mode instead of keyboard  
-- Drawer cable into PC (needs printer kick port, not random USB)  
-- Wrong paper width in settings (receipt cut-off / huge margins)
+- Network-only printer without a working Windows driver  
+- Scanner in “serial / COM” mode instead of keyboard wedge  
+- Drawer cable plugged into PC USB (needs **printer kick** port)  
+- Wrong paper width in **Invoice Setup** (receipt cut-off / huge margins)  
+- Printer shared over Wi‑Fi without a stable Windows queue
 
 ---
 
 ## Quick install order
 
 1. Install printer driver → Windows test page  
-2. Plug scanner → Notepad mein barcode type hona chahiye  
-3. Wire drawer to printer  
-4. Open Payilo → print test receipt → check drawer pulse if supported
+2. Plug scanner → barcode should type in Notepad + Enter  
+3. Wire drawer to printer kick port  
+4. Payilo → **Invoice Setup** → paper width → test receipt → check drawer pulse
+
+---
+
+## Software paths (support)
+
+| Item | Location |
+|------|----------|
+| Shop database | `%APPDATA%\Payilo POS\pos.db` |
+| Open folder | **Settings → Software info → Data folder** |
+
+Backup guide: [04-backup-restore.md](./04-backup-restore.md)

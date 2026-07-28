@@ -1,16 +1,14 @@
 # Payilo POS — Desktop App
 
-Professional desktop build with **safe database updates** and **app versioning**.
+Professional desktop build with **safe database updates**, **licensing**, and **app versioning**.
 
 ## How it works
 
-
-| Layer               | Location                     | Updates?                         |
-| ------------------- | ---------------------------- | -------------------------------- |
-| App (UI + API code) | Program Files / `.app`       | Yes — new installer              |
-| Shop database       | User data folder (`pos.db`)  | No — stays on PC                 |
-| Schema migrations   | Run automatically on startup | Yes — upgrades DB structure only |
-
+| Layer | Location | Updates? |
+|-------|----------|----------|
+| App (UI + API code) | Program Files / `.app` | Yes — new installer |
+| Shop database | User data folder (`pos.db`) | No — stays on PC |
+| Schema migrations | Run automatically on startup | Yes — upgrades DB structure only |
 
 ### Data folder (per computer)
 
@@ -20,7 +18,35 @@ Professional desktop build with **safe database updates** and **app versioning**
 
 Your invoices, products, and users live in `pos.db` here — **not** inside the app install folder.
 
+In the app: **Settings → Software info → Data folder** opens this location.
+
 Before each DB schema upgrade, a backup is created: `pos.db.backup-pre-v{N}-{timestamp}`.
+
+---
+
+## Backup & restore
+
+### What to copy (app closed)
+
+| Priority | File / folder | Contents |
+|----------|---------------|----------|
+| **Required** | `pos.db` | All shop data — products, sales, stock, users, settings |
+| Recommended | `logos/` | Uploaded shop logo (if used on receipts) |
+| Recommended | `license.enc` | Activated license token |
+| Recommended | `device-id.json` | Device identity (pairs with license on this PC) |
+| Optional | `pos.db.backup-pre-v*` | Auto backups from app updates |
+| Optional | `.env.license` | Registration key, if placed in data folder |
+
+**Do not need:** Program Files install folder, `license-gate.json` (recreated on launch), `manager-pin-lock.json` (temporary).
+
+Customer-facing guide: [docs/customer/04-backup-restore.md](./docs/customer/04-backup-restore.md).
+
+### Restore on a new Windows PC
+
+1. Install Payilo POS from the setup file
+2. Launch once, then close the app (creates an empty data folder)
+3. Paste your backup files into `%APPDATA%\Payilo POS\`
+4. Open the app — data should load; re-activate license only if `license.enc` / `device-id.json` were not restored
 
 ---
 
@@ -49,14 +75,15 @@ npm run electron:dev
 
 Starts Vite + Electron. DB uses Electron userData folder.
 
-### License (desktop only)
+---
 
+## License (desktop only)
 
-| Item          | Value                                                                |
-| ------------- | -------------------------------------------------------------------- |
+| Item | Value |
+|------|-------|
 | License admin | [https://pos-offline.onrender.com](https://pos-offline.onrender.com) |
-| Config file   | `.env.license` (see `.env.license.example`)                          |
-
+| Config file | `.env.license` (see `.env.license.example`) |
+| In-app | **Settings → License** (summary) or `/license` (activate / validate) |
 
 1. Copy `.env.license.example` → `.env.license` and set `POS_REGISTRATION_KEY` (must match Render).
 2. Run `npm run license:copy-public-key` before `electron:build` (fetches public key from license server).
@@ -70,11 +97,13 @@ Web app (`npm run dev`) has **no license check**.
 
 Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged / `electron:dev` only). Packaged builds ignore it, and `npm run electron:build` fails if it is set.
 
-**Offline license behavior:** After activation, POS works offline until `nextValidationAt`. A warning appears in the last 7 days. After expiry there is **no grace** — the app locks until online validation. When the internet is available, the app may refresh the license in the background without interrupting use.
+**Offline behavior:** After activation, POS works offline until the next **check-in** (`nextValidationAt`). A warning appears in the last 7 days. After check-in is overdue, the app locks until **Validate online** succeeds (if the license is still active on the server). **Renewal / extension** is not automatic — contact the developer. Going online alone does not extend a expired plan.
 
-**Phase 2 enforcement:** Electron writes a signed `license-gate.json` into the user data folder. The local desktop backend rejects `/api/*` (except `/api/health` and `/api/app/info`) with HTTP 402 until the gate is valid. Opening the data folder is also blocked while locked. Web/`npm run dev` backend is unchanged (`IS_DESKTOP` not set).
+**Enforcement:** Electron writes a signed `license-gate.json` into the user data folder. The local desktop backend rejects `/api/*` (except `/api/health` and `/api/app/info`) with HTTP 402 until the gate is valid. Opening the data folder is also blocked while locked.
 
-**Phase 3:** JWTs carry `tokenEpoch` (bumped on admin block/renew). Background validate revokes locally if the server reports blocked. Release builds require a custom `LICENSE_APP_PEPPER` (`npm run license:assert-release-env`).
+**Token epoch:** JWTs carry `tokenEpoch` (bumped on admin block/renew). Background validate revokes locally if the server reports blocked. Release builds require a custom `LICENSE_APP_PEPPER` (`npm run license:assert-release-env`).
+
+Customer guide: [docs/customer/05-license-guide.md](./docs/customer/05-license-guide.md).
 
 ---
 
@@ -114,7 +143,7 @@ Configured via `electron-updater` in `package.json` → `build.publish`.
 npm run electron:build -- --publish always
 ```
 
-Users see **About → Check for updates** in the desktop app.
+Users see **Settings → Software info → Check updates** in the desktop app.
 
 Without GitHub publish config, users can still **manually download** new installers from you.
 
@@ -141,12 +170,14 @@ cd backend && npm install && cd ..
 npm run electron:build
 ```
 
-`**Cannot GET /` in desktop app:** Frontend must be in `Resources/dist` (included via `extraResources`). Always run `npm run build` before `electron:build`.
+**Cannot GET / in desktop app:** Frontend must be in `Resources/dist` (included via `extraResources`). Always run `npm run build` before `electron:build`.
 
 **Port in use:** Close other `npm run dev` instances.
 
 **DB reset in dev only:** Delete `backend/data/pos.db` (web dev) or Electron userData folder (desktop).
 
-**Migration failed:** Restore from `pos.db.backup-pre-v`* in the data folder.
+**Migration failed:** Restore from `pos.db.backup-pre-v*` in the data folder.
 
 **First install — no database needed:** App creates `pos.db` automatically in user data folder on first launch.
+
+**License locked:** Open **Settings → License** or `/license` → **Validate online** if the plan is active; otherwise contact the developer for renewal.

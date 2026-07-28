@@ -8,52 +8,60 @@
 
 1. Install **Payilo POS** from the setup file your seller sent.
 2. Open the app (desktop icon).
-3. First launch pe **Initial Setup** aayega (3 steps).
+3. On first launch you will see **Initial Setup** (**2 steps**).
+4. On the desktop app you must **activate your license** (key from seller) — **Settings → License** or the license screen.
 
 ---
 
-## 2. Activate / first setup
+## 2. First setup
 
 | Step | What to enter |
 |------|----------------|
 | 1 | Admin name, email, password |
-| 2 | Shop name, currency, timezone |
-| 3 | Confirm ready — then add your own products |
+| 2 | Shop name, phone (optional), **shop type** (General retail or Pharmacy) |
 
-Login with the admin account you just created.  
-Add cashiers later under **Shop Accounts** (max 4 cashiers + 1 admin).
+Log in with the admin account you just created.
+
+Add cashiers later under **Users** (max **4 cashiers + 1 admin**).
+
+**Pharmacy shop:** batch/expiry stock is enabled by default; POS uses **Strip / Tab** sale units.
 
 ---
 
 ## 3. First sale (today)
 
-1. Open **POS**.
-2. Search / scan item → add to cart.
-3. Choose payment (Cash / Card / Bank / etc.).
-4. Enter amount received (cash) → **Save / Pay**.
-5. Print thermal receipt if printer is connected.
+1. Add items under **Products** (or use the CSV **Import** tab).
+2. Open **POS**.
+3. Search / scan item → add to cart.
+4. Choose payment (Cash / Card / Bank / JazzCash / EasyPaisa / Credit / etc.).
+5. For cash, enter amount received → **Save Bill (F9)** → confirm.
 
-**Tip:** Settings → print template → paper **80mm** (or 58mm) match your printer.  
-**Reprint:** POS pe last bill ke baad **Reprint** (F10) — stock dubara kam nahi hota. **Duplicate** (Ctrl+D) nayi sale ke liye lines copy karta hai.
+**Print:** **Settings → Invoice Setup** (or sidebar link) → set paper to **80mm** or **58mm** to match your printer.
+
+**Shortcuts:** **Reprint** last bill (F10) — stock is not reduced again. **Duplicate** lines (Ctrl+D) copies lines into a new sale.
 
 ---
 
-## 4. Data folder (support)
+## 4. Backup (important)
 
-Shop data lives in a local SQLite file. App band karke copy karo (USB / Drive).
+Shop data is stored in a local file on the PC. **Close the app** before copying (USB / Drive).
 
 | Where | Path |
 |-------|------|
-| Windows desktop app | `%APPDATA%\Payilo POS\` → `pos.db` |
-| Dev / folder install | `backend\data\pos.db` |
+| Windows desktop app | `%APPDATA%\Payilo POS\` |
+| Dev / folder install | `backend\data\` |
 
-**Settings** → Software info → **Data folder** opens this location (desktop).
+**Minimum:** `pos.db`  
+**Best:** entire `Payilo POS` folder (includes logo and license files)
 
-**If support asks:** send a copy of `pos.db` + screenshot of the error (app closed when copying).
+**Settings → Software info → Data folder** opens this location (desktop).
+
+Details: [04-backup-restore.md](./04-backup-restore.md)
 
 ---
 
 ## Need help?
 
 WhatsApp / phone: ________________  
-Remote: AnyDesk ID ________________ (see remote-support sheet)
+Remote: AnyDesk ID ________________ (see [02-remote-support.md](./02-remote-support.md))  
+License / renewal: developer contact on the **About** page

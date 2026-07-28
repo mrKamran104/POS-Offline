@@ -1,12 +1,15 @@
-# POS System - Full Stack with SQLite
+# Payilo POS — Backend & dev quick reference
 
-Single-shop Point of Sale: **1 admin** + **1 cashier**, file-based SQLite database (offline-ready).
+Single-shop POS: **1 admin** + up to **4 cashiers** (5 accounts max), SQLite file database, offline-ready.
 
-**Desktop app (installers + auto-update):** see [DESKTOP.md](./DESKTOP.md)
+**Desktop installers, license, and data folder:** [DESKTOP.md](./DESKTOP.md)  
+**Shop-owner docs:** [docs/customer/](./docs/customer/)
 
-## Quick Start
+---
 
-From project root (starts backend, then frontend automatically):
+## Quick start
+
+From project root:
 
 ```bash
 npm install
@@ -14,66 +17,114 @@ cd backend && npm install && cd ..
 npm run dev
 ```
 
-- **Backend API**: http://localhost:3001
-- **Frontend UI**: http://localhost:8080
-- **Database file**: `backend/data/pos.db` (see note below about `.db-wal` / `.db-shm`)
+| Service | URL |
+|---------|-----|
+| Backend API | http://localhost:3001 |
+| Frontend UI | http://localhost:8080 |
+| Dev database | `backend/data/pos.db` |
 
-### SQLite files (not multiple databases)
+Open **http://localhost:8080** (not 3001 — that is API only in dev).
 
-SQLite WAL mode creates **one** database with helper files:
+---
 
-| File | What it is |
-|------|------------|
-| `pos.db` | Main database (your data) |
-| `pos.db-wal` | Write-ahead log (temporary, safe to ignore) |
+## SQLite files
+
+WAL mode uses one database plus helper files:
+
+| File | Purpose |
+|------|---------|
+| `pos.db` | Main database — **backup this** |
+| `pos.db-wal` | Write-ahead log (temporary) |
 | `pos.db-shm` | Shared memory for WAL (temporary) |
 
-Do **not** delete `.wal` / `.shm` while the server is running. Backup only `pos.db` (stop server first for a clean copy).
+Stop the server before copying `pos.db`. Do not delete `.wal` / `.shm` while the server is running.
 
-## First Run
+**Desktop installed app:** database is in the Electron user data folder (`%APPDATA%\Payilo POS\` on Windows), not `backend/data/`.
 
-1. Open **http://localhost:8080** (not port 3001 — that is API only in dev)
-2. Click **Setup Admin Account** (only shown when no admin exists)
-3. Sign in as admin
-4. Go to **Users** → **Add Cashier** (max 2 accounts total)
+---
 
-## Roles
+## First run
 
-| Role    | Access |
-|---------|--------|
-| Admin   | Products, Analytics, Users, Settings, everything |
-| Cashier | Dashboard, POS, Customers, Invoices, Profile |
+1. Open http://localhost:8080
+2. Click **Setup Shop** (shown when no admin exists)
+3. Step 1 — admin name, email, password
+4. Step 2 — shop name, phone (optional), **shop type** (General / Pharmacy)
+5. Sign in as admin
+6. **Users** → **Add Cashier** (optional; max 4 cashiers + 1 admin)
+
+---
+
+## Roles & permissions
+
+| Role | Access |
+|------|--------|
+| **Admin** | Full access — products, reports, users, settings, day close, etc. |
+| **Cashier** | Configurable per user — POS, customers, invoices, and other pages can be toggled; actions like wholesale, discounts, and cost view are permission-controlled |
+
+---
+
+## Main API areas
+
+Beyond basic CRUD, the backend includes modules for:
+
+- Auth & users (`/api/auth`, `/api/users`)
+- Products, batches, barcodes (`/api/products`, stock alerts)
+- POS sales & held bills (`/api/invoices`, `/api/pos/...`)
+- Sale returns, purchase returns
+- Purchases, suppliers, supplier payments
+- Stock adjust, stock count, expired disposal
+- Customers, credit ledger, aging
+- Expenses, quotations, day close
+- Reports (analytics, stock, purchase, profit, audit)
+- Settings, invoice/about templates, logo upload
+- License gate (desktop only — HTTP 402 when locked)
+
+Health check: `GET /api/health`
+
+---
 
 ## Scripts
 
 | Command | Description |
 |---------|-------------|
-| `npm run dev` | Backend + frontend together |
+| `npm run dev` | Backend + frontend |
 | `npm run dev:backend` | API only |
-| `npm run dev:frontend` | UI only (needs backend running) |
+| `npm run dev:frontend` | UI only (backend must be running) |
 | `npm run build` | Build frontend to `dist/` |
 | `npm start` | Build + serve API + static UI on port 3001 |
+
+Backend-only from `backend/`:
+
+```bash
+cd backend
+npm start      # production
+npm run dev    # watch / dev
+```
+
+---
+
+## Schema migrations
+
+- Current version: `CURRENT_SCHEMA_VERSION` in `backend/migrate.js`
+- Runs automatically on server startup
+- Before catch-up migrations, a full backup is written: `pos.db.backup-pre-v{N}-{timestamp}` next to `pos.db`
+
+---
 
 ## Environment
 
 Optional `.env` in project root:
 
-```
+```env
 VITE_API_URL=/api
 ```
 
-Vite proxies `/api` → `http://localhost:3001` in development.
+Desktop sets `POS_DATA_DIR` to the Electron user data folder; web dev defaults to `backend/data/`.
 
-## API Overview
+---
 
-- `GET /api/health` — server status
-- `GET /api/auth/admin-exists`
-- `POST /api/auth/login` / `register`
-- CRUD: `/api/products`, `/api/customers`, `/api/invoices`, `/api/users`
-- Settings: `/api/settings/invoice`, `/api/settings/about`
+## Tech stack
 
-## Tech Stack
-
-- **Frontend**: React, TypeScript, Vite, Tailwind, shadcn/ui
-- **Backend**: Express, better-sqlite3
-- **DB**: SQLite (WAL mode) — copy `pos.db` for backup or offline sync later
+- **Frontend:** React, TypeScript, Vite, Tailwind, shadcn/ui
+- **Backend:** Express, better-sqlite3 (WAL)
+- **Desktop:** Electron, electron-updater (optional)

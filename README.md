@@ -1,239 +1,132 @@
-# POS System - Full Stack Application
+# Payilo POS
 
-A complete Point of Sale (POS) system built with Express.js backend and SQLite database.
+Single-shop **offline-capable** Point of Sale for retail and pharmacy. React + Express + SQLite, with an optional **Electron desktop** build for Windows/macOS/Linux.
+
+| Audience | Start here |
+|----------|------------|
+| Shop owner / buyer | [docs/customer/](./docs/customer/) — quickstart, backup, hardware |
+| Desktop build & license | [DESKTOP.md](./DESKTOP.md) |
+| Backend dev quick ref | [README-BACKEND.md](./README-BACKEND.md) |
+
+---
 
 ## Architecture
 
-- **Frontend**: React + TypeScript + Vite + Tailwind CSS (`src/`), shop type (General / Pharmacy) chosen at first-run setup
-- **Backend**: Node.js + Express.js (`backend/`)
-- **Desktop**: Electron shell (`electron/`)
-- **Database**: SQLite (better-sqlite3)
-- **API**: RESTful API
+| Layer | Stack | Location |
+|-------|-------|----------|
+| Frontend | React, TypeScript, Vite, Tailwind, shadcn/ui | `src/` |
+| Backend | Node.js, Express, better-sqlite3 | `backend/` |
+| Desktop | Electron | `electron/` |
+| Database | SQLite (`pos.db`) | See [Data storage](#data-storage) |
 
-## Getting Started
+Shop type (**General retail** or **Pharmacy**) is chosen at first-run setup and stored in shop settings.
 
-### Prerequisites
+---
 
-- Node.js 18+ installed
-- npm or yarn
-
-### 1. Install Backend Dependencies
+## Quick start (web / dev)
 
 ```bash
-cd backend
 npm install
-```
-
-### 2. Start Backend Server
-
-```bash
-cd backend
-npm start
-```
-
-The backend will start on `http://localhost:3001`
-
-First time startup will automatically:
-- Create the SQLite database (`backend/data/pos.db`)
-- Initialize all tables
-- Seed default settings
-
-### 3. Install Frontend Dependencies
-
-```bash
-cd ..
-npm install
-```
-
-### 4. Start Frontend Development Server
-
-```bash
+cd backend && npm install && cd ..
 npm run dev
 ```
 
-The frontend will start on `http://localhost:5173`
+| Service | URL |
+|---------|-----|
+| Frontend | http://localhost:8080 |
+| Backend API | http://localhost:3001 |
 
-### 5. First Time Setup
+**First run:** open the frontend → **Setup Shop** (2 steps: admin account, then shop name / phone / shop type) → sign in → add products under **Products**.
 
-1. Open `http://localhost:5173` in your browser
-2. You'll see "No admin account found"
-3. Click "Setup Admin Account"
-4. Enter admin credentials
-5. Login with the created admin account
+**Desktop dev:** see [DESKTOP.md](./DESKTOP.md) (`npm run electron:dev`).
 
-## Features
+---
 
-### Core Features
-- User Authentication (Admin/User roles)
-- Product Management (CRUD operations)
-- Customer Management
-- Invoice Generation & Printing
-- Dashboard Analytics
-- Settings Management
+## Features (product)
 
-### User Roles
+- **POS** — barcode search, retail/wholesale, held bills (F6), customer on bill (F7), **Save Bill (F9)**, reprint (F10), duplicate (Ctrl+D)
+- **Pharmacy** — strip/tab stock, batch & expiry, FEFO batch pick, manager PIN override on expired stock
+- **Products** — master, CSV import, price list, barcode labels
+- **Purchases & suppliers** — purchase register, purchase returns, supplier payments
+- **Stock** — adjustments, physical count, expired disposal, low-stock alerts
+- **Customers & credit** — credit sales, ledger, aging
+- **Sales & returns** — invoice history, sale returns
+- **Reports** — sales, stock, purchase, item profit, P&L, audit log
+- **Day close** — end-of-day cash reconciliation
+- **Expenses**, **quotations**, **users & permissions** (1 admin + up to 4 cashiers)
+- **Printing** — thermal (58/80 mm) and A4 templates via **Invoice Setup**
+- **Desktop only** — license activation, auto-updates, data folder in user profile
 
-**Admin:**
-- Full access to all features
-- User management
-- Product management
-- Invoice management
-- Settings configuration
+Web dev (`npm run dev`) has **no license check**.
 
-**User:**
-- View products and customers
-- Create invoices
-- View own profile
+---
 
-## Database Schema
+## Data storage
 
-### Tables
+| Mode | Database path |
+|------|----------------|
+| Web / dev | `backend/data/pos.db` |
+| Installed desktop app | `%APPDATA%\Payilo POS\pos.db` (Windows) |
 
-1. **users** - User accounts with authentication
-2. **products** - Product inventory
-3. **customers** - Customer database
-4. **invoices** - Invoice records with items
-5. **invoice_settings** - Invoice template settings
-6. **about_settings** - About page settings
+See [DESKTOP.md](./DESKTOP.md) and [docs/customer/04-backup-restore.md](./docs/customer/04-backup-restore.md) for full backup paths (logo, license files, auto backups).
 
-## API Endpoints
+SQLite WAL mode may create `pos.db-wal` and `pos.db-shm` alongside `pos.db` — stop the app before copying for a clean backup.
 
-### Authentication
-```
-GET  /api/auth/admin-exists    - Check if admin exists
-POST /api/auth/login           - User login
-POST /api/auth/register        - Register new user
-PUT  /api/auth/password/:id    - Update password
-```
+---
 
-### Users
-```
-GET    /api/users      - Get all users
-GET    /api/users/:id   - Get user by ID
-PUT    /api/users/:id   - Update user
-DELETE /api/users/:id   - Delete user
-```
+## Scripts
 
-### Products
-```
-GET    /api/products      - Get all products
-GET    /api/products/:id   - Get product by ID
-POST   /api/products      - Create product
-PUT    /api/products/:id   - Update product
-DELETE /api/products/:id   - Delete product
-```
+| Command | Description |
+|---------|-------------|
+| `npm run dev` | Backend + frontend (port 8080) |
+| `npm run dev:backend` | API only |
+| `npm run build` | Production frontend → `dist/` |
+| `npm start` | Build + serve API + static UI on 3001 |
+| `npm run electron:dev` | Desktop dev |
+| `npm run electron:build` | Installers → `release/` |
 
-### Customers
-```
-GET    /api/customers      - Get all customers
-POST   /api/customers      - Create customer
-PUT    /api/customers/:id   - Update customer
-DELETE /api/customers/:id   - Delete customer
-```
+---
 
-### Invoices
-```
-GET    /api/invoices       - Get all invoices
-GET    /api/invoices/count - Get invoice count
-POST   /api/invoices       - Create invoice
-DELETE /api/invoices/:id   - Delete invoice
-```
-
-### Settings
-```
-GET /api/settings/invoice      - Get invoice settings
-PUT /api/settings/invoice/:id  - Update invoice settings
-GET /api/settings/about        - Get about settings
-PUT /api/settings/about/:id    - Update about settings
-```
-
-## File Structure
+## Project layout
 
 ```
-project/
-├── src/                    # React UI (components, pages, lib)
+├── src/                 # React UI
 ├── backend/
-│   ├── data/
-│   │   └── pos.db          # SQLite database
-│   ├── server.js           # Express server
-│   └── package.json
-├── electron/               # Desktop shell
-├── package.json            # npm workspaces root (backend)
-├── vite.config.ts
-└── index.html
+│   ├── data/pos.db      # Dev database (created on first run)
+│   ├── server.js
+│   └── migrate.js       # Schema version + migrations
+├── electron/            # Desktop shell + license
+├── docs/customer/       # Shop-owner / sales PDFs
+├── DESKTOP.md
+└── package.json
 ```
 
-## Environment Variables
+---
 
-Create `.env` file in root:
+## Environment
+
+Optional `.env` in project root:
 
 ```env
-VITE_API_URL=http://localhost:3001/api
+VITE_API_URL=/api
 ```
 
-## Production Build
+Vite proxies `/api` → `http://localhost:3001` in development.
 
-Build frontend for production:
+Desktop license config: `.env.license` (see `.env.license.example` and [DESKTOP.md](./DESKTOP.md)).
 
-```bash
-npm run build
-```
-
-Built files will be in `dist/` folder.
-
-## Tech Stack
-
-### Frontend
-- React 18
-- TypeScript
-- Tailwind CSS
-- shadcn/ui components
-- Lucide icons
-- date-fns
-
-### Backend
-- Node.js
-- Express.js
-- better-sqlite3
-- uuid
-- cors
-
-## Data Storage
-
-All data is stored locally in SQLite database at:
-```
-backend/data/pos.db
-```
-
-**Note:** This database file is not included in version control. It's created automatically on first run.
-
-## Backup
-
-To backup your data, simply copy the SQLite database file:
-```bash
-cp backend/data/pos.db backend/data/pos-backup.db
-```
+---
 
 ## Troubleshooting
 
-### Port 3001 already in use
-Change port in `backend/server.js`:
-```javascript
-const PORT = 3002; // or any available port
-```
+**Port 3001 in use** — stop other dev instances or change the backend port and update `VITE_API_PROXY_TARGET`.
 
-Update `.env`:
-```
-VITE_API_URL=http://localhost:3002/api
-```
+**Database errors (dev)** — stop the server, then delete `backend/data/pos.db` and restart (data loss).
 
-### Database errors
-Delete database and restart server:
-```bash
-rm backend/data/pos.db
-cd backend && npm start
-```
+**Desktop migration failed** — restore `pos.db.backup-pre-v*` from the data folder ([DESKTOP.md](./DESKTOP.md)).
+
+---
 
 ## License
 
-MIT
+Application code: MIT. **Commercial desktop licenses** are issued separately — see [DESKTOP.md](./DESKTOP.md) and [docs/customer/05-license-guide.md](./docs/customer/05-license-guide.md).
