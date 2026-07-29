@@ -2,13 +2,13 @@
 export const PRODUCT = {
   name: 'Payilo POS',
   tagline: 'Professional point of sale for single-shop retail',
-  website: 'https://mrkamran.web.app/',
+  website: 'https://payilo.vercel.app/',
 } as const;
 
 export const DEVELOPER = {
-  name: 'Kamran',
-  url: 'https://mrkamran.web.app/',
-  label: 'mrkamran.web.app',
+  name: 'Payilo',
+  url: 'https://payilo.vercel.app/',
+  label: 'payilo.vercel.app',
   shortBio:
     'Payilo POS is developed for retail operations that require reliable billing, inventory control, and reporting — including offline use on a shop computer.',
   supportLine:
@@ -17,7 +17,7 @@ export const DEVELOPER = {
 } as const;
 
 /** Hardcoded on every sale receipt (thermal + A4). Not editable in Templates. */
-export const RECEIPT_BRANDING_LINE = 'Powered by Payilo POS | Visit mrkamran.web.app';
+export const RECEIPT_BRANDING_LINE = 'Powered by Payilo POS | Visit payilo.vercel.app';
 
 export const PAYILO_LOGO = '/PayiloLogo.png';
 
