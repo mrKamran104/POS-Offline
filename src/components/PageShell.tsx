@@ -2,6 +2,7 @@ import { Children, isValidElement, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar } from '@/components/HotkeyBar';
+import { PosHotkeyBar } from '@/components/pos/PosHotkeyBar';
 
 interface PageShellProps {
   children: React.ReactNode;
@@ -17,7 +18,7 @@ function isPageTitleBar(node: ReactNode): boolean {
 function containsHotkeyBar(node: ReactNode): boolean {
   return Children.toArray(node).some((child) => {
     if (!isValidElement(child)) return false;
-    if (child.type === HotkeyBar) return true;
+    if (child.type === HotkeyBar || child.type === PosHotkeyBar) return true;
     return containsHotkeyBar(
       (child.props as { children?: ReactNode }).children
     );

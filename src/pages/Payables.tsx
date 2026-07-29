@@ -34,7 +34,6 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Search, Loader2, Wallet, Truck, RefreshCw, Trash2, Banknote, HandCoins, Eye } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { SectionPanel } from '@/components/SectionPanel';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
@@ -684,12 +683,4 @@ function SupplierPayablesContent({
 
 export function SupplierPayablesPanel(props: SupplierPayablesContentProps) {
   return <SupplierPayablesContent {...props} embedded />;
-}
-
-export default function Payables() {
-  return (
-    <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
-      <SupplierPayablesContent />
-    </PageShell>
-  );
 }

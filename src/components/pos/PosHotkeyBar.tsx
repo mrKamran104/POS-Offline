@@ -68,11 +68,11 @@ export function PosHotkeyBar({ pharmacyUx, canViewProfit }: Props) {
               type="button"
               variant="ghost"
               size="icon"
-              className="h-7 w-7 shrink-0 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
+              className="h-4 w-4 shrink-0 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
               title="All keyboard shortcuts"
               aria-label="Keyboard shortcuts help"
             >
-              <Info className="h-4 w-4" />
+              <Info className="!size-3" />
             </Button>
           </PopoverTrigger>
           <PopoverContent

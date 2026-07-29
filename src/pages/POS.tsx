@@ -113,6 +113,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
+import { PosHotkeyBar } from '@/components/pos/PosHotkeyBar';
 import { api } from '@/lib/api';
 import { Customer, Invoice, Product, type PaymentMethod, type ProductBatch } from '@/types/pos';
 import { buildSingleTenderAmounts, PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
@@ -2524,6 +2525,8 @@ export default function POS() {
           />
         </div>
       </div>
+
+      <PosHotkeyBar pharmacyUx={pharmacyUx} canViewProfit={canViewProfit} />
 
       {/* Abuzar-style temporary margin peek (Shift+V) */}
       <Dialog open={marginOpen} onOpenChange={setMarginOpen}>
