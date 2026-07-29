@@ -105,9 +105,10 @@ npm run dev    # watch / dev
 
 ## Schema migrations
 
-- Current version: `CURRENT_SCHEMA_VERSION` in `backend/migrate.js`
+- Current version: `CURRENT_SCHEMA_VERSION` in `backend/migrate.js` (baseline **v1** = full current schema; pre-release history squashed)
 - Runs automatically on server startup
 - Before catch-up migrations, a full backup is written: `pos.db.backup-pre-v{N}-{timestamp}` next to `pos.db`
+- After first public release, add `migrationV2`, `migrationV3`, … for schema changes — do not rewrite v1
 
 ---
 

@@ -124,7 +124,7 @@ The **setup wizard** (`.exe` installer UI) can look blurry on 125%/150%/200% dis
 ## Versioning
 
 1. **App version** — bump in root `package.json` `"version"` (e.g. `1.0.0` → `1.1.0`).
-2. **Database schema** — bump `CURRENT_SCHEMA_VERSION` in `backend/migrate.js` and add a new `migrationVN()` function.
+2. **Database schema** — bump `CURRENT_SCHEMA_VERSION` in `backend/migrate.js` and add a new `migrationVN()` function (baseline is currently **v1**; never rewrite past versions after you ship).
 3. Rebuild and distribute installers.
 
 Users install the new version; on first launch migrations run automatically; shop data is preserved.
