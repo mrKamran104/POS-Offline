@@ -193,7 +193,7 @@ export default function Quotations() {
     taxRatePercent: taxTpl.taxRatePercent,
   });
   const taxAmount = billTax.tax;
-  const total = billTax.total;
+  const billTotal = billTax.total;
   const taxLabel = taxTpl.taxLabel || 'VAT';
 
   useEffect(() => {
@@ -420,7 +420,7 @@ export default function Quotations() {
         subtotal,
         discount: discountNum,
         tax: taxAmount,
-        total,
+        total: billTotal,
         notes: notes.trim() || undefined,
       };
       if (editingId) {
@@ -615,7 +615,7 @@ export default function Quotations() {
     subtotal,
     discountNum,
     taxAmount,
-    total,
+    billTotal,
     notes,
     editingNumber,
   ]);
@@ -667,7 +667,7 @@ export default function Quotations() {
         headerRight={
           lines.length > 0 ? (
             <Badge variant="secondary" className="normal-case font-normal">
-              {lines.length} lines · {formatMoney(total)}
+              {lines.length} lines · {formatMoney(billTotal)}
             </Badge>
           ) : null
         }
@@ -908,7 +908,7 @@ export default function Quotations() {
             )}
             <div className="flex gap-2">
               <span className="font-medium">Total</span>
-              <span className="font-bold tabular-nums">{formatMoney(total)}</span>
+              <span className="font-bold tabular-nums">{formatMoney(billTotal)}</span>
             </div>
           </div>
         )}
