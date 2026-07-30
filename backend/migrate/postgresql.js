@@ -1,0 +1,155 @@
+import { Prisma } from '@prisma/client';
+import { queryRaw, executeRaw } from '../rawSql.js';
+import {
+  CURRENT_SCHEMA_VERSION,
+  seedDefaultSettings,
+  readCurrentSchemaVersion as readVersion,
+} from './shared.js';
+import { POSTGRESQL_BOOTSTRAP_V1_SQL } from './postgresqlBootstrap.v1.js';
+
+/**
+ * PostgreSQL-only schema bootstrap and migrations.
+ * Uses checked-in SQL generated from schema.postgresql.prisma (no Prisma CLI at runtime).
+ */
+export { CURRENT_SCHEMA_VERSION };
+
+async function getSchemaVersion(prisma) {
+  const tables = await queryRaw(
+    prisma,
+    `SELECT 1 AS ok FROM information_schema.tables
+     WHERE table_schema = current_schema() AND table_name = 'schema_version'
+     LIMIT 1`
+  );
+  if (!tables?.length) return null;
+  const rows = await queryRaw(
+    prisma,
+    'SELECT version FROM schema_version ORDER BY id DESC LIMIT 1'
+  );
+  return rows[0]?.version ?? null;
+}
+
+async function ensureSchemaVersionTable(prisma) {
+  await executeRaw(
+    prisma,
+    `CREATE TABLE IF NOT EXISTS schema_version (
+      id SERIAL PRIMARY KEY,
+      version INTEGER NOT NULL,
+      applied_at TEXT DEFAULT to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')
+    )`
+  );
+}
+
+async function setSchemaVersion(prisma, version) {
+  await ensureSchemaVersionTable(prisma);
+  await executeRaw(prisma, 'INSERT INTO schema_version (version) VALUES (?)', version);
+}
+
+/** Split Prisma migrate-diff script into executable statements. */
+function splitSqlStatements(sql) {
+  const statements = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+  let dollarTag = null;
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    if (!inSingle && !inDouble && !dollarTag && ch === '-' && next === '-') {
+      while (i < sql.length && sql[i] !== '\n') i++;
+      continue;
+    }
+
+    if (!inDouble && !dollarTag && ch === "'") {
+      inSingle = !inSingle;
+      current += ch;
+      continue;
+    }
+    if (!inSingle && !dollarTag && ch === '"') {
+      inDouble = !inDouble;
+      current += ch;
+      continue;
+    }
+
+    if (!inSingle && !inDouble) {
+      const match = sql.slice(i).match(/^\$([A-Za-z0-9_]*)\$/);
+      if (match) {
+        const tag = match[0];
+        if (dollarTag === tag) {
+          dollarTag = null;
+          current += tag;
+          i += tag.length - 1;
+          continue;
+        }
+        if (dollarTag === null) {
+          dollarTag = tag;
+          current += tag;
+          i += tag.length - 1;
+          continue;
+        }
+      }
+    }
+
+    if (ch === ';' && !inSingle && !inDouble && !dollarTag) {
+      const trimmed = current.trim();
+      if (trimmed) statements.push(trimmed);
+      current = '';
+      continue;
+    }
+
+    current += ch;
+  }
+
+  const tail = current.trim();
+  if (tail) statements.push(tail);
+  return statements.filter((s) => !/^--/.test(s));
+}
+
+async function migrationV1(prisma) {
+  const statements = splitSqlStatements(POSTGRESQL_BOOTSTRAP_V1_SQL);
+  for (const sql of statements) {
+    if (/^CREATE TABLE.*schema_version/i.test(sql)) continue;
+    await prisma.$executeRawUnsafe(sql);
+  }
+  await seedDefaultSettings(prisma, { executeRaw, queryRaw });
+  console.log('Migration v1: PostgreSQL baseline schema');
+}
+
+const MIGRATIONS = { 1: migrationV1 };
+
+export async function runPostgresqlMigrations(prisma) {
+  let version = await getSchemaVersion(prisma);
+
+  if (version != null && version > CURRENT_SCHEMA_VERSION) {
+    console.log(
+      `Schema version ${version} is from pre-squash history; re-stamping to v${CURRENT_SCHEMA_VERSION}`
+    );
+    await setSchemaVersion(prisma, CURRENT_SCHEMA_VERSION);
+    version = CURRENT_SCHEMA_VERSION;
+  }
+
+  if (version === null) version = 0;
+
+  while (version < CURRENT_SCHEMA_VERSION) {
+    const next = version + 1;
+    const fn = MIGRATIONS[next];
+    if (!fn) throw new Error(`Missing migration for version ${next}`);
+    console.log(`Applying PostgreSQL migration v${next}...`);
+    await prisma.$transaction(
+      async (tx) => {
+        await fn(tx);
+        await setSchemaVersion(tx, next);
+      },
+      { timeout: 120_000 }
+    );
+    version = next;
+  }
+
+  console.log(`Database schema v${version} (target v${CURRENT_SCHEMA_VERSION})`);
+  return version;
+}
+
+export async function readCurrentSchemaVersion(prisma) {
+  return readVersion(prisma, getSchemaVersion);
+}

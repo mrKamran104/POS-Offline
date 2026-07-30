@@ -11,6 +11,9 @@ datasource db {
   url      = "file:../data/pos.db"
 }
 
+// Canonical model definitions — assembled into provider schemas by scripts/assemble-prisma-schema.mjs
+// Timestamp defaults use datetime('now') placeholder replaced per provider.
+
 model about_settings {
   id                    String  @id
   logo_url              String?
@@ -39,7 +42,7 @@ model audit_log {
 
 model credit_payments {
   id             String    @id
-  payment_number String    @unique(map: "sqlite_autoindex_credit_payments_2")
+  payment_number String    @unique
   customer_id    String
   customer_name  String
   amount         Float
@@ -67,7 +70,7 @@ model customers {
 
 model day_closes {
   id            String  @id
-  business_date String  @unique(map: "sqlite_autoindex_day_closes_2")
+  business_date String  @unique
   summary       String  @default("{}")
   opening_cash  Float?  @default(0)
   closing_cash  Float?  @default(0)
@@ -78,7 +81,7 @@ model day_closes {
 
 model expenses {
   id             String  @id
-  expense_number String  @unique(map: "sqlite_autoindex_expenses_2")
+  expense_number String  @unique
   category       String  @default("misc")
   description    String  @default("")
   amount         Float
@@ -118,7 +121,7 @@ model invoice_settings {
 
 model invoices {
   id               String     @id
-  invoice_number   String     @unique(map: "sqlite_autoindex_invoices_2")
+  invoice_number   String     @unique
   customer_id      String?
   customer_name    String
   items            String     @default("[]")
@@ -166,7 +169,7 @@ model product_batches {
 model product_units {
   id          String   @id
   product_id  String
-  imei        String   @unique(map: "sqlite_autoindex_product_units_2")
+  imei        String   @unique
   serial      String?  @default("")
   status      String?  @default("in_stock")
   cost_price  Float?   @default(0)
@@ -183,7 +186,7 @@ model product_units {
 model products {
   id                String              @id
   name              String
-  sku               String              @unique(map: "sqlite_autoindex_products_2")
+  sku               String              @unique
   cost_price        Float?              @default(0)
   selling_price     Float?              @default(0)
   stock             Int?                @default(0)
@@ -221,7 +224,7 @@ model products {
 
 model purchase_returns {
   id              String     @id
-  return_number   String     @unique(map: "sqlite_autoindex_purchase_returns_2")
+  return_number   String     @unique
   purchase_id     String?
   purchase_number String?
   supplier_id     String?
@@ -238,7 +241,7 @@ model purchase_returns {
 
 model purchases {
   id               String             @id
-  purchase_number  String             @unique(map: "sqlite_autoindex_purchases_2")
+  purchase_number  String             @unique
   supplier_id      String?
   supplier_name    String
   items            String             @default("[]")
@@ -260,7 +263,7 @@ model purchases {
 
 model quotations {
   id                   String  @id
-  quotation_number     String  @unique(map: "sqlite_autoindex_quotations_2")
+  quotation_number     String  @unique
   customer_id          String?
   customer_name        String  @default("Walk-in")
   items                String  @default("[]")
@@ -277,7 +280,7 @@ model quotations {
 
 model returns {
   id              String   @id
-  return_number   String   @unique(map: "sqlite_autoindex_returns_2")
+  return_number   String   @unique
   invoice_id      String
   invoice_number  String
   customer_id     String?
@@ -313,7 +316,7 @@ model sessions {
 
 model stock_adjustments {
   id                String   @id
-  adjustment_number String   @unique(map: "sqlite_autoindex_stock_adjustments_2")
+  adjustment_number String   @unique
   product_id        String
   product_name      String
   quantity_delta    Float
@@ -331,7 +334,7 @@ model stock_adjustments {
 
 model supplier_payments {
   id             String    @id
-  payment_number String    @unique(map: "sqlite_autoindex_supplier_payments_2")
+  payment_number String    @unique
   supplier_id    String
   supplier_name  String
   amount         Float
@@ -360,7 +363,7 @@ model suppliers {
 
 model users {
   id            String     @id
-  email         String     @unique(map: "sqlite_autoindex_users_2")
+  email         String     @unique
   password_hash String
   full_name     String?
   avatar_url    String?

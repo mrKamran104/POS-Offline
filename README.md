@@ -1,6 +1,6 @@
 # Payilo POS
 
-Single-shop **offline-capable** Point of Sale for retail and pharmacy. React + Express + SQLite, with an optional **Electron desktop** build for Windows/macOS/Linux.
+Single-shop **offline-capable** Point of Sale for retail and pharmacy. React + Express + SQLite (default) or PostgreSQL (build-time), with an optional **Electron desktop** build for Windows/macOS/Linux.
 
 | Audience | Start here |
 |----------|------------|
@@ -15,9 +15,9 @@ Single-shop **offline-capable** Point of Sale for retail and pharmacy. React + E
 | Layer | Stack | Location |
 |-------|-------|----------|
 | Frontend | React, TypeScript, Vite, Tailwind, shadcn/ui | `src/` |
-| Backend | Node.js, Express, Prisma (SQLite) | `backend/` |
+| Backend | Node.js, Express, Prisma (SQLite default or PostgreSQL build) | `backend/` |
 | Desktop | Electron | `electron/` |
-| Database | SQLite (`pos.db`) | See [Data storage](#data-storage) |
+| Database | SQLite (`pos.db`) or PostgreSQL | See [Data storage](#data-storage) |
 
 Shop type (**General retail** or **Pharmacy**) is chosen at first-run setup and stored in shop settings.
 
@@ -63,10 +63,17 @@ Web dev (`npm run dev`) has **no license check**.
 
 ## Data storage
 
-| Mode | Database path |
-|------|----------------|
-| Web / dev | `backend/data/pos.db` |
-| Installed desktop app | `%APPDATA%\Payilo POS\pos.db` (Windows) |
+| Mode | Database |
+|------|----------|
+| Web / dev (default) | SQLite: `backend/data/pos.db` |
+| Installed desktop app (SQLite build) | `%APPDATA%\Payilo POS\pos.db` (Windows) |
+| PostgreSQL build | Server configured via runtime `DATABASE_URL` — no local `pos.db` |
+
+**Build-time provider:** set `DB_PROVIDER=sqlite` (default) or `DB_PROVIDER=postgresql` with `DATABASE_URL` before `npm run backend:prisma:generate` / `npm run electron:build`. End users cannot switch. See [README-BACKEND.md](./README-BACKEND.md).
+
+`DB_PROVIDER` is baked into the generated Prisma client. PostgreSQL credentials
+are **not** baked into the installer: the deployed backend process must receive
+the real `DATABASE_URL` again at runtime.
 
 See [DESKTOP.md](./DESKTOP.md) and [docs/customer/04-backup-restore.md](./docs/customer/04-backup-restore.md) for full backup paths (logo, license files, auto backups).
 
@@ -83,7 +90,9 @@ SQLite WAL mode may create `pos.db-wal` and `pos.db-shm` alongside `pos.db` — 
 | `npm run build` | Production frontend → `dist/` |
 | `npm start` | Build + serve API + static UI on 3001 |
 | `npm run electron:dev` | Desktop dev |
-| `npm run electron:build` | Installers → `release/` |
+| `npm run electron:build` | Installers → `release/` (uses `DB_PROVIDER` from env, default SQLite) |
+| `npm run backend:prisma:generate` | Generate Prisma client for selected provider |
+| `npm run backend:prisma:check-drift` | Validate both schemas and provider adapters |
 
 ---
 
@@ -92,9 +101,10 @@ SQLite WAL mode may create `pos.db-wal` and `pos.db-shm` alongside `pos.db` — 
 ```
 ├── src/                 # React UI
 ├── backend/
-│   ├── data/pos.db      # Dev database (created on first run)
+│   ├── migrate/         # Provider adapters (sqlite / postgresql)
+│   ├── prisma/          # models.prisma + provider schemas
 │   ├── server.js
-│   └── migrate.js       # Schema version + migrations
+│   └── dbProvider.js    # Build/runtime provider config
 ├── electron/            # Desktop shell + license
 ├── docs/customer/       # Shop-owner / sales PDFs
 ├── DESKTOP.md
@@ -109,6 +119,11 @@ Optional `.env` in project root:
 
 ```env
 VITE_API_URL=/api
+
+# Developer/build-time database provider (default sqlite):
+# DB_PROVIDER=sqlite
+# DB_PROVIDER=postgresql
+# DATABASE_URL=postgresql://user:pass@localhost:5432/payilo_pos
 ```
 
 Vite proxies `/api` → `http://localhost:3001` in development.

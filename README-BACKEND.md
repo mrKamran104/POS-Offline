@@ -1,9 +1,29 @@
 # Payilo POS — Backend & dev quick reference
 
-Single-shop POS: **1 admin** + up to **4 cashiers** (5 accounts max), SQLite file database, offline-ready.
+Single-shop POS: **1 admin** + up to **4 cashiers** (5 accounts max), SQLite or PostgreSQL (build-time choice), offline-ready.
 
 **Desktop installers, license, and data folder:** [DESKTOP.md](./DESKTOP.md)  
 **Shop-owner docs:** [docs/customer/](./docs/customer/)
+
+---
+
+## Database provider (build-time)
+
+End users **cannot** switch database at runtime. The developer sets `DB_PROVIDER` before `prisma generate` / `electron:build`:
+
+| Build | Command |
+|-------|---------|
+| **SQLite** (default) | `npm run backend:prisma:generate` then `npm run electron:build` |
+| **PostgreSQL** | `DB_PROVIDER=postgresql DATABASE_URL=postgresql://... npm run electron:build` |
+
+- Default dev tooling remains **SQLite** (`backend/data/pos.db`).
+- Shared repositories, routes, and business queries are single-source; only `dbProvider.js`, `prismaClient.js`, migration adapters, and build scripts branch on provider.
+- `backend/build-metadata.json` records the generated provider; runtime fails fast on mismatch.
+- Drift check (both schemas + adapters): `npm run backend:prisma:check-drift`
+- `DB_PROVIDER` is build-locked, but PostgreSQL credentials are not stored in the
+  installer. Set the real `DATABASE_URL` in the backend process environment at
+  deployment/launch time as well. A packaged desktop app launched from a GUI
+  needs an operator-managed launcher/service environment for this value.
 
 ---
 
@@ -92,6 +112,9 @@ Health check: `GET /api/health`
 | `npm run dev:frontend` | UI only (backend must be running) |
 | `npm run build` | Build frontend to `dist/` |
 | `npm start` | Build + serve API + static UI on port 3001 |
+| `npm run backend:prisma:generate` | Assemble schema + generate Prisma client for `DB_PROVIDER` |
+| `npm run backend:prisma:validate` | Validate both SQLite and PostgreSQL schemas |
+| `npm run backend:prisma:check-drift` | Drift check (schemas, bootstrap SQL, adapters) |
 
 Backend-only from `backend/`:
 
@@ -103,25 +126,34 @@ npm run prisma:validate
 npm run prisma:generate
 ```
 
+**PostgreSQL dev example:**
+
+```bash
+DB_PROVIDER=postgresql DATABASE_URL=postgresql://user:pass@localhost:5432/payilo_pos npm run backend:prisma:generate
+DB_PROVIDER=postgresql DATABASE_URL=postgresql://user:pass@localhost:5432/payilo_pos npm run dev:backend
+```
+
 ---
 
 ## Schema migrations
 
-- Current version: `CURRENT_SCHEMA_VERSION` in `backend/migrate.js` (baseline **v1** = full current schema; pre-release history squashed)
-- Runs automatically on server startup
-- Before catch-up migrations, a full backup is written: `pos.db.backup-pre-v{N}-{timestamp}` next to `pos.db`
-- After first public release, add `migrationV2`, `migrationV3`, … for schema changes — do not rewrite v1
+- Current version: `CURRENT_SCHEMA_VERSION` in `backend/migrate/shared.js` (baseline **v1**)
+- Runs automatically on server startup via provider adapter (`backend/migrate/sqlite.js` or `backend/migrate/postgresql.js`)
+- **SQLite:** before catch-up migrations, a full backup is written: `pos.db.backup-pre-v{N}-{timestamp}` next to `pos.db`
+- **PostgreSQL:** fresh empty database bootstrap only (no SQLite file backup, no data copy tool)
+- After first public release, add `migrationV2`, `migrationV3`, … per provider adapter — do not rewrite v1
 
 ---
 
-## Prisma transition
+## Prisma & dual schema
 
-- Prisma 6 is configured in `backend/prisma/schema.prisma` against SQLite.
-- Desktop startup overrides the schema's CLI URL with `POS_DATA_DIR/pos.db`.
-- All SQLite access goes through Prisma (`@prisma/client`); schema migrations run via `backend/migrate.js` at startup.
-- `backend/migrate.js` remains the schema migration authority during this transition.
-- Keep `prisma` and `@prisma/client` on the exact same version. Prisma 6 is pinned because the current Electron runtime does not meet Prisma 7's Node requirement.
-- `schema.prisma` `binaryTargets` include mac/Windows/Linux so `backend-dist` can ship all installer platforms from one generate step.
+- Canonical models: `backend/prisma/models.prisma`
+- Checked provider schemas: `schema.sqlite.prisma`, `schema.postgresql.prisma` (assembled by `scripts/assemble-prisma-schema.mjs`)
+- Active `schema.prisma` is copied from the selected provider at generate time
+- Desktop SQLite startup overrides the CLI URL with `POS_DATA_DIR/pos.db`; PostgreSQL uses `DATABASE_URL`
+- All business data access goes through Prisma and portable SQL (`backend/rawSql.js`); schema migrations run via provider adapters at startup
+- Keep `prisma` and `@prisma/client` on the exact same version. Prisma 6 is pinned because the current Electron runtime does not meet Prisma 7's Node requirement
+- `binaryTargets` include mac/Windows/Linux so `backend-dist` can ship all installer platforms from one generate step
 
 ---
 
@@ -131,14 +163,19 @@ Optional `.env` in project root:
 
 ```env
 VITE_API_URL=/api
+
+# Developer/build-time only (default sqlite):
+# DB_PROVIDER=sqlite
+# DB_PROVIDER=postgresql
+# DATABASE_URL=postgresql://user:pass@localhost:5432/payilo_pos
 ```
 
-Desktop sets `POS_DATA_DIR` to the Electron user data folder; web dev defaults to `backend/data/`.
+Desktop sets `POS_DATA_DIR` to the Electron user data folder (license, logo, manager lock; SQLite `pos.db` when built for SQLite). Web dev defaults to `backend/data/` for SQLite.
 
 ---
 
 ## Tech stack
 
 - **Frontend:** React, TypeScript, Vite, Tailwind, shadcn/ui
-- **Backend:** Express, SQLite WAL via Prisma
+- **Backend:** Express, SQLite WAL or PostgreSQL via Prisma (provider locked at build)
 - **Desktop:** Electron, electron-updater (optional)

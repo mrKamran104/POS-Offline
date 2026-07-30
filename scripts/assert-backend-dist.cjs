@@ -10,11 +10,19 @@ const outDir = path.join(root, 'backend-dist');
 const serverJs = path.join(outDir, 'server.js');
 const prismaClient = path.join(outDir, 'node_modules', '@prisma', 'client');
 const prismaGeneratedClient = path.join(outDir, 'node_modules', '.prisma', 'client');
+const buildMetadataPath = path.join(outDir, 'build-metadata.json');
 const DEFAULT_PEPPER = Buffer.from('cGF5aWxvLXBvcy12Mg==', 'base64').toString('utf8');
 
 function fail(msg) {
   console.error(`\nERROR: ${msg}\n`);
   process.exit(1);
+}
+
+function normalizeProvider(raw) {
+  const key = String(raw || 'sqlite').trim().toLowerCase();
+  if (key === 'postgres') return 'postgresql';
+  if (key === 'sqlite' || key === 'postgresql') return key;
+  return null;
 }
 
 if (!fs.existsSync(serverJs)) {
@@ -53,11 +61,38 @@ if (!fs.existsSync(prismaClient) || !fs.existsSync(prismaGeneratedClient)) {
   fail('backend-dist Prisma client missing — run npm install in backend/ and rebuild backend-dist');
 }
 
-const prismaEngineNames = fs
-  .readdirSync(prismaGeneratedClient)
-  .filter((name) => /^(lib)?query_engine|query_engine-/.test(name) || name.endsWith('.node'));
+if (!fs.existsSync(buildMetadataPath)) {
+  fail('backend-dist/build-metadata.json missing — run npm run backend:prisma:generate before obfuscate');
+}
+
+let builtProvider = 'sqlite';
+try {
+  const meta = JSON.parse(fs.readFileSync(buildMetadataPath, 'utf8'));
+  builtProvider = normalizeProvider(meta.dbProvider) || 'sqlite';
+} catch {
+  fail('backend-dist/build-metadata.json is invalid JSON');
+}
+
+const envProvider = normalizeProvider(process.env.DB_PROVIDER);
+if (envProvider && envProvider !== builtProvider) {
+  fail(
+    `DB_PROVIDER=${envProvider} but backend-dist was built for ${builtProvider}. Regenerate with matching DB_PROVIDER.`
+  );
+}
+
+const engineFiles = fs.readdirSync(prismaGeneratedClient);
+const prismaEngineNames = engineFiles.filter(
+  (name) => /^(lib)?query_engine|query_engine-/.test(name) || name.endsWith('.node')
+);
 if (prismaEngineNames.length === 0) {
   fail('backend-dist Prisma query engines missing — run npm run backend:prisma:generate');
+}
+
+if (builtProvider === 'postgresql') {
+  const hasPgEngine = engineFiles.some((name) => /postgresql|postgres/.test(name));
+  if (!hasPgEngine && !engineFiles.some((name) => name.includes('query_engine'))) {
+    fail('PostgreSQL build missing PostgreSQL query engine in backend-dist');
+  }
 }
 
 const forbiddenSiblings = ['migrate.js', 'permissions.js', 'abuzarRoutes.js', 'demoSeed.js'];
@@ -67,4 +102,4 @@ for (const name of forbiddenSiblings) {
   }
 }
 
-console.log('OK: backend-dist looks packaged (bundled + obfuscated, phase-2).');
+console.log(`OK: backend-dist looks packaged (${builtProvider}, bundled + obfuscated).`);

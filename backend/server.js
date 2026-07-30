@@ -5,8 +5,13 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';
-import { runMigrations, CURRENT_SCHEMA_VERSION, readCurrentSchemaVersion } from './migrate.js';
+import {
+  runMigrations,
+  CURRENT_SCHEMA_VERSION,
+  readCurrentSchemaVersionForProvider,
+} from './migrate.js';
 import { createPrismaClient, verifyPrismaConnection } from './prismaClient.js';
+import { resolveRuntimeDbProvider, isSqliteProvider } from './dbProvider.js';
 import { createAuthRepository } from './repositories/authRepository.js';
 import { createSettingsRepository } from './repositories/settingsRepository.js';
 import { createCustomersRepository } from './repositories/customersRepository.js';
@@ -119,9 +124,12 @@ initManagerPinLockPersist(dataDir);
 // Desktop: block /api/* until Electron writes a valid HMAC license-gate.json
 app.use('/api', createLicenseMiddleware(dataDir));
 
-// Initialize SQLite database (Prisma only)
-const dbPath = path.join(dataDir, 'pos.db');
-const prisma = createPrismaClient(dbPath);
+// Database (Prisma) — provider locked at build time via backend/build-metadata.json
+const dbProvider = resolveRuntimeDbProvider();
+const { client: prisma, dbPath, databaseUrl } = createPrismaClient({
+  dataDir,
+  provider: dbProvider,
+});
 const authRepository = createAuthRepository(prisma);
 const settingsRepository = createSettingsRepository(prisma);
 const customersRepository = createCustomersRepository(prisma);
@@ -163,11 +171,15 @@ function nowSqlText() {
 }
 
 async function initializeDatabase() {
-  await runMigrations(prisma, dbPath);
+  await runMigrations(prisma, { provider: dbProvider, dbPath });
   await verifyPrismaConnection(prisma);
   await refreshTemplateConfigCache();
-  console.log('Database ready:', dbPath);
-  console.log('Prisma client ready (SQLite)');
+  if (isSqliteProvider(dbProvider)) {
+    console.log('Database ready (SQLite):', dbPath);
+  } else {
+    console.log('Database ready (PostgreSQL)');
+  }
+  console.log(`Prisma client ready (${dbProvider})`);
 }
 
 const { attachUser, requireAdmin, requirePage, requireAction, requireSelfOrAdmin } =
@@ -4785,13 +4797,15 @@ app.get('/api/health', (req, res) => {
 // App & database version (desktop updates / support)
 app.get('/api/app/info', async (req, res) => {
   try {
-    const schemaVersion = await readCurrentSchemaVersion(prisma);
+    const schemaVersion = await readCurrentSchemaVersionForProvider(prisma, dbProvider);
     res.json({
       appVersion: APP_VERSION,
       schemaVersion,
       targetSchemaVersion: CURRENT_SCHEMA_VERSION,
       isDesktop: process.env.IS_DESKTOP === '1',
       dataDir,
+      dbProvider,
+      ...(isSqliteProvider(dbProvider) ? { dbPath } : { databaseUrl: '[redacted]' }),
     });
   } catch (error) {
     res.status(500).json({ error: error.message });

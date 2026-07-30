@@ -29,7 +29,16 @@ if (!fs.existsSync(path.join(srcDir, 'node_modules'))) {
 }
 
 console.log('Cleaning backend-dist …');
-fs.rmSync(outDir, { recursive: true, force: true });
+for (let attempt = 1; attempt <= 5; attempt++) {
+  try {
+    fs.rmSync(outDir, { recursive: true, force: true });
+    break;
+  } catch (err) {
+    if (attempt === 5) throw err;
+    // macOS can briefly leave node_modules directories non-empty while FS settles.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200 * attempt);
+  }
+}
 fs.mkdirSync(outDir, { recursive: true });
 
 console.log('Bundling backend (esbuild, packages external) …');
@@ -97,6 +106,13 @@ fs.writeFileSync(
   )}\n`,
   'utf8'
 );
+
+const metadataSrc = path.join(srcDir, 'build-metadata.json');
+if (fs.existsSync(metadataSrc)) {
+  fs.copyFileSync(metadataSrc, path.join(outDir, 'build-metadata.json'));
+} else {
+  fail('backend/build-metadata.json missing — run npm run backend:prisma:generate first');
+}
 
 console.log('Copying backend/node_modules …');
 fs.cpSync(path.join(srcDir, 'node_modules'), path.join(outDir, 'node_modules'), {
