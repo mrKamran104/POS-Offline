@@ -1,6 +1,6 @@
 /**
  * Phase 1–2: Bundle backend app JS → obfuscate → backend-dist/
- * node_modules copied as-is (native better-sqlite3 must stay real).
+ * node_modules copied as-is (Prisma query engines must stay real).
  *
  * Usage: node scripts/obfuscate-backend.mjs
  */

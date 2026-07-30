@@ -1,0 +1,373 @@
+generator client {
+  provider = "prisma-client-js"
+  // Electron ships backend-dist from the build machine — generate engines for
+  // every installer target (mac Intel/ARM, Windows, Linux AppImage).
+  binaryTargets = ["native", "darwin", "darwin-arm64", "windows", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "sqlite"
+  // CLI default only. Desktop runtime overrides this with POS_DATA_DIR/pos.db.
+  url      = "file:../data/pos.db"
+}
+
+model about_settings {
+  id                    String  @id
+  logo_url              String?
+  company_description   String?
+  additional_info       String?
+  developer_footer_html String?
+  created_at            String? @default(dbgenerated("datetime('now')"))
+  updated_at            String? @default(dbgenerated("datetime('now')"))
+}
+
+model audit_log {
+  id         String  @id
+  created_at String
+  user_id    String?
+  user_name  String?
+  action     String
+  entity     String
+  entity_id  String?
+  summary    String
+  meta       String?
+
+  @@index([user_id], map: "idx_audit_user")
+  @@index([entity, entity_id], map: "idx_audit_entity")
+  @@index([created_at(sort: Desc)], map: "idx_audit_created")
+}
+
+model credit_payments {
+  id             String    @id
+  payment_number String    @unique(map: "sqlite_autoindex_credit_payments_2")
+  customer_id    String
+  customer_name  String
+  amount         Float
+  method         String?   @default("cash")
+  notes          String?
+  created_at     String?   @default(dbgenerated("datetime('now')"))
+  customers      customers @relation(fields: [customer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model customers {
+  id              String            @id
+  name            String
+  email           String?
+  phone           String
+  address         String?
+  created_at      String?           @default(dbgenerated("datetime('now')"))
+  updated_at      String?           @default(dbgenerated("datetime('now')"))
+  opening_balance Float?            @default(0)
+  notes           String?
+  credit_payments credit_payments[]
+  invoices        invoices[]
+
+  @@index([name], map: "idx_customers_name")
+}
+
+model day_closes {
+  id            String  @id
+  business_date String  @unique(map: "sqlite_autoindex_day_closes_2")
+  summary       String  @default("{}")
+  opening_cash  Float?  @default(0)
+  closing_cash  Float?  @default(0)
+  notes         String?
+  closed_by     String?
+  closed_at     String? @default(dbgenerated("datetime('now')"))
+}
+
+model expenses {
+  id             String  @id
+  expense_number String  @unique(map: "sqlite_autoindex_expenses_2")
+  category       String  @default("misc")
+  description    String  @default("")
+  amount         Float
+  method         String? @default("cash")
+  expense_date   String
+  notes          String?
+  created_at     String? @default(dbgenerated("datetime('now')"))
+}
+
+model held_bills {
+  id            String  @id
+  label         String?
+  customer_id   String?
+  customer_name String  @default("Walk-in Customer")
+  items         String  @default("[]")
+  discount      Float?  @default(0)
+  price_mode    String  @default("retail")
+  subtotal      Float?  @default(0)
+  salesman      String? @default("")
+  held_at       String? @default(dbgenerated("datetime('now')"))
+  created_by    String?
+
+  @@index([held_at(sort: Desc)], map: "idx_held_bills_held_at")
+}
+
+model invoice_settings {
+  id              String  @id
+  company_name    String? @default("My Company")
+  address         String? @default("")
+  phone           String? @default("")
+  email           String? @default("")
+  footer_text     String? @default("Thank you for your business!")
+  created_at      String? @default(dbgenerated("datetime('now')"))
+  updated_at      String? @default(dbgenerated("datetime('now')"))
+  template_config String? @default("{}")
+}
+
+model invoices {
+  id               String     @id
+  invoice_number   String     @unique(map: "sqlite_autoindex_invoices_2")
+  customer_id      String?
+  customer_name    String
+  items            String     @default("[]")
+  subtotal         Float?     @default(0)
+  tax              Float?     @default(0)
+  discount         Float?     @default(0)
+  total            Float?     @default(0)
+  profit           Float?     @default(0)
+  payment_method   String?    @default("cash")
+  status           String?    @default("paid")
+  notes            String?
+  created_at       String?    @default(dbgenerated("datetime('now')"))
+  cash_amount      Float?     @default(0)
+  card_amount      Float?     @default(0)
+  credit_amount    Float?     @default(0)
+  salesman         String?    @default("")
+  bank_amount      Float?     @default(0)
+  cheque_amount    Float?     @default(0)
+  jazzcash_amount  Float?     @default(0)
+  easypaisa_amount Float?     @default(0)
+  created_by       String?
+  customers        customers? @relation(fields: [customer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  returns          returns[]
+
+  @@index([customer_id], map: "idx_invoices_customer_id")
+  @@index([created_at(sort: Desc)], map: "idx_invoices_created_at")
+}
+
+model product_batches {
+  id          String   @id
+  product_id  String
+  batch_no    String   @default("")
+  expiry_date String?
+  quantity    Float    @default(0)
+  cost_price  Float    @default(0)
+  created_at  String?  @default(dbgenerated("datetime('now')"))
+  updated_at  String?  @default(dbgenerated("datetime('now')"))
+  loose_qty   Float?   @default(0)
+  products    products @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([product_id, expiry_date], map: "idx_product_batches_expiry")
+  @@index([product_id], map: "idx_product_batches_product")
+}
+
+model product_units {
+  id          String   @id
+  product_id  String
+  imei        String   @unique(map: "sqlite_autoindex_product_units_2")
+  serial      String?  @default("")
+  status      String?  @default("in_stock")
+  cost_price  Float?   @default(0)
+  purchase_id String?
+  invoice_id  String?
+  sold_at     String?
+  created_at  String?  @default(dbgenerated("datetime('now')"))
+  products    products @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([product_id, status], map: "idx_product_units_status")
+  @@index([product_id], map: "idx_product_units_product")
+}
+
+model products {
+  id                String              @id
+  name              String
+  sku               String              @unique(map: "sqlite_autoindex_products_2")
+  cost_price        Float?              @default(0)
+  selling_price     Float?              @default(0)
+  stock             Int?                @default(0)
+  category          String?             @default("")
+  description       String?
+  created_at        String?             @default(dbgenerated("datetime('now')"))
+  updated_at        String?             @default(dbgenerated("datetime('now')"))
+  expiry_date       String?
+  barcode           String?             @default("")
+  unit              String?             @default("Pcs")
+  company           String?             @default("")
+  wholesale_price   Float?              @default(0)
+  reorder_level     Int?                @default(5)
+  batch_no          String?             @default("")
+  max_stock         Float?              @default(0)
+  barcode_alt       String?             @default("")
+  generic_name      String?             @default("")
+  pack_size         String?             @default("")
+  units_per_pack    Int?                @default(0)
+  loose_qty         Float?              @default(0)
+  location          String?             @default("")
+  track_imei        Int?                @default(0)
+  model_key         String?             @default("")
+  compatible_models String?             @default("[]")
+  product_batches   product_batches[]
+  product_units     product_units[]
+  stock_adjustments stock_adjustments[]
+
+  @@index([model_key], map: "idx_products_model_key")
+  @@index([generic_name], map: "idx_products_generic")
+  @@index([name], map: "idx_products_name")
+  @@index([barcode_alt], map: "idx_products_barcode_alt")
+  @@index([barcode], map: "idx_products_barcode")
+}
+
+model purchase_returns {
+  id              String     @id
+  return_number   String     @unique(map: "sqlite_autoindex_purchase_returns_2")
+  purchase_id     String?
+  purchase_number String?
+  supplier_id     String?
+  supplier_name   String
+  items           String     @default("[]")
+  subtotal        Float?     @default(0)
+  discount        Float?     @default(0)
+  total           Float?     @default(0)
+  notes           String?
+  created_at      String?    @default(dbgenerated("datetime('now')"))
+  suppliers       suppliers? @relation(fields: [supplier_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  purchases       purchases? @relation(fields: [purchase_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model purchases {
+  id               String             @id
+  purchase_number  String             @unique(map: "sqlite_autoindex_purchases_2")
+  supplier_id      String?
+  supplier_name    String
+  items            String             @default("[]")
+  subtotal         Float?             @default(0)
+  discount         Float?             @default(0)
+  total            Float?             @default(0)
+  notes            String?
+  created_at       String?            @default(dbgenerated("datetime('now')"))
+  paid_amount      Float?             @default(0)
+  due_date         String?
+  status           String?            @default("unpaid")
+  pay_method       String?            @default("cash")
+  purchase_returns purchase_returns[]
+  suppliers        suppliers?         @relation(fields: [supplier_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([created_at(sort: Desc)], map: "idx_purchases_created_at")
+  @@index([supplier_id], map: "idx_purchases_supplier_id")
+}
+
+model quotations {
+  id                   String  @id
+  quotation_number     String  @unique(map: "sqlite_autoindex_quotations_2")
+  customer_id          String?
+  customer_name        String  @default("Walk-in")
+  items                String  @default("[]")
+  subtotal             Float?  @default(0)
+  discount             Float?  @default(0)
+  tax                  Float?  @default(0)
+  total                Float?  @default(0)
+  notes                String?
+  status               String  @default("open")
+  converted_invoice_id String?
+  created_at           String? @default(dbgenerated("datetime('now')"))
+  updated_at           String? @default(dbgenerated("datetime('now')"))
+}
+
+model returns {
+  id              String   @id
+  return_number   String   @unique(map: "sqlite_autoindex_returns_2")
+  invoice_id      String
+  invoice_number  String
+  customer_id     String?
+  customer_name   String
+  items           String   @default("[]")
+  subtotal        Float?   @default(0)
+  total           Float?   @default(0)
+  profit_reversed Float?   @default(0)
+  notes           String?
+  created_at      String?  @default(dbgenerated("datetime('now')"))
+  tax             Float?   @default(0)
+  discount        Float?   @default(0)
+  invoices        invoices @relation(fields: [invoice_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model schema_version {
+  id         Int     @id @default(autoincrement())
+  version    Int
+  applied_at String? @default(dbgenerated("datetime('now')"))
+}
+
+model sessions {
+  id           String  @id
+  user_id      String
+  created_at   String? @default(dbgenerated("datetime('now')"))
+  expires_at   String
+  last_seen_at String? @default(dbgenerated("datetime('now')"))
+  users        users   @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([expires_at], map: "idx_sessions_expires_at")
+  @@index([user_id], map: "idx_sessions_user_id")
+}
+
+model stock_adjustments {
+  id                String   @id
+  adjustment_number String   @unique(map: "sqlite_autoindex_stock_adjustments_2")
+  product_id        String
+  product_name      String
+  quantity_delta    Float
+  reason            String   @default("adjustment")
+  notes             String?
+  created_at        String?  @default(dbgenerated("datetime('now')"))
+  batch_id          String?
+  batch_no          String?
+  expiry_date       String?
+  unit_cost         Float?   @default(0)
+  loss_value        Float?   @default(0)
+  loose_qty_delta   Float?   @default(0)
+  products          products @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model supplier_payments {
+  id             String    @id
+  payment_number String    @unique(map: "sqlite_autoindex_supplier_payments_2")
+  supplier_id    String
+  supplier_name  String
+  amount         Float
+  method         String?   @default("cash")
+  notes          String?
+  created_at     String?   @default(dbgenerated("datetime('now')"))
+  allocations    String?
+  suppliers      suppliers @relation(fields: [supplier_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model suppliers {
+  id                String              @id
+  name              String
+  phone             String              @default("")
+  email             String?
+  address           String?
+  company           String?             @default("")
+  notes             String?
+  created_at        String?             @default(dbgenerated("datetime('now')"))
+  updated_at        String?             @default(dbgenerated("datetime('now')"))
+  opening_balance   Float?              @default(0)
+  purchase_returns  purchase_returns[]
+  purchases         purchases[]
+  supplier_payments supplier_payments[]
+}
+
+model users {
+  id            String     @id
+  email         String     @unique(map: "sqlite_autoindex_users_2")
+  password_hash String
+  full_name     String?
+  avatar_url    String?
+  role          String?    @default("cashier")
+  created_at    String?    @default(dbgenerated("datetime('now')"))
+  updated_at    String?    @default(dbgenerated("datetime('now')"))
+  permissions   String?
+  password_salt String?
+  sessions      sessions[]
+}

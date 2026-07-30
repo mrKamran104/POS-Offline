@@ -1,8 +1,9 @@
-import { isBatchInventoryEnabled, readTemplateConfig } from './batchInventory.js';
 import { toExpiryKey } from './expiry.js';
-import { shopTodayKey, calendarDateKey, readShopTimezone } from './dateKey.js';
+import { shopTodayKey, calendarDateKey } from './dateKey.js';
 import { getDefaultReorderLevel, resolveReorderLevel, isProductLowStock } from './stockAlerts.js';
+import { isBatchInventoryEnabledFromTemplate } from './templateConfig.js';
 import { resolveUnitsPerPack, productTabletsAvailable } from './looseStock.js';
+import { queryRaw } from './rawSql.js';
 
 function expiryKey(raw) {
   return toExpiryKey(raw);
@@ -22,18 +23,17 @@ function mapInsightRow(base) {
   };
 }
 
-/**
- * Stock dashboard counts, expiry highlights, and purchase restock suggestions.
- */
-export function computeStockInsights(db, { suggestionLimit = 100 } = {}) {
-  const tpl = readTemplateConfig(db);
-  const trackExpiry = Boolean(tpl.showBatchExpiry);
-  const expiryWarnDays = Math.max(0, Number(tpl.expiryWarnDays) || 30);
-  const defaultReorder = getDefaultReorderLevel(db);
-  const batchMode = isBatchInventoryEnabled(db);
+export async function computeStockInsights(
+  prisma,
+  { suggestionLimit = 100, tpl, shopTz } = {}
+) {
+  const trackExpiry = Boolean(tpl?.showBatchExpiry);
+  const expiryWarnDays = Math.max(0, Number(tpl?.expiryWarnDays) || 30);
+  const defaultReorder = getDefaultReorderLevel(tpl);
+  const batchMode = isBatchInventoryEnabledFromTemplate(tpl);
 
-  const tz = readShopTimezone(db);
-  const todayKey = shopTodayKey(db);
+  const tz = shopTz || 'Asia/Karachi';
+  const todayKey = shopTodayKey(tz);
   const today = new Date(`${todayKey}T12:00:00`);
   const weekEnd = new Date(today);
   weekEnd.setDate(weekEnd.getDate() + 7);
@@ -56,22 +56,20 @@ export function computeStockInsights(db, { suggestionLimit = 100 } = {}) {
   const expiringProductIds = new Set();
 
   if (trackExpiry && batchMode) {
-    const batches = db
-      .prepare(
-        `SELECT b.batch_no, b.expiry_date, b.quantity, b.loose_qty,
-                p.id AS product_id, p.name, p.sku, p.stock, p.loose_qty AS product_loose, p.units_per_pack, p.pack_size, p.unit
-         FROM product_batches b
-         JOIN products p ON p.id = b.product_id
-         WHERE b.quantity > 0 OR COALESCE(b.loose_qty, 0) > 0`
-      )
-      .all();
+    const batches = await queryRaw(
+      prisma,
+      `SELECT b.batch_no, b.expiry_date, b.quantity, b.loose_qty,
+              p.id AS product_id, p.name, p.sku, p.stock, p.loose_qty AS product_loose, p.units_per_pack, p.pack_size, p.unit
+       FROM product_batches b
+       JOIN products p ON p.id = b.product_id
+       WHERE b.quantity > 0 OR COALESCE(b.loose_qty, 0) > 0`
+    );
 
     for (const row of batches) {
       const key = expiryKey(row.expiry_date);
       const pack = resolveUnitsPerPack(row) || 0;
       const strips = Number(row.quantity) || 0;
       const loose = Number(row.loose_qty) || 0;
-      const qtyDisplay = pack > 1 ? strips + (loose > 0 ? loose / pack : 0) : strips;
       if (!key) {
         counts.missingExpiry += 1;
         continue;
@@ -99,16 +97,14 @@ export function computeStockInsights(db, { suggestionLimit = 100 } = {}) {
         if (key <= weekKey) counts.expiringThisWeek += 1;
         if (expiringRows.length < 10) expiringRows.push(base);
       }
-      void qtyDisplay;
     }
   } else if (trackExpiry) {
-    const products = db
-      .prepare(
-        `SELECT id, name, sku, stock, loose_qty, batch_no, expiry_date, units_per_pack, pack_size, unit
-         FROM products
-         WHERE stock > 0 OR COALESCE(loose_qty, 0) > 0`
-      )
-      .all();
+    const products = await queryRaw(
+      prisma,
+      `SELECT id, name, sku, stock, loose_qty, batch_no, expiry_date, units_per_pack, pack_size, unit
+       FROM products
+       WHERE stock > 0 OR COALESCE(loose_qty, 0) > 0`
+    );
     for (const p of products) {
       const key = expiryKey(p.expiry_date);
       if (!key) {
@@ -141,7 +137,10 @@ export function computeStockInsights(db, { suggestionLimit = 100 } = {}) {
     }
   }
 
-  const products = db.prepare('SELECT * FROM products ORDER BY name COLLATE NOCASE').all();
+  const products = await queryRaw(
+    prisma,
+    'SELECT * FROM products ORDER BY LOWER(name)'
+  );
   const purchaseSuggestions = [];
 
   for (const p of products) {

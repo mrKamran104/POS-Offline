@@ -11,6 +11,8 @@
     "dev": "node scripts/dev.mjs",
     "dev:backend": "npm --prefix backend run dev",
     "build": "vite build",
+    "backend:prisma:validate": "npm --prefix backend run prisma:validate",
+    "backend:prisma:generate": "npm --prefix backend run prisma:generate",
     "backend:obfuscate": "node scripts/obfuscate-backend.mjs",
     "backend:assert-dist": "node scripts/assert-backend-dist.cjs",
     "frontend:assert-dist": "node scripts/assert-frontend-dist.cjs",
@@ -142,8 +144,6 @@
           "!**/README*",
           "!**/CHANGELOG*",
           "!**/HISTORY*",
-          "!node_modules/better-sqlite3/deps/**",
-          "!node_modules/better-sqlite3/src/**",
           "!node_modules/**/{test,tests,__tests__,powered-test,example,examples,docs,doc}/**"
         ]
       },

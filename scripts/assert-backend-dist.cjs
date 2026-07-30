@@ -8,7 +8,8 @@ const path = require('path');
 const root = path.join(__dirname, '..');
 const outDir = path.join(root, 'backend-dist');
 const serverJs = path.join(outDir, 'server.js');
-const nodeModules = path.join(outDir, 'node_modules', 'better-sqlite3');
+const prismaClient = path.join(outDir, 'node_modules', '@prisma', 'client');
+const prismaGeneratedClient = path.join(outDir, 'node_modules', '.prisma', 'client');
 const DEFAULT_PEPPER = Buffer.from('cGF5aWxvLXBvcy12Mg==', 'base64').toString('utf8');
 
 function fail(msg) {
@@ -25,7 +26,6 @@ if (code.length < 20_000) {
   fail('backend-dist/server.js looks too small — obfuscate step may have failed');
 }
 
-// Plain source markers that should not survive bundling+obfuscation as readable blocks
 const leaks = [
   'registerAbuzarRoutes',
   'createLicenseMiddleware',
@@ -49,11 +49,17 @@ if (fs.existsSync(path.join(outDir, 'server.js.map'))) {
   fail('backend-dist must not include source maps');
 }
 
-if (!fs.existsSync(nodeModules)) {
-  fail('backend-dist/node_modules/better-sqlite3 missing');
+if (!fs.existsSync(prismaClient) || !fs.existsSync(prismaGeneratedClient)) {
+  fail('backend-dist Prisma client missing — run npm install in backend/ and rebuild backend-dist');
 }
 
-// Must not ship multi-file plain backend layout
+const prismaEngineNames = fs
+  .readdirSync(prismaGeneratedClient)
+  .filter((name) => /^(lib)?query_engine|query_engine-/.test(name) || name.endsWith('.node'));
+if (prismaEngineNames.length === 0) {
+  fail('backend-dist Prisma query engines missing — run npm run backend:prisma:generate');
+}
+
 const forbiddenSiblings = ['migrate.js', 'permissions.js', 'abuzarRoutes.js', 'demoSeed.js'];
 for (const name of forbiddenSiblings) {
   if (fs.existsSync(path.join(outDir, name))) {

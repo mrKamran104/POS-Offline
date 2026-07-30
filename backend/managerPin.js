@@ -65,8 +65,7 @@ function readPinSecrets(tpl) {
   return { hash: String(hash), salt: String(salt) };
 }
 
-export function isManagerPinConfigured(db, readTemplateConfig) {
-  const tpl = readTemplateConfig(db);
+export function isManagerPinConfigured(tpl) {
   return Boolean(readPinSecrets(tpl));
 }
 
@@ -83,8 +82,8 @@ export function hashManagerPin(pin) {
   return { hash, salt };
 }
 
-export function verifyManagerPin(db, readTemplateConfig, pin) {
-  const secrets = readPinSecrets(readTemplateConfig(db));
+export function verifyManagerPin(tpl, pin) {
+  const secrets = readPinSecrets(tpl);
   if (!secrets) return false;
   const candidate = String(pin || '').trim();
   if (!candidate) return false;
@@ -103,7 +102,7 @@ export function verifyManagerPin(db, readTemplateConfig, pin) {
  * On fail increments; on lock returns 429; on success clears attempts.
  * @returns {{ ok: true } | { ok: false, status: number, error: string, locked?: boolean, fails?: number }}
  */
-export function attemptManagerPin(db, readTemplateConfig, pin, userId) {
+export function attemptManagerPin(tpl, pin, userId) {
   // Scoped globally (not per-user): there is a single shared manager PIN for the
   // whole shop, so per-user keying would let each cashier account run its own
   // independent 5-attempt budget against the same PIN — defeating the lockout.
@@ -121,11 +120,11 @@ export function attemptManagerPin(db, readTemplateConfig, pin, userId) {
     };
   }
 
-  if (!isManagerPinConfigured(db, readTemplateConfig)) {
+  if (!isManagerPinConfigured(tpl)) {
     return { ok: false, status: 400, error: 'Manager PIN is not configured in Settings' };
   }
 
-  if (!verifyManagerPin(db, readTemplateConfig, pin)) {
+  if (!verifyManagerPin(tpl, pin)) {
     const prevCount = state?.lockedUntil && now >= state.lockedUntil ? 0 : state?.count || 0;
     const count = prevCount + 1;
     if (count >= MANAGER_PIN_MAX_FAILS) {

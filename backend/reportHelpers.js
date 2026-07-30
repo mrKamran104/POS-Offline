@@ -67,17 +67,19 @@ export function invoiceTaxAmount(inv) {
 }
 
 /** Gross refund amount including proportional invoice tax (legacy rows had items-only total). */
-export function saleReturnGross(db, ret) {
+export function saleReturnGross(_unused, ret, invoiceHint = null) {
   const netItems = saleReturnNetItems(ret);
   const storedTax = Number(ret.tax);
   if (Number.isFinite(storedTax) && storedTax >= 0 && ret.tax != null) {
     return Math.round((netItems + storedTax) * 100) / 100;
   }
-  let inv = null;
-  try {
-    inv = db.prepare('SELECT subtotal, discount, tax FROM invoices WHERE id = ?').get(ret.invoice_id);
-  } catch {
-    inv = null;
+  let inv = invoiceHint;
+  if (!inv && ret && (ret.invoice_subtotal != null || ret.invoice_tax != null)) {
+    inv = {
+      subtotal: ret.invoice_subtotal,
+      discount: ret.invoice_discount,
+      tax: ret.invoice_tax,
+    };
   }
   const tax = proportionalReturnTax(inv, Math.max(0, Number(ret.subtotal) || Number(ret.total) || 0));
   // Legacy: total == subtotal (items only). If total > netItems, assume tax already baked in.

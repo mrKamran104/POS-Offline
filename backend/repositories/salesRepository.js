@@ -1,0 +1,260 @@
+import { nextPrefixed } from './nextPrefixed.js';
+import { queryRaw } from '../rawSql.js';
+
+function buildInvoiceFilter({ q = '', startSql = null, endSql = null } = {}) {
+  const where = [];
+  const params = [];
+  if (q) {
+    where.push(
+      `(LOWER(COALESCE(invoice_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(customer_name,'')) LIKE LOWER(?) OR LOWER(COALESCE(notes,'')) LIKE LOWER(?))`
+    );
+    const like = `%${q}%`;
+    params.push(like, like, like);
+  }
+  if (startSql) {
+    where.push('created_at >= ?');
+    params.push(startSql);
+  }
+  if (endSql) {
+    where.push('created_at < ?');
+    params.push(endSql);
+  }
+  return {
+    whereSql: where.length ? `WHERE ${where.join(' AND ')}` : '',
+    params,
+  };
+}
+
+function buildReturnFilter({ q = '', invoiceId = '' } = {}) {
+  const where = [];
+  const params = [];
+  if (invoiceId) {
+    where.push('invoice_id = ?');
+    params.push(invoiceId);
+  }
+  if (q) {
+    where.push(
+      `(LOWER(COALESCE(return_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(invoice_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(customer_name,'')) LIKE LOWER(?) OR LOWER(COALESCE(notes,'')) LIKE LOWER(?))`
+    );
+    const like = `%${q}%`;
+    params.push(like, like, like, like);
+  }
+  return {
+    whereSql: where.length ? `WHERE ${where.join(' AND ')}` : '',
+    params,
+  };
+}
+
+/**
+ * Prisma-backed sale register, sale returns, and day-close persistence.
+ * Sale/return stock mutations remain on the stock transaction path until Phase 8.
+ */
+export function createSalesRepository(prisma) {
+  return {
+    async listInvoices({
+      q = '',
+      startSql = null,
+      endSql = null,
+      limit = 5000,
+      offset = 0,
+    } = {}) {
+      const { whereSql, params } = buildInvoiceFilter({ q, startSql, endSql });
+      return queryRaw(
+        prisma,
+        `SELECT * FROM invoices ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        ...params,
+        limit,
+        offset
+      );
+    },
+
+    async invoiceAggregates({ q = '', startSql = null, endSql = null } = {}) {
+      const { whereSql, params } = buildInvoiceFilter({ q, startSql, endSql });
+      const rows = await queryRaw(
+        prisma,
+        `SELECT COUNT(*) AS count,
+                COALESCE(SUM(total), 0) AS sales,
+                COALESCE(SUM(discount), 0) AS discount,
+                COALESCE(SUM(profit), 0) AS profit
+         FROM invoices ${whereSql}`,
+        ...params
+      );
+      const row = rows[0] || {};
+      return {
+        count: Number(row.count) || 0,
+        sales: Number(row.sales) || 0,
+        discount: Number(row.discount) || 0,
+        profit: Number(row.profit) || 0,
+      };
+    },
+
+    countInvoices() {
+      return prisma.invoices.count();
+    },
+
+    getInvoice(id) {
+      return prisma.invoices.findUnique({ where: { id } });
+    },
+
+    createInvoice(data) {
+      return prisma.invoices.create({ data });
+    },
+
+    deleteInvoice(id) {
+      return prisma.invoices.delete({ where: { id } });
+    },
+
+    async nextInvoiceNumber(prefix = 'INV') {
+      return nextPrefixed(prisma, 'invoices', 'invoice_number', prefix);
+    },
+
+    async returnCountsByInvoiceIds(ids) {
+      const map = Object.create(null);
+      if (!ids?.length) return map;
+      const rows = await prisma.returns.groupBy({
+        by: ['invoice_id'],
+        where: { invoice_id: { in: ids } },
+        _count: { _all: true },
+      });
+      for (const row of rows) {
+        map[row.invoice_id] = Number(row._count._all) || 0;
+      }
+      return map;
+    },
+
+    async listReturns({
+      q = '',
+      invoiceId = '',
+      limit = 2000,
+      offset = 0,
+    } = {}) {
+      const { whereSql, params } = buildReturnFilter({ q, invoiceId });
+      return queryRaw(
+        prisma,
+        `SELECT * FROM returns ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        ...params,
+        limit,
+        offset
+      );
+    },
+
+    async returnAggregates({ q = '', invoiceId = '' } = {}) {
+      const { whereSql, params } = buildReturnFilter({ q, invoiceId });
+      const rows = await queryRaw(
+        prisma,
+        `SELECT total, items FROM returns ${whereSql}`,
+        ...params
+      );
+      return {
+        count: rows.length,
+        refund: rows.reduce((sum, row) => sum + (Number(row.total) || 0), 0),
+        // Keep JSON as text in both providers and count lines in application
+        // code instead of branching between SQLite/PostgreSQL JSON functions.
+        lines: rows.reduce((sum, row) => {
+          try {
+            const items = JSON.parse(row.items || '[]');
+            return sum + (Array.isArray(items) ? items.length : 0);
+          } catch {
+            return sum;
+          }
+        }, 0),
+      };
+    },
+
+    getReturnsForInvoice(invoiceId) {
+      return prisma.returns.findMany({
+        where: { invoice_id: invoiceId },
+        orderBy: { created_at: 'desc' },
+      });
+    },
+
+    getReturn(id) {
+      return prisma.returns.findUnique({ where: { id } });
+    },
+
+    createReturn(data) {
+      return prisma.returns.create({ data });
+    },
+
+    deleteReturn(id) {
+      return prisma.returns.delete({ where: { id } });
+    },
+
+    async nextReturnNumber(prefix = 'RET') {
+      return nextPrefixed(prisma, 'returns', 'return_number', prefix);
+    },
+
+    countReturnsForInvoice(invoiceId) {
+      return prisma.returns.count({ where: { invoice_id: invoiceId } });
+    },
+
+    getDayCloseByBusinessDate(businessDate) {
+      return prisma.day_closes.findUnique({ where: { business_date: businessDate } });
+    },
+
+    getDayCloseById(id) {
+      return prisma.day_closes.findUnique({ where: { id } });
+    },
+
+    listDayCloses() {
+      return prisma.day_closes.findMany({ orderBy: { business_date: 'desc' } });
+    },
+
+    createDayClose(data) {
+      return prisma.day_closes.create({ data });
+    },
+
+    deleteDayClose(id) {
+      return prisma.day_closes.delete({ where: { id } });
+    },
+
+    async loadDaySummaryRows({ startSql, endSql }) {
+      const range = {
+        created_at: {
+          ...(startSql ? { gte: startSql } : {}),
+          ...(endSql ? { lt: endSql } : {}),
+        },
+      };
+      const returnClauses = [];
+      const returnParams = [];
+      if (startSql) {
+        returnClauses.push('r.created_at >= ?');
+        returnParams.push(startSql);
+      }
+      if (endSql) {
+        returnClauses.push('r.created_at < ?');
+        returnParams.push(endSql);
+      }
+      const returnWhere = returnClauses.length
+        ? `WHERE ${returnClauses.join(' AND ')}`
+        : '';
+      const [invoices, returns, purchases, creditPayments, supplierPayments, expenses] =
+        await Promise.all([
+          prisma.invoices.findMany({ where: range }),
+          queryRaw(
+            prisma,
+            `SELECT r.*,
+                    i.subtotal AS invoice_subtotal,
+                    i.discount AS invoice_discount,
+                    i.tax AS invoice_tax
+             FROM returns r
+             LEFT JOIN invoices i ON i.id = r.invoice_id
+             ${returnWhere}`,
+            ...returnParams
+          ),
+          prisma.purchases.findMany({ where: range }),
+          prisma.credit_payments.findMany({ where: range }),
+          prisma.supplier_payments.findMany({ where: range }),
+          prisma.expenses.findMany(),
+        ]);
+      return {
+        invoices,
+        returns,
+        purchases,
+        creditPayments,
+        supplierPayments,
+        expenses,
+      };
+    },
+  };
+}

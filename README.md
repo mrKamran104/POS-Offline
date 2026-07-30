@@ -15,7 +15,7 @@ Single-shop **offline-capable** Point of Sale for retail and pharmacy. React + E
 | Layer | Stack | Location |
 |-------|-------|----------|
 | Frontend | React, TypeScript, Vite, Tailwind, shadcn/ui | `src/` |
-| Backend | Node.js, Express, better-sqlite3 | `backend/` |
+| Backend | Node.js, Express, Prisma (SQLite) | `backend/` |
 | Desktop | Electron | `electron/` |
 | Database | SQLite (`pos.db`) | See [Data storage](#data-storage) |
 

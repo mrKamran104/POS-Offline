@@ -1,26 +1,12 @@
 /** Shop-calendar date helpers (avoid UTC toISOString day shift). */
 
-export function readShopTimezone(db) {
-  try {
-    const row = db.prepare('SELECT template_config FROM invoice_settings LIMIT 1').get();
-    if (row?.template_config) {
-      const parsed = JSON.parse(row.template_config);
-      const tz = String(parsed?.timezone || '').trim();
-      if (tz) return tz;
-    }
-    return 'Asia/Karachi';
-  } catch {
-    return 'Asia/Karachi';
-  }
-}
-
 /** YYYY-MM-DD in an IANA timezone. */
 export function calendarDateKey(date = new Date(), timeZone = 'Asia/Karachi') {
   return date.toLocaleDateString('en-CA', { timeZone: timeZone || 'Asia/Karachi' });
 }
 
-export function shopTodayKey(db) {
-  return calendarDateKey(new Date(), readShopTimezone(db));
+export function shopTodayKey(timeZone = 'Asia/Karachi') {
+  return calendarDateKey(new Date(), timeZone);
 }
 
 /** Add calendar days to a YYYY-MM-DD key (UTC arithmetic on the date parts). */
@@ -77,7 +63,7 @@ export function shopDayUtcBounds(dateKey, timeZone = 'Asia/Karachi') {
   return { start, end };
 }
 
-/** SQLite datetime('now')-style UTC string: YYYY-MM-DD HH:MM:SS */
+/** Portable UTC SQL text timestamp: YYYY-MM-DD HH:MM:SS */
 export function toSqliteUtc(date) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) return '';
   return date.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, '');
@@ -124,11 +110,11 @@ export function inShopDateRange(createdAt, from, to, timeZone = 'Asia/Karachi') 
   return true;
 }
 
-/** Prefer query tz, else shop settings. */
-export function resolveReportTz(db, reqTz) {
+/** Prefer query tz, else shop settings timezone. */
+export function resolveReportTz(reqTz, shopTz = 'Asia/Karachi') {
   const q = String(reqTz || '').trim();
   if (q) return q;
-  return readShopTimezone(db);
+  return shopTz || 'Asia/Karachi';
 }
 
 /**

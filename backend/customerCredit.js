@@ -33,140 +33,37 @@ export function invoiceCreditPortion(row) {
   return invoicePaymentSplit(row).credit;
 }
 
-export function customerCreditReturns(db, customerId) {
-  const creditReturnRows = db
-    .prepare(
-      `SELECT r.id as return_id, r.subtotal as return_subtotal, r.tax as return_tax,
-              r.total as return_total, r.invoice_id, COALESCE(r.discount, 0) as return_discount,
-              i.total as invoice_total, i.credit_amount, i.payment_method,
-              i.cash_amount, i.card_amount, i.bank_amount, i.cheque_amount,
-              i.jazzcash_amount, i.easypaisa_amount
-       FROM returns r
-       INNER JOIN invoices i ON i.id = r.invoice_id
-       WHERE i.customer_id = ?`
-    )
-    .all(customerId);
+function creditReturnsFromRows(creditReturnRows) {
   return creditReturnRows.reduce((s, r) => {
     const credit = invoiceCreditPortion(r);
     const invTotal = Number(r.invoice_total) || 0;
     if (credit <= 0 || invTotal <= 0) return s;
-    // Tax-aware gross (subtotal + tax) — a raw return_total on legacy rows can be
-    // items-only, which would under-reduce AR on a full return of a taxed sale.
-    const gross = saleReturnGross(db, {
-      subtotal: r.return_subtotal,
-      discount: r.return_discount,
-      tax: r.return_tax,
-      total: r.return_total,
+    const gross = saleReturnGross(null, {
+      subtotal: r.return_subtotal ?? r.subtotal,
+      discount: r.return_discount ?? r.discount,
+      tax: r.return_tax ?? r.tax,
+      total: r.return_total ?? r.total,
       invoice_id: r.invoice_id,
+      invoice_subtotal: r.invoice_subtotal,
+      invoice_discount: r.invoice_discount,
+      invoice_tax: r.invoice_tax,
     });
     return s + gross * Math.min(1, credit / invTotal);
   }, 0);
 }
 
-export function customerCreditSales(db, customerId) {
-  const invoices = db.prepare(`SELECT * FROM invoices WHERE customer_id = ?`).all(customerId);
-  return invoices.reduce((s, inv) => s + invoiceCreditPortion(inv), 0);
-}
-
-/**
- * AR due = opening + credit sales − proportional credit returns − collections.
- * May be negative when returns/collections exceed AR (customer credit).
- */
-export function customerCreditBalance(db, customerId) {
-  const customer = db.prepare('SELECT opening_balance FROM customers WHERE id = ?').get(customerId);
-  const opening = Number(customer?.opening_balance) || 0;
-  const creditSales = customerCreditSales(db, customerId);
-  const creditReturns = customerCreditReturns(db, customerId);
-  const payments =
-    db
-      .prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM credit_payments WHERE customer_id = ?`)
-      .get(customerId)?.total || 0;
-  return Math.round((opening + creditSales - creditReturns - payments) * 100) / 100;
-}
-
-/**
- * Remaining AR layers after FIFO apply of returns+payments (opening first, then oldest invoices).
- * Used for aging — only open remainder ages.
- */
-export function customerOpenCreditLayers(db, customerId) {
-  const customer = db
-    .prepare('SELECT opening_balance, created_at FROM customers WHERE id = ?')
-    .get(customerId);
-  if (!customer) return [];
-
-  const layers = [];
-  const opening = Number(customer.opening_balance) || 0;
-  if (opening > 0.001) {
-    layers.push({ at: customer.created_at || null, amount: opening });
-  }
-
-  const invoices = db
-    .prepare(`SELECT * FROM invoices WHERE customer_id = ? ORDER BY created_at ASC`)
-    .all(customerId);
-  for (const inv of invoices) {
-    const credit = invoiceCreditPortion(inv);
-    if (credit > 0.001) {
-      layers.push({ at: inv.created_at || null, amount: credit });
-    }
-  }
-
-  let apply =
-    (Number(customerCreditReturns(db, customerId)) || 0) +
-    (Number(
-      db
-        .prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM credit_payments WHERE customer_id = ?`)
-        .get(customerId)?.total
-    ) || 0);
-
-  for (const layer of layers) {
-    if (apply <= 0.001) break;
-    const take = Math.min(layer.amount, apply);
-    layer.amount = Math.round((layer.amount - take) * 100) / 100;
-    apply = Math.round((apply - take) * 100) / 100;
-  }
-
-  return layers.filter((l) => l.amount > 0.001);
-}
-
-/** Oldest open credit date for aging (FIFO-aware). */
-export function oldestCreditInvoiceAt(db, customerId) {
-  const open = customerOpenCreditLayers(db, customerId);
-  if (!open.length) return null;
-  return open[0].at;
-}
-
-/**
- * Aging report without N+1: load invoices / returns / payments once, then
- * compute balance + oldest open layer per customer in memory.
- */
-export function buildCustomerAgingReport(db, { timeZone = 'Asia/Karachi', toDateKeyInTz }) {
+function buildAgingFromLoadedData({
+  customers,
+  invoices,
+  returns,
+  paymentRows,
+  timeZone = 'Asia/Karachi',
+  toDateKeyInTz,
+}) {
   const dateKey =
     typeof toDateKeyInTz === 'function'
       ? toDateKeyInTz
       : (v) => String(v || '').slice(0, 10);
-
-  const customers = db
-    .prepare('SELECT id, name, phone, opening_balance, created_at FROM customers')
-    .all();
-  const invoices = db.prepare('SELECT * FROM invoices').all();
-  const returns = db
-    .prepare(
-      `SELECT r.subtotal, r.tax, r.total, r.invoice_id, COALESCE(r.discount, 0) AS discount,
-              i.customer_id, i.total AS invoice_total,
-              i.credit_amount, i.payment_method,
-              i.cash_amount, i.card_amount, i.bank_amount, i.cheque_amount,
-              i.jazzcash_amount, i.easypaisa_amount
-       FROM returns r
-       INNER JOIN invoices i ON i.id = r.invoice_id`
-    )
-    .all();
-  const paymentRows = db
-    .prepare(
-      `SELECT customer_id, COALESCE(SUM(amount), 0) AS total
-       FROM credit_payments
-       GROUP BY customer_id`
-    )
-    .all();
 
   const paymentsByCustomer = new Map(
     paymentRows.map((p) => [p.customer_id, Number(p.total) || 0])
@@ -197,12 +94,15 @@ export function buildCustomerAgingReport(db, { timeZone = 'Asia/Karachi', toDate
       const credit = invoiceCreditPortion(r);
       const invTotal = Number(r.invoice_total) || 0;
       if (credit <= 0 || invTotal <= 0) continue;
-      const gross = saleReturnGross(db, {
+      const gross = saleReturnGross(null, {
         subtotal: r.subtotal,
         discount: r.discount,
         tax: r.tax,
         total: r.total,
         invoice_id: r.invoice_id,
+        invoice_subtotal: r.invoice_subtotal,
+        invoice_discount: r.invoice_discount,
+        invoice_tax: r.invoice_tax,
       });
       creditReturns += gross * Math.min(1, credit / invTotal);
     }
@@ -280,36 +180,48 @@ export function normalizeCreditPayMethod(method) {
   return 'cash';
 }
 
-export function customerHasLedgerActivity(db, customerId) {
-  const invoices =
-    db.prepare('SELECT COUNT(*) as c FROM invoices WHERE customer_id = ?').get(customerId)?.c || 0;
-  if (invoices > 0) return true;
-  const returns =
-    db.prepare('SELECT COUNT(*) as c FROM returns WHERE customer_id = ?').get(customerId)?.c || 0;
-  if (returns > 0) return true;
-  const payments =
-    db.prepare('SELECT COUNT(*) as c FROM credit_payments WHERE customer_id = ?').get(customerId)
-      ?.c || 0;
-  if (payments > 0) return true;
-  try {
-    const held =
-      db.prepare('SELECT COUNT(*) as c FROM held_bills WHERE customer_id = ?').get(customerId)?.c ||
-      0;
-    if (held > 0) return true;
-  } catch {
-    /* optional */
+export function createCustomerCreditService(customersRepository) {
+  async function creditSales(customerId) {
+    const invoices = await customersRepository.listInvoicesForCustomer(customerId);
+    return invoices.reduce((s, inv) => s + invoiceCreditPortion(inv), 0);
   }
-  try {
-    // Only open quotes lock opening — cancelled quotes should not trap the master
-    const quotations =
-      db
-        .prepare(
-          `SELECT COUNT(*) as c FROM quotations WHERE customer_id = ? AND status = 'open'`
-        )
-        .get(customerId)?.c || 0;
-    if (quotations > 0) return true;
-  } catch {
-    /* optional */
+
+  async function creditReturns(customerId) {
+    const rows = await customersRepository.listCreditReturnRows(customerId);
+    return creditReturnsFromRows(rows);
   }
-  return false;
+
+  async function creditBalance(customerId) {
+    const customer = await customersRepository.getById(customerId);
+    const opening = Number(customer?.opening_balance) || 0;
+    const sales = await creditSales(customerId);
+    const returns = await creditReturns(customerId);
+    const payments = await customersRepository.sumCreditPayments(customerId);
+    return Math.round((opening + sales - returns - payments) * 100) / 100;
+  }
+
+  return {
+    customerCreditSales: creditSales,
+    customerCreditReturns: creditReturns,
+    customerCreditBalance: creditBalance,
+    customerHasLedgerActivity(customerId) {
+      return customersRepository.hasLedgerActivity(customerId);
+    },
+    async buildCustomerAgingReport({ timeZone = 'Asia/Karachi', toDateKeyInTz } = {}) {
+      const [customers, invoices, returns, paymentRows] = await Promise.all([
+        customersRepository.listCustomersForAging(),
+        customersRepository.listAllInvoices(),
+        customersRepository.listAllCreditReturnRows(),
+        customersRepository.sumPaymentsGrouped(),
+      ]);
+      return buildAgingFromLoadedData({
+        customers,
+        invoices,
+        returns,
+        paymentRows,
+        timeZone,
+        toDateKeyInTz,
+      });
+    },
+  };
 }

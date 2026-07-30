@@ -1,0 +1,251 @@
+import { nextPrefixed } from './nextPrefixed.js';
+import { queryRaw } from '../rawSql.js';
+
+function nowSqlText() {
+  return new Date().toISOString().slice(0, 19).replace('T', ' ');
+}
+
+/**
+ * Prisma-backed expenses, quotations, purchases, and purchase returns
+ * (create/delete run inside stockService.transaction alongside the
+ * batch/loose-stock side-effects).
+ */
+export function createCommercialRepository(prisma) {
+  return {
+    // ---------- Expenses ----------
+    async listExpenses({ from = null, to = null, category = null, method = null } = {}) {
+      const where = [];
+      const params = [];
+      if (from) {
+        where.push(`expense_date >= ?`);
+        params.push(from);
+      }
+      if (to) {
+        where.push(`expense_date <= ?`);
+        params.push(to);
+      }
+      if (category && category !== 'all') {
+        where.push(`lower(category) = ?`);
+        params.push(category);
+      }
+      if (method && method !== 'all') {
+        where.push(`lower(COALESCE(method, 'cash')) = ?`);
+        params.push(method);
+      }
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      return queryRaw(
+        prisma,
+        `SELECT * FROM expenses ${whereSql} ORDER BY expense_date DESC, created_at DESC`,
+        ...params
+      );
+    },
+
+    getExpense(id) {
+      return prisma.expenses.findUnique({ where: { id } });
+    },
+
+    createExpense(data) {
+      return prisma.expenses.create({ data });
+    },
+
+    updateExpense(id, data) {
+      return prisma.expenses.update({ where: { id }, data });
+    },
+
+    deleteExpense(id) {
+      return prisma.expenses.delete({ where: { id } });
+    },
+
+    async nextExpenseNumber(prefix = 'EXP') {
+      return nextPrefixed(prisma, 'expenses', 'expense_number', prefix);
+    },
+
+    // ---------- Quotations ----------
+    async listQuotations({ q = '', limit = null, offset = 0 } = {}) {
+      const where = [];
+      const params = [];
+      if (q) {
+        where.push(
+          `(LOWER(COALESCE(quotation_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(customer_name,'')) LIKE LOWER(?) OR LOWER(COALESCE(notes,'')) LIKE LOWER(?) OR LOWER(COALESCE(status,'')) LIKE LOWER(?))`
+        );
+        const like = `%${q}%`;
+        params.push(like, like, like, like);
+      }
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const orderSql = 'ORDER BY created_at DESC';
+      if (limit == null) {
+        return queryRaw(
+          prisma,
+          `SELECT * FROM quotations ${whereSql} ${orderSql} LIMIT 5000`,
+          ...params
+        );
+      }
+      return queryRaw(
+        prisma,
+        `SELECT * FROM quotations ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
+        ...params,
+        limit,
+        offset
+      );
+    },
+
+    async countQuotations({ q = '' } = {}) {
+      const where = [];
+      const params = [];
+      if (q) {
+        where.push(
+          `(LOWER(COALESCE(quotation_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(customer_name,'')) LIKE LOWER(?) OR LOWER(COALESCE(notes,'')) LIKE LOWER(?) OR LOWER(COALESCE(status,'')) LIKE LOWER(?))`
+        );
+        const like = `%${q}%`;
+        params.push(like, like, like, like);
+      }
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const rows = await queryRaw(
+        prisma,
+        `SELECT COUNT(*) AS c FROM quotations ${whereSql}`,
+        ...params
+      );
+      return Number(rows[0]?.c) || 0;
+    },
+
+    getQuotation(id) {
+      return prisma.quotations.findUnique({ where: { id } });
+    },
+
+    createQuotation(data) {
+      return prisma.quotations.create({ data });
+    },
+
+    updateQuotation(id, data) {
+      return prisma.quotations.update({
+        where: { id },
+        data: { ...data, updated_at: nowSqlText() },
+      });
+    },
+
+    deleteQuotation(id) {
+      return prisma.quotations.delete({ where: { id } });
+    },
+
+    async nextQuotationNumber(prefix = 'QTN') {
+      return nextPrefixed(prisma, 'quotations', 'quotation_number', prefix);
+    },
+
+    // ---------- Purchases (read) ----------
+    async listPurchasesInRange({ startSql = null, endSql = null } = {}) {
+      const dateClauses = [];
+      const dateParams = [];
+      if (startSql) {
+        dateClauses.push('created_at >= ?');
+        dateParams.push(startSql);
+      }
+      if (endSql) {
+        dateClauses.push('created_at < ?');
+        dateParams.push(endSql);
+      }
+      const dateWhereSql = dateClauses.length ? `WHERE ${dateClauses.join(' AND ')}` : '';
+      return queryRaw(
+        prisma,
+        `SELECT * FROM purchases ${dateWhereSql} ORDER BY created_at DESC`,
+        ...dateParams
+      );
+    },
+
+    getPurchase(id) {
+      return prisma.purchases.findUnique({ where: { id } });
+    },
+
+    async purchaseReturnCredit(purchaseId) {
+      if (!purchaseId) return 0;
+      const rows = await queryRaw(
+        prisma,
+        `SELECT COALESCE(SUM(total), 0) AS t FROM purchase_returns WHERE purchase_id = ?`,
+        purchaseId
+      );
+      return Number(rows[0]?.t) || 0;
+    },
+
+    async countPurchaseReturns(purchaseId) {
+      if (!purchaseId) return 0;
+      return prisma.purchase_returns.count({ where: { purchase_id: purchaseId } });
+    },
+
+    createPurchase(data) {
+      return prisma.purchases.create({ data });
+    },
+
+    deletePurchase(id) {
+      return prisma.purchases.delete({ where: { id } });
+    },
+
+    async nextPurchaseNumber(prefix = 'PUR') {
+      return nextPrefixed(prisma, 'purchases', 'purchase_number', prefix);
+    },
+
+    // ---------- Purchase returns ----------
+    getPurchaseReturn(id) {
+      return prisma.purchase_returns.findUnique({ where: { id } });
+    },
+
+    /** Full rows (not just `items`) so callers can reuse for both the returned-qty
+     * caps map and the prior-discount sum without a second query. */
+    listPurchaseReturnsForPurchase(purchaseId) {
+      if (!purchaseId) return Promise.resolve([]);
+      return prisma.purchase_returns.findMany({ where: { purchase_id: purchaseId } });
+    },
+
+    createPurchaseReturn(data) {
+      return prisma.purchase_returns.create({ data });
+    },
+
+    deletePurchaseReturn(id) {
+      return prisma.purchase_returns.delete({ where: { id } });
+    },
+
+    async nextPurchaseReturnNumber(prefix = 'PRT') {
+      return nextPrefixed(prisma, 'purchase_returns', 'return_number', prefix);
+    },
+
+    async listPurchaseReturnsSearch({ q = '', limit = 50, offset = 0, paged = false, cap = 2000 } = {}) {
+      const where = [];
+      const params = [];
+      if (q) {
+        where.push(
+          `(LOWER(COALESCE(return_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(purchase_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(supplier_name,'')) LIKE LOWER(?) OR LOWER(COALESCE(notes,'')) LIKE LOWER(?))`
+        );
+        const like = `%${q}%`;
+        params.push(like, like, like, like);
+      }
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const orderSql = 'ORDER BY created_at DESC';
+      if (!paged) {
+        const rows = await queryRaw(
+          prisma,
+          `SELECT * FROM purchase_returns ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
+          ...params,
+          cap,
+          offset
+        );
+        return { rows, total: rows.length };
+      }
+      const countRows = await queryRaw(
+        prisma,
+        `SELECT COUNT(*) AS c FROM purchase_returns ${whereSql}`,
+        ...params
+      );
+      const total = Number(countRows[0]?.c) || 0;
+      const rows = await queryRaw(
+        prisma,
+        `SELECT * FROM purchase_returns ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
+        ...params,
+        limit,
+        offset
+      );
+      return { rows, total };
+    },
+
+    updatePurchaseStatus(id, status) {
+      return prisma.purchases.update({ where: { id }, data: { status } });
+    },
+  };
+}

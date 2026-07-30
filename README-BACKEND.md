@@ -99,6 +99,8 @@ Backend-only from `backend/`:
 cd backend
 npm start      # production
 npm run dev    # watch / dev
+npm run prisma:validate
+npm run prisma:generate
 ```
 
 ---
@@ -109,6 +111,17 @@ npm run dev    # watch / dev
 - Runs automatically on server startup
 - Before catch-up migrations, a full backup is written: `pos.db.backup-pre-v{N}-{timestamp}` next to `pos.db`
 - After first public release, add `migrationV2`, `migrationV3`, … for schema changes — do not rewrite v1
+
+---
+
+## Prisma transition
+
+- Prisma 6 is configured in `backend/prisma/schema.prisma` against SQLite.
+- Desktop startup overrides the schema's CLI URL with `POS_DATA_DIR/pos.db`.
+- All SQLite access goes through Prisma (`@prisma/client`); schema migrations run via `backend/migrate.js` at startup.
+- `backend/migrate.js` remains the schema migration authority during this transition.
+- Keep `prisma` and `@prisma/client` on the exact same version. Prisma 6 is pinned because the current Electron runtime does not meet Prisma 7's Node requirement.
+- `schema.prisma` `binaryTargets` include mac/Windows/Linux so `backend-dist` can ship all installer platforms from one generate step.
 
 ---
 
@@ -127,5 +140,5 @@ Desktop sets `POS_DATA_DIR` to the Electron user data folder; web dev defaults t
 ## Tech stack
 
 - **Frontend:** React, TypeScript, Vite, Tailwind, shadcn/ui
-- **Backend:** Express, better-sqlite3 (WAL)
+- **Backend:** Express, SQLite WAL via Prisma
 - **Desktop:** Electron, electron-updater (optional)

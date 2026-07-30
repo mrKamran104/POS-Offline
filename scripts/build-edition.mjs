@@ -30,7 +30,7 @@ run('npm run icons:prepare');
 run('npm run build');
 run('npm run frontend:assert-dist');
 run('npm run license:copy-public-key');
-run('npm run electron:rebuild-native');
+run('npm run backend:prisma:generate');
 run('npm run backend:obfuscate');
 run('npm run backend:assert-dist');
 
@@ -43,6 +43,5 @@ const ebArgs = [
   .join(' ');
 
 run(`npx ${ebArgs}`);
-run('npm run electron:restore-node-native');
 
 console.log('\nOK: Payilo POS build finished.\n');

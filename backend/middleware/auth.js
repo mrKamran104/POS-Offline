@@ -16,40 +16,40 @@ export function extractSessionToken(req) {
   return null;
 }
 
-export function createAuthMiddleware(db) {
-  function attachUser(req, res, next) {
-    const token = extractSessionToken(req);
-    if (!token) {
-      return res.status(401).json({ error: 'Authentication required' });
+export function createAuthMiddleware(authRepository) {
+  async function attachUser(req, res, next) {
+    try {
+      const token = extractSessionToken(req);
+      if (!token) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const session = await authRepository.getSessionById(token);
+      if (!session) {
+        return res.status(401).json({ error: 'Invalid session' });
+      }
+
+      if (!(Date.parse(session.expires_at) > Date.now())) {
+        await authRepository.deleteSession(token);
+        return res.status(401).json({ error: 'Session expired' });
+      }
+
+      const user = await authRepository.getUserById(session.user_id);
+      if (!user) {
+        await authRepository.deleteSession(token);
+        return res.status(401).json({ error: 'Invalid session' });
+      }
+
+      await authRepository.touchSession(token);
+
+      req.user = user;
+      req.sessionToken = token;
+      req.session = session;
+      req.perms = resolvePermissions(user.role, user.permissions);
+      next();
+    } catch (error) {
+      next(error);
     }
-
-    const session = db.prepare('SELECT * FROM sessions WHERE id = ?').get(token);
-    if (!session) {
-      return res.status(401).json({ error: 'Invalid session' });
-    }
-
-    // SQLite datetime comparison (ISO strings work with datetime())
-    const valid = db
-      .prepare(`SELECT datetime(?) > datetime('now') AS ok`)
-      .get(session.expires_at);
-    if (!valid?.ok) {
-      db.prepare('DELETE FROM sessions WHERE id = ?').run(token);
-      return res.status(401).json({ error: 'Session expired' });
-    }
-
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(session.user_id);
-    if (!user) {
-      db.prepare('DELETE FROM sessions WHERE id = ?').run(token);
-      return res.status(401).json({ error: 'Invalid session' });
-    }
-
-    db.prepare(`UPDATE sessions SET last_seen_at = datetime('now') WHERE id = ?`).run(token);
-
-    req.user = user;
-    req.sessionToken = token;
-    req.session = session;
-    req.perms = resolvePermissions(user.role, user.permissions);
-    next();
   }
 
   function requireAdmin(req, res, next) {

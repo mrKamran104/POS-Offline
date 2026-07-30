@@ -1,4 +1,8 @@
 import { SETTINGS_FIELD_LIMITS } from './printLimits.js';
+import {
+  defaultExpiryWarnDaysFromTemplate,
+  defaultReorderLevelFromTemplate,
+} from './templateConfig.js';
 
 /** Keep in sync with DEFAULT_LOW_STOCK_THRESHOLD in src/lib/print/types.ts */
 export const DEFAULT_REORDER_LEVEL = 10;
@@ -6,40 +10,23 @@ export const DEFAULT_REORDER_LEVEL = 10;
 /** Keep in sync with DEFAULT_PRINT_TEMPLATE.expiryWarnDays in src/lib/print/types.ts */
 export const DEFAULT_EXPIRY_WARN_DAYS = 30;
 
-export function getDefaultExpiryWarnDays(db) {
+export function getDefaultExpiryWarnDays(tpl) {
   try {
-    const row = db.prepare('SELECT template_config FROM invoice_settings LIMIT 1').get();
-    if (!row?.template_config) return DEFAULT_EXPIRY_WARN_DAYS;
-    const tpl = JSON.parse(row.template_config);
-    const n = Number(tpl.expiryWarnDays);
-    if (!Number.isFinite(n)) return DEFAULT_EXPIRY_WARN_DAYS;
-    return Math.min(
-      SETTINGS_FIELD_LIMITS.expiryMax,
-      Math.max(SETTINGS_FIELD_LIMITS.expiryMin, Math.floor(n))
-    );
+    return defaultExpiryWarnDaysFromTemplate(tpl || {});
   } catch {
     return DEFAULT_EXPIRY_WARN_DAYS;
   }
 }
 
-export function getDefaultReorderLevel(db) {
+export function getDefaultReorderLevel(tpl) {
   try {
-    const row = db.prepare('SELECT template_config FROM invoice_settings LIMIT 1').get();
-    if (!row?.template_config) return DEFAULT_REORDER_LEVEL;
-    const tpl = JSON.parse(row.template_config);
-    const n = Number(tpl.lowStockThreshold);
-    if (!Number.isFinite(n)) return DEFAULT_REORDER_LEVEL;
-    return Math.min(
-      SETTINGS_FIELD_LIMITS.lowStockMax,
-      Math.max(SETTINGS_FIELD_LIMITS.lowStockMin, Math.floor(n))
-    );
+    return defaultReorderLevelFromTemplate(tpl || {});
   } catch {
     return DEFAULT_REORDER_LEVEL;
   }
 }
 
 export function resolveReorderLevel(reorderLevel, defaultReorder = DEFAULT_REORDER_LEVEL) {
-  // Explicit 0 = disable low-stock alerts for this product.
   if (reorderLevel === 0 || reorderLevel === '0') return 0;
   const reorder = Number(reorderLevel);
   if (Number.isFinite(reorder) && reorder === 0) return 0;

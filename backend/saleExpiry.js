@@ -1,15 +1,12 @@
 import { isExpiredProduct, isMissingExpiry } from './expiry.js';
-import { validateFefoSaleItem, validateBatchSaleItem } from './batchInventory.js';
 
-export function validateSaleItemExpiry(
-  db,
-  item,
-  productName,
-  { batchMode, allowExpired = false }
-) {
+export async function validateSaleItemExpiry(stockService, item, productName, { batchMode, allowExpired = false }) {
   const name = productName || item.productName || 'Item';
   if (!batchMode) {
-    const product = db.prepare('SELECT expiry_date FROM products WHERE id = ?').get(item.productId);
+    const product = await stockService.client.products.findUnique({
+      where: { id: item.productId },
+      select: { expiry_date: true },
+    });
     if (!product) return { ok: false, error: `${name} not found.` };
     if (!allowExpired && !isMissingExpiry(product.expiry_date)) {
       if (isExpiredProduct(product.expiry_date)) {
@@ -20,20 +17,26 @@ export function validateSaleItemExpiry(
   }
 
   if (item.batchId) {
-    return validateBatchSaleItem(db, item.batchId, name, { allowExpired });
+    return stockService.validateBatchSaleItem(item.batchId, name, { allowExpired });
   }
-  return validateFefoSaleItem(db, item.productId, name);
+  return stockService.validateFefoSaleItem(item.productId, name);
 }
 
-export function describeExpiryOverrideItem(db, item, batchMode) {
+export async function describeExpiryOverrideItem(stockService, item, batchMode) {
   const name = item.productName || 'Item';
   if (batchMode && item.batchId) {
-    const batch = db.prepare('SELECT batch_no, expiry_date FROM product_batches WHERE id = ?').get(item.batchId);
+    const batch = await stockService.client.product_batches.findUnique({
+      where: { id: item.batchId },
+      select: { batch_no: true, expiry_date: true },
+    });
     const bn = batch?.batch_no ? ` · ${batch.batch_no}` : '';
     const exp = batch?.expiry_date ? String(batch.expiry_date).slice(0, 10) : 'no expiry';
     return `${name}${bn} (${exp})`;
   }
-  const product = db.prepare('SELECT expiry_date FROM products WHERE id = ?').get(item.productId);
+  const product = await stockService.client.products.findUnique({
+    where: { id: item.productId },
+    select: { expiry_date: true },
+  });
   const exp = product?.expiry_date ? String(product.expiry_date).slice(0, 10) : 'no expiry';
   return `${name} (${exp})`;
 }

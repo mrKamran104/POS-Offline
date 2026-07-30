@@ -2,6 +2,7 @@
 
 import { resolveUnitsPerPack } from './looseStock.js';
 import { shopRangeWhereSql } from './dateKey.js';
+import { queryRaw } from './rawSql.js';
 
 const BATCH_NOTE = /\[batch:([^\]]+)\]/;
 
@@ -11,8 +12,8 @@ function parseBatchIdFromNotes(notes, rowBatchId) {
   return m ? m[1] : null;
 }
 
-export function buildExpiryLossReport(
-  db,
+export async function buildExpiryLossReport(
+  prisma,
   { from = null, to = null, productId = null, source = null, timeZone = 'Asia/Karachi' } = {}
 ) {
   const rows = [];
@@ -20,14 +21,14 @@ export function buildExpiryLossReport(
   const whereSql = clauses.length ? `AND ${clauses.join(' AND ')}` : '';
 
   if (!source || source === 'disposal') {
-    const adjRows = db
-      .prepare(
-        `SELECT * FROM stock_adjustments
-         WHERE reason = 'expired' AND (quantity_delta < 0 OR COALESCE(loose_qty_delta, 0) < 0)
-         ${whereSql}
-         ORDER BY created_at DESC`
-      )
-      .all(...params);
+    const adjRows = await queryRaw(
+      prisma,
+      `SELECT * FROM stock_adjustments
+       WHERE reason = 'expired' AND (quantity_delta < 0 OR COALESCE(loose_qty_delta, 0) < 0)
+       ${whereSql}
+       ORDER BY created_at DESC`,
+      ...params
+    );
 
     for (const row of adjRows) {
       if (productId && row.product_id !== productId) continue;
@@ -40,14 +41,14 @@ export function buildExpiryLossReport(
       let unitCost = Number(row.unit_cost) || 0;
 
       if (batchId && (!batchNo || !expiryDate || unitCost <= 0)) {
-        const batch = db.prepare('SELECT * FROM product_batches WHERE id = ?').get(batchId);
+        const batch = await prisma.product_batches.findUnique({ where: { id: batchId } });
         if (batch) {
           batchNo = batchNo || batch.batch_no || null;
           expiryDate = expiryDate ?? batch.expiry_date ?? null;
           if (unitCost <= 0) unitCost = Number(batch.cost_price) || 0;
         }
       }
-      const product = db.prepare('SELECT * FROM products WHERE id = ?').get(row.product_id);
+      const product = await prisma.products.findUnique({ where: { id: row.product_id } });
       if (unitCost <= 0) {
         unitCost = Number(product?.cost_price) || 0;
       }
@@ -79,9 +80,11 @@ export function buildExpiryLossReport(
 
   if (!source || source === 'supplier_return') {
     const returnWhere = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const returnRows = db
-      .prepare(`SELECT * FROM purchase_returns ${returnWhere} ORDER BY created_at DESC`)
-      .all(...params);
+    const returnRows = await queryRaw(
+      prisma,
+      `SELECT * FROM purchase_returns ${returnWhere} ORDER BY created_at DESC`,
+      ...params
+    );
     for (const pr of returnRows) {
       const items = JSON.parse(pr.items || '[]');
       for (let i = 0; i < items.length; i++) {

@@ -1,8 +1,9 @@
 import { toExpiryKey, isMissingExpiry } from './expiry.js';
-import { shopTodayKey, calendarDateKey, readShopTimezone, toDateKeyInTz } from './dateKey.js';
+import { shopTodayKey, calendarDateKey, toDateKeyInTz } from './dateKey.js';
 import { getDefaultReorderLevel, isProductLowStock } from './stockAlerts.js';
-import { isBatchInventoryEnabled } from './batchInventory.js';
+import { isBatchInventoryEnabledFromTemplate } from './templateConfig.js';
 import { resolveUnitsPerPack, productTabletsAvailable } from './looseStock.js';
+import { queryRaw } from './rawSql.js';
 
 function mapProductRow(p, { defaultReorder, filter, soldRecently, todayKey, soonKey }) {
   const strips = Number(p.stock) || 0;
@@ -86,17 +87,16 @@ function mapBatchRow(r, { defaultReorder, filter, soldRecently, todayKey, soonKe
   };
 }
 
-/** Product-level: all / out / low / dead. Batch-level: expiry views. */
 const BATCH_LEVEL_FILTERS = new Set(['expired', 'expiring', 'missingExpiry']);
 
-export function buildStockReport(
-  db,
-  { filter = 'all', deadDays = 90, expiryDays = 30, canViewCost = true } = {}
+export async function buildStockReport(
+  prisma,
+  { filter = 'all', deadDays = 90, expiryDays = 30, canViewCost = true, tpl, shopTz } = {}
 ) {
-  const defaultReorder = getDefaultReorderLevel(db);
-  const batchMode = isBatchInventoryEnabled(db);
-  const tz = readShopTimezone(db);
-  const todayKey = shopTodayKey(db);
+  const defaultReorder = getDefaultReorderLevel(tpl);
+  const batchMode = isBatchInventoryEnabledFromTemplate(tpl);
+  const tz = shopTz || 'Asia/Karachi';
+  const todayKey = shopTodayKey(tz);
   const today = new Date(`${todayKey}T12:00:00`);
   const soonLimit = new Date(today);
   soonLimit.setDate(soonLimit.getDate() + expiryDays);
@@ -107,7 +107,7 @@ export function buildStockReport(
     const since = new Date(today);
     since.setDate(since.getDate() - deadDays);
     const sinceKey = calendarDateKey(since, tz);
-    const invoices = db.prepare('SELECT items, created_at FROM invoices').all();
+    const invoices = await queryRaw(prisma, 'SELECT items, created_at FROM invoices');
     for (const inv of invoices) {
       if (toDateKeyInTz(inv.created_at, tz) < sinceKey) continue;
       for (const item of JSON.parse(inv.items || '[]')) {
@@ -120,20 +120,22 @@ export function buildStockReport(
   let rows;
 
   if (batchMode && BATCH_LEVEL_FILTERS.has(filter)) {
-    const batchRows = db
-      .prepare(
-        `SELECT b.id AS batch_id, b.batch_no, b.expiry_date, b.quantity, b.loose_qty, b.cost_price,
-                p.id, p.name, p.sku, p.barcode, p.category, p.unit, p.selling_price, p.reorder_level,
-                p.stock AS product_stock, p.loose_qty AS product_loose, p.units_per_pack, p.pack_size
-         FROM product_batches b
-         JOIN products p ON p.id = b.product_id
-         WHERE b.quantity > 0 OR COALESCE(b.loose_qty, 0) > 0
-         ORDER BY p.name COLLATE NOCASE, b.expiry_date ASC, b.created_at ASC`
-      )
-      .all();
+    const batchRows = await queryRaw(
+      prisma,
+      `SELECT b.id AS batch_id, b.batch_no, b.expiry_date, b.quantity, b.loose_qty, b.cost_price,
+              p.id, p.name, p.sku, p.barcode, p.category, p.unit, p.selling_price, p.reorder_level,
+              p.stock AS product_stock, p.loose_qty AS product_loose, p.units_per_pack, p.pack_size
+       FROM product_batches b
+       JOIN products p ON p.id = b.product_id
+       WHERE b.quantity > 0 OR COALESCE(b.loose_qty, 0) > 0
+       ORDER BY LOWER(p.name), b.expiry_date ASC, b.created_at ASC`
+    );
     rows = batchRows.map((r) => mapBatchRow(r, ctx));
   } else {
-    const products = db.prepare('SELECT * FROM products ORDER BY name COLLATE NOCASE').all();
+    const products = await queryRaw(
+      prisma,
+      'SELECT * FROM products ORDER BY LOWER(name)'
+    );
     rows = products.map((p) => mapProductRow(p, ctx));
   }
 
