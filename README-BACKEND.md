@@ -27,6 +27,22 @@ End users **cannot** switch database at runtime. The developer sets `DB_PROVIDER
 
 ---
 
+## Shop edition (build-time)
+
+End users **cannot** switch shop type when the build is locked. Set `SHOP_TYPE` before generate / Electron build (same pattern as `DB_PROVIDER`):
+
+| Build | Behavior |
+|-------|----------|
+| **`SHOP_TYPE=choose`** (default) | First-run setup shows General / Pharmacy picker |
+| **`SHOP_TYPE=pharmacy`** | Pharmacy edition locked; setup shows read-only edition |
+| **`SHOP_TYPE=general`** | General retail locked; setup shows read-only edition |
+
+Mode is recorded in `backend/build-metadata.json` as `shopTypeMode`. Locked setup ignores a client-sent `shopType` body field.
+
+Unlike `DB_PROVIDER`, shop type affects no generated artifact, so **no regenerate is needed to try an edition in dev** — just `SHOP_TYPE=pharmacy npm run electron:dev`. Packaged builds ignore the env var (warn + keep baked mode) so a shipped edition cannot be flipped at launch.
+
+---
+
 ## Quick start
 
 From project root:
@@ -68,7 +84,7 @@ Stop the server before copying `pos.db`. Do not delete `.wal` / `.shm` while the
 1. Open http://localhost:8080
 2. Click **Setup Shop** (shown when no admin exists)
 3. Step 1 — admin name, email, password
-4. Step 2 — shop name, phone (optional), **shop type** (General / Pharmacy)
+4. Step 2 — shop name, phone (optional), **shop type** (picker only when `SHOP_TYPE=choose`)
 5. Sign in as admin
 6. **Users** → **Add Cashier** (optional; max 4 cashiers + 1 admin)
 
@@ -164,10 +180,13 @@ Optional `.env` in project root:
 ```env
 VITE_API_URL=/api
 
-# Developer/build-time only (default sqlite):
+# Developer/build-time only (default sqlite / choose):
 # DB_PROVIDER=sqlite
 # DB_PROVIDER=postgresql
 # DATABASE_URL=postgresql://user:pass@localhost:5432/payilo_pos
+# SHOP_TYPE=choose
+# SHOP_TYPE=pharmacy
+# SHOP_TYPE=general
 ```
 
 Desktop sets `POS_DATA_DIR` to the Electron user data folder (license, logo, manager lock; SQLite `pos.db` when built for SQLite). Web dev defaults to `backend/data/` for SQLite.

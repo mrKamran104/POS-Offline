@@ -81,7 +81,7 @@ import {
   UPLOADED_LOGO_URL,
 } from './logoStorage.js';
 import { sanitizeInvoiceSettingsBody, sanitizeAboutSettingsBody, sanitizeTemplateConfig } from './printLimits.js';
-import { getShopTypeDefaults, normalizeShopType, DEFAULT_SHOP_TYPE } from './shopType.js';
+import { getShopTypeDefaults, normalizeShopType, DEFAULT_SHOP_TYPE, resolveRuntimeShopTypeMode, isShopTypeLocked, resolveSetupShopType } from './shopType.js';
 import { isExpiredProduct, expiryBlockMessage, expiryMissingBlockMessage, isMissingExpiry } from './expiry.js';
 import { getDefaultReorderLevel } from './stockAlerts.js';
 import { parseTemplateConfig, templateShopTimezone } from './templateConfig.js';
@@ -126,6 +126,8 @@ app.use('/api', createLicenseMiddleware(dataDir));
 
 // Database (Prisma) — provider locked at build time via backend/build-metadata.json
 const dbProvider = resolveRuntimeDbProvider();
+const shopTypeMode = resolveRuntimeShopTypeMode();
+const shopTypeLocked = isShopTypeLocked(shopTypeMode);
 const { client: prisma, dbPath, databaseUrl } = createPrismaClient({
   dataDir,
   provider: dbProvider,
@@ -286,7 +288,12 @@ function revokeUserSessions(userId, exceptToken = null) {
 app.get('/api/auth/admin-exists', async (req, res) => {
   try {
     const count = await authRepository.countUsers('admin');
-    res.json({ adminExists: count > 0 });
+    res.json({
+      adminExists: count > 0,
+      shopTypeMode,
+      shopTypeLocked,
+      ...(shopTypeLocked ? { shopType: shopTypeMode } : {}),
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -476,6 +483,9 @@ app.post('/api/auth/setup', async (req, res) => {
       return res.status(400).json({ error: 'User with this email already exists' });
     }
 
+    // Build-locked editions ignore client shopType (prevents tampering / wrong edition).
+    const type = resolveSetupShopType(shopTypeMode, shopType);
+
     const id = uuidv4();
     const { hash: passwordHash, salt: passwordSalt } = hashPassword(password);
 
@@ -501,7 +511,6 @@ app.post('/api/auth/setup', async (req, res) => {
           templateConfig = {};
         }
       }
-      const type = normalizeShopType(shopType);
       const typeDefaults = getShopTypeDefaults(type);
       templateConfig = {
         ...templateConfig,
@@ -527,7 +536,7 @@ app.post('/api/auth/setup', async (req, res) => {
       action: 'create',
       entity: 'user',
       entityId: id,
-      summary: `First-run setup: admin ${email}`,
+      summary: `First-run setup: admin ${email} (${type})`,
     });
 
     res.status(201).json({
@@ -4805,6 +4814,9 @@ app.get('/api/app/info', async (req, res) => {
       isDesktop: process.env.IS_DESKTOP === '1',
       dataDir,
       dbProvider,
+      shopTypeMode,
+      shopTypeLocked,
+      ...(shopTypeLocked ? { shopType: shopTypeMode } : {}),
       ...(isSqliteProvider(dbProvider) ? { dbPath } : { databaseUrl: '[redacted]' }),
     });
   } catch (error) {

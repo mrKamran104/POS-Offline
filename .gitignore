@@ -23,7 +23,7 @@ release
 build/icon.iconset
 build/electron-builder.*.json
 *.local
-.env
+# .env
 # .env.license
 tsc-output.txt
 electron/license/public.pem

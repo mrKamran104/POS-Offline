@@ -10,10 +10,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  normalizeDbProvider,
   resolveBuildDbProvider,
   resolveDatabaseUrl,
 } from '../backend/dbProvider.js';
+import { resolveShopTypeModeFromEnv } from '../backend/shopType.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, '..');
@@ -46,8 +46,11 @@ run(`"${prismaBin}" generate --schema backend/prisma/schema.prisma`, generateEnv
 
 fs.writeFileSync(path.join(prismaDir, '.provider'), `${provider}\n`, 'utf8');
 
+const shopTypeMode = resolveShopTypeModeFromEnv();
+
 const metadata = {
   dbProvider: provider,
+  shopTypeMode,
   generatedAt: new Date().toISOString(),
   prismaVersion: '6.19.3',
 };
@@ -61,4 +64,4 @@ if (provider === 'postgresql') {
   run('node scripts/generate-postgresql-bootstrap.mjs');
 }
 
-console.log(`OK: Prisma client generated for ${provider}`);
+console.log(`OK: Prisma client generated for ${provider} (SHOP_TYPE=${shopTypeMode})`);

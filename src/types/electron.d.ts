@@ -7,6 +7,14 @@ export interface AppInfo {
   userDataDir?: string;
   /** Absolute path to SQLite file (platform path separators). */
   dbPath?: string;
+  /** Build-time DB provider (sqlite | postgresql). */
+  dbProvider?: string;
+  /** Build-time shop edition mode: choose | pharmacy | general. */
+  shopTypeMode?: 'choose' | 'pharmacy' | 'general' | string;
+  /** True when build locks edition (pharmacy or general). */
+  shopTypeLocked?: boolean;
+  /** Locked edition when shopTypeLocked is true. */
+  shopType?: string;
   /** Node process.platform from Electron (win32 / darwin / linux). */
   platform?: string;
   electronVersion?: string;

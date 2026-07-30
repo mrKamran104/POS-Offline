@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { Prisma, PrismaClient } from '@prisma/client';
 import {
   resolveRuntimeDbProvider,
@@ -11,11 +10,13 @@ import {
 } from './dbProvider.js';
 
 /**
- * Prisma accepts SQLite URLs rather than plain filesystem paths. Converting
- * through pathToFileURL keeps spaces and Windows drive letters safe.
+ * Prisma's SQLite connector treats everything after `file:` as a raw filesystem
+ * path, so it must NOT be percent-encoded. Electron user data folders contain a
+ * space ("Payilo POS"), which a real file:// URL would encode as %20 and Prisma
+ * would then fail to open (SQLite error 14).
  */
 export function sqliteDatasourceUrl(dbPath) {
-  return pathToFileURL(path.resolve(dbPath)).href;
+  return `file:${path.resolve(dbPath)}`;
 }
 
 /**

@@ -52,7 +52,7 @@ Customer-facing guide: [docs/customer/04-backup-restore.md](./docs/customer/04-b
 
 ## Development
 
-Single app in `src/`; shop type (General / Pharmacy) is chosen at first-run setup and stored in shop settings.
+Single app in `src/`; shop edition is build-time (`SHOP_TYPE=choose|pharmacy|general`) and, when `choose`, selected at first-run setup then stored in shop settings.
 
 ### Web (browser)
 

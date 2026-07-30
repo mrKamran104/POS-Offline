@@ -69,7 +69,9 @@ Web dev (`npm run dev`) has **no license check**.
 | Installed desktop app (SQLite build) | `%APPDATA%\Payilo POS\pos.db` (Windows) |
 | PostgreSQL build | Server configured via runtime `DATABASE_URL` — no local `pos.db` |
 
-**Build-time provider:** set `DB_PROVIDER=sqlite` (default) or `DB_PROVIDER=postgresql` with `DATABASE_URL` before `npm run backend:prisma:generate` / `npm run electron:build`. End users cannot switch. See [README-BACKEND.md](./README-BACKEND.md).
+**Build-time provider:** set `DB_PROVIDER=sqlite` (default) or `DB_PROVIDER=postgresql` with `DATABASE_URL` before `npm run backend:prisma:generate` / `npm run electron:build`. End users cannot switch.
+
+**Build-time shop edition:** set `SHOP_TYPE=choose` (default picker), `pharmacy`, or `general` the same way. Locked builds hide the setup picker. See [README-BACKEND.md](./README-BACKEND.md).
 
 `DB_PROVIDER` is baked into the generated Prisma client. PostgreSQL credentials
 are **not** baked into the installer: the deployed backend process must receive
@@ -124,6 +126,11 @@ VITE_API_URL=/api
 # DB_PROVIDER=sqlite
 # DB_PROVIDER=postgresql
 # DATABASE_URL=postgresql://user:pass@localhost:5432/payilo_pos
+
+# Developer/build-time shop edition (default choose):
+# SHOP_TYPE=choose
+# SHOP_TYPE=pharmacy
+# SHOP_TYPE=general
 ```
 
 Vite proxies `/api` → `http://localhost:3001` in development.

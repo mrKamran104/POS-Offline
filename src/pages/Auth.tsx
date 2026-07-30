@@ -13,8 +13,9 @@ import { BRAND } from '@/lib/branding';
 import { getDefaultRoute } from '@/lib/permissions';
 import { notifyError } from '@/lib/notifyError';
 import { DEFAULT_CURRENCY, DEFAULT_TIMEZONE } from '@/lib/shopLocale';
-import { DEFAULT_SHOP_TYPE, type ShopType } from '@/lib/shopType';
+import { DEFAULT_SHOP_TYPE, normalizeShopType, type ShopType } from '@/lib/shopType';
 import { ShopTypeSelect } from '@/components/setup/ShopTypeSelect';
+import { EditionReadonly } from '@/components/setup/EditionReadonly';
 import { z } from 'zod';
 import { cn } from '@/lib/utils';
 
@@ -137,6 +138,7 @@ export default function Auth() {
   const [companyName, setCompanyName] = useState('');
   const [shopPhone, setShopPhone] = useState('');
   const [shopType, setShopType] = useState<ShopType>(DEFAULT_SHOP_TYPE);
+  const [shopTypeLocked, setShopTypeLocked] = useState(false);
   const [setupStep, setSetupStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -149,7 +151,13 @@ export default function Auth() {
     const checkAdmin = async () => {
       try {
         const data = await api.adminExists();
-        if (!cancelled) setAdminExists(data.adminExists);
+        if (cancelled) return;
+        setAdminExists(data.adminExists);
+        const locked = Boolean(data.shopTypeLocked);
+        setShopTypeLocked(locked);
+        if (locked && data.shopType) {
+          setShopType(normalizeShopType(data.shopType));
+        }
       } catch {
         // Don't offer first-time setup when the probe fails (admin may already exist).
         if (!cancelled) setAdminExists(null);
@@ -384,7 +392,11 @@ export default function Auth() {
                   <Label htmlFor="shopEdition" className="text-xs font-semibold text-foreground/85">
                     Shop type
                   </Label>
-                  <ShopTypeSelect id="shopEdition" value={shopType} onValueChange={setShopType} />
+                  {shopTypeLocked ? (
+                    <EditionReadonly id="shopEdition" shopType={shopType} />
+                  ) : (
+                    <ShopTypeSelect id="shopEdition" value={shopType} onValueChange={setShopType} />
+                  )}
                 </div>
               </>
             )}
