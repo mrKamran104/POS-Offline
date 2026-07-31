@@ -38,3 +38,6 @@ electron/license/public.pem
 *.njsproj
 *.sln
 *.sw?
+
+# Doc screenshot temp DBs (npm run docs:screenshots)
+docs/customer/assets/**/.capture-data/
