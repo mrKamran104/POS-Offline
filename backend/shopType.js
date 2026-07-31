@@ -131,17 +131,21 @@ export function getShopTypeSeedIdentity(shopType = DEFAULT_SHOP_TYPE) {
   };
 }
 
-/** Default receipt / A4 titles for a shop edition (applied at setup / first seed). */
+/**
+ * Default receipt / A4 titles are the same for both editions.
+ * Thank-you / footer lines differ (pharmacy vs general retail).
+ */
 export function getShopTypePrintSeed(shopType = DEFAULT_SHOP_TYPE) {
-  if (normalizeShopType(shopType) === 'pharmacy') {
+  const type = normalizeShopType(shopType);
+  if (type === 'pharmacy') {
     return {
       thermal: {
-        receiptLabel: 'PHARMACY RECEIPT',
+        receiptLabel: 'SALE RECEIPT',
         thankYouLine: 'Get well soon — thank you!',
       },
       a4: {
-        invoiceTitle: 'PHARMACY INVOICE',
-        reportTitle: 'PHARMACY SALES REPORT',
+        invoiceTitle: 'TAX INVOICE',
+        reportTitle: 'SALES REPORT',
       },
     };
   }
@@ -157,32 +161,43 @@ export function getShopTypePrintSeed(shopType = DEFAULT_SHOP_TYPE) {
   };
 }
 
-const GENERAL_PRINT_DEFAULTS = getShopTypePrintSeed('general');
+const GENERAL_FOOTER = getShopTypeSeedIdentity('general').footerText;
+const PHARMACY_FOOTER = getShopTypeSeedIdentity('pharmacy').footerText;
+const GENERAL_THANK = getShopTypePrintSeed('general').thermal.thankYouLine;
+const PHARMACY_THANK = getShopTypePrintSeed('pharmacy').thermal.thankYouLine;
 
 /**
- * When healing a locked pharmacy edition that still has retail/kiryana print
- * copy from the universal seed, swap only known general defaults.
+ * If footer is empty or still the other edition's default, swap to this edition's copy.
+ * Custom shop footers are left alone.
+ */
+export function resolveEditionFooterText(shopType, currentFooter) {
+  const type = normalizeShopType(shopType);
+  const wanted = getShopTypeSeedIdentity(type).footerText;
+  const raw = String(currentFooter || '').trim();
+  if (!raw) return wanted;
+  if (type === 'pharmacy' && raw === GENERAL_FOOTER) return wanted;
+  if (type === 'general' && raw === PHARMACY_FOOTER) return wanted;
+  return raw;
+}
+
+/**
+ * Swap stale thank-you line when it still matches the other edition's default.
  */
 export function upgradeStaleGeneralPrintCopy(tpl, shopType) {
   if (!tpl || typeof tpl !== 'object') return tpl;
-  if (normalizeShopType(shopType) !== 'pharmacy') return tpl;
+  const type = normalizeShopType(shopType);
+  const wanted = getShopTypePrintSeed(type).thermal.thankYouLine;
   const thermal = tpl.thermal && typeof tpl.thermal === 'object' ? { ...tpl.thermal } : {};
-  const a4 = tpl.a4 && typeof tpl.a4 === 'object' ? { ...tpl.a4 } : {};
-  const pharmacyPrint = getShopTypePrintSeed('pharmacy');
-  if (!thermal.receiptLabel || thermal.receiptLabel === GENERAL_PRINT_DEFAULTS.thermal.receiptLabel) {
-    thermal.receiptLabel = pharmacyPrint.thermal.receiptLabel;
+  const current = String(thermal.thankYouLine || '').trim();
+  if (
+    !current ||
+    (type === 'pharmacy' && current === GENERAL_THANK) ||
+    (type === 'general' && current === PHARMACY_THANK)
+  ) {
+    thermal.thankYouLine = wanted;
   }
-  if (!thermal.thankYouLine || thermal.thankYouLine === GENERAL_PRINT_DEFAULTS.thermal.thankYouLine) {
-    thermal.thankYouLine = pharmacyPrint.thermal.thankYouLine;
-  }
-  if (!a4.invoiceTitle || a4.invoiceTitle === GENERAL_PRINT_DEFAULTS.a4.invoiceTitle) {
-    a4.invoiceTitle = pharmacyPrint.a4.invoiceTitle;
-  }
-  if (!a4.reportTitle || a4.reportTitle === GENERAL_PRINT_DEFAULTS.a4.reportTitle) {
-    a4.reportTitle = pharmacyPrint.a4.reportTitle;
-  }
+  // Titles stay shared — never force pharmacy-specific receipt/invoice/report names.
   tpl.thermal = thermal;
-  tpl.a4 = a4;
   return tpl;
 }
 

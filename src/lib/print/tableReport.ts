@@ -2,6 +2,13 @@ import { openPrintDocument, wrapPrintDocument, escapeHtml } from './utils';
 import { A4_BASE_CSS } from './styles';
 import { dualPrintFooterHtml, DEFAULT_COMPUTER_GENERATED } from './brandingFooter';
 import { renderBarcodeSvgMarkup } from './barcode';
+import {
+  buildPrintFileTitle,
+  humanTitleToFileStem,
+  PRINT_FILE_STEMS,
+  titleFromPrintHtml,
+} from './printFileTitle';
+import { DEFAULT_TIMEZONE } from '@/lib/shopLocale';
 
 export type SimpleReportColumn = {
   key: string;
@@ -23,6 +30,11 @@ export type SimpleA4TableOpts = {
   rows: Record<string, string | number>[];
   sections?: SimpleReportSection[];
   footerNote?: string;
+  /** Override Pascal file stem (defaults from title). */
+  fileStem?: string;
+  /** Optional id segment (invoice #, customer name, …). */
+  fileId?: string;
+  timezone?: string;
 };
 
 function renderTable(columns: SimpleReportColumn[], rows: Record<string, string | number>[]): string {
@@ -63,8 +75,13 @@ export function buildSimpleA4TableHtml(opts: SimpleA4TableOpts): string {
     )
     .join('');
 
+  const fileTitle = buildPrintFileTitle(opts.fileStem || humanTitleToFileStem(opts.title), {
+    id: opts.fileId,
+    timezone: opts.timezone || DEFAULT_TIMEZONE,
+  });
+
   return wrapPrintDocument(
-    opts.title,
+    fileTitle,
     `
     <div style="margin-bottom:12px">
       <div style="font-size:18px;font-weight:700">${escapeHtml(opts.shopName || 'Payilo POS')}</div>
@@ -82,7 +99,8 @@ export function buildSimpleA4TableHtml(opts: SimpleA4TableOpts): string {
 }
 
 export function printSimpleA4Table(opts: SimpleA4TableOpts) {
-  openPrintDocument(buildSimpleA4TableHtml(opts), opts.title);
+  const html = buildSimpleA4TableHtml(opts);
+  openPrintDocument(html, titleFromPrintHtml(html, opts.title));
 }
 
 export type ThermalLabelItem = {
@@ -149,7 +167,11 @@ export function buildThermalLabelsHtml(
     .price { font-size: 14px; font-weight: 800; margin-top: 3px; }
     @media print { body { width: ${width}; } }
   `;
-  return wrapPrintDocument('Labels', blocks, css);
+  return wrapPrintDocument(
+    buildPrintFileTitle(PRINT_FILE_STEMS.shelfLabels, { timezone: DEFAULT_TIMEZONE }),
+    blocks,
+    css
+  );
 }
 
 export function printThermalLabels(
@@ -157,5 +179,6 @@ export function printThermalLabels(
   shopName: string,
   paperWidth: '58mm' | '80mm' = '58mm'
 ) {
-  openPrintDocument(buildThermalLabelsHtml(items, shopName, paperWidth), 'Shelf Labels');
+  const html = buildThermalLabelsHtml(items, shopName, paperWidth);
+  openPrintDocument(html, titleFromPrintHtml(html, PRINT_FILE_STEMS.shelfLabels));
 }

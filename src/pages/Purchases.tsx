@@ -805,9 +805,12 @@ export default function Purchases() {
     setPreviewTitle(title);
     setPreviewHtml(
       buildSimpleA4TableHtml({
-        title,
-        subtitle: `${p.supplierName} · ${formatDate(p.createdAt, 'short')} · ${status}`,
+        title: 'Purchase Bill',
+        subtitle: `${p.purchaseNumber} · ${p.supplierName} · ${formatDate(p.createdAt, 'short')} · ${status}`,
         shopName: printSettings?.companyName || 'Payilo POS',
+        fileStem: 'Purchase-Bill',
+        fileId: p.purchaseNumber,
+        timezone,
         columns: [
           { key: 'item', label: 'Item' },
           { key: 'qty', label: 'Received', align: 'center' },

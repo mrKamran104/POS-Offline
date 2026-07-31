@@ -3,6 +3,7 @@ import { mergePrintTemplate, SalesReportData } from './types';
 import { A4_BASE_CSS } from './styles';
 import { dualPrintFooterHtml } from './brandingFooter';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
+import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
 
 const REPORT_CSS = `
   ${A4_BASE_CSS}
@@ -181,7 +182,9 @@ export function renderA4ReportHtml(
     </div>
   `;
 
-  return wrapPrintDocument(tpl.a4.reportTitle, body, REPORT_CSS);
+  const fileTitle = buildPrintFileTitle(PRINT_FILE_STEMS.salesReport, { timezone: tpl.timezone });
+
+  return wrapPrintDocument(fileTitle, body, REPORT_CSS);
 }
 
 export function printA4Report(
@@ -189,8 +192,6 @@ export function printA4Report(
   settings: InvoiceSettings,
   logoUrl?: string | null
 ) {
-  return openPrintDocument(
-    renderA4ReportHtml(report, settings, logoUrl),
-    settings.companyName + ' - Report'
-  );
+  const html = renderA4ReportHtml(report, settings, logoUrl);
+  return openPrintDocument(html, titleFromPrintHtml(html, 'Sales-Report'));
 }

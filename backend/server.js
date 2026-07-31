@@ -92,6 +92,7 @@ import {
   resolveSetupShopType,
   enforceEditionShopType,
   upgradeStaleGeneralPrintCopy,
+  resolveEditionFooterText,
 } from './shopType.js';
 import { isExpiredProduct, expiryBlockMessage, expiryMissingBlockMessage, isMissingExpiry } from './expiry.js';
 import { getDefaultReorderLevel } from './stockAlerts.js';
@@ -197,15 +198,23 @@ let cachedShopTimezone = 'Asia/Karachi';
 async function refreshTemplateConfigCache() {
   const row = await settingsRepository.getInvoiceSettings();
   let tpl = parseTemplateConfig(row?.template_config);
-  if (shopTypeLocked && row?.id) {
-    const prevType = normalizeShopType(tpl?.shopType);
-    enforceEditionShopType(tpl, shopTypeMode);
-    if (prevType !== shopTypeMode) {
-      upgradeStaleGeneralPrintCopy(tpl, shopTypeMode);
-      await settingsRepository.updateInvoiceSettings(row.id, {
-        template_config: JSON.stringify(tpl),
-      });
-      tpl = parseTemplateConfig(JSON.stringify(tpl));
+  if (row?.id) {
+    const beforeJson = JSON.stringify(tpl);
+    const beforeFooter = row.footer_text || '';
+    if (shopTypeLocked) enforceEditionShopType(tpl, shopTypeMode);
+    const effectiveType = shopTypeLocked
+      ? shopTypeMode
+      : normalizeShopType(tpl?.shopType);
+    upgradeStaleGeneralPrintCopy(tpl, effectiveType);
+    const footerHealed = resolveEditionFooterText(effectiveType, beforeFooter);
+    const tplChanged = JSON.stringify(tpl) !== beforeJson;
+    const footerChanged = footerHealed !== beforeFooter;
+    if (tplChanged || footerChanged) {
+      const patch = {};
+      if (tplChanged) patch.template_config = JSON.stringify(tpl);
+      if (footerChanged) patch.footer_text = footerHealed;
+      await settingsRepository.updateInvoiceSettings(row.id, patch);
+      if (tplChanged) tpl = parseTemplateConfig(JSON.stringify(tpl));
     }
   }
   cachedTemplateConfig = tpl;
@@ -3677,22 +3686,28 @@ app.get('/api/settings/invoice', attachUser, async (req, res) => {
         templateConfig = {};
       }
     }
-    // Pharmacy/general locked builds: heal DB if setup/seed left the wrong edition.
-    if (shopTypeLocked) {
-      const prevType = normalizeShopType(templateConfig.shopType);
-      enforceEditionShopType(templateConfig, shopTypeMode);
-      if (prevType !== shopTypeMode) {
-        upgradeStaleGeneralPrintCopy(templateConfig, shopTypeMode);
-        settings = await settingsRepository.updateInvoiceSettings(settings.id, {
-          template_config: JSON.stringify(templateConfig),
-        });
-        await refreshTemplateConfigCache();
-        if (settings.template_config) {
-          try {
-            templateConfig = JSON.parse(settings.template_config);
-          } catch {
-            /* keep healed object */
-          }
+    // Pharmacy/general: heal edition shopType + default footer / thank-you lines.
+    const beforeJson = JSON.stringify(templateConfig);
+    const beforeFooter = settings.footer_text || '';
+    if (shopTypeLocked) enforceEditionShopType(templateConfig, shopTypeMode);
+    const effectiveType = shopTypeLocked
+      ? shopTypeMode
+      : normalizeShopType(templateConfig.shopType);
+    upgradeStaleGeneralPrintCopy(templateConfig, effectiveType);
+    const footerHealed = resolveEditionFooterText(effectiveType, beforeFooter);
+    const tplChanged = JSON.stringify(templateConfig) !== beforeJson;
+    const footerChanged = footerHealed !== beforeFooter;
+    if (tplChanged || footerChanged) {
+      const patch = {};
+      if (tplChanged) patch.template_config = JSON.stringify(templateConfig);
+      if (footerChanged) patch.footer_text = footerHealed;
+      settings = await settingsRepository.updateInvoiceSettings(settings.id, patch);
+      await refreshTemplateConfigCache();
+      if (settings.template_config) {
+        try {
+          templateConfig = JSON.parse(settings.template_config);
+        } catch {
+          /* keep healed object */
         }
       }
     }

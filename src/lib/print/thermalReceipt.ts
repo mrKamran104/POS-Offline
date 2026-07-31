@@ -9,6 +9,7 @@ import { formatSaleQtyLabel } from '@/lib/looseStock';
 import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { renderThermalItemBatchHtml } from './invoiceBatchPrint';
 import { productLineLabel } from '@/lib/shopType';
+import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
 
 function thermalCss(paperWidth: '58mm' | '80mm') {
   const is58 = paperWidth === '58mm';
@@ -273,11 +274,12 @@ export function renderThermalReceiptHtml(
 
   lines.push(`<div class="branding">${escapeHtml(RECEIPT_BRANDING_LINE)}</div>`);
 
-  return wrapPrintDocument(
-    `${docLabel} ${invoice.invoiceNumber}`,
-    lines.join('\n'),
-    thermalCss(w)
-  );
+  const fileTitle = buildPrintFileTitle(PRINT_FILE_STEMS.saleReceipt, {
+    id: invoice.invoiceNumber,
+    timezone: tpl.timezone,
+  });
+
+  return wrapPrintDocument(fileTitle, lines.join('\n'), thermalCss(w));
 }
 
 export type PrintReceiptResult = {
@@ -294,6 +296,7 @@ export async function printThermalReceipt(
 ): Promise<PrintReceiptResult> {
   const html = renderThermalReceiptHtml(invoice, settings, logoUrl);
   const tpl = mergePrintTemplate(settings.templateConfig);
+  const fileTitle = titleFromPrintHtml(html, `Receipt ${invoice.invoiceNumber}`);
   const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
   const useSilent = Boolean(api?.printHtmlSilent) && tpl.thermal.silentPrint !== false;
 
@@ -308,7 +311,7 @@ export async function printThermalReceipt(
     if (silent?.ok) {
       result = { ok: true };
     } else {
-      const dialogOk = openPrintDocument(html, `Receipt ${invoice.invoiceNumber}`);
+      const dialogOk = openPrintDocument(html, fileTitle);
       result = {
         ok: dialogOk,
         usedDialogFallback: true,
@@ -316,7 +319,7 @@ export async function printThermalReceipt(
       };
     }
   } else {
-    result = { ok: openPrintDocument(html, `Receipt ${invoice.invoiceNumber}`) };
+    result = { ok: openPrintDocument(html, fileTitle) };
   }
 
   if (result.ok && tpl.thermal.openCashDrawer && api?.openCashDrawer) {

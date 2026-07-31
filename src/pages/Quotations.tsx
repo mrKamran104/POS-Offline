@@ -91,7 +91,7 @@ export default function Quotations() {
   const { customers, mergeProducts, refreshData } = usePOS();
   const { can } = usePermissions();
   const canOverrideRate = can('discount.apply');
-  const { formatMoney, formatDate, currency, discountMode, enableCustomers } = useShopLocale();
+  const { formatMoney, formatDate, currency, discountMode, enableCustomers, timezone } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -541,9 +541,12 @@ export default function Quotations() {
     setPreviewTitle(title);
     setPreviewHtml(
       buildSimpleA4TableHtml({
-        title,
+        title: 'Quotation',
         shopName: settings?.companyName?.trim() || 'Payilo POS',
-        subtitle: `${q.customerName} · ${formatDate(q.createdAt, 'short')} · ${q.status}`,
+        subtitle: `${q.quotationNumber} · ${q.customerName} · ${formatDate(q.createdAt, 'short')} · ${q.status}`,
+        fileStem: 'Quotation',
+        fileId: q.quotationNumber,
+        timezone,
         columns: [
           { key: 'item', label: 'Item' },
           { key: 'qty', label: 'Qty', align: 'center' },

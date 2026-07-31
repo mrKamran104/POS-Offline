@@ -20,6 +20,12 @@ export {
   type SalesReportData,
   type ThermalPaperWidth,
 } from './types';
+export {
+  buildPrintFileTitle,
+  humanTitleToFileStem,
+  PRINT_FILE_STEMS,
+  titleFromPrintHtml,
+} from './printFileTitle';
 
 /** Customer receipt — thermal printer (default at checkout) */
 export { printThermalReceipt as printCustomerReceipt } from './thermalReceipt';

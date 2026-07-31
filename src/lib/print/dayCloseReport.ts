@@ -2,6 +2,8 @@ import { openPrintDocument, wrapPrintDocument, escapeHtml, formatMoney as fmt, m
 import { A4_BASE_CSS } from './styles';
 import { dualPrintFooterHtml } from './brandingFooter';
 import type { DayCloseSummary } from '@/types/pos';
+import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
+import { DEFAULT_TIMEZONE } from '@/lib/shopLocale';
 
 function money(n: number, symbol: string) {
   return fmt(n, symbol || 'Rs');
@@ -389,10 +391,17 @@ export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
     </div>
   `;
 
-  return wrapPrintDocument(`Daily Sheet ${businessDate}`, body, DAY_CLOSE_CSS);
+  return wrapPrintDocument(
+    buildPrintFileTitle(PRINT_FILE_STEMS.dayCloseReport, {
+      timezone: DEFAULT_TIMEZONE,
+    }),
+    body,
+    DAY_CLOSE_CSS
+  );
 }
 
 /** Print daily sheet / Z-report for Day Close. Prefer preview via buildDayCloseReportHtml in UI. */
 export function printDayCloseReport(opts: DayCloseReportOpts) {
-  openPrintDocument(buildDayCloseReportHtml(opts), `Daily Sheet ${opts.businessDate}`);
+  const html = buildDayCloseReportHtml(opts);
+  openPrintDocument(html, titleFromPrintHtml(html, PRINT_FILE_STEMS.dayCloseReport));
 }

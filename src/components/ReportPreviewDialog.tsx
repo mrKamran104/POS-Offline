@@ -8,6 +8,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { PrintPreviewFrame } from '@/components/PrintPreviewFrame';
 import { openPrintDocument } from '@/lib/print/utils';
+import { titleFromPrintHtml } from '@/lib/print/printFileTitle';
 
 type Props = {
   open: boolean;
@@ -30,7 +31,7 @@ export function ReportPreviewDialog({
 }: Props) {
   const handlePrint = () => {
     if (!html) return;
-    openPrintDocument(html, title);
+    openPrintDocument(html, titleFromPrintHtml(html, title));
   };
 
   const isThermal = variant === 'thermal';

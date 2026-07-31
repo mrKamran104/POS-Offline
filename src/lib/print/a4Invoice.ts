@@ -9,6 +9,7 @@ import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDoc
 import { buildA4InvoiceTableRows } from './invoiceBatchPrint';
 import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { productLineLabel } from '@/lib/shopType';
+import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
 const A4_INVOICE_CSS = `
   ${A4_BASE_CSS}
   .header {
@@ -248,7 +249,12 @@ export function renderA4InvoiceHtml(
     </div>
   `;
 
-  return wrapPrintDocument(`${docTitle} ${invoice.invoiceNumber}`, body, A4_INVOICE_CSS);
+  const fileTitle = buildPrintFileTitle(PRINT_FILE_STEMS.saleInvoice, {
+    id: invoice.invoiceNumber,
+    timezone: tpl.timezone,
+  });
+
+  return wrapPrintDocument(fileTitle, body, A4_INVOICE_CSS);
 }
 
 export function printA4Invoice(
@@ -256,8 +262,6 @@ export function printA4Invoice(
   settings: InvoiceSettings,
   logoUrl?: string | null
 ): boolean {
-  return openPrintDocument(
-    renderA4InvoiceHtml(invoice, settings, logoUrl),
-    `Invoice ${invoice.invoiceNumber}`
-  );
+  const html = renderA4InvoiceHtml(invoice, settings, logoUrl);
+  return openPrintDocument(html, titleFromPrintHtml(html, `Invoice ${invoice.invoiceNumber}`));
 }

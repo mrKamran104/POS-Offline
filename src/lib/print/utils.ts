@@ -1,3 +1,5 @@
+import { titleFromPrintHtml } from './printFileTitle';
+
 export function escapeHtml(text: string | null | undefined): string {
   if (!text) return '';
   return text
@@ -32,11 +34,13 @@ export function padLine(left: string, right: string, width = 32): string {
 
 /**
  * Opens the system print dialog without a popup window (hidden iframe).
- * Avoids browser/Electron popup blockers that break window.open printing.
+ * Sets the main window document.title so Electron/Chrome "Save as PDF"
+ * picks the Pascal file name instead of the app title.
  */
 export function openPrintDocument(html: string, title: string): boolean {
+  const fileTitle = titleFromPrintHtml(html, title) || title;
   const iframe = document.createElement('iframe');
-  iframe.setAttribute('title', title);
+  iframe.setAttribute('title', fileTitle);
   iframe.setAttribute('aria-hidden', 'true');
   Object.assign(iframe.style, {
     position: 'fixed',
@@ -60,8 +64,28 @@ export function openPrintDocument(html: string, title: string): boolean {
   doc.open();
   doc.write(html);
   doc.close();
+  try {
+    doc.title = fileTitle;
+  } catch {
+    /* ignore */
+  }
 
+  const previousTitle = document.title;
+  document.title = fileTitle;
+
+  const restoreTitle = () => {
+    try {
+      document.title = previousTitle;
+    } catch {
+      /* ignore */
+    }
+  };
+
+  let cleaned = false;
   const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    restoreTitle();
     setTimeout(() => {
       try {
         iframe.remove();
@@ -72,12 +96,17 @@ export function openPrintDocument(html: string, title: string): boolean {
   };
 
   const doPrint = () => {
+    const onAfterPrint = () => {
+      win.removeEventListener('afterprint', onAfterPrint);
+      cleanup();
+    };
     try {
+      win.addEventListener('afterprint', onAfterPrint);
       win.focus();
       win.print();
+      // Safety if afterprint never fires (some Electron builds).
+      setTimeout(cleanup, 5 * 60_000);
     } catch {
-      /* ignore */
-    } finally {
       cleanup();
     }
   };

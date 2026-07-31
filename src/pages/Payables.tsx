@@ -80,7 +80,7 @@ function SupplierPayablesContent({
   const [searchParams] = useSearchParams();
   const { can, isAdmin } = usePermissions();
   const { ensureLoaded } = usePOS();
-  const { formatMoney, formatDate, dateKey } = useShopLocale();
+  const { formatMoney, formatDate, dateKey, timezone } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -321,6 +321,8 @@ function SupplierPayablesContent({
         title: 'Payable Statement',
         subtitle: `${ledger.supplierName}${ledger.phone ? ` · ${ledger.phone}` : ''} · Balance ${formatMoney(ledger.balance)}`,
         shopName: settings?.companyName || 'Payilo POS',
+        fileId: ledger.supplierName,
+        timezone,
         columns: [
           { key: 'date', label: 'Date' },
           { key: 'ref', label: 'Ref' },

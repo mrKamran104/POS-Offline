@@ -56,7 +56,7 @@ export function CustomerLedgerPanel({
   onBalanceChange,
 }: CustomerLedgerPanelProps) {
   const { can, isAdmin } = usePermissions();
-  const { formatMoney, formatDate, dateKey } = useShopLocale();
+  const { formatMoney, formatDate, dateKey, timezone } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -105,6 +105,8 @@ export function CustomerLedgerPanel({
         title: 'Credit Statement',
         subtitle: `${ledger.customerName}${ledger.phone ? ` · ${ledger.phone}` : ''} · Balance ${formatMoney(ledger.balance)}`,
         shopName: settings?.companyName || 'Payilo POS',
+        fileId: ledger.customerName,
+        timezone,
         columns: [
           { key: 'date', label: 'Date' },
           { key: 'ref', label: 'Ref' },
