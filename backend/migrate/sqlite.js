@@ -354,7 +354,24 @@ async function migrationV1(prisma) {
   console.log('Migration v1: baseline schema (squashed from former v1–v33)');
 }
 
-const MIGRATIONS = { 1: migrationV1 };
+/** Drop leftover IMEI / product_units artifacts from pre-removal installs. */
+async function migrationV2(prisma) {
+  await executeRaw(prisma, 'DROP TABLE IF EXISTS product_units');
+
+  const cols = await queryRaw(prisma, 'PRAGMA table_info(products)');
+  const names = new Set((cols || []).map((c) => String(c.name || '')));
+  for (const col of ['track_imei', 'model_key', 'product_type', 'type']) {
+    if (!names.has(col)) continue;
+    try {
+      await executeRaw(prisma, `ALTER TABLE products DROP COLUMN ${col}`);
+    } catch (err) {
+      console.warn(`Migration v2: could not drop products.${col}:`, err?.message || err);
+    }
+  }
+  console.log('Migration v2: dropped product_units and leftover IMEI product columns');
+}
+
+const MIGRATIONS = { 1: migrationV1, 2: migrationV2 };
 
 async function configureSqlitePragmas(prisma) {
   await executeRaw(prisma, 'PRAGMA foreign_keys = ON');
@@ -368,10 +385,11 @@ export async function runSqliteMigrations(prisma, dbPath) {
 
   if (version != null && version > CURRENT_SCHEMA_VERSION) {
     console.log(
-      `Schema version ${version} is from pre-squash history; re-stamping to v${CURRENT_SCHEMA_VERSION}`
+      `Schema version ${version} is from pre-squash history; applying post-squash migrations to v${CURRENT_SCHEMA_VERSION}`
     );
-    await setSchemaVersion(prisma, CURRENT_SCHEMA_VERSION);
-    version = CURRENT_SCHEMA_VERSION;
+    // Baseline (v1) already exists on these DBs — stamp to 1 then run 2..CURRENT.
+    await setSchemaVersion(prisma, 1);
+    version = 1;
   }
 
   if (version === null) version = 0;

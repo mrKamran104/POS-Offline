@@ -17,7 +17,8 @@ import { BatchPickDialog } from '@/components/pos/BatchPickDialog';
 import { ManagerOverrideDialog } from '@/components/pos/ManagerOverrideDialog';
 import { SyncStatusBadge } from '@/components/SyncStatusBadge';
 import {
-  drainLegacyLocalHeldBills,
+  peekLegacyLocalHeldBills,
+  writeLegacyLocalHeldBills,
   toInvoiceItems,
   type CartLine,
   type HeldBill,
@@ -173,7 +174,7 @@ export default function POS() {
   const { user, isAdmin } = useAuth();
   /** Stamped on invoice from signed-in user (not shown on POS — sidebar already shows who is logged in). */
   const salesmanName = (user?.fullName || user?.email || '').trim();
-  const { settings, logoUrl } = usePrintAssets();
+  const { settings, logoUrl, settingsReady } = usePrintAssets();
   const { dayClosed } = useDayClosedStatus();
   const {
     formatMoney,
@@ -262,13 +263,24 @@ export default function POS() {
   const holdLabelRef = useRef<HTMLInputElement>(null);
   const receivedRef = useRef<HTMLInputElement>(null);
   const scanBusyRef = useRef(false);
+  /** productId → batches last fetched for FEFO / stock caps (qty +/-). */
+  const batchesByProductRef = useRef(new Map<string, ProductBatch[]>());
+
+  const rememberBatches = useCallback((productId: string, rows: ProductBatch[]) => {
+    batchesByProductRef.current.set(productId, rows);
+  }, []);
+
+  const resolveCartBatch = useCallback((productId: string, batchId?: string | null) => {
+    if (!batchId) return undefined;
+    return batchesByProductRef.current.get(productId)?.find((b) => b.id === batchId);
+  }, []);
 
   const refreshHeldBills = useCallback(async () => {
     try {
       const rows = (await api.getHeldBills()) as HeldBill[];
       setHeldBills(Array.isArray(rows) ? rows : []);
     } catch {
-      setHeldBills([]);
+      // Keep last known list — transient API errors should not look like "no holds".
     }
   }, []);
 
@@ -294,9 +306,10 @@ export default function POS() {
         let rows = (await api.getHeldBills()) as HeldBill[];
         if (!cancelled) setHeldBills(Array.isArray(rows) ? rows : []);
 
-        const legacy = drainLegacyLocalHeldBills();
+        const legacy = peekLegacyLocalHeldBills();
         if (legacy.length === 0) return;
 
+        const failed: HeldBill[] = [];
         for (const bill of legacy) {
           try {
             await api.createHeldBill({
@@ -310,13 +323,14 @@ export default function POS() {
               salesman: bill.salesman,
             });
           } catch {
-            // keep going — best-effort migrate
+            failed.push(bill);
           }
         }
+        writeLegacyLocalHeldBills(failed);
         rows = (await api.getHeldBills()) as HeldBill[];
         if (!cancelled) setHeldBills(Array.isArray(rows) ? rows : []);
       } catch {
-        if (!cancelled) setHeldBills([]);
+        // Keep prior state on load failure.
       }
     })();
     return () => {
@@ -411,9 +425,13 @@ export default function POS() {
         setLookupTotal(page.total);
         mergeProducts(items);
       } catch {
+        // Keep last successful lookup — transient errors should not empty the grid mid-sale.
         if (!cancelled) {
-          setLookupProducts([]);
-          setLookupTotal(0);
+          toast({
+            title: 'Product search failed',
+            description: 'Showing previous results. Try again.',
+            variant: 'destructive',
+          });
         }
       } finally {
         if (!cancelled) setLookupLoading(false);
@@ -423,7 +441,7 @@ export default function POS() {
       cancelled = true;
       window.clearTimeout(handle);
     };
-  }, [searchTerm, selectedCategory, mergeProducts]);
+  }, [searchTerm, selectedCategory, mergeProducts, toast]);
 
   const selectedCustomerObj = useMemo(() => {
     if (selectedCustomer === 'walk-in') return null;
@@ -659,7 +677,7 @@ export default function POS() {
 
   const addToCart = useCallback(
     (productId: string, qty = 1, productHint?: Product) => {
-      void (async () => {
+      return (async () => {
         const product =
           productHint ||
           products.find((p) => p.id === productId) ||
@@ -679,6 +697,7 @@ export default function POS() {
         if (showBatchExpiry) {
           try {
             const rows = sortFefoBatches((await api.getProductBatches(product.id)) as ProductBatch[]);
+            rememberBatches(product.id, rows);
             if (rows.length > 1) {
               setBatchPick({ product, qty, batches: rows });
               return;
@@ -734,6 +753,7 @@ export default function POS() {
       todayKey,
       managerPinConfigured,
       commitAddToCart,
+      rememberBatches,
     ]
   );
 
@@ -769,7 +789,7 @@ export default function POS() {
           return;
         }
         const qty = 1;
-        addToCart(product.id, qty, product);
+        await addToCart(product.id, qty, product);
         setSearchTerm('');
         searchRef.current?.focus();
       } finally {
@@ -779,34 +799,37 @@ export default function POS() {
   };
 
   const updateQuantity = (lineId: string, nextQty: number) => {
-    const line = cart.find((item) => (item.lineId || item.productId) === lineId);
-    if (!line) return;
-    const product =
-      products.find((p) => p.id === line.productId) ||
-      lookupProducts.find((p) => p.id === line.productId);
-    if (!product) return;
-    const pack = getPack(product);
-    const saleUnit = line.saleUnit || defaultSaleUnit(product);
-    const stockCap = stockCapForLine(product, line.selectedBatchId || undefined, pack);
-    const reservedOthers = cartUnitsReserved(
-      cart.filter((item) => (item.lineId || item.productId) !== lineId),
-      product
-    );
-    const availableTablets = Math.max(0, stockCap - reservedOthers);
-    const minQ = minLineQty(saleUnit, pack);
-    const rawQty =
-      pack && pack > 1
-        ? normalizePosQty(nextQty, availableTablets, saleUnit, pack)
-        : Math.max(0, Math.min(availableTablets, Math.floor(nextQty)));
-    // Floor at min qty — do not auto-remove; use trash / Delete to clear the line
-    const qty = Math.max(minQ, rawQty);
-    setCart((prev) =>
-      prev.map((item) =>
+    setCart((prev) => {
+      const line = prev.find((item) => (item.lineId || item.productId) === lineId);
+      if (!line) return prev;
+      const product =
+        products.find((p) => p.id === line.productId) ||
+        lookupProducts.find((p) => p.id === line.productId);
+      if (!product) return prev;
+      const pack = getPack(product);
+      const saleUnit = line.saleUnit || defaultSaleUnit(product);
+      const stockCap = stockCapForLine(
+        product,
+        resolveCartBatch(line.productId, line.selectedBatchId),
+        pack
+      );
+      const reservedOthers = cartUnitsReserved(
+        prev.filter((item) => (item.lineId || item.productId) !== lineId),
+        product
+      );
+      const availableTablets = Math.max(0, stockCap - reservedOthers);
+      const minQ = minLineQty(saleUnit, pack);
+      const rawQty =
+        pack && pack > 1
+          ? normalizePosQty(nextQty, availableTablets, saleUnit, pack)
+          : Math.max(0, Math.min(availableTablets, Math.floor(nextQty)));
+      const qty = Math.max(minQ, rawQty);
+      return prev.map((item) =>
         (item.lineId || item.productId) === lineId
           ? { ...item, quantity: qty, total: Math.round(qty * item.sellingPrice * 100) / 100 }
           : item
-      )
-    );
+      );
+    });
   };
 
   const toggleLineSaleUnit = (lineId: string) => {
@@ -820,7 +843,11 @@ export default function POS() {
     const from = line.saleUnit || 'loose';
     const target = from === 'loose' ? 'strip' : 'loose';
     const stripCatalog = getUnitPrice(product!, priceMode);
-    const stockCap = stockCapForLine(product!, line.selectedBatchId || undefined, pack);
+    const stockCap = stockCapForLine(
+      product!,
+      resolveCartBatch(line.productId, line.selectedBatchId),
+      pack
+    );
     const reservedOthers = cartUnitsReserved(
       cart.filter((item) => (item.lineId || item.productId) !== lineId),
       product!
@@ -890,7 +917,11 @@ export default function POS() {
       lookupProducts.find((p) => p.id === line.productId);
     if (product) {
       const pack = getPack(product);
-      const stockCap = stockCapForLine(product, line.selectedBatchId || undefined, pack);
+      const stockCap = stockCapForLine(
+        product,
+        resolveCartBatch(line.productId, line.selectedBatchId),
+        pack
+      );
       const reserved = cartUnitsReserved(cart, product);
       const need = saleQtyToTablets(
         Number(line.quantity) || 0,
@@ -1217,19 +1248,27 @@ export default function POS() {
       clearBill();
 
       if (printReceipt) {
-        const printed = await printThermalReceipt(invoiceForPrint, settings, logoUrl);
-        if (!printed.ok) {
+        if (!settingsReady) {
           toast({
-            title: 'Print blocked',
-            description: printed.error || 'Bill saved. Allow pop-ups to print receipts.',
+            title: 'Bill saved — print skipped',
+            description: 'Shop settings not loaded yet. Reprint from Sales when ready.',
             variant: 'destructive',
           });
-        } else if (printed.usedDialogFallback) {
-          toast({
-            title: 'Direct print failed',
-            description: printed.error || 'Opened the system print dialog instead.',
-            variant: 'destructive',
-          });
+        } else {
+          const printed = await printThermalReceipt(invoiceForPrint, settings, logoUrl);
+          if (!printed.ok) {
+            toast({
+              title: 'Print blocked',
+              description: printed.error || 'Bill saved. Allow pop-ups to print receipts.',
+              variant: 'destructive',
+            });
+          } else if (printed.usedDialogFallback) {
+            toast({
+              title: 'Direct print failed',
+              description: printed.error || 'Opened the system print dialog instead.',
+              variant: 'destructive',
+            });
+          }
         }
       }
 
@@ -1423,7 +1462,11 @@ export default function POS() {
           }
           let quantity = Number(item.quantity) || 0;
           if (product) {
-            const stockCap = stockCapForLine(product, item.selectedBatchId || undefined, pack);
+            const stockCap = stockCapForLine(
+              product,
+              resolveCartBatch(item.productId, item.selectedBatchId),
+              pack
+            );
             const maxQ = maxQtyForSaleUnit(
               stockCap,
               saleUnit === 'loose' ? 'loose' : 'strip',

@@ -73,7 +73,7 @@ export default function Invoices() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { deleteInvoice } = usePOS();
   const { can, canViewProfit, canAccessPage, isAdmin } = usePermissions();
-  const { settings, logoUrl } = usePrintAssets();
+  const { settings, logoUrl, settingsReady } = usePrintAssets();
   const { formatMoney, formatDate, dateKey, todayKey, subDaysFromKey, nowParts, timezone, discountMode } =
     useShopLocale();
   const { enableDayClose } = useDayClosedStatus();
@@ -391,6 +391,14 @@ export default function Invoices() {
   };
 
   const handlePrintReceipt = async (invoice: Invoice) => {
+    if (!settingsReady) {
+      toast({
+        title: 'Shop settings not loaded',
+        description: 'Wait a moment and try print again.',
+        variant: 'destructive',
+      });
+      return;
+    }
     const printed = await printThermalReceipt(invoice, settings, logoUrl);
     if (!printed.ok) {
       toast({

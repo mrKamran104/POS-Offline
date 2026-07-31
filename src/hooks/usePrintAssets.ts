@@ -5,7 +5,7 @@ import { resolveLogoUrl } from '@/lib/logoAsset';
 
 /** Invoice/print settings + resolved logo for receipts and A4 documents */
 export function usePrintAssets() {
-  const { settings, loading, updateSettings, refetch } = useInvoiceSettings();
+  const { settings, loading, loadError, updateSettings, refetch } = useInvoiceSettings();
   const { settings: about, loading: aboutLoading } = useAboutSettings();
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
 
@@ -23,6 +23,8 @@ export function usePrintAssets() {
     settings,
     logoUrl,
     loading: loading || aboutLoading,
+    loadError,
+    settingsReady: Boolean(settings?.id) && !loadError,
     updateSettings,
     refetch,
   };

@@ -5,6 +5,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { mergePrintTemplate, DEFAULT_LOW_STOCK_THRESHOLD } from '@/lib/print/types';
 import { DEFAULT_CURRENCY, DEFAULT_TIMEZONE } from '@/lib/shopLocale';
 import { shopTypeLabel } from '@/lib/shopType';
+import { useEditionBrand } from '@/hooks/useEditionBrand';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
@@ -34,6 +35,7 @@ function parseOptionalNumber(raw: string): number | null {
 export default function SettingsPage() {
   const { canAccessPage } = usePermissions();
   const { toast } = useToast();
+  const { edition: buildEdition } = useEditionBrand();
   const {
     settings: invoiceSettings,
     loading: invoiceLoading,
@@ -332,8 +334,9 @@ export default function SettingsPage() {
   const currentTpl = mergePrintTemplate(invoiceSettings.templateConfig);
   const currencySymbol = currentTpl.currencySymbol || DEFAULT_CURRENCY;
 
-  const shopEdition = currentTpl.shopType;
-  const batchLockedOn = shopEdition === 'pharmacy';
+  const shopEdition = buildEdition;
+  // Lock batch/expiry from the installed edition — not a possibly-stale DB shopType.
+  const batchLockedOn = buildEdition === 'pharmacy';
 
   const confirmLeaveIfDirty = (e: React.MouseEvent) => {
     if (!isDirty) return;

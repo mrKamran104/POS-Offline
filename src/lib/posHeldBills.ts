@@ -35,22 +35,36 @@ export type HeldBill = {
 
 const LEGACY_STORAGE_KEY = 'payilo_held_bills';
 
-/** One-time read of pre-DB localStorage holds (then clear). */
-export function drainLegacyLocalHeldBills(): HeldBill[] {
+/** Read pre-DB localStorage holds without clearing. */
+export function peekLegacyLocalHeldBills(): HeldBill[] {
   try {
     const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
-    try {
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
     return [];
   }
+}
+
+/** Persist remaining legacy holds (or clear when empty). */
+export function writeLegacyLocalHeldBills(bills: HeldBill[]) {
+  try {
+    if (!bills.length) {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+      return;
+    }
+    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(bills));
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
+/** @deprecated Prefer peek + write after successful migrate. */
+export function drainLegacyLocalHeldBills(): HeldBill[] {
+  const bills = peekLegacyLocalHeldBills();
+  writeLegacyLocalHeldBills([]);
+  return bills;
 }
 
 /** Strip POS-only fields before saving a final invoice. */

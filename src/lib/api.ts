@@ -148,7 +148,12 @@ export const api = {
     return fetchAPI('/auth/setup', {
       method: 'POST',
       body: JSON.stringify(payload),
-    });
+    }) as Promise<{
+      user: Record<string, unknown>;
+      token: string;
+      expiresAt?: string;
+      loginAt?: string | null;
+    }>;
   },
 
   async me() {
@@ -220,14 +225,12 @@ export const api = {
   async getProductsPage(params?: {
     q?: string;
     category?: string;
-    type?: 'phone' | 'accessory';
     limit?: number;
     offset?: number;
   }): Promise<{ items: unknown[]; total: number; limit: number; offset: number }> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.category) qs.set('category', params.category);
-    if (params?.type) qs.set('type', params.type);
     qs.set('limit', String(params?.limit ?? 100));
     qs.set('offset', String(params?.offset ?? 0));
     const data = await fetchAPI(`/products?${qs.toString()}`);

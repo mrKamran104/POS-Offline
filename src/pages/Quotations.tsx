@@ -62,10 +62,10 @@ import {
   formatProductStockLabel,
   formatSaleQtyLabel,
   resolvePackQty,
-  saleUnitToggleLabel,
   stripPriceToTabletPrice,
   type SaleUnit,
 } from '@/lib/looseStock';
+import { posSaleUnitToggleLabel, formatPosSaleQtyLabel, isPharmacyPos } from '@/lib/posPharmacy';
 import type { Product, Quotation, QuotationItem, PaymentMethod } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
@@ -93,6 +93,10 @@ export default function Quotations() {
   const { can } = usePermissions();
   const canOverrideRate = can('discount.apply');
   const { formatMoney, formatDate, currency, discountMode, enableCustomers, timezone, shopType } = useShopLocale();
+  const pharmacyUx = isPharmacyPos(shopType);
+  const unitToggleLabel = pharmacyUx ? posSaleUnitToggleLabel : (u: SaleUnit) => (u === 'loose' ? 'Loose' : 'Units');
+  const stripUnitWord = pharmacyUx ? 'Strip' : 'Units';
+  const looseUnitWord = pharmacyUx ? 'Tab' : 'Loose';
   const { dayClosed } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -556,11 +560,17 @@ export default function Quotations() {
         ],
         rows: q.items.map((item) => ({
           item: `${item.productName}${
-            item.saleUnit === 'loose' ? ' (Loose)' : item.saleUnit === 'strip' ? ' (Units)' : ''
+            item.saleUnit === 'loose'
+              ? ` (${looseUnitWord})`
+              : item.saleUnit === 'strip'
+                ? ` (${stripUnitWord})`
+                : ''
           }`,
           qty:
             item.saleUnit && item.unitsPerPack
-              ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
+              ? (pharmacyUx
+                  ? formatPosSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
+                  : formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack))
               : item.quantity,
           price: formatMoney(item.sellingPrice),
           amount: formatMoney(item.total),
@@ -797,9 +807,9 @@ export default function Quotations() {
                             variant={saleUnit === 'loose' ? 'default' : 'secondary'}
                             className="h-6 px-2 text-[10px]"
                             onClick={() => toggleSaleUnit(line)}
-                            title="Toggle Units / Loose"
+                            title={`Toggle ${stripUnitWord} / ${looseUnitWord}`}
                           >
-                            {saleUnitToggleLabel(saleUnit)}
+                            {unitToggleLabel(saleUnit)}
                           </Button>
                         ) : (
                           <span className="text-[10px] text-muted-foreground">{line.unit || '—'}</span>
@@ -1150,9 +1160,9 @@ export default function Quotations() {
                         <TableCell className="py-1 text-xs">
                           {item.productName}
                           {item.saleUnit === 'loose'
-                            ? ' · Loose'
+                            ? ` · ${looseUnitWord}`
                             : item.saleUnit === 'strip'
-                              ? ' · Units'
+                              ? ` · ${stripUnitWord}`
                               : ''}
                         </TableCell>
                         <TableCell className="py-1 text-center tabular-nums text-xs">
@@ -1273,7 +1283,11 @@ export default function Quotations() {
                     {convertTarget.items.map((item, i) => (
                       <li key={`${item.productId}-${i}`}>
                         {item.productName} × {item.quantity}
-                        {item.saleUnit === 'loose' ? ' Loose' : item.saleUnit === 'strip' ? ' Units' : ''}{' '}
+                        {item.saleUnit === 'loose'
+                          ? ` ${looseUnitWord}`
+                          : item.saleUnit === 'strip'
+                            ? ` ${stripUnitWord}`
+                            : ''}{' '}
                         · {formatMoney(item.total)}
                       </li>
                     ))}

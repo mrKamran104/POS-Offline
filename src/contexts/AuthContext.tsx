@@ -21,6 +21,12 @@ interface AuthContextType {
   isCashier: boolean;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
+  /** Persist an already-issued session (e.g. first-run setup response). */
+  acceptSession: (data: {
+    user: Record<string, unknown>;
+    token: string;
+    loginAt?: string | null;
+  }) => { error: Error | null };
   signUp: (email: string, password: string, fullName: string) => Promise<{ error: Error | null }>;
   signOut: () => void | Promise<void>;
   updateProfile: (updates: { fullName?: string; avatarUrl?: string }) => Promise<{ error: Error | null }>;
@@ -46,12 +52,13 @@ function normalizeStoredUser(raw: Record<string, unknown>): User {
 }
 
 function mapApiUser(data: Record<string, unknown>): User {
+  const roleRaw = data.role === 'user' ? 'cashier' : data.role;
   return {
     id: String(data.id),
     email: String(data.email),
     fullName: (data.fullName as string | null) ?? null,
     avatarUrl: (data.avatarUrl as string | null) ?? null,
-    role: data.role as AppRole,
+    role: roleRaw as AppRole,
     permissions: parseUserPermissions(data.permissions),
   };
 }
@@ -169,6 +176,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const acceptSession = (data: {
+    user: Record<string, unknown>;
+    token: string;
+    loginAt?: string | null;
+  }) => {
+    try {
+      const token = String(data?.token || '').trim();
+      if (!token || !data?.user) {
+        return { error: new Error('Session response missing token or user') };
+      }
+      const newUser = mapApiUser(data.user);
+      const nextLoginAt =
+        (typeof data.loginAt === 'string' && data.loginAt) || new Date().toISOString();
+      persistUser(newUser, token, nextLoginAt);
+      return { error: null };
+    } catch (error) {
+      return { error: new Error(getErrorMessage(error, 'Could not start session')) };
+    }
+  };
+
   const signUp = async (email: string, password: string, fullName: string) => {
     try {
       const data = await api.register(email, password, fullName, 'cashier');
@@ -243,6 +270,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isCashier: role === 'cashier',
         loading,
         signIn,
+        acceptSession,
         signUp,
         signOut,
         updateProfile,

@@ -318,16 +318,28 @@ export function PurchaseReturnsPanel({
 
         // Prior returns for this bill — caps what can still be returned.
         let prior: PurchaseReturn[] = [];
+        let priorLoaded = false;
         try {
           const list = (await api.getPurchaseReturns({
             q: raw.purchaseNumber,
             limit: 500,
           })) as PurchaseReturn[];
           prior = (list || []).filter((r) => r.purchaseId === raw.id);
+          priorLoaded = true;
         } catch {
-          prior = [];
+          priorLoaded = false;
         }
         if (reqId !== purchaseLoadReqRef.current) return;
+        if (!priorLoaded) {
+          toast({
+            title: 'Could not load prior purchase returns',
+            description: 'Return lines blocked until prior returns load — try again.',
+            variant: 'destructive',
+          });
+          setReturnedByKey({});
+          setLines([]);
+          return;
+        }
         const used: Record<string, { qty: number; loose: number }> = {};
         const capKeys = new Set(
           (raw.items || []).map((it) => purchaseLineKey(it))

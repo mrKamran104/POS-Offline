@@ -28,17 +28,19 @@ const loginSchema = z.object({
 });
 
 const setupSchema = z.object({
-  email: z.string().email('Please enter a valid email'),
+  email: z.string().trim().email('Please enter a valid email'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
-  fullName: z.string().min(1, 'Name is required').max(100),
+  fullName: z.string().trim().min(1, 'Name is required').max(100),
   companyName: z
     .string()
+    .trim()
     .min(1, 'Shop name is required')
     .max(PRINT_FIELD_LIMITS.companyName, `Shop name max ${PRINT_FIELD_LIMITS.companyName} characters`),
   shopEmail: z
     .string()
+    .trim()
     .max(PRINT_FIELD_LIMITS.email)
-    .refine((v) => !v.trim() || z.string().email().safeParse(v.trim()).success, {
+    .refine((v) => !v || z.string().email().safeParse(v).success, {
       message: 'Shop email is not valid',
     }),
 });
@@ -160,7 +162,7 @@ function AuthShell({ children }: { children: React.ReactNode }) {
 }
 
 export default function Auth() {
-  const { user, loading, signIn } = useAuth();
+  const { user, loading, signIn, acceptSession } = useAuth();
   const { toast } = useToast();
 
   const [email, setEmail] = useState('');
@@ -249,36 +251,21 @@ export default function Auth() {
   };
 
   const goNextSetup = () => {
-    if (setupStep === 1) {
-      const v = setupSchema.pick({ fullName: true, email: true, password: true }).safeParse({
-        fullName,
-        email,
-        password,
+    if (setupStep !== 1) return;
+    const v = setupSchema.pick({ fullName: true, email: true, password: true }).safeParse({
+      fullName,
+      email,
+      password,
+    });
+    if (!v.success) {
+      toast({
+        variant: 'destructive',
+        title: 'Validation Error',
+        description: v.error.errors[0].message,
       });
-      if (!v.success) {
-        toast({
-          variant: 'destructive',
-          title: 'Validation Error',
-          description: v.error.errors[0].message,
-        });
-        return;
-      }
-      setSetupStep(2);
       return;
     }
-    if (setupStep === 2) {
-      const v = setupSchema.pick({ companyName: true }).safeParse({ companyName });
-      if (!v.success) {
-        toast({
-          variant: 'destructive',
-          title: 'Validation Error',
-          description: v.error.errors[0].message,
-        });
-        return;
-      }
-      // Finish on step 2; no extra confirmation screen.
-      setSetupStep(2);
-    }
+    setSetupStep(2);
   };
 
   const handleSetup = async (e: React.FormEvent) => {
@@ -304,23 +291,29 @@ export default function Auth() {
       return;
     }
 
+    const values = validation.data;
     setIsSubmitting(true);
     try {
-      await api.setup({
-        email,
-        password,
-        fullName,
-        companyName: clampText('companyName', companyName.trim()),
+      const data = await api.setup({
+        email: values.email,
+        password: values.password,
+        fullName: values.fullName,
+        companyName: clampText('companyName', values.companyName),
         phone: clampText('phone', shopPhone.trim()),
         address: clampText('address', shopAddress.trim()),
-        shopEmail: clampText('email', shopEmail.trim()),
+        shopEmail: clampText('email', values.shopEmail),
         currencySymbol: DEFAULT_CURRENCY,
         timezone: DEFAULT_TIMEZONE,
         shopType,
       });
 
-      const { error } = await signIn(email, password);
-      if (error) {
+      const session = acceptSession({
+        user: data.user,
+        token: data.token,
+        loginAt: data.loginAt,
+      });
+      if (session.error) {
+        // Admin + shop were created; fall back to manual sign-in.
         setAdminExists(true);
         setShowSetup(false);
         toast({
@@ -332,7 +325,7 @@ export default function Auth() {
 
       toast({
         title: 'Shop ready',
-        description: 'You can add items from Products.',
+        description: 'You can add items from Products. Logo is under Templates.',
       });
     } catch (error: unknown) {
       notifyError(error, 'Setup Failed', 'Failed to complete setup');
@@ -436,7 +429,11 @@ export default function Auth() {
                 <FormRow label="Shop email" htmlFor="shopEmail">
                   <Input
                     id="shopEmail"
-                    type="email"
+                    type="text"
+                    inputMode="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     placeholder="Optional — shop@email.com"
                     value={shopEmail}
                     onChange={(e) => setShopEmail(clampText('email', e.target.value))}

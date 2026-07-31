@@ -180,9 +180,11 @@ export function SaleReturnsPanel({
       setReturnCart([]);
       return;
     }
+    let cancelled = false;
     api
       .getReturnedQuantities(selectedInvoice.id)
       .then((data) => {
+        if (cancelled) return;
         setReturnedQty(data.returned || {});
         const prior = (data.returns || []).reduce(
           (s, r) => s + (Number(r.discount) || 0),
@@ -191,10 +193,19 @@ export function SaleReturnsPanel({
         setInvoiceReturnDiscount(prior);
       })
       .catch(() => {
-        setReturnedQty({});
-        setInvoiceReturnDiscount(0);
+        // Fail closed: keep previous caps rather than treating as "nothing returned".
+        if (!cancelled) {
+          toast({
+            title: 'Could not load prior returns',
+            description: 'Return quantities may be wrong — try again before saving.',
+            variant: 'destructive',
+          });
+        }
       });
-  }, [selectedInvoice, returns]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedInvoice, returns, toast]);
 
   const getMaxReturnable = (item: InvoiceItem, index: number) => {
     const key = invoiceLineKey(item, index);

@@ -31,10 +31,17 @@ export function stockCapForLine(
   batch: ProductBatch | undefined,
   pack: number | null
 ): number {
+  // Callers must pass a batch row — never a batch id string (truthy strings zero out stock).
+  const batchRow =
+    batch && typeof batch === 'object' && ('quantity' in batch || 'looseQty' in batch)
+      ? batch
+      : undefined;
   if (pack && pack > 1) {
-    return batch ? batchTabletsAvailable(batch, pack) : productTabletsAvailable(product, pack);
+    return batchRow
+      ? batchTabletsAvailable(batchRow, pack)
+      : productTabletsAvailable(product, pack);
   }
-  return batch ? Number(batch.quantity) || 0 : Number(product.stock) || 0;
+  return batchRow ? Number(batchRow.quantity) || 0 : Number(product.stock) || 0;
 }
 
 export function unitPriceForSale(

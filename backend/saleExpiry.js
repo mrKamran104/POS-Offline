@@ -9,7 +9,8 @@ export async function validateSaleItemExpiry(stockService, item, productName, { 
     });
     if (!product) return { ok: false, error: `${name} not found.` };
     if (!allowExpired && !isMissingExpiry(product.expiry_date)) {
-      if (isExpiredProduct(product.expiry_date)) {
+      const tz = await stockService.readShopTimezone();
+      if (isExpiredProduct(product.expiry_date, new Date(), tz)) {
         return { ok: false, error: `${name} is expired. Remove from shelf — sale blocked.` };
       }
     }

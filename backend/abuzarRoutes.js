@@ -42,6 +42,9 @@ import {
   saleQtyToTablets,
   pickSaleUnit,
 } from './looseStock.js';
+import { createSaleWithStock } from './saleCreate.js';
+import { validateSaleItemExpiry } from './saleExpiry.js';
+import { attemptManagerPin } from './managerPin.js';
 import {
   parsePaymentAllocations,
   normalizeSupplierPayMethod,
@@ -106,6 +109,7 @@ export function registerAbuzarRoutes(app, {
   writeAudit = async () => {},
   getTemplateConfig = async () => ({}),
   getShopTimezone = () => 'Asia/Karachi',
+  mapInvoice = async (row) => row,
 }) {
   const toDateKeyInTz = toDateKeyInTzInjected || toDateKeyInTzFromDateKey;
 
@@ -1947,6 +1951,244 @@ export function registerAbuzarRoutes(app, {
       res.json({ message: 'Quotation deleted' });
     } catch (error) {
       res.status(500).json({ error: error.message });
+    }
+  });
+
+  /**
+   * Convert an open quotation into a sale (deduct stock + create invoice).
+   * Body: { paymentMethod, cashAmount?, …, managerOverridePin? }
+   */
+  app.post('/api/quotations/:id/convert', attachUser, requireAction('quotations.convert'), async (req, res) => {
+    try {
+      if (!commercialRepository || !stockService || !productsRepository) {
+        return res.status(500).json({ error: 'Quotations service unavailable' });
+      }
+      const existing = await commercialRepository.getQuotation(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Quotation not found' });
+      if (existing.status === 'converted') {
+        return res.status(400).json({ error: 'Quotation already converted to a sale' });
+      }
+      if (existing.status === 'cancelled') {
+        return res.status(400).json({ error: 'Cancelled quotation cannot be converted' });
+      }
+
+      const closedMsg = await blockIfTodayClosed(req);
+      if (closedMsg) return res.status(400).json({ error: closedMsg });
+
+      let items = [];
+      try {
+        items = JSON.parse(existing.items || '[]');
+      } catch {
+        items = [];
+      }
+      if (!Array.isArray(items) || items.length === 0) {
+        return res.status(400).json({ error: 'Quotation has no items to convert' });
+      }
+
+      // Re-normalize against current catalog (cost + pack) before sale.
+      const normalized = await normalizeQuotationItems(items, req);
+      const subtotal = Math.round(
+        normalized.reduce((s, it) => s + (Number(it.total) || 0), 0) * 100
+      ) / 100;
+      const discount = Math.max(0, Number(existing.discount) || 0);
+      if (discount > subtotal + 0.02) {
+        return res.status(400).json({ error: 'Discount cannot exceed bill subtotal' });
+      }
+
+      const tpl = await getTemplateConfig();
+      const taxEnabled = Boolean(tpl.taxEnabled);
+      const taxRatePercent = Number(tpl.taxRatePercent) || 0;
+      const taxable = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
+      const tax =
+        taxEnabled && taxRatePercent > 0
+          ? Math.round(((taxable * Math.min(100, Math.max(0, taxRatePercent))) / 100) * 100) / 100
+          : 0;
+      const total = Math.round((taxable + tax) * 100) / 100;
+
+      const allowedMethods = [
+        'cash',
+        'card',
+        'credit',
+        'bank',
+        'cheque',
+        'jazzcash',
+        'easypaisa',
+        'mixed',
+      ];
+      const paymentMethod = allowedMethods.includes(req.body?.paymentMethod)
+        ? req.body.paymentMethod
+        : 'cash';
+
+      let cash = Math.max(0, Number(req.body?.cashAmount) || 0);
+      let card = Math.max(0, Number(req.body?.cardAmount) || 0);
+      let credit = Math.max(0, Number(req.body?.creditAmount) || 0);
+      let bank = Math.max(0, Number(req.body?.bankAmount) || 0);
+      let cheque = Math.max(0, Number(req.body?.chequeAmount) || 0);
+      let jazzcash = Math.max(0, Number(req.body?.jazzcashAmount) || 0);
+      let easypaisa = Math.max(0, Number(req.body?.easypaisaAmount) || 0);
+
+      if (cash + card + credit + bank + cheque + jazzcash + easypaisa <= 0) {
+        if (paymentMethod === 'card') card = total;
+        else if (paymentMethod === 'credit') credit = total;
+        else if (paymentMethod === 'bank') bank = total;
+        else if (paymentMethod === 'cheque') cheque = total;
+        else if (paymentMethod === 'jazzcash') jazzcash = total;
+        else if (paymentMethod === 'easypaisa') easypaisa = total;
+        else if (paymentMethod === 'mixed') {
+          return res.status(400).json({
+            error: 'Mixed payment requires cash/card/credit (etc.) amounts that sum to the bill total',
+          });
+        } else cash = total;
+      }
+
+      const allocated =
+        (paymentMethod === 'cash' ? Math.min(cash, total) : cash) +
+        card +
+        credit +
+        bank +
+        cheque +
+        jazzcash +
+        easypaisa;
+      if (paymentMethod === 'cash') {
+        if (cash + 0.001 < total) {
+          return res.status(400).json({ error: 'Cash received is less than bill total' });
+        }
+        const otherTenders = card + credit + bank + cheque + jazzcash + easypaisa;
+        if (otherTenders > 0.001) {
+          return res.status(400).json({
+            error: 'Cash payment cannot include other tender amounts. Use Mixed payment.',
+          });
+        }
+      } else if (Math.abs(allocated - total) > 0.02) {
+        return res.status(400).json({
+          error: `Payment split (${allocated.toFixed(2)}) must equal bill total (${total.toFixed(2)})`,
+        });
+      }
+
+      const customerId = existing.customer_id || null;
+      if ((paymentMethod === 'credit' || credit > 0) && !customerId) {
+        return res.status(400).json({ error: 'Select a customer for credit sales' });
+      }
+
+      const batchMode = Boolean(tpl.showBatchExpiry);
+      const managerOverridePin = req.body?.managerOverridePin;
+      let overrideAuthorized = false;
+      const overrideLines = [];
+      const isAdminUser = req.user?.role === 'admin';
+      const pinUserId = req.user?.id || 'anon';
+
+      const authorizeManagerOverride = async () => {
+        if (overrideAuthorized) return { ok: true };
+        if (!managerOverridePin) return { ok: false, needsPin: true };
+        const pinResult = attemptManagerPin(tpl, managerOverridePin, pinUserId);
+        if (!pinResult.ok) return pinResult;
+        overrideAuthorized = true;
+        return { ok: true };
+      };
+
+      for (const item of normalized) {
+        const product = await productsRepository.getById(item.productId);
+        const check = await validateSaleItemExpiry(
+          stockService,
+          item,
+          product?.name || item.productName,
+          { batchMode, allowExpired: false }
+        );
+        if (!check.ok) {
+          if (isAdminUser) {
+            overrideAuthorized = true;
+          } else {
+            const auth = await authorizeManagerOverride();
+            if (!auth.ok && !auth.needsPin) {
+              return res.status(auth.status || 403).json({ error: auth.error });
+            }
+          }
+          if (!overrideAuthorized) {
+            return res.status(400).json({ error: check.error });
+          }
+          overrideLines.push(item);
+        }
+      }
+
+      const quoteNotes = existing.notes ? String(existing.notes).trim() : '';
+      const convertNote = `Converted from ${existing.quotation_number}`;
+      const saleNotes = quoteNotes ? `${quoteNotes} · ${convertNote}` : convertNote;
+
+      const { invoice, invoiceNumber, id } = await stockService.transaction(async (ops) => {
+        const sale = await createSaleWithStock(ops, {
+          uuidv4,
+          items: normalized,
+          customerId,
+          customerName: existing.customer_name || 'Walk-in',
+          subtotal,
+          discount,
+          tax,
+          total,
+          paymentMethod,
+          cash,
+          card,
+          credit,
+          bank,
+          cheque,
+          jazzcash,
+          easypaisa,
+          notes: saleNotes,
+          salesman: req.user?.full_name || req.user?.email || '',
+          createdBy: req.user?.id || null,
+          batchMode,
+          overrideLines,
+        });
+
+        const stillOpen = await ops.client.quotations.findUnique({
+          where: { id: existing.id },
+          select: { status: true },
+        });
+        if (!stillOpen || stillOpen.status === 'converted') {
+          throw new Error('Quotation already converted to a sale');
+        }
+
+        await ops.client.quotations.update({
+          where: { id: existing.id },
+          data: {
+            status: 'converted',
+            converted_invoice_id: sale.id,
+            updated_at: nowSqlText(),
+          },
+        });
+
+        return sale;
+      });
+
+      const refreshed = await commercialRepository.getQuotation(existing.id);
+      await writeAudit(req, {
+        action: 'create',
+        entity: 'invoice',
+        entityId: id,
+        summary: `Sale ${invoiceNumber} (from quote ${existing.quotation_number})`,
+        meta: {
+          ...invoiceAuditMeta({
+            invoiceNumber,
+            customerName: invoice.customer_name,
+            paymentMethod: invoice.payment_method,
+            subtotal: invoice.subtotal,
+            discount: invoice.discount,
+            tax: invoice.tax,
+            total: invoice.total,
+            profit: invoice.profit,
+            notes: invoice.notes,
+          }),
+          quotationId: existing.id,
+          quotationNumber: existing.quotation_number,
+        },
+      });
+
+      res.status(201).json({
+        invoice: await mapInvoice(invoice, req.perms),
+        quotation: mapQuotation(refreshed, req.perms),
+      });
+    } catch (error) {
+      const status = quotationHttpStatus(error.message, error);
+      res.status(status).json({ error: error.message });
     }
   });
 

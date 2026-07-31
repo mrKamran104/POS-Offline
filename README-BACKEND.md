@@ -154,7 +154,7 @@ DB_PROVIDER=postgresql DATABASE_URL=postgresql://user:pass@localhost:5432/payilo
 
 ## Schema migrations
 
-- Current version: `CURRENT_SCHEMA_VERSION` in `backend/migrate/shared.js` (baseline **v1**)
+- Current version: `CURRENT_SCHEMA_VERSION` in `backend/migrate/shared.js` (baseline **v1**, IMEI cleanup **v2**)
 - Runs automatically on server startup via provider adapter (`backend/migrate/sqlite.js` or `backend/migrate/postgresql.js`)
 - **SQLite:** before catch-up migrations, a full backup is written: `pos.db.backup-pre-v{N}-{timestamp}` next to `pos.db`
 - **PostgreSQL:** fresh empty database bootstrap only (no SQLite file backup, no data copy tool)

@@ -553,22 +553,29 @@ app.post('/api/auth/setup', async (req, res) => {
       shopType = DEFAULT_SHOP_TYPE,
     } = req.body || {};
 
-    if (!email || !password || !fullName) {
+    const mail = String(email || '').trim();
+    const name = String(fullName || '').trim();
+    if (!mail || !password || !name) {
       return res.status(400).json({ error: 'Name, email and password are required' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
+      return res.status(400).json({ error: 'Admin email is not valid' });
     }
     if (String(password).length < 6) {
       return res.status(400).json({ error: 'Password must be at least 6 characters' });
     }
-    const shopName = String(companyName || '').trim();
+    const shopName = String(companyName || '').trim().slice(0, 48);
     if (!shopName) {
       return res.status(400).json({ error: 'Shop name is required' });
     }
-    const shopContactEmail = String(shopEmail || '').trim();
+    const shopContactEmail = String(shopEmail || '').trim().slice(0, 60);
     if (shopContactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(shopContactEmail)) {
       return res.status(400).json({ error: 'Shop email is not valid' });
     }
+    const shopPhone = String(phone || '').trim().slice(0, 24);
+    const shopAddress = String(address || '').trim().slice(0, 120);
 
-    const existingUser = await authRepository.findUserByEmailInsensitive(email);
+    const existingUser = await authRepository.findUserByEmailInsensitive(mail);
     if (existingUser) {
       return res.status(400).json({ error: 'User with this email already exists' });
     }
@@ -585,10 +592,10 @@ app.post('/api/auth/setup', async (req, res) => {
       const txSettingsRepository = createSettingsRepository(tx);
       created = await txAuthRepository.createUser({
         id,
-        email,
+        email: mail,
         password_hash: passwordHash,
         password_salt: passwordSalt,
-        full_name: fullName,
+        full_name: name,
         role: 'admin',
       });
 
@@ -621,25 +628,34 @@ app.post('/api/auth/setup', async (req, res) => {
         },
       };
       const templateJson = JSON.stringify(templateConfig);
+      const identityPatch = {
+        company_name: shopName,
+        address: shopAddress,
+        phone: shopPhone,
+        email: shopContactEmail,
+        footer_text: seedIdentity.footerText,
+        template_config: templateJson,
+      };
 
       if (settings) {
-        await txSettingsRepository.updateInvoiceSettings(settings.id, {
-          company_name: shopName,
-          address: String(address || ''),
-          phone: String(phone || ''),
-          email: shopContactEmail,
-          footer_text: seedIdentity.footerText,
-          template_config: templateJson,
+        await txSettingsRepository.updateInvoiceSettings(settings.id, identityPatch);
+      } else {
+        await txSettingsRepository.createInvoiceSettings({
+          id: uuidv4(),
+          ...identityPatch,
         });
       }
     });
+
+    // Setup writes template_config — keep in-memory cache in sync for tax / modules / shop type.
+    await refreshTemplateConfigCache();
 
     const session = await createSession(id);
     await writeAudit({ user: created }, {
       action: 'create',
       entity: 'user',
       entityId: id,
-      summary: `First-run setup: admin ${email} (${type})`,
+      summary: `First-run setup: admin ${mail} (${type})`,
       meta: { ...userAuditMeta(created), shopType: type },
     });
 
@@ -2794,16 +2810,27 @@ app.get('/api/invoices/export', attachUser, async (req, res) => {
         escapeCsvCell(inv.total),
       ];
       if (includeProfit) cells.push(escapeCsvCell(inv.profit));
+      const paySplit = invoicePaymentSplit({
+        total: inv.total,
+        cash_amount: inv.cashAmount,
+        card_amount: inv.cardAmount,
+        bank_amount: inv.bankAmount,
+        cheque_amount: inv.chequeAmount,
+        jazzcash_amount: inv.jazzcashAmount,
+        easypaisa_amount: inv.easypaisaAmount,
+        credit_amount: inv.creditAmount,
+        payment_method: inv.paymentMethod,
+      });
       cells.push(
         escapeCsvCell(inv.tax ?? 0),
         escapeCsvCell(inv.paymentMethod || ''),
-        escapeCsvCell(inv.cashAmount ?? 0),
-        escapeCsvCell(inv.cardAmount ?? 0),
-        escapeCsvCell(inv.bankAmount ?? 0),
-        escapeCsvCell(inv.chequeAmount ?? 0),
-        escapeCsvCell(inv.jazzcashAmount ?? 0),
-        escapeCsvCell(inv.easypaisaAmount ?? 0),
-        escapeCsvCell(inv.creditAmount ?? 0),
+        escapeCsvCell(paySplit.cash),
+        escapeCsvCell(paySplit.card),
+        escapeCsvCell(paySplit.bank),
+        escapeCsvCell(paySplit.cheque),
+        escapeCsvCell(paySplit.jazzcash),
+        escapeCsvCell(paySplit.easypaisa),
+        escapeCsvCell(paySplit.credit),
         escapeCsvCell(inv.salesman || ''),
         escapeCsvCell(inv.notes || '')
       );
@@ -3135,7 +3162,8 @@ app.post('/api/invoices', attachUser, requirePage('pos'), async (req, res) => {
             const allocations = item.batchId
               ? await ops.deductTabletsFromBatch(item.batchId, tablets, pack)
               : await ops.deductTabletsFefo(item.productId, tablets, pack, {
-                  allowExpired: overrideAuthorized,
+                  // Never trust client expiryOverride — only PIN/admin-gated overrideLines.
+                  allowExpired: overrideLines.includes(item),
                 });
             await ops.syncProductFromBatches(item.productId);
             const lineCost = allocations.reduce(
@@ -3151,7 +3179,10 @@ app.post('/api/invoices', attachUser, requirePage('pos'), async (req, res) => {
           } else {
             const allocations = item.batchId
               ? await ops.deductFromBatch(item.batchId, qty)
-              : await ops.deductFefo(item.productId, qty, { allowExpired: overrideAuthorized });
+              : await ops.deductFefo(item.productId, qty, {
+                  // Never trust client expiryOverride — only PIN/admin-gated overrideLines.
+                  allowExpired: overrideLines.includes(item),
+                });
             const lineCost = allocations.reduce((sum, a) => sum + a.qty * a.costPrice, 0);
             const avgCost = qty > 0 ? lineCost / qty : Number(item.costPrice) || 0;
             storedItems.push({
@@ -4824,10 +4855,8 @@ app.get('/api/day-closes/:date', attachUser, async (req, res) => {
 
 app.post('/api/day-closes', attachUser, requireAction('dayClose.close'), async (req, res) => {
   try {
-    const timeZone =
-      typeof req.body.timeZone === 'string' && req.body.timeZone.trim()
-        ? req.body.timeZone.trim()
-        : getShopTimezone();
+    // Always freeze the day on the shop's configured timezone — never trust client TZ.
+    const timeZone = getShopTimezone();
     const businessDate =
       typeof req.body.businessDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.businessDate)
         ? req.body.businessDate
@@ -5099,6 +5128,7 @@ registerAbuzarRoutes(app, {
   getTemplateConfig,
   getShopTimezone,
   refreshTemplateConfigCache,
+  mapInvoice,
 });
 
 // Health check

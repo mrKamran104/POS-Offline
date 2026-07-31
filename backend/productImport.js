@@ -7,7 +7,7 @@
  * transaction — Prisma only in this file.
  */
 import { resolveUnitsPerPack } from './looseStock.js';
-import { queryRaw } from './rawSql.js';
+import { queryRaw, executeRaw } from './rawSql.js';
 
 function nowSqlText() {
   return new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -304,6 +304,7 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
   const allowCost = canViewCost !== false;
 
   for (const row of parsedRows) {
+    await executeRaw(client, 'SAVEPOINT import_row');
     try {
       if (!row.name) {
         result.errors.push({ rowNum: row.rowNum, message: 'Name is required' });
@@ -656,7 +657,19 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
       }
       result.created++;
     } catch (err) {
+      try {
+        await executeRaw(client, 'ROLLBACK TO SAVEPOINT import_row');
+      } catch {
+        // ignore if savepoint already gone
+      }
       result.errors.push({ rowNum: row.rowNum, message: err.message || 'Import failed' });
+    } finally {
+      // Always release: after success commits the row; after rollback clears the savepoint.
+      try {
+        await executeRaw(client, 'RELEASE SAVEPOINT import_row');
+      } catch {
+        // ignore
+      }
     }
   }
 

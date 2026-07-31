@@ -40,6 +40,8 @@ import {
   Hourglass,
   ArrowLeft,
   BookOpen,
+  Eye,
+  RefreshCw,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
@@ -47,7 +49,10 @@ import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { SectionPanel } from '@/components/SectionPanel';
 import { CustomerLedgerPanel } from '@/components/customers/CustomerLedgerPanel';
-import { AgingOverviewPanel } from '@/components/customers/AgingOverviewPanel';
+import {
+  AgingOverviewPanel,
+  type AgingOverviewHandle,
+} from '@/components/customers/AgingOverviewPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import type { CreditBalanceRow, Customer } from '@/types/pos';
 import { cn } from '@/lib/utils';
@@ -161,6 +166,7 @@ export default function Customers() {
   const [creditRows, setCreditRows] = useState<CreditBalanceRow[]>([]);
   const nameRef = useRef<HTMLInputElement>(null);
   const requestIdRef = useRef(0);
+  const agingRef = useRef<AgingOverviewHandle>(null);
 
   const ledgerMode = Boolean(urlCustomerId && showCredit);
   const agingMode =
@@ -513,6 +519,26 @@ export default function Customers() {
           subtitle="Customer credit by days outstanding"
           actions={
             <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8"
+                onClick={() => agingRef.current?.refresh()}
+              >
+                <RefreshCw className="h-3.5 w-3.5 mr-1" />
+                Refresh
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8"
+                onClick={() => agingRef.current?.preview()}
+              >
+                <Eye className="h-3.5 w-3.5 mr-1" />
+                Preview
+              </Button>
               {(showMaster || showCredit) && (
                 <Button type="button" size="sm" variant="outline" className="h-8" onClick={clearAging}>
                   <ArrowLeft className="h-3.5 w-3.5 mr-1" />
@@ -523,6 +549,7 @@ export default function Customers() {
           }
         />
         <AgingOverviewPanel
+          ref={agingRef}
           onSelectCustomer={(customerId) => {
             if (showCredit) openLedger(customerId);
           }}

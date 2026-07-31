@@ -294,10 +294,14 @@ async function reduceBatchStock(client, batchId, quantity, { exact = false } = {
   }
   const take = Math.min(qty, available);
   if (take <= 0) return 0;
-  await client.product_batches.update({
-    where: { id: batchId },
-    data: { quantity: available - take, updated_at: nowSqlText() },
+  const updated = await client.product_batches.updateMany({
+    where: { id: batchId, quantity: { gte: take } },
+    data: { quantity: { decrement: take }, updated_at: nowSqlText() },
   });
+  if (updated.count === 0) {
+    if (exact) throw new Error(`Cannot reverse purchase: concurrent stock change on batch`);
+    return 0;
+  }
   await syncProductFromBatches(client, batch.product_id);
   return take;
 }
@@ -321,10 +325,11 @@ async function deductFefo(client, productId, quantityNeeded, { allowExpired = fa
     const available = Number(batch.quantity) || 0;
     if (available <= 0) continue;
     const take = Math.min(remaining, available);
-    await client.product_batches.update({
-      where: { id: batch.id },
-      data: { quantity: available - take, updated_at: nowSqlText() },
+    const updated = await client.product_batches.updateMany({
+      where: { id: batch.id, quantity: { gte: take } },
+      data: { quantity: { decrement: take }, updated_at: nowSqlText() },
     });
+    if (updated.count === 0) continue; // lost race — try next batch
     allocations.push({
       batchId: batch.id,
       batchNo: batch.batch_no || '',
@@ -354,10 +359,13 @@ async function deductFromBatch(client, batchId, quantityNeeded) {
   if (!batch) throw new Error('Batch not found');
   const available = Number(batch.quantity) || 0;
   if (available < need) throw new Error('Insufficient batch stock for selected batch');
-  await client.product_batches.update({
-    where: { id: batchId },
-    data: { quantity: available - need, updated_at: nowSqlText() },
+  const updated = await client.product_batches.updateMany({
+    where: { id: batchId, quantity: { gte: need } },
+    data: { quantity: { decrement: need }, updated_at: nowSqlText() },
   });
+  if (updated.count === 0) {
+    throw new Error('Insufficient batch stock for selected batch');
+  }
   await syncProductFromBatches(client, batch.product_id);
   return [
     {
@@ -665,10 +673,9 @@ async function applyStockDeltaBatchMode(
     return;
   }
   if (preferExpiredFirst) {
-    await deductFefoExpiredFirst(client, productId, Math.abs(change));
-  } else {
-    await deductFefo(client, productId, Math.abs(change));
+    return deductFefoExpiredFirst(client, productId, Math.abs(change));
   }
+  return deductFefo(client, productId, Math.abs(change));
 }
 
 /** For physical count shortages — burn expired/missing-expiry before good stock. */
@@ -698,10 +705,11 @@ async function deductFefoExpiredFirst(client, productId, quantityNeeded) {
     const available = Number(batch.quantity) || 0;
     if (available <= 0) continue;
     const take = Math.min(remaining, available);
-    await client.product_batches.update({
-      where: { id: batch.id },
-      data: { quantity: available - take, updated_at: nowSqlText() },
+    const updated = await client.product_batches.updateMany({
+      where: { id: batch.id, quantity: { gte: take } },
+      data: { quantity: { decrement: take }, updated_at: nowSqlText() },
     });
+    if (updated.count === 0) continue;
     allocations.push({
       batchId: batch.id,
       batchNo: batch.batch_no || '',
@@ -1189,6 +1197,9 @@ async function createStockAdjustmentImpl(client, body) {
     storedNotes = storedNotes ? `${storedNotes} [batch:${batchId}]` : `[batch:${batchId}]`;
   }
 
+  /** Undirected FEFO deduct allocations — persisted so reverse restores exact batches. */
+  const undirectedAlloc = { strips: [], tablets: [] };
+
   let batchMeta = {
     batchId: batchId || null,
     batchNo: null,
@@ -1290,12 +1301,15 @@ async function createStockAdjustmentImpl(client, body) {
           throw new Error(`Insufficient batch qty (available ${taken}, need ${Math.abs(stripDelta)})`);
         }
       } else {
-        await applyStockDeltaBatchMode(client, product.id, stripDelta, {
+        const allocs = await applyStockDeltaBatchMode(client, product.id, stripDelta, {
           costPrice: product.cost_price,
           batchNo: adjBatchNo,
           expiryDate: product.expiry_date,
           preferExpiredFirst: Boolean(allowUndirectedDeduct),
         });
+        if (Array.isArray(allocs) && allocs.length) {
+          undirectedAlloc.strips = allocs;
+        }
       }
     }
 
@@ -1339,10 +1353,23 @@ async function createStockAdjustmentImpl(client, body) {
         if (batchId) {
           await deductTabletsFromBatch(client, batchId, need, pack);
         } else {
-          await deductTabletsFefo(client, product.id, need, pack);
+          const allocs = await deductTabletsFefo(client, product.id, need, pack);
+          if (Array.isArray(allocs) && allocs.length) {
+            undirectedAlloc.tablets = allocs;
+          }
         }
         await syncProductFromBatches(client, product.id);
       }
+    }
+
+    if (undirectedAlloc.strips.length || undirectedAlloc.tablets.length) {
+      const b64 = Buffer.from(JSON.stringify(undirectedAlloc), 'utf8').toString('base64url');
+      const marker = `[alloc:${b64}]`;
+      storedNotes = storedNotes ? `${storedNotes} ${marker}` : marker;
+      await client.stock_adjustments.update({
+        where: { id },
+        data: { notes: storedNotes },
+      });
     }
 
     await consolidateSyntheticBatches(client, product.id);
@@ -1396,6 +1423,18 @@ async function reverseStockAdjustmentImpl(client, row) {
   const pack = resolveUnitsPerPack(product) || 0;
   const useLoose = pack > 1;
 
+  let undirectedAlloc = null;
+  const allocMatch = String(row.notes || '').match(/\[alloc:([A-Za-z0-9_-]+)\]/);
+  if (allocMatch) {
+    try {
+      undirectedAlloc = JSON.parse(Buffer.from(allocMatch[1], 'base64url').toString('utf8'));
+    } catch {
+      undirectedAlloc = null;
+    }
+  }
+  const hasStripAllocs = Array.isArray(undirectedAlloc?.strips) && undirectedAlloc.strips.length > 0;
+  const hasTabletAllocs = Array.isArray(undirectedAlloc?.tablets) && undirectedAlloc.tablets.length > 0;
+
   if (await isBatchInventoryEnabled(client)) {
     if (delta !== 0) {
       if (useLoose) {
@@ -1416,6 +1455,9 @@ async function reverseStockAdjustmentImpl(client, row) {
         if (taken !== delta) {
           throw new Error(`Insufficient batch qty to reverse (available ${taken}, need ${delta})`);
         }
+      } else if (delta < 0 && hasStripAllocs) {
+        // Undirected shortage — restore exact batches that were burned.
+        await restoreBatchAllocations(client, undirectedAlloc.strips, row.product_id);
       } else {
         await applyStockDeltaBatchMode(client, row.product_id, -delta, {
           batchNo: product.batch_no || '',
@@ -1433,6 +1475,8 @@ async function reverseStockAdjustmentImpl(client, row) {
           await deductTabletsFefo(client, row.product_id, looseDelta, pack);
         }
         await syncProductFromBatches(client, row.product_id);
+      } else if (hasTabletAllocs) {
+        await restoreBatchAllocations(client, undirectedAlloc.tablets, row.product_id);
       } else {
         const tabs = Math.abs(looseDelta);
         const fefoHead = batchId ? null : await getFefoHeadBatch(client, row.product_id);

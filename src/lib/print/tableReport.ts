@@ -141,15 +141,24 @@ export function buildThermalLabelsHtml(
         : barcodeSvg
           ? `<div class="barcode">${barcodeSvg}</div>`
           : `<div class="code">${escapeHtml(codeValue)}</div>`;
+      const generic = String(item.genericName || '').trim();
+      const pack = String(item.packSize || '').trim();
+      const saltPack =
+        generic && pack ? `${generic} · ${pack}` : generic || pack || '';
+      const batch = String(item.batchNo || '').trim();
+      const exp = String(item.expiryLabel || '').trim();
+      const batchExpParts = [
+        batch ? `Batch ${batch}` : '',
+        exp ? `Exp ${exp}` : '',
+      ].filter(Boolean);
+      const batchExp = batchExpParts.join(' · ');
       return `
     <div class="label">
       <div class="shop">${escapeHtml(shopName)}</div>
       <div class="name">${escapeHtml(item.name)}</div>
-      ${item.genericName ? `<div class="generic">${escapeHtml(item.genericName)}</div>` : ''}
-      ${item.packSize ? `<div class="pack">${escapeHtml(item.packSize)}</div>` : ''}
+      ${saltPack ? `<div class="meta">${escapeHtml(saltPack)}</div>` : ''}
       ${codeBlock}
-      ${item.batchNo ? `<div class="batch">Batch ${escapeHtml(item.batchNo)}</div>` : ''}
-      ${item.expiryLabel ? `<div class="exp">Exp ${escapeHtml(item.expiryLabel)}</div>` : ''}
+      ${batchExp ? `<div class="meta">${escapeHtml(batchExp)}</div>` : ''}
       <div class="price">${escapeHtml(item.priceLabel)}</div>
     </div>`;
     })
@@ -157,17 +166,15 @@ export function buildThermalLabelsHtml(
 
   const css = `
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: 'Segoe UI', Arial, sans-serif; width: ${width}; max-width: ${width}; margin: 0 auto; padding: 2mm; color: #111; }
-    .label { border: 1px dashed #999; padding: 3mm 2mm; margin-bottom: 3mm; text-align: center; page-break-inside: avoid; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; width: ${width}; max-width: ${width}; margin: 0 auto; padding: 1.5mm; color: #111; }
+    .label { border: 1px dashed #999; padding: 2mm 1.5mm; margin-bottom: 2mm; text-align: center; page-break-inside: avoid; }
     .shop { font-size: 8px; text-transform: uppercase; letter-spacing: 0.04em; color: #444; }
-    .name { font-size: 11px; font-weight: 700; margin-top: 2px; line-height: 1.2; }
-    .generic { font-size: 9px; color: #333; margin-top: 1px; font-style: italic; }
-    .pack { font-size: 9px; color: #444; margin-top: 1px; }
-    .code { font-size: 9px; font-family: monospace; margin-top: 2px; }
-    .barcode { margin-top: 2px; }
+    .name { font-size: 11px; font-weight: 700; margin-top: 1px; line-height: 1.15; }
+    .meta { font-size: 9px; color: #333; margin-top: 1px; line-height: 1.2; }
+    .code { font-size: 9px; font-family: monospace; margin-top: 1px; }
+    .barcode { margin-top: 1px; }
     .barcode svg { max-width: 100%; height: auto; }
-    .batch, .exp { font-size: 9px; font-family: monospace; margin-top: 1px; color: #222; }
-    .price { font-size: 14px; font-weight: 800; margin-top: 3px; }
+    .price { font-size: 14px; font-weight: 800; margin-top: 2px; }
     @media print { body { width: ${width}; } }
   `;
   return wrapPrintDocument(
