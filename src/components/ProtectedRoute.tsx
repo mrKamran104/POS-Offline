@@ -5,8 +5,6 @@ import { Loader2 } from 'lucide-react';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
-  /** @deprecated Use `page` instead */
-  requireAdmin?: boolean;
   /** Single page, or any-of list (e.g. Item Master hub). */
   page?: PageId | PageId[];
   fallback?: string;
@@ -17,12 +15,7 @@ function samePath(a: string, b: string) {
   return normalize(a.split('?')[0]) === normalize(b.split('?')[0]);
 }
 
-export function ProtectedRoute({
-  children,
-  requireAdmin = false,
-  page,
-  fallback,
-}: ProtectedRouteProps) {
+export function ProtectedRoute({ children, page, fallback }: ProtectedRouteProps) {
   const { user, role, loading } = useAuth();
   const location = useLocation();
 
@@ -39,13 +32,6 @@ export function ProtectedRoute({
   }
 
   const redirectTo = fallback ?? getDefaultRoute(role, user.permissions);
-
-  if (requireAdmin && role !== 'admin') {
-    if (samePath(redirectTo, location.pathname) || redirectTo === '/auth') {
-      return <Navigate to="/auth" replace />;
-    }
-    return <Navigate to={redirectTo} replace />;
-  }
 
   if (page) {
     const pages = Array.isArray(page) ? page : [page];

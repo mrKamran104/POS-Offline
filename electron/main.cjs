@@ -392,7 +392,8 @@ ipcMain.handle('check-for-updates', async () => {
   }
   try {
     const result = await autoUpdater.checkForUpdates();
-    return { status: 'checking', updateInfo: result?.updateInfo?.version };
+    const version = result?.updateInfo?.version;
+    return { status: 'checking', version, updateInfo: version };
   } catch (e) {
     return { status: 'error', message: e.message };
   }
@@ -461,6 +462,7 @@ const { openCashDrawer } = require('./rawPrint.cjs');
 
 ipcMain.handle('list-printers', async () => {
   try {
+    await assertLicenseAllowsPrivilegedIpc();
     return await listPrinters();
   } catch (e) {
     console.error('list-printers', e);
@@ -470,6 +472,7 @@ ipcMain.handle('list-printers', async () => {
 
 ipcMain.handle('print-html-silent', async (_event, opts) => {
   try {
+    await assertLicenseAllowsPrivilegedIpc();
     return await printHtmlSilent(opts || {});
   } catch (e) {
     return { ok: false, error: e.message || String(e) };
@@ -478,6 +481,7 @@ ipcMain.handle('print-html-silent', async (_event, opts) => {
 
 ipcMain.handle('open-cash-drawer', async (_event, printerName) => {
   try {
+    await assertLicenseAllowsPrivilegedIpc();
     let name = printerName != null ? String(printerName).trim() : '';
     if (!name) {
       const printers = await listPrinters();

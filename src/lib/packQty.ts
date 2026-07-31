@@ -1,17 +1,3 @@
-import type { Product } from '@/types/pos';
-import { resolvePackQty } from '@/lib/looseStock';
-
-/** @deprecated use resolvePackQty from looseStock */
-export function parsePackQty(packSize?: string | null, unit?: string | null): number | null {
-  return resolvePackQty({ packSize: packSize || '', unit: unit || '', unitsPerPack: 0 });
-}
-
-export function isStripPackProduct(
-  product: Pick<Product, 'unit' | 'packSize' | 'unitsPerPack'> | undefined
-): boolean {
-  return resolvePackQty(product) != null;
-}
-
 export function stripQtyFromTablets(tablets: number, packQty: number): number {
   if (packQty <= 0) return tablets;
   return Math.round((tablets / packQty) * 1000) / 1000;

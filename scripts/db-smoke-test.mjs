@@ -59,7 +59,7 @@ async function main() {
 
     const tableNames = tables.map((r) => r.name);
     console.log(`Tables (${tableNames.length}):`, tableNames.join(', '));
-    // Baseline after IMEI/product_units removal: 21 user tables (+ schema_version may appear depending on provider).
+    // Baseline after IMEI/product_units removal: 21 tables including schema_version.
     if (tableNames.length < 21) {
       throw new Error(`Expected at least 21 tables, found ${tableNames.length}`);
     }

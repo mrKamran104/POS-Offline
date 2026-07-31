@@ -81,6 +81,8 @@ export interface PurchaseItem {
   receivedQty?: number;
   /** Open tablets received (strip-capable items only). */
   looseQty?: number;
+  /** Pack size when line is strip-capable (from product at purchase time). */
+  unitsPerPack?: number;
   tradePrice: number;
   total: number;
   batchNo?: string;

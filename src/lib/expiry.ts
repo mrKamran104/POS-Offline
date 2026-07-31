@@ -184,14 +184,6 @@ export function findBlockedCartLines<
   return blocked;
 }
 
-/** @deprecated Use isProductLowStock(product, defaultReorder) */
-export function isLowStock(
-  product: { stock?: number; reorderLevel?: number | null },
-  defaultReorder: number
-): boolean {
-  return isProductLowStock(product, defaultReorder);
-}
-
 export type InventoryAlertCounts = {
   low: number;
   expired: number;

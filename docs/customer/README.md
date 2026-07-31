@@ -4,6 +4,7 @@ This folder is for **buyers, shop owners, and resellers** — not the developer 
 
 | File | Use |
 |------|-----|
+| [06-user-guide.md](./06-user-guide.md) | **Full user manual** — POS, products, reports, pharmacy (print → PDF) |
 | [01-quickstart-1page.md](./01-quickstart-1page.md) | Print → PDF (1 page). Install → setup → first sale |
 | [02-remote-support.md](./02-remote-support.md) | Sales + support pitch (AnyDesk, backup workflow) |
 | [03-hardware-checklist.md](./03-hardware-checklist.md) | Brochure — printer, scanner, cash drawer |

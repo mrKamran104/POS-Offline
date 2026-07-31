@@ -48,7 +48,6 @@ interface POSContextType {
   addInvoice: (
     invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>
   ) => Promise<{ invoiceNumber: string; id: string; items?: Invoice['items'] }>;
-  updateInvoice: (id: string, invoice: Partial<Invoice>) => Promise<void>;
   deleteInvoice: (id: string) => Promise<void>;
   addReturn: (data: {
     invoiceId: string;
@@ -559,10 +558,6 @@ export function POSProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const updateInvoice = async (id: string, updates: Partial<Invoice>) => {
-    console.log('Update invoice not implemented', id, updates);
-  };
-
   const deleteInvoice = async (id: string) => {
     setSyncStatus('saving');
     setSyncMessage('Deleting bill…');
@@ -663,7 +658,6 @@ export function POSProvider({ children }: { children: ReactNode }) {
         updateSupplier,
         deleteSupplier,
         addInvoice,
-        updateInvoice,
         deleteInvoice,
         addReturn,
         deleteReturn,

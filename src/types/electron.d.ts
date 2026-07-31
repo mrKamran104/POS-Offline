@@ -80,7 +80,7 @@ export interface ElectronAPI {
   getDeviceInfo: () => Promise<DeviceInfo>;
   activateLicense: (licenseKey: string, deviceLabel?: string) => Promise<LicenseStatus>;
   validateLicenseOnline: () => Promise<LicenseStatus>;
-  /** Validate online; re-activate stored key if device unbound. Does not throw for expected errors. */
+  /** Validate online; device remove/block → local lock. Does not throw for expected errors. */
   checkLicense: () => Promise<{
     source: 'online' | 'local';
     status: LicenseStatus;
@@ -88,7 +88,12 @@ export interface ElectronAPI {
   }>;
   /** Quiet online check (blocked/deactivate → local revoke). Returns null if skipped/offline. */
   tryLicenseOnlineCheck: () => Promise<LicenseStatus | null>;
-  checkForUpdates: () => Promise<{ status: string; message?: string; updateInfo?: string }>;
+  checkForUpdates: () => Promise<{
+    status: string;
+    message?: string;
+    version?: string;
+    updateInfo?: string;
+  }>;
   downloadUpdate: () => Promise<{ status: string }>;
   installUpdate: () => Promise<{ status: string }>;
   openDataFolder: () => Promise<void | { ok?: boolean; error?: string }>;

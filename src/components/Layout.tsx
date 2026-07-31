@@ -15,7 +15,6 @@ import {
   Truck,
   PackagePlus,
   CalendarCheck,
-  HandCoins,
   SlidersHorizontal,
   Boxes,
   ClipboardList,

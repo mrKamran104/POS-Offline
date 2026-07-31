@@ -95,7 +95,7 @@ JWT license tokens must include a signed **`startDate`** (ISO string or Unix sec
 
 Web app (`npm run dev`) has **no license check**.
 
-Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged / `electron:dev` only). Packaged builds ignore it, and `npm run electron:build` fails if it is set.
+Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged Electron / `electron:dev` only — backend must see `ELECTRON_IS_PACKAGED=0`). Packaged builds ignore it, and `npm run electron:build` fails if it is set.
 
 ### Phase 0 release harden (free)
 

@@ -24,8 +24,9 @@ export function SoftwareInfoCard() {
     } else if (result.status === 'error') {
       toast({ title: result.message || 'Update check failed', variant: 'destructive' });
     } else if (result.status === 'available') {
+      const version = result.version || result.updateInfo;
       toast({
-        title: result.version ? `Update available · v${result.version}` : 'Update available',
+        title: version ? `Update available · v${version}` : 'Update available',
       });
     } else if (result.status === 'not-available' || result.status === 'up-to-date') {
       toast({ title: result.message || 'You are up to date' });
