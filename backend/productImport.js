@@ -389,6 +389,14 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
         }
 
         const newStock = row.stock != null ? Math.max(0, Math.floor(row.stock)) : prevStock;
+        if (row.stock != null && prevStock > 0 && newStock === 0) {
+          result.errors.push({
+            rowNum: row.rowNum,
+            message:
+              'Stock would be set to 0 — omit the Stock column to leave stock unchanged, or use Stock Adjust',
+          });
+          continue;
+        }
         const newLoose = row.looseQty != null ? Math.max(0, row.looseQty) : prevLoose;
         const pack =
           unitsPerPack > 1

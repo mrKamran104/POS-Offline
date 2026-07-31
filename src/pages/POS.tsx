@@ -36,7 +36,7 @@ import {
   exceedsStockCap,
   maxQtyForSaleUnit,
 } from '@/lib/posLooseCart';
-import { cartUnitsReserved, productAfterCartReservation, stripPriceToTabletPrice } from '@/lib/looseStock';
+import { cartUnitsReserved, productAfterCartReservation, saleQtyToTablets, stripPriceToTabletPrice } from '@/lib/looseStock';
 import { formatStripQtyHint } from '@/lib/packQty';
 import {
   formatPosSaleQtyLabel,
@@ -235,6 +235,7 @@ export default function POS() {
   // F9/Enter presses in the same tick (before React re-renders) can both slip past
   // an `if (checkingOut) return;` check and post the same bill twice.
   const checkingOutRef = useRef(false);
+  const holdingRef = useRef(false);
   const [heldOpen, setHeldOpen] = useState(false);
   const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -276,13 +277,14 @@ export default function POS() {
     return () => window.clearInterval(id);
   }, []);
 
-  /** Once settings load: prefill discount on empty new bill (cashier can still clear/edit). */
+  /** Once settings load: prefill discount only when cashier can apply discount. */
   useEffect(() => {
     if (localeLoading || discountPrefillApplied.current) return;
     discountPrefillApplied.current = true;
+    if (!canApplyDiscount) return;
     const prefill = discountDefaultFieldValue(discountDefault, discountMode);
     if (prefill) setDiscount(prefill);
-  }, [localeLoading, discountDefault, discountMode]);
+  }, [localeLoading, discountDefault, discountMode, canApplyDiscount]);
 
   /** Load held bills from DB; migrate legacy localStorage once */
   useEffect(() => {
@@ -785,7 +787,7 @@ export default function POS() {
     if (!product) return;
     const pack = getPack(product);
     const saleUnit = line.saleUnit || defaultSaleUnit(product);
-    const stockCap = stockCapForLine(product, undefined, pack);
+    const stockCap = stockCapForLine(product, line.selectedBatchId || undefined, pack);
     const reservedOthers = cartUnitsReserved(
       cart.filter((item) => (item.lineId || item.productId) !== lineId),
       product
@@ -818,7 +820,7 @@ export default function POS() {
     const from = line.saleUnit || 'loose';
     const target = from === 'loose' ? 'strip' : 'loose';
     const stripCatalog = getUnitPrice(product!, priceMode);
-    const stockCap = stockCapForLine(product!, undefined, pack);
+    const stockCap = stockCapForLine(product!, line.selectedBatchId || undefined, pack);
     const reservedOthers = cartUnitsReserved(
       cart.filter((item) => (item.lineId || item.productId) !== lineId),
       product!
@@ -883,13 +885,35 @@ export default function POS() {
     }
     const line = cart.find((item) => (item.lineId || item.productId) === activeLineId);
     if (!line) return;
+    const product =
+      products.find((p) => p.id === line.productId) ||
+      lookupProducts.find((p) => p.id === line.productId);
+    if (product) {
+      const pack = getPack(product);
+      const stockCap = stockCapForLine(product, line.selectedBatchId || undefined, pack);
+      const reserved = cartUnitsReserved(cart, product);
+      const need = saleQtyToTablets(
+        Number(line.quantity) || 0,
+        line.saleUnit || defaultSaleUnit(product),
+        pack || 1
+      );
+      if (reserved + need > stockCap + 0.001) {
+        toast({
+          title: 'Not enough stock to duplicate',
+          description: product.name,
+          variant: 'destructive',
+        });
+        return;
+      }
+    }
     const lineId = newCartLineId();
     setCart((prev) => [...prev, { ...line, lineId }]);
     setActiveLineId(lineId);
     toast({ title: 'Line duplicated' });
   };
 
-  const posDiscountPrefill = () => discountDefaultFieldValue(discountDefault, discountMode);
+  const posDiscountPrefill = () =>
+    canApplyDiscount ? discountDefaultFieldValue(discountDefault, discountMode) : '';
 
   const clearBill = () => {
     setCart([]);
@@ -995,7 +1019,7 @@ export default function POS() {
   };
 
   const subtotal = cart.reduce((sum, item) => sum + item.total, 0);
-  const discountInput = Math.max(0, parseFloat(discount) || 0);
+  const discountInput = canApplyDiscount ? Math.max(0, parseFloat(discount) || 0) : 0;
   const discountValue = resolveDiscountAmount(subtotal, discountInput, discountMode);
   const taxTpl = mergePrintTemplate(settings?.templateConfig);
   const billTax = computeBillTax({
@@ -1194,10 +1218,16 @@ export default function POS() {
 
       if (printReceipt) {
         const printed = await printThermalReceipt(invoiceForPrint, settings, logoUrl);
-        if (!printed) {
+        if (!printed.ok) {
           toast({
             title: 'Print blocked',
-            description: 'Bill saved. Allow pop-ups to print receipts.',
+            description: printed.error || 'Bill saved. Allow pop-ups to print receipts.',
+            variant: 'destructive',
+          });
+        } else if (printed.usedDialogFallback) {
+          toast({
+            title: 'Direct print failed',
+            description: printed.error || 'Opened the system print dialog instead.',
             variant: 'destructive',
           });
         }
@@ -1243,14 +1273,21 @@ export default function POS() {
       return;
     }
     setLastInvoice(inv);
-    const ok = await printThermalReceipt(inv, settings, logoUrl);
-    if (!ok) {
+    const printed = await printThermalReceipt(inv, settings, logoUrl);
+    if (!printed.ok) {
       toast({
         title: 'Print blocked',
-        description: 'Allow pop-ups for this app, then try again.',
+        description: printed.error || 'Allow pop-ups for this app, then try again.',
         variant: 'destructive',
       });
       return;
+    }
+    if (printed.usedDialogFallback) {
+      toast({
+        title: 'Direct print failed',
+        description: printed.error || 'Opened the system print dialog instead.',
+        variant: 'destructive',
+      });
     }
     toast({ title: `Reprinted ${inv.invoiceNumber}` });
   };
@@ -1275,8 +1312,14 @@ export default function POS() {
       rateLocked: true,
     }));
     const blockedLines = findBlockedCartLines(lines, resolveProductById, showBatchExpiry, todayKey());
-    const blockedIds = new Set(blockedLines.map((l) => l.productId));
-    const safeLines = blockedIds.size ? lines.filter((l) => !blockedIds.has(l.productId)) : lines;
+    const blockedKeys = new Set(
+      blockedLines.map((l) => l.lineId || `${l.productId}|${l.selectedBatchId || l.batchId || ''}`)
+    );
+    const safeLines = blockedKeys.size
+      ? lines.filter(
+          (l) => !blockedKeys.has(l.lineId || `${l.productId}|${l.selectedBatchId || l.batchId || ''}`)
+        )
+      : lines;
     if (safeLines.length === 0) {
       toast({
         title: 'Cannot duplicate bill',
@@ -1321,12 +1364,14 @@ export default function POS() {
   };
 
   const handleHoldBill = async () => {
+    if (holdingRef.current || checkingOutRef.current) return;
     if (cart.length === 0) {
       toast({ title: 'Nothing to hold', variant: 'destructive' });
       return;
     }
     // Prefer typed hold label; else customer name — never block with window.prompt
     const label = holdLabel.trim() || (customerName !== 'Walk-in Customer' ? customerName : '');
+    holdingRef.current = true;
     try {
       await api.createHeldBill({
         customerId: selectedCustomer,
@@ -1349,6 +1394,8 @@ export default function POS() {
         description: getErrorMessage(err, 'Try again'),
         variant: 'destructive',
       });
+    } finally {
+      holdingRef.current = false;
     }
   };
 
@@ -1361,30 +1408,51 @@ export default function POS() {
       return;
     }
     try {
-      // Infer rateLocked for older held bills that predate the flag
       const recalled: CartLine[] = (bill.items || []).map((item) => {
-          const base =
-            item.rateLocked
-              ? { ...item, rateLocked: true as const }
-              : (() => {
-                  const product = products.find((p) => p.id === item.productId);
-                  if (!product) return { ...item, rateLocked: false as const };
-                  // Same catalog math as updateLineRate / cart (pack + loose conversion)
-                  const pack = getPack(product);
-                  const stripCatalog = getUnitPrice(product, bill.priceMode);
-                  const catalog = unitPriceForSale(
-                    stripCatalog,
-                    item.saleUnit || 'strip',
-                    pack
-                  );
-                  const matchesCatalog = Math.abs(item.sellingPrice - catalog) < 0.001;
-                  return { ...item, rateLocked: !matchesCatalog };
-                })();
-          return { ...base, lineId: base.lineId || newCartLineId() };
+          const product =
+            products.find((p) => p.id === item.productId) ||
+            lookupProducts.find((p) => p.id === item.productId);
+          const pack = product ? getPack(product) : null;
+          const saleUnit =
+            item.saleUnit || (product && pack && pack > 1 ? defaultSaleUnit(product) : 'strip');
+          const rateLocked = Boolean(item.rateLocked);
+          let sellingPrice = Number(item.sellingPrice) || 0;
+          if (product && !rateLocked) {
+            const stripCatalog = getUnitPrice(product, bill.priceMode);
+            sellingPrice = unitPriceForSale(stripCatalog, saleUnit, pack);
+          }
+          let quantity = Number(item.quantity) || 0;
+          if (product) {
+            const stockCap = stockCapForLine(product, item.selectedBatchId || undefined, pack);
+            const maxQ = maxQtyForSaleUnit(
+              stockCap,
+              saleUnit === 'loose' ? 'loose' : 'strip',
+              pack
+            );
+            if (quantity > maxQ + 0.001) {
+              quantity = Math.max(minLineQty(saleUnit, pack), maxQ);
+            }
+          }
+          const total = Math.round(quantity * sellingPrice * 100) / 100;
+          return {
+            ...item,
+            saleUnit,
+            sellingPrice,
+            quantity,
+            total,
+            rateLocked,
+            lineId: item.lineId || newCartLineId(),
+          };
         });
       const blockedLines = findBlockedCartLines(recalled, resolveProductById, showBatchExpiry, todayKey());
-      const blockedIds = new Set(blockedLines.map((l) => l.productId));
-      const safeLines = blockedIds.size ? recalled.filter((l) => !blockedIds.has(l.productId)) : recalled;
+      const blockedKeys = new Set(
+        blockedLines.map((l) => l.lineId || `${l.productId}|${l.selectedBatchId || l.batchId || ''}`)
+      );
+      const safeLines = blockedKeys.size
+        ? recalled.filter(
+            (l) => !blockedKeys.has(l.lineId || `${l.productId}|${l.selectedBatchId || l.batchId || ''}`)
+          )
+        : recalled;
       if (safeLines.length === 0) {
         toast({
           title: 'Cannot recall bill',
@@ -1421,17 +1489,21 @@ export default function POS() {
         setGuestPhone('');
       }
       {
-        const recallSub = safeLines.reduce((s, l) => s + (Number(l.total) || 0), 0);
-        const savedInput = bill.discountInput;
-        const savedMode = bill.discountMode;
-        if (
-          savedInput != null &&
-          savedInput > 0 &&
-          (!savedMode || savedMode === discountMode)
-        ) {
-          setDiscount(formatDiscountFieldNumber(savedInput));
+        if (!canApplyDiscount) {
+          setDiscount('');
         } else {
-          setDiscount(discountAmountToInput(bill.discount || 0, recallSub, discountMode));
+          const recallSub = safeLines.reduce((s, l) => s + (Number(l.total) || 0), 0);
+          const savedInput = bill.discountInput;
+          const savedMode = bill.discountMode;
+          if (
+            savedInput != null &&
+            savedInput > 0 &&
+            (!savedMode || savedMode === discountMode)
+          ) {
+            setDiscount(formatDiscountFieldNumber(savedInput));
+          } else {
+            setDiscount(discountAmountToInput(bill.discount || 0, recallSub, discountMode));
+          }
         }
       }
       setPriceMode(bill.priceMode);

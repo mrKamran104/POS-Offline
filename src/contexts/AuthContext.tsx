@@ -22,7 +22,7 @@ interface AuthContextType {
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signUp: (email: string, password: string, fullName: string) => Promise<{ error: Error | null }>;
-  signOut: () => void;
+  signOut: () => void | Promise<void>;
   updateProfile: (updates: { fullName?: string; avatarUrl?: string }) => Promise<{ error: Error | null }>;
   changePassword: (oldPassword: string, newPassword: string) => Promise<{ error: Error | null }>;
 }
@@ -189,8 +189,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const signOut = () => {
-    void api.logout();
+  const signOut = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Still clear local session even if revoke fails (offline / already expired).
+    }
     setUser(null);
     setRole(null);
     setLoginAt(null);

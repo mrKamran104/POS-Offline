@@ -276,36 +276,49 @@ export function renderThermalReceiptHtml(
   );
 }
 
+export type PrintReceiptResult = {
+  ok: boolean;
+  /** Silent print failed and we opened the system dialog instead. */
+  usedDialogFallback?: boolean;
+  error?: string;
+};
+
 export async function printThermalReceipt(
   invoice: Invoice,
   settings: InvoiceSettings,
   logoUrl?: string | null
-): Promise<boolean> {
+): Promise<PrintReceiptResult> {
   const html = renderThermalReceiptHtml(invoice, settings, logoUrl);
   const tpl = mergePrintTemplate(settings.templateConfig);
   const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
   const useSilent = Boolean(api?.printHtmlSilent) && tpl.thermal.silentPrint !== false;
 
-  let ok = false;
+  let result: PrintReceiptResult = { ok: false };
+
   if (useSilent && api?.printHtmlSilent) {
-    const result = await api.printHtmlSilent({
+    const silent = await api.printHtmlSilent({
       html,
       deviceName: tpl.thermal.printerName || undefined,
       silent: true,
     });
-    ok = Boolean(result?.ok);
-    if (!ok) {
-      ok = openPrintDocument(html, `Receipt ${invoice.invoiceNumber}`);
+    if (silent?.ok) {
+      result = { ok: true };
+    } else {
+      const dialogOk = openPrintDocument(html, `Receipt ${invoice.invoiceNumber}`);
+      result = {
+        ok: dialogOk,
+        usedDialogFallback: true,
+        error: silent?.error || 'Direct print failed — opened print dialog',
+      };
     }
   } else {
-    ok = openPrintDocument(html, `Receipt ${invoice.invoiceNumber}`);
+    result = { ok: openPrintDocument(html, `Receipt ${invoice.invoiceNumber}`) };
   }
 
-  if (ok && tpl.thermal.openCashDrawer && api?.openCashDrawer) {
-    // Empty name → Electron resolves the Windows default printer.
+  if (result.ok && tpl.thermal.openCashDrawer && api?.openCashDrawer) {
     const printer = tpl.thermal.printerName?.trim() || undefined;
     void api.openCashDrawer(printer).catch(() => undefined);
   }
 
-  return ok;
+  return result;
 }

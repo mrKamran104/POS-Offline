@@ -607,7 +607,9 @@ export function ProductImportPanel() {
                   <TableCell className="py-1 font-medium">{row.name || '—'}</TableCell>
                   <TableCell className="py-1 text-xs">{row.unit || '—'}</TableCell>
                   <TableCell className="py-1 text-xs tabular-nums">{row.unitsPerPack || '—'}</TableCell>
-                  <TableCell className="py-1 text-right tabular-nums">{row.stock || '0'}</TableCell>
+                  <TableCell className="py-1 text-right tabular-nums">
+                    {row.stock == null ? '—' : row.stock}
+                  </TableCell>
                   <TableCell className="py-1 text-right tabular-nums">{row.looseQty || '—'}</TableCell>
                   <TableCell className="py-1 text-right tabular-nums">{row.sellingPrice || '—'}</TableCell>
                   <TableCell className="py-1 text-xs">{row.expiryDate || '—'}</TableCell>

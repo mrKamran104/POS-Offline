@@ -709,6 +709,71 @@ export function registerAbuzarRoutes(app, {
         const tx = ops.client;
         const txCommercialRepository = createCommercialRepository(tx);
 
+        // Re-check purchase return caps inside the TX (prevents concurrent over-return).
+        if (purchaseId) {
+          const freshPriors = await txCommercialRepository.listPurchaseReturnsForPurchase(purchaseId);
+          const alreadyTx = new Map();
+          for (const pr of freshPriors) {
+            let list = [];
+            try {
+              list = JSON.parse(pr.items || '[]');
+            } catch {
+              list = [];
+            }
+            for (const it of list) {
+              const batchKey = `${it.productId}|${it.batchId || ''}`;
+              const productKey = `${it.productId}|`;
+              let key = purchasedCaps.has(batchKey) ? batchKey : productKey;
+              if (!purchasedCaps.has(key)) {
+                const alt = [...purchasedCaps.keys()].find(
+                  (k) => k === productKey || k.startsWith(`${it.productId}|`)
+                );
+                if (alt) key = alt;
+              }
+              const prev = alreadyTx.get(key) || { qty: 0, loose: 0 };
+              prev.qty += Number(it.quantity) || 0;
+              prev.loose += Number(it.looseQty) || 0;
+              alreadyTx.set(key, prev);
+            }
+          }
+          for (const item of normalized) {
+            const pack = Number(item.unitsPerPack) || 0;
+            const qty = Number(item.quantity) || 0;
+            const looseQty = Math.max(0, Number(item.looseQty) || 0);
+            const batchKey = `${item.productId}|${item.batchId || ''}`;
+            const productKey = `${item.productId}|`;
+            const capKey = purchasedCaps.has(batchKey)
+              ? batchKey
+              : purchasedCaps.has(productKey)
+                ? productKey
+                : [...purchasedCaps.keys()].find(
+                    (k) => k === productKey || k.startsWith(`${item.productId}|`)
+                  );
+            if (!capKey) {
+              throw new Error(`${item.productName}: return exceeds purchased qty`);
+            }
+            const cap = purchasedCaps.get(capKey) || { qty: 0, loose: 0 };
+            const used = alreadyTx.get(capKey) || { qty: 0, loose: 0 };
+            const leftQty = Math.max(0, cap.qty - used.qty);
+            const leftLoose = Math.max(0, cap.loose - used.loose);
+            if (pack > 1) {
+              const leftTabs = leftQty * pack + leftLoose;
+              const needTabs = qty * pack + looseQty;
+              if (needTabs > leftTabs + 0.001) {
+                throw new Error(
+                  `${item.productName}: return exceeds purchased (left ${leftQty} str + ${leftLoose} tab)`
+                );
+              }
+            } else if (qty > leftQty + 0.001) {
+              throw new Error(`${item.productName}: return exceeds purchased (left ${leftQty})`);
+            }
+            const cur = alreadyTx.get(capKey) || { qty: 0, loose: 0 };
+            cur.qty += qty;
+            cur.loose += looseQty;
+            alreadyTx.set(capKey, cur);
+          }
+        }
+
         const returnNumber = await txCommercialRepository.nextPurchaseReturnNumber();
         const created = await txCommercialRepository.createPurchaseReturn({
           id,

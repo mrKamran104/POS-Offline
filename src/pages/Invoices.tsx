@@ -391,10 +391,19 @@ export default function Invoices() {
   };
 
   const handlePrintReceipt = async (invoice: Invoice) => {
-    if (!(await printThermalReceipt(invoice, settings, logoUrl))) {
+    const printed = await printThermalReceipt(invoice, settings, logoUrl);
+    if (!printed.ok) {
       toast({
         title: 'Print blocked',
-        description: 'Allow pop-ups for this app, then try again.',
+        description: printed.error || 'Allow pop-ups for this app, then try again.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (printed.usedDialogFallback) {
+      toast({
+        title: 'Direct print failed',
+        description: printed.error || 'Opened the system print dialog instead.',
         variant: 'destructive',
       });
       return;

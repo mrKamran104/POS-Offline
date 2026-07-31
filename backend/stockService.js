@@ -302,7 +302,7 @@ async function reduceBatchStock(client, batchId, quantity, { exact = false } = {
   return take;
 }
 
-async function deductFefo(client, productId, quantityNeeded) {
+async function deductFefo(client, productId, quantityNeeded, { allowExpired = false } = {}) {
   const need = Math.max(0, Number(quantityNeeded) || 0);
   if (need <= 0) return [];
 
@@ -310,7 +310,9 @@ async function deductFefo(client, productId, quantityNeeded) {
 
   const rawBatches = await listBatchRowsOrdered(client, productId, { inStockOnly: true });
   const tz = await readShopTimezone(client);
-  const batches = orderFefoForSale(rawBatches, tz);
+  const batches = allowExpired
+    ? orderFefoForSale(rawBatches, tz)
+    : rawBatches.filter((b) => !isExpiredProduct(b.expiry_date, new Date(), tz));
 
   let remaining = need;
   const allocations = [];
@@ -334,7 +336,11 @@ async function deductFefo(client, productId, quantityNeeded) {
   }
 
   if (remaining > 0) {
-    throw new Error('Insufficient batch stock for sale');
+    throw new Error(
+      allowExpired
+        ? 'Insufficient batch stock for sale'
+        : 'Insufficient non-expired batch stock for sale'
+    );
   }
 
   await syncProductFromBatches(client, productId);
@@ -881,21 +887,20 @@ async function deductTabletsFromBatch(client, batchId, tabletsNeeded, pack) {
   ];
 }
 
-async function deductTabletsFefo(client, productId, tabletsNeeded, pack) {
+async function deductTabletsFefo(client, productId, tabletsNeeded, pack, { allowExpired = false } = {}) {
   const need = Math.max(0, Number(tabletsNeeded) || 0);
   if (need <= 0) return [];
 
   const rawBatches = await listBatchRowsOrdered(client, productId, { inStockOnly: true });
 
-  // Same rule as deductFefo: consume good (non-expired) stock before ever
-  // touching an expired batch, even if the expired one is earliest by expiry.
+  // Prefer good stock; never drain expired unless manager override authorized the sale.
   const tz = await readShopTimezone(client);
   const nonExpired = [];
   const expired = [];
   for (const b of rawBatches) {
     (isExpiredProduct(b.expiry_date, new Date(), tz) ? expired : nonExpired).push(b);
   }
-  const batches = [...nonExpired, ...expired];
+  const batches = allowExpired ? [...nonExpired, ...expired] : nonExpired;
 
   let remaining = need;
   const allocations = [];
@@ -921,7 +926,11 @@ async function deductTabletsFefo(client, productId, tabletsNeeded, pack) {
   }
 
   if (remaining > 0) {
-    throw new Error('Insufficient batch stock for sale');
+    throw new Error(
+      allowExpired
+        ? 'Insufficient batch stock for sale'
+        : 'Insufficient non-expired batch stock for sale'
+    );
   }
 
   return allocations;
@@ -1506,7 +1515,7 @@ function buildOps(client) {
     ensureBatchesFromProduct: (productId) => ensureBatchesFromProduct(client, productId),
     addBatchStock: (params) => addBatchStock(client, params),
     reduceBatchStock: (batchId, quantity, opts) => reduceBatchStock(client, batchId, quantity, opts),
-    deductFefo: (productId, qty) => deductFefo(client, productId, qty),
+    deductFefo: (productId, qty, opts) => deductFefo(client, productId, qty, opts),
     deductFromBatch: (batchId, qty) => deductFromBatch(client, batchId, qty),
     validateBatchSaleItem: (batchId, productName, opts) => validateBatchSaleItem(client, batchId, productName, opts),
     validateFefoSaleItem: (productId, productName) => validateFefoSaleItem(client, productId, productName),
@@ -1524,7 +1533,8 @@ function buildOps(client) {
     deductTabletsFromBatchRow: (batch, pack, tabletsNeeded) =>
       deductTabletsFromBatchRow(client, batch, pack, tabletsNeeded),
     deductTabletsFromBatch: (batchId, tabletsNeeded, pack) => deductTabletsFromBatch(client, batchId, tabletsNeeded, pack),
-    deductTabletsFefo: (productId, tabletsNeeded, pack) => deductTabletsFefo(client, productId, tabletsNeeded, pack),
+    deductTabletsFefo: (productId, tabletsNeeded, pack, opts) =>
+      deductTabletsFefo(client, productId, tabletsNeeded, pack, opts),
     deductTabletsFromProduct: (product, tabletsNeeded, pack) =>
       deductTabletsFromProduct(client, product, tabletsNeeded, pack),
     restoreTabletsToBatch: (batchId, tablets, pack) => restoreTabletsToBatch(client, batchId, tablets, pack),

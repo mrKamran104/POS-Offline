@@ -97,11 +97,12 @@ export default function Suppliers() {
   const [searchParams, setSearchParams] = useSearchParams();
   useEnsurePOSData('suppliers');
   const { addSupplier, updateSupplier, deleteSupplier } = usePOS();
-  const { can, canAccessPage } = usePermissions();
+  const { can, canAccessPage, isAdmin } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
 
   const canEdit = can('suppliers.create') || can('suppliers.edit');
+  const canEditOpening = isAdmin;
   const showMaster = canAccessPage('suppliers');
   const showPayables = canAccessPage('payables');
   const urlSupplierId = searchParams.get('supplierId');
@@ -210,7 +211,7 @@ export default function Suppliers() {
       company: form.company.trim(),
       address: form.address.trim() || undefined,
       notes: form.notes.trim() || undefined,
-      openingBalance: opening,
+      ...(canEditOpening ? { openingBalance: opening } : {}),
     };
 
     savingRef.current = true;
@@ -495,11 +496,13 @@ export default function Suppliers() {
             value={form.openingBalance}
             onChange={(e) => setField('openingBalance', e.target.value)}
             className="h-9"
-            disabled={formDisabled || (!!selectedId && openingLocked)}
+            disabled={formDisabled || !canEditOpening || (!!selectedId && openingLocked)}
             title={
-              selectedId && openingLocked
-                ? 'Locked after purchases / returns / payments'
-                : undefined
+              !canEditOpening
+                ? 'Only admin can set opening balance'
+                : selectedId && openingLocked
+                  ? 'Locked after purchases / returns / payments'
+                  : undefined
             }
           />
         </Field>

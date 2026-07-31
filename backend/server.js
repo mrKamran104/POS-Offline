@@ -1496,6 +1496,9 @@ app.post('/api/suppliers', attachUser, requireAction('suppliers.create'), async 
       return res.status(400).json({ error: 'A supplier with this name already exists' });
     }
     const opening = Math.max(0, Number(openingBalance) || 0);
+    if (opening > 0 && req.user?.role !== 'admin') {
+      return res.status(403).json({ error: 'Only admin can set supplier opening balance' });
+    }
     const id = uuidv4();
     const created = await suppliersRepository.create({
       id,
@@ -1560,6 +1563,9 @@ app.put('/api/suppliers/:id', attachUser, requireAction('suppliers.edit'), async
     let opening = prevOpening;
     if (req.body.openingBalance !== undefined) {
       const nextOpening = Math.max(0, Number(req.body.openingBalance) || 0);
+      if (Math.abs(nextOpening - prevOpening) > 0.001 && req.user?.role !== 'admin') {
+        return res.status(403).json({ error: 'Only admin can change supplier opening balance' });
+      }
       if (
         Math.abs(nextOpening - prevOpening) > 0.001 &&
         (await supplierPayables.supplierHasLedgerActivity(id))
@@ -2203,6 +2209,9 @@ app.post('/api/customers', attachUser, requireAction('customers.create'), async 
     const address = req.body.address?.trim() || null;
     const notes = req.body.notes?.trim() || null;
     const opening = Math.max(0, Number(req.body.openingBalance) || 0);
+    if (opening > 0 && req.user?.role !== 'admin') {
+      return res.status(403).json({ error: 'Only admin can set customer opening balance' });
+    }
 
     if (await customersRepository.phoneTaken(phone)) {
       return res.status(400).json({ error: 'A customer with this phone already exists' });
@@ -2265,6 +2274,9 @@ app.put('/api/customers/:id', attachUser, requireAction('customers.edit'), async
     let opening = prevOpening;
     if (req.body.openingBalance !== undefined) {
       const nextOpening = Math.max(0, Number(req.body.openingBalance) || 0);
+      if (Math.abs(nextOpening - prevOpening) > 0.001 && req.user?.role !== 'admin') {
+        return res.status(403).json({ error: 'Only admin can change customer opening balance' });
+      }
       if (
         Math.abs(nextOpening - prevOpening) > 0.001 &&
         (await customerCredit.customerHasLedgerActivity(id))
@@ -2753,6 +2765,13 @@ app.post('/api/invoices', attachUser, requirePage('pos'), async (req, res) => {
       if (cash + 0.001 < billTotal) {
         return res.status(400).json({ error: 'Cash received is less than bill total' });
       }
+      // Cash bills must not sneak credit/card/etc. amounts onto the invoice (fake AR).
+      const otherTenders = card + credit + bank + cheque + jazzcash + easypaisa;
+      if (otherTenders > 0.001) {
+        return res.status(400).json({
+          error: 'Cash payment cannot include other tender amounts. Use Mixed payment.',
+        });
+      }
     } else if (Math.abs(allocated - billTotal) > 0.02) {
       return res.status(400).json({
         error: `Payment split (${allocated.toFixed(2)}) must equal bill total (${billTotal.toFixed(2)})`,
@@ -2886,7 +2905,10 @@ app.post('/api/invoices', attachUser, requirePage('pos'), async (req, res) => {
             const tablets = saleQtyToTablets(qty, saleUnit, pack);
             const allocations = item.batchId
               ? await ops.deductTabletsFromBatch(item.batchId, tablets, pack)
-              : await ops.deductTabletsFefo(item.productId, tablets, pack);
+              : await ops.deductTabletsFefo(item.productId, tablets, pack, {
+                  allowExpired: overrideAuthorized,
+                });
+            await ops.syncProductFromBatches(item.productId);
             const lineCost = allocations.reduce(
               (sum, a) => sum + (Number(a.qty) || 0) * ((Number(a.costPrice) || 0) / pack),
               0
@@ -2900,7 +2922,7 @@ app.post('/api/invoices', attachUser, requirePage('pos'), async (req, res) => {
           } else {
             const allocations = item.batchId
               ? await ops.deductFromBatch(item.batchId, qty)
-              : await ops.deductFefo(item.productId, qty);
+              : await ops.deductFefo(item.productId, qty, { allowExpired: overrideAuthorized });
             const lineCost = allocations.reduce((sum, a) => sum + a.qty * a.costPrice, 0);
             const avgCost = qty > 0 ? lineCost / qty : Number(item.costPrice) || 0;
             storedItems.push({
@@ -3719,31 +3741,43 @@ app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templa
       const sanitized = sanitizeTemplateConfig(templateConfig) || {};
       const merged = applyManagerPinToTemplate(
         { ...existingTpl, ...sanitized },
-        {
-          managerPin: templateConfig?.managerPin,
-          clearManagerPin: templateConfig?.clearManagerPin,
-        }
+        canEditSettings
+          ? {
+              managerPin: templateConfig?.managerPin,
+              clearManagerPin: templateConfig?.clearManagerPin,
+            }
+          : {}
       );
+      if (!canEditSettings) {
+        for (const field of SETTINGS_ONLY_TEMPLATE_FIELDS) {
+          if (Object.prototype.hasOwnProperty.call(existingTpl, field)) {
+            merged[field] = existingTpl[field];
+          } else {
+            delete merged[field];
+          }
+        }
+      }
       templateJson = JSON.stringify(merged);
     }
 
     // Only touch columns actually present in the request — callers like the
     // Settings page send just `{ templateConfig }`, and binding `undefined` for
     // the rest would null out (or fail to bind) the shop's company details.
+    // Templates-only users may change print layout — not shop identity / footer.
     const updateData = {};
-    if (companyName !== undefined) {
+    if (canEditSettings && companyName !== undefined) {
       updateData.company_name = companyName;
     }
-    if (address !== undefined) {
+    if (canEditSettings && address !== undefined) {
       updateData.address = address;
     }
-    if (phone !== undefined) {
+    if (canEditSettings && phone !== undefined) {
       updateData.phone = phone;
     }
-    if (email !== undefined) {
+    if (canEditSettings && email !== undefined) {
       updateData.email = email;
     }
-    if (footerText !== undefined) {
+    if (canEditSettings && footerText !== undefined) {
       updateData.footer_text = footerText;
     }
     if (templateJson !== undefined) {
@@ -4580,6 +4614,11 @@ app.patch('/api/held-bills/:id', attachUser, requirePage('pos'), async (req, res
     const existing = await heldBillsRepository.getById(id);
     if (!existing) {
       return res.status(404).json({ error: 'Held bill not found' });
+    }
+    const isOwner = existing.created_by && existing.created_by === req.user?.id;
+    const isAdminUser = req.user?.role === 'admin';
+    if (!isOwner && !isAdminUser) {
+      return res.status(403).json({ error: 'You can only rename held bills you created' });
     }
 
     const label =

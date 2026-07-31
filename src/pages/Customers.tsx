@@ -126,13 +126,14 @@ export default function Customers() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { addCustomer, updateCustomer, deleteCustomer } = usePOS();
-  const { can, canAccessPage } = usePermissions();
+  const { can, canAccessPage, isAdmin } = usePermissions();
   const { formatMoney, formatDate } = useShopLocale();
   const { toast } = useToast();
 
   const showMaster = canAccessPage('customers');
   const showCredit = canAccessPage('credit');
   const showAging = canAccessPage('agingReport');
+  const canEditOpening = isAdmin;
 
   const urlCustomerId = searchParams.get('customerId');
   const urlWantsAging = searchParams.get('view') === 'aging';
@@ -393,7 +394,9 @@ export default function Customers() {
       email: form.email.trim() || undefined,
       address: form.address.trim() || undefined,
       notes: form.notes.trim() || undefined,
-      openingBalance: Math.max(0, parseFloat(form.openingBalance) || 0),
+      ...(canEditOpening
+        ? { openingBalance: Math.max(0, parseFloat(form.openingBalance) || 0) }
+        : {}),
     };
 
     savingRef.current = true;
@@ -767,11 +770,13 @@ export default function Customers() {
                 value={form.openingBalance}
                 onChange={(e) => setField('openingBalance', e.target.value)}
                 className="h-9"
-                disabled={formDisabled || (!!selectedId && openingLocked)}
+                disabled={formDisabled || !canEditOpening || (!!selectedId && openingLocked)}
                 title={
-                  selectedId && openingLocked
-                    ? 'Locked after invoices / payments / returns'
-                    : undefined
+                  !canEditOpening
+                    ? 'Only admin can set opening balance'
+                    : selectedId && openingLocked
+                      ? 'Locked after invoices / payments / returns'
+                      : undefined
                 }
               />
             </Field>

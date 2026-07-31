@@ -502,7 +502,15 @@ export default function TemplatesPage() {
   const handleTestPrint = async () => {
     let ok = false;
     if (activeTab === 'thermal') {
-      ok = await printThermalReceipt(previewInvoice, previewSettings, previewLogo);
+      const printed = await printThermalReceipt(previewInvoice, previewSettings, previewLogo);
+      ok = printed.ok;
+      if (printed.usedDialogFallback) {
+        toast({
+          title: 'Direct print failed',
+          description: printed.error || 'Opened the system print dialog instead.',
+          variant: 'destructive',
+        });
+      }
     } else if (activeTab === 'a4') {
       ok = printA4Invoice(previewInvoice, previewSettings, previewLogo);
     } else {
