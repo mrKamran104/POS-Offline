@@ -1,5 +1,6 @@
 import type { Config } from "tailwindcss";
 import path from "path";
+import animate from "tailwindcss-animate";
 
 const root = __dirname;
 
@@ -99,5 +100,5 @@ export default {
       },
     },
   },
-  plugins: [require("tailwindcss-animate")],
+  plugins: [animate],
 } satisfies Config;

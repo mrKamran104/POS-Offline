@@ -56,9 +56,6 @@ run(
 
 await waitForUrl('http://localhost:8080');
 
-console.log('Checking native backend modules for Electron...');
-require('./ensure-backend-native.cjs');
-
 console.log('Starting Electron (backend starts automatically)...');
 run('npx', ['electron', '.'], 'electron', {
   POS_BACKEND_PORT: '3001',

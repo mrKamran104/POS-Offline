@@ -1,5 +1,6 @@
 import { ApiError, messageForHttpStatus } from '@/lib/errors';
 import { notifyLicenseRequired } from '@/lib/licenseEvents';
+import type { InvoiceItem, PurchaseItem } from '@/types/pos';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 const AUTH_STORAGE_KEY = 'pos_auth_user';
@@ -259,35 +260,6 @@ export const api = {
     return Array.isArray(data) ? data : [];
   },
 
-  async getProductModelKeys() {
-    const data = await fetchAPI('/products/model-keys');
-    return Array.isArray(data) ? (data as string[]) : [];
-  },
-
-  async getProductUnits(productId: string, status?: string) {
-    const q = status ? `?status=${encodeURIComponent(status)}` : '';
-    const data = await fetchAPI(`/products/${productId}/units${q}`);
-    return Array.isArray(data) ? data : [];
-  },
-
-  async addProductUnit(
-    productId: string,
-    payload: { imei: string; serial?: string; costPrice?: number }
-  ) {
-    return fetchAPI(`/products/${productId}/units`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  async deleteProductUnit(productId: string, unitId: string) {
-    return fetchAPI(`/products/${productId}/units/${unitId}`, { method: 'DELETE' });
-  },
-
-  async lookupProductUnit(imei: string) {
-    return fetchAPI(`/product-units/lookup?imei=${encodeURIComponent(imei)}`);
-  },
-
   async importProducts(payload: { csv: string; mode?: 'upsert' | 'create' }) {
     return fetchAPI('/products/import', {
       method: 'POST',
@@ -306,8 +278,8 @@ export const api = {
     packSize?: string;
     unitsPerPack?: number;
     looseQty?: number;
-    // Omitted for IMEI-tracked / batch-locked items — backend derives stock from
-    // units/batches, and cost is left unset when the caller can't view cost price.
+    // Omitted for batch-locked items — backend derives stock from batches,
+    // and cost is left unset when the caller can't view cost price.
     costPrice?: number;
     sellingPrice: number;
     wholesalePrice?: number;
@@ -319,9 +291,6 @@ export const api = {
     description?: string;
     batchNo?: string;
     expiryDate?: string | null;
-    trackImei?: boolean;
-    modelKey?: string;
-    compatibleModels?: string[];
   }) {
     return fetchAPI('/products', {
       method: 'POST',
@@ -351,9 +320,6 @@ export const api = {
     description?: string;
     batchNo?: string;
     expiryDate?: string | null;
-    trackImei?: boolean;
-    modelKey?: string;
-    compatibleModels?: string[];
   }) {
     return fetchAPI(`/products/${id}`, {
       method: 'PUT',
@@ -583,7 +549,7 @@ export const api = {
   async createInvoice(invoice: {
     customerId?: string;
     customerName: string;
-    items: any[];
+    items: InvoiceItem[];
     subtotal: number;
     discount: number;
     tax?: number;
@@ -799,7 +765,7 @@ export const api = {
   async createPurchase(purchase: {
     supplierId?: string;
     supplierName: string;
-    items: any[];
+    items: PurchaseItem[];
     subtotal: number;
     discount: number;
     total: number;

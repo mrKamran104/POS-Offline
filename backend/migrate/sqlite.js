@@ -49,10 +49,7 @@ const MIGRATION_V1_STATEMENTS = [
       pack_size TEXT DEFAULT '',
       units_per_pack INTEGER DEFAULT 0,
       loose_qty REAL DEFAULT 0,
-      location TEXT DEFAULT '',
-      track_imei INTEGER DEFAULT 0,
-      model_key TEXT DEFAULT '',
-      compatible_models TEXT DEFAULT '[]'
+      location TEXT DEFAULT ''
     )`,
   `CREATE TABLE IF NOT EXISTS customers (
       id TEXT PRIMARY KEY,
@@ -294,25 +291,11 @@ const MIGRATION_V1_STATEMENTS = [
       loose_qty REAL DEFAULT 0,
       FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
     )`,
-  `CREATE TABLE IF NOT EXISTS product_units (
-      id TEXT PRIMARY KEY,
-      product_id TEXT NOT NULL,
-      imei TEXT NOT NULL UNIQUE,
-      serial TEXT DEFAULT '',
-      status TEXT DEFAULT 'in_stock',
-      cost_price REAL DEFAULT 0,
-      purchase_id TEXT,
-      invoice_id TEXT,
-      sold_at TEXT,
-      created_at TEXT DEFAULT (datetime('now')),
-      FOREIGN KEY (product_id) REFERENCES products(id)
-    )`,
   `CREATE INDEX IF NOT EXISTS idx_held_bills_held_at ON held_bills(held_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)`,
   `CREATE INDEX IF NOT EXISTS idx_products_barcode_alt ON products(barcode_alt)`,
   `CREATE INDEX IF NOT EXISTS idx_products_name ON products(name)`,
   `CREATE INDEX IF NOT EXISTS idx_products_generic ON products(generic_name)`,
-  `CREATE INDEX IF NOT EXISTS idx_products_model_key ON products(model_key)`,
   `CREATE INDEX IF NOT EXISTS idx_invoices_created_at ON invoices(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_invoices_customer_id ON invoices(customer_id)`,
   `CREATE INDEX IF NOT EXISTS idx_purchases_supplier_id ON purchases(supplier_id)`,
@@ -325,8 +308,6 @@ const MIGRATION_V1_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_log(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_product_batches_product ON product_batches(product_id)`,
   `CREATE INDEX IF NOT EXISTS idx_product_batches_expiry ON product_batches(product_id, expiry_date)`,
-  `CREATE INDEX IF NOT EXISTS idx_product_units_product ON product_units(product_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_product_units_status ON product_units(product_id, status)`,
 ];
 
 async function getSchemaVersion(prisma) {

@@ -29,7 +29,7 @@ const SHOP_TYPES = new Set<ShopType>(SHOP_TYPE_OPTIONS.map((o) => o.value));
 /** Legacy saves (grocery / mobile / cafe) map to general. */
 export function normalizeShopType(raw: unknown): ShopType {
   const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  if (v === 'grocery') return 'general';
+  if (v === 'grocery' || v === 'mobile' || v === 'cafe') return 'general';
   return SHOP_TYPES.has(v as ShopType) ? (v as ShopType) : DEFAULT_SHOP_TYPE;
 }
 

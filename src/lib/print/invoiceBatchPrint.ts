@@ -41,11 +41,10 @@ export function buildA4InvoiceTableRows(
       amount: Math.round(a.qty * item.sellingPrice * 100) / 100,
     }));
   }
-  const imei = item.imei?.trim();
   return [
     {
       itemName: item.productName,
-      batch: imei ? `IMEI ${imei}` : '—',
+      batch: '—',
       expiry: '—',
       qty: qtyLabel(item, item.quantity),
       price: item.sellingPrice,
@@ -54,12 +53,8 @@ export function buildA4InvoiceTableRows(
   ];
 }
 
-/** Thermal receipt: compact batch / IMEI lines under each item. */
+/** Thermal receipt: compact batch lines under each item. */
 export function renderThermalItemBatchHtml(item: InvoiceItem, timezone: string): string {
-  const imei = item.imei?.trim();
-  if (imei) {
-    return `<div class="item-batch">IMEI ${escapeHtml(imei)}</div>`;
-  }
   const allocs = item.batchAllocations;
   if (!allocs?.length) return '';
   return allocs

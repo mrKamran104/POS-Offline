@@ -13,7 +13,6 @@ import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { isExpiredProduct, parseExpiryLocal } from '@/lib/expiry';
 import { shopTypeLabel } from '@/lib/shopType';
-import { normalizeModelKeyClient } from '@/lib/posMobile';
 import {
   formatProductStockLabel,
   isProductOutOfStock,
@@ -94,9 +93,6 @@ type FormState = {
   batchNo: string;
   expiryDate: string;
   description: string;
-  trackImei: boolean;
-  modelKey: string;
-  compatibleModels: string;
 };
 
 const EMPTY_FORM: FormState = {
@@ -121,9 +117,6 @@ const EMPTY_FORM: FormState = {
   batchNo: '',
   expiryDate: '',
   description: '',
-  trackImei: false,
-  modelKey: '',
-  compatibleModels: '',
 };
 
 /** Products page — pharmacy-style Strip / Tab stock labels. */
@@ -196,9 +189,6 @@ function productToForm(p: Product, defaultReorder: number): FormState {
     batchNo: p.batchNo || '',
     expiryDate: toDateInputValue(p.expiryDate),
     description: p.description || '',
-    trackImei: Boolean(p.trackImei),
-    modelKey: p.modelKey || '',
-    compatibleModels: (p.compatibleModels || []).join(', '),
   };
 }
 
@@ -520,12 +510,12 @@ export default function Products() {
       return null;
     }
 
-    const stripMode = !form.trackImei && isStripSaleUnit(form.unit || 'Pcs');
+    const stripMode = isStripSaleUnit(form.unit || 'Pcs');
     let unitsPerPack: number | undefined;
     let looseQty = 0;
     let packSize = form.packSize.trim() || undefined;
 
-    if (!form.trackImei && !batchStockLocked) {
+    if (!batchStockLocked) {
       if (Number.isNaN(stock) || stock < 0) {
         toast({ title: 'Invalid Qty on Hand', variant: 'destructive' });
         return null;
@@ -576,7 +566,7 @@ export default function Products() {
       }
     }
 
-    if (!form.trackImei && !batchStockLocked && showBatchExpiry) {
+    if (!batchStockLocked && showBatchExpiry) {
       const openingStock = stock > 0 || (stripMode && looseQty > 0);
       if (openingStock && !toDateInputValue(form.expiryDate)) {
         toast({
@@ -613,20 +603,18 @@ export default function Products() {
       sku: sku.toUpperCase(),
       barcode: form.barcode.trim() || sku.toUpperCase(),
       barcodeAlt: form.barcodeAlt.trim(),
-      unit: form.trackImei ? 'Pcs' : form.unit || 'Pcs',
+      unit: form.unit || 'Pcs',
       company: form.company.trim(),
       genericName: form.genericName.trim(),
       packSize,
-      ...(form.trackImei
-        ? { unitsPerPack: 0, looseQty: 0 }
-        : stripMode && unitsPerPack
-          ? {
-              unitsPerPack: batchStockLocked
-                ? selectedProduct?.unitsPerPack || unitsPerPack
-                : unitsPerPack,
-              ...(batchStockLocked ? {} : { looseQty }),
-            }
-          : { unitsPerPack: 0, ...(batchStockLocked ? {} : { looseQty: 0 }) }),
+      ...(stripMode && unitsPerPack
+        ? {
+            unitsPerPack: batchStockLocked
+              ? selectedProduct?.unitsPerPack || unitsPerPack
+              : unitsPerPack,
+            ...(batchStockLocked ? {} : { looseQty }),
+          }
+        : { unitsPerPack: 0, ...(batchStockLocked ? {} : { looseQty: 0 }) }),
       // Without view.costPrice, omit cost/wholesale so we never wipe DB with 0.
       ...(canViewCostPrice ? { costPrice: trade, wholesalePrice: wholesale } : {}),
       sellingPrice: retail,
@@ -635,15 +623,9 @@ export default function Products() {
       category: form.category.trim(),
       location: form.location.trim(),
       description: form.description.trim(),
-      trackImei: Boolean(form.trackImei),
-      modelKey: normalizeModelKeyClient(form.modelKey),
-      compatibleModels: form.compatibleModels
-        .split(/[,;|]/)
-        .map((s) => normalizeModelKeyClient(s))
-        .filter(Boolean),
     };
 
-    if (form.trackImei || batchStockLocked) {
+    if (batchStockLocked) {
       return catalog;
     }
 
@@ -752,7 +734,7 @@ export default function Products() {
   const trade = parseFloat(form.costPrice) || 0;
   const retail = parseFloat(form.sellingPrice) || 0;
   const gp = retail > 0 ? ((retail - trade) / retail) * 100 : 0;
-  const stripMode = !form.trackImei && isStripSaleUnit(form.unit);
+  const stripMode = isStripSaleUnit(form.unit);
   const stripPackPreview = useMemo(() => {
     const parsed = parseInt(form.unitsPerPack, 10);
     if (Number.isFinite(parsed) && parsed > 1) return parsed;
@@ -766,11 +748,11 @@ export default function Products() {
   }, [stripMode, stripPackPreview, form.stock, form.looseQty, form.unit]);
 
   const expiryRequired = useMemo(() => {
-    if (!showBatchExpiry || batchStockLocked || form.trackImei) return false;
+    if (!showBatchExpiry || batchStockLocked) return false;
     const stock = parseInt(form.stock, 10) || 0;
     const loose = parseFloat(form.looseQty) || 0;
     return stock > 0 || (stripMode && loose > 0);
-  }, [showBatchExpiry, batchStockLocked, form.trackImei, form.stock, form.looseQty, stripMode]);
+  }, [showBatchExpiry, batchStockLocked, form.stock, form.looseQty, stripMode]);
 
   const reorderCounter = getLowStockCounterProps(form.reorderLevel);
 
@@ -1129,7 +1111,7 @@ export default function Products() {
                 value={form.stock}
                 onChange={(e) => setField('stock', e.target.value)}
                 className="h-9"
-                disabled={batchStockLocked || batchesLoading || form.trackImei}
+                disabled={batchStockLocked || batchesLoading}
               />
             </Field>
             {stripMode && (

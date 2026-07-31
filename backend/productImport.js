@@ -7,7 +7,6 @@
  * transaction — Prisma only in this file.
  */
 import { resolveUnitsPerPack } from './looseStock.js';
-import { normalizeModelKey, stringifyCompatibleModels } from './productUnits.js';
 import { queryRaw } from './rawSql.js';
 
 function nowSqlText() {
@@ -78,21 +77,7 @@ const HEADER_ALIASES = {
   ],
   looseQty: ['loose', 'loose qty', 'looseqty', 'open tabs', 'open tablets'],
   reorderLevel: ['reorder', 'reorder level'],
-  trackImei: ['track imei', 'track imei (yes/no)', 'imei', 'imei track'],
-  modelKey: ['model key', 'model', 'modelkey'],
-  compatibleModels: ['supported models', 'compatible models', 'fits', 'compatible'],
 };
-
-/** Parse yes/no cell — null means column blank (leave unchanged on upsert). */
-function parseOptionalYesNo(raw) {
-  const s = String(raw ?? '')
-    .trim()
-    .toLowerCase();
-  if (!s) return null;
-  if (['yes', 'y', 'true', '1', 'on'].includes(s)) return true;
-  if (['no', 'n', 'false', '0', 'off'].includes(s)) return false;
-  return null;
-}
 
 function normalizeHeader(h) {
   return String(h || '')
@@ -240,9 +225,6 @@ export function rowsFromCsvText(text) {
     const looseRaw = pickCell(cells, colMap.looseQty);
     const packRaw = pickCell(cells, colMap.unitsPerPack);
     const expiryRaw = pickCell(cells, colMap.expiryDate);
-    const trackImeiRaw = pickCell(cells, colMap.trackImei);
-    const modelKeyRaw = pickCell(cells, colMap.modelKey);
-    const compatibleRaw = pickCell(cells, colMap.compatibleModels);
     rows.push({
       rowNum: r + 1,
       name: pickCell(cells, colMap.name),
@@ -269,16 +251,6 @@ export function rowsFromCsvText(text) {
       expiryProvided: has('expiryDate') && Boolean(expiryRaw),
       expiryInvalid: Boolean(expiryRaw) && !normalizeExpiry(expiryRaw),
       reorderLevel: has('reorderLevel') ? parseOptionalNumber(pickCell(cells, colMap.reorderLevel)) : null,
-      trackImei: has('trackImei') ? parseOptionalYesNo(trackImeiRaw) : null,
-      // Raw cell blankness (not just column presence) decides "leave unchanged on
-      // upsert" — modelKeyRaw/compatibleRaw normalize a blank cell to '' / '[]',
-      // which would otherwise look like an explicit "clear this field" value.
-      modelKey: has('modelKey') ? normalizeModelKey(modelKeyRaw) : null,
-      modelKeyProvided: has('modelKey') && Boolean(modelKeyRaw),
-      compatibleModels: has('compatibleModels')
-        ? stringifyCompatibleModels(compatibleRaw)
-        : null,
-      compatibleModelsProvided: has('compatibleModels') && Boolean(compatibleRaw),
     });
   }
   return { headers, rows };
@@ -500,18 +472,6 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
             : existing.wholesale_price ?? 0
           : existing.wholesale_price ?? 0;
 
-        const trackImeiOn =
-          row.trackImei != null ? row.trackImei : Boolean(Number(existing.track_imei));
-        const modelKeyToStore = row.modelKeyProvided
-          ? row.modelKey || ''
-          : existing.model_key || '';
-        const compatibleToStore = row.compatibleModelsProvided
-          ? row.compatibleModels || '[]'
-          : existing.compatible_models || '[]';
-        const stockFinal = trackImeiOn ? prevStock : stockToStore;
-        const looseFinal = trackImeiOn ? 0 : looseToStore;
-        const packFinal = trackImeiOn ? 0 : packToStore > 1 ? packToStore : 0;
-
         await client.products.update({
           where: { id: existing.id },
           data: {
@@ -522,20 +482,17 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
             company: mergeText(row.company, existing.company),
             generic_name: mergeText(row.genericName, existing.generic_name),
             pack_size: mergeText(row.packSize, existing.pack_size),
-            units_per_pack: packFinal,
-            loose_qty: looseFinal,
+            units_per_pack: packToStore > 1 ? packToStore : 0,
+            loose_qty: looseToStore,
             cost_price: costToStore,
             selling_price: row.sellingPrice != null ? row.sellingPrice : existing.selling_price,
             wholesale_price: wholesaleToStore,
-            stock: stockFinal,
+            stock: stockToStore,
             reorder_level: reorderLevel,
             category: mergeText(row.category, existing.category),
             location: mergeText(row.location, existing.location),
             batch_no: mergeText(row.batchNo, existing.batch_no),
             expiry_date: row.expiryProvided ? row.expiryDate : existing.expiry_date ?? null,
-            track_imei: trackImeiOn ? 1 : 0,
-            model_key: modelKeyToStore,
-            compatible_models: compatibleToStore,
             updated_at: nowSqlText(),
           },
         });
@@ -621,8 +578,7 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
         });
         continue;
       }
-      const trackImeiOn = row.trackImei === true;
-      if (!trackImeiOn && batchMode && (stock > 0 || looseQty > 0) && !row.expiryDate) {
+      if (batchMode && (stock > 0 || looseQty > 0) && !row.expiryDate) {
         result.errors.push({
           rowNum: row.rowNum,
           message: 'Expiry date required when opening stock is entered (batch mode)',
@@ -638,11 +594,9 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
 
       const createCost = allowCost ? row.costPrice ?? 0 : 0;
       const createWholesale = allowCost ? row.wholesalePrice ?? 0 : 0;
-      const modelKeyVal = row.modelKey || '';
-      const compatibleVal = row.compatibleModels || '[]';
-      const stockVal = trackImeiOn ? 0 : stock;
-      const looseVal = trackImeiOn ? 0 : looseQty;
-      const packVal = trackImeiOn ? 0 : unitsPerPack > 1 ? unitsPerPack : 0;
+      const stockVal = stock;
+      const looseVal = looseQty;
+      const packVal = unitsPerPack > 1 ? unitsPerPack : 0;
 
       await client.products.create({
         data: {
@@ -668,13 +622,10 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           description: null,
           batch_no: row.batchNo || '',
           expiry_date: row.expiryDate || null,
-          track_imei: trackImeiOn ? 1 : 0,
-          model_key: modelKeyVal,
-          compatible_models: compatibleVal,
         },
       });
 
-      if (!trackImeiOn && batchMode && (stockVal > 0 || looseVal > 0)) {
+      if (batchMode && (stockVal > 0 || looseVal > 0)) {
         await ops.addBatchStock({
           productId: id,
           batchNo: row.batchNo || '',
@@ -684,7 +635,7 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           costPrice: createCost,
         });
       }
-      if (!trackImeiOn && (stockVal > 0 || looseVal > 0)) {
+      if (stockVal > 0 || looseVal > 0) {
         await insertOpeningAdjustment(ops, {
           uuidv4,
           productId: id,

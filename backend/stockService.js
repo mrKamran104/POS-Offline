@@ -1,6 +1,6 @@
 /**
- * Async Prisma port of the stock-mutation helpers from batchInventory.js,
- * looseStock.js, and productUnits.js (IMEI sell/restore), plus the
+ * Async Prisma port of the stock-mutation helpers from batchInventory.js
+ * and looseStock.js, plus the
  * stock-adjustment create/reverse flows previously embedded in abuzarRoutes.js.
  *
  * Every mutating helper below takes a Prisma client (`prisma` or an
@@ -10,14 +10,13 @@
  *
  * Pure helpers (no DB access) are imported from the existing sync modules
  * rather than duplicated: resolveUnitsPerPack, saleQtyToTablets,
- * normalizeBatchKey, mapBatchRow, sliceSaleAllocationsForReturn, normalizeImei.
+ * normalizeBatchKey, mapBatchRow, and sliceSaleAllocationsForReturn.
  */
 import { v4 as uuidv4 } from 'uuid';
 import { sanitizeTemplateConfig } from './printLimits.js';
 import { isExpiredProduct, isMissingExpiry } from './expiry.js';
 import { normalizeBatchKey, mapBatchRow, sliceSaleAllocationsForReturn } from './batchInventory.js';
 import { resolveUnitsPerPack, saleQtyToTablets, productTabletsAvailable, batchTabletsAvailable } from './looseStock.js';
-import { normalizeImei } from './productUnits.js';
 import { queryRaw, executeRaw } from './rawSql.js';
 
 const STOCK_ADJUST_REASONS = new Set(['damage', 'lost', 'opening', 'adjustment', 'expired', 'other']);
@@ -1064,79 +1063,6 @@ async function syncProductLooseFromBatches(client, productId, pack) {
 }
 
 // ---------------------------------------------------------------------------
-// IMEI / serial units
-// ---------------------------------------------------------------------------
-
-/** Keep products.stock in sync with in-stock IMEI units when track_imei is on. */
-async function syncProductStockFromUnits(client, productId) {
-  const product = await client.products.findUnique({
-    where: { id: productId },
-    select: { id: true, track_imei: true },
-  });
-  if (!product || !Number(product.track_imei)) return;
-  const stock = await client.product_units.count({ where: { product_id: productId, status: 'in_stock' } });
-  await client.products.update({
-    where: { id: productId },
-    data: { stock, loose_qty: 0, updated_at: nowSqlText() },
-  });
-}
-
-/**
- * Sell one IMEI unit for a track_imei product. Qty on the line must be 1.
- * Returns { unitId, imei, costPrice } for the invoice line.
- */
-async function sellProductUnit(client, { productId, unitId, imei, invoiceId }) {
-  const product = await client.products.findUnique({ where: { id: productId } });
-  if (!product) throw new Error('Item not found');
-  if (!Number(product.track_imei)) {
-    throw new Error(`${product.name} is not an IMEI-tracked phone`);
-  }
-
-  let unit = null;
-  if (unitId) {
-    unit = await client.product_units.findUnique({ where: { id: unitId } });
-  } else if (imei) {
-    unit = await client.product_units.findFirst({
-      where: { imei: normalizeImei(imei), product_id: productId },
-    });
-  }
-  if (!unit) {
-    throw new Error(`Select / scan IMEI for ${product.name}`);
-  }
-  if (unit.product_id !== productId) {
-    throw new Error('IMEI does not belong to this product');
-  }
-  if (unit.status !== 'in_stock') {
-    throw new Error(`IMEI ${unit.imei} is not available (status: ${unit.status})`);
-  }
-
-  await client.product_units.update({
-    where: { id: unit.id },
-    data: { status: 'sold', invoice_id: invoiceId || null, sold_at: nowSqlText() },
-  });
-  await syncProductStockFromUnits(client, productId);
-
-  return {
-    unitId: unit.id,
-    imei: unit.imei,
-    costPrice: Number(unit.cost_price) || Number(product.cost_price) || 0,
-  };
-}
-
-/** Restore IMEI to stock (sale reverse / return). */
-async function restoreProductUnit(client, unitId) {
-  const unit = await client.product_units.findUnique({ where: { id: unitId } });
-  if (!unit) return false;
-  if (unit.status !== 'sold') return false;
-  await client.product_units.update({
-    where: { id: unitId },
-    data: { status: 'in_stock', invoice_id: null, sold_at: null },
-  });
-  await syncProductStockFromUnits(client, unit.product_id);
-  return true;
-}
-
-// ---------------------------------------------------------------------------
 // Stock adjustments
 // ---------------------------------------------------------------------------
 
@@ -1604,10 +1530,6 @@ function buildOps(client) {
     restoreTabletsToBatch: (batchId, tablets, pack) => restoreTabletsToBatch(client, batchId, tablets, pack),
     restoreTabletsToProduct: (productId, tablets, pack) => restoreTabletsToProduct(client, productId, tablets, pack),
     syncProductLooseFromBatches: (productId, pack) => syncProductLooseFromBatches(client, productId, pack),
-
-    sellProductUnit: (params) => sellProductUnit(client, params),
-    restoreProductUnit: (unitId) => restoreProductUnit(client, unitId),
-    syncProductStockFromUnits: (productId) => syncProductStockFromUnits(client, productId),
 
     productStockSnapshot: (productId) => productStockSnapshot(client, productId),
     nextAdjustmentNumber: () => nextAdjustmentNumber(client),

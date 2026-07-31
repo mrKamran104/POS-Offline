@@ -68,8 +68,6 @@ export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
       expiryOverride,
       saleUnit,
       unitsPerPack,
-      unitId,
-      imei,
     }) => ({
       productId,
       productName,
@@ -82,8 +80,6 @@ export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
       ...(expiryOverride ? { expiryOverride: true } : {}),
       ...(saleUnit ? { saleUnit } : {}),
       ...(unitsPerPack ? { unitsPerPack } : {}),
-      ...(unitId ? { unitId } : {}),
-      ...(imei ? { imei } : {}),
     })
   );
 }

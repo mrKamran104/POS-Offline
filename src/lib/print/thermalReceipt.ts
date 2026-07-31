@@ -223,11 +223,7 @@ export function renderThermalReceiptHtml(
     lines.push(
       `<div class="item-line"><span>${escapeHtml(qtyLabel)} x ${formatMoney(item.sellingPrice, sym)}</span><span>${formatMoney(item.total, sym)}</span></div>`
     );
-    if (item.imei?.trim()) {
-      lines.push(
-        `<div class="item-batch">IMEI ${escapeHtml(item.imei.trim())}</div>`
-      );
-    } else if (tpl.thermal.showBatchExpiry) {
+    if (tpl.thermal.showBatchExpiry) {
       const batchHtml = renderThermalItemBatchHtml(item, tpl.timezone);
       if (batchHtml) lines.push(batchHtml);
     }

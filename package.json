@@ -23,13 +23,11 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "electron:dev": "node scripts/electron-dev.mjs",
-    "electron:rebuild-native": "node scripts/rebuild-backend-native.cjs",
     "license:copy-public-key": "node scripts/copy-license-public-key.cjs",
     "license:assert-no-skip": "node scripts/assert-no-license-skip.cjs",
     "license:assert-release-env": "node scripts/assert-release-license-env.cjs",
     "icons:prepare": "node scripts/prepare-icons.mjs",
     "electron:publish": "node scripts/build-and-publish.mjs",
-    "electron:restore-node-native": "node scripts/restore-node-native.cjs",
     "electron:build": "node scripts/build-edition.mjs",
     "electron:build:dir": "node scripts/build-edition.mjs --dir",
     "postinstall": "electron-builder install-app-deps"
@@ -54,7 +52,6 @@
     "jose": "^5.10.0",
     "jsbarcode": "^3.12.3",
     "lucide-react": "^0.462.0",
-    "next-themes": "^0.3.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.30.1",
@@ -65,7 +62,6 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
-    "@electron/rebuild": "^3.7.2",
     "@eslint/js": "^9.32.0",
     "@types/jsbarcode": "^3.11.4",
     "@types/node": "^22.16.5",

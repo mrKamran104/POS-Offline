@@ -15,7 +15,6 @@ export const DEFAULT_SHOP_TYPE_MODE = 'choose';
 
 export function normalizeShopType(raw) {
   const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  if (v === 'grocery') return 'general';
   return SHOP_TYPES.includes(v) ? v : DEFAULT_SHOP_TYPE;
 }
 

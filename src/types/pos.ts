@@ -32,29 +32,8 @@ export interface Product {
   batchNo?: string;
   /** ISO date YYYY-MM-DD, optional */
   expiryDate?: string | null;
-  /** Mobile: each handset tracked by IMEI unit */
-  trackImei?: boolean;
-  /** Mobile: model id for compatible-panel matching (e.g. samsung-a15) */
-  modelKey?: string;
-  /** Mobile: accessory/panel fits these model keys */
-  compatibleModels?: string[];
   createdAt: string;
   updatedAt: string;
-}
-
-export interface ProductUnit {
-  id: string;
-  productId: string;
-  imei: string;
-  serial?: string;
-  status: 'in_stock' | 'sold' | 'returned' | 'reserved' | string;
-  costPrice: number;
-  purchaseId?: string;
-  invoiceId?: string;
-  soldAt?: string;
-  createdAt?: string;
-  productName?: string;
-  productSku?: string;
 }
 
 export interface Customer {
@@ -172,9 +151,6 @@ export interface InvoiceItem {
   batchId?: string;
   batchAllocations?: BatchAllocation[];
   expiryOverride?: boolean;
-  /** Mobile IMEI handset sale */
-  unitId?: string;
-  imei?: string;
 }
 
 export type PaymentMethod =
@@ -234,7 +210,6 @@ export interface ReturnItem {
   total: number;
   saleUnit?: 'strip' | 'loose';
   unitsPerPack?: number;
-  unitId?: string;
   batchAllocations?: BatchAllocation[];
 }
 

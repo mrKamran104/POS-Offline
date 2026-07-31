@@ -166,22 +166,6 @@ CREATE TABLE "product_batches" (
 );
 
 -- CreateTable
-CREATE TABLE "product_units" (
-    "id" TEXT NOT NULL,
-    "product_id" TEXT NOT NULL,
-    "imei" TEXT NOT NULL,
-    "serial" TEXT DEFAULT '',
-    "status" TEXT DEFAULT 'in_stock',
-    "cost_price" DOUBLE PRECISION DEFAULT 0,
-    "purchase_id" TEXT,
-    "invoice_id" TEXT,
-    "sold_at" TEXT,
-    "created_at" TEXT DEFAULT to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS'),
-
-    CONSTRAINT "product_units_pkey" PRIMARY KEY ("id")
-);
-
--- CreateTable
 CREATE TABLE "products" (
     "id" TEXT NOT NULL,
     "name" TEXT NOT NULL,
@@ -207,9 +191,6 @@ CREATE TABLE "products" (
     "units_per_pack" INTEGER DEFAULT 0,
     "loose_qty" DOUBLE PRECISION DEFAULT 0,
     "location" TEXT DEFAULT '',
-    "track_imei" INTEGER DEFAULT 0,
-    "model_key" TEXT DEFAULT '',
-    "compatible_models" TEXT DEFAULT '[]',
 
     CONSTRAINT "products_pkey" PRIMARY KEY ("id")
 );
@@ -419,19 +400,7 @@ CREATE INDEX "idx_product_batches_expiry" ON "product_batches"("product_id", "ex
 CREATE INDEX "idx_product_batches_product" ON "product_batches"("product_id");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "product_units_imei_key" ON "product_units"("imei");
-
--- CreateIndex
-CREATE INDEX "idx_product_units_status" ON "product_units"("product_id", "status");
-
--- CreateIndex
-CREATE INDEX "idx_product_units_product" ON "product_units"("product_id");
-
--- CreateIndex
 CREATE UNIQUE INDEX "products_sku_key" ON "products"("sku");
-
--- CreateIndex
-CREATE INDEX "idx_products_model_key" ON "products"("model_key");
 
 -- CreateIndex
 CREATE INDEX "idx_products_generic" ON "products"("generic_name");
@@ -486,9 +455,6 @@ ALTER TABLE "invoices" ADD CONSTRAINT "invoices_customer_id_fkey" FOREIGN KEY ("
 
 -- AddForeignKey
 ALTER TABLE "product_batches" ADD CONSTRAINT "product_batches_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE NO ACTION;
-
--- AddForeignKey
-ALTER TABLE "product_units" ADD CONSTRAINT "product_units_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE NO ACTION ON UPDATE NO ACTION;
 
 -- AddForeignKey
 ALTER TABLE "purchase_returns" ADD CONSTRAINT "purchase_returns_supplier_id_fkey" FOREIGN KEY ("supplier_id") REFERENCES "suppliers"("id") ON DELETE NO ACTION ON UPDATE NO ACTION;

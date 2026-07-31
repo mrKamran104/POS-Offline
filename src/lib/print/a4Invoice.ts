@@ -200,11 +200,7 @@ export function renderA4InvoiceHtml(
               <td>${index}</td>
               <td>${
                 row.itemName
-                  ? `${escapeHtml(row.itemName)}${
-                      !showBatch && row.batch && row.batch !== '—' && row.batch.startsWith('IMEI')
-                        ? `<div class="batch">${escapeHtml(row.batch)}</div>`
-                        : ''
-                    }`
+                  ? escapeHtml(row.itemName)
                   : '<span class="item-muted">—</span>'
               }</td>
               ${showBatch ? `<td class="batch">${escapeHtml(row.batch)}</td><td class="expiry">${escapeHtml(row.expiry)}</td>` : ''}

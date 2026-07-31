@@ -10,10 +10,7 @@ import { resolveDiscountAmount, discountAmountToInput, discountLabel, discountPe
 import { checkPosExpirySaleForDate, findBlockedCartLines, isExpiredProduct, posExpiryBlockMessage, posExpiryBlockTitle } from '@/lib/expiry';
 import { mergePrintTemplate } from '@/lib/print/types';
 import { HeldBillsDialog } from '@/components/pos/HeldBillsDialog';
-import { ImeiPickDialog } from '@/components/pos/ImeiPickDialog';
 import { PosCustomerDialog } from '@/components/pos/PosCustomerDialog';
-import { isMobilePos } from '@/lib/posMobile';
-import type { ProductUnit } from '@/types/pos';
 import { VirtualProductLookup } from '@/components/pos/VirtualProductLookup';
 import { InventoryAlertMenu } from '@/components/pos/InventoryAlertMenu';
 import { BatchPickDialog } from '@/components/pos/BatchPickDialog';
@@ -193,7 +190,6 @@ export default function POS() {
     loading: localeLoading,
   } = useShopLocale();
   const pharmacyUx = isPharmacyPos(shopType);
-  const mobileUx = isMobilePos(shopType);
   const { toast } = useToast();
   const { can, canViewProfit } = usePermissions();
   const canApplyDiscount = can('discount.apply');
@@ -255,7 +251,6 @@ export default function POS() {
   const [batchPick, setBatchPick] = useState<{ product: Product; qty: number; batches: ProductBatch[] } | null>(
     null
   );
-  const [imeiPick, setImeiPick] = useState<Product | null>(null);
   const [addOverride, setAddOverride] = useState<PendingAdd | null>(null);
   const [checkoutOverrideOpen, setCheckoutOverrideOpen] = useState(false);
   const checkoutPinRef = useRef<string | undefined>();
@@ -528,24 +523,15 @@ export default function POS() {
         batch?: ProductBatch;
         expiryOverride?: boolean;
         batchFefoBypass?: boolean;
-        unit?: ProductUnit;
       }
     ) => {
       const batch = opts?.batch;
-      const unit = opts?.unit;
       const expiryOverride = opts?.expiryOverride === true;
       const batchFefoBypass = opts?.batchFefoBypass === true;
       const lineExpiryDate = batch ? batch.expiryDate : product.expiryDate;
-      const pack = product.trackImei ? null : getPack(product);
-      const saleUnit = product.trackImei ? 'strip' : defaultSaleUnit(product);
-      const stockCap = product.trackImei
-        ? Number(product.stock) || 0
-        : stockCapForLine(product, batch, pack);
-
-      if (product.trackImei && !unit) {
-        toast({ title: 'Select IMEI', variant: 'destructive' });
-        return;
-      }
+      const pack = getPack(product);
+      const saleUnit = defaultSaleUnit(product);
+      const stockCap = stockCapForLine(product, batch, pack);
 
       if (stockCap < 1) {
         toast({ title: 'Out of stock', variant: 'destructive' });
@@ -563,35 +549,9 @@ export default function POS() {
           : `Available: ${tabs}`;
 
       setCart((prev) => {
-        if (product.trackImei && unit) {
-          if (prev.some((item) => item.unitId === unit.id || item.imei === unit.imei)) {
-            toast({ title: 'IMEI already on bill', variant: 'destructive' });
-            return prev;
-          }
-          const lineId = newCartLineId();
-          setActiveLineId(lineId);
-          return [
-            ...prev,
-            {
-              lineId,
-              productId: product.id,
-              productName: product.name,
-              sku: product.sku,
-              quantity: 1,
-              costPrice: unit.costPrice || product.costPrice || 0,
-              sellingPrice: unitPrice,
-              total: Math.round(unitPrice * 100) / 100,
-              rateLocked: false,
-              unitId: unit.id,
-              imei: unit.imei,
-            },
-          ];
-        }
-
         const existing = prev.find(
           (item) =>
             item.productId === product.id &&
-            !item.unitId &&
             (item.selectedBatchId || '') === (batchId || '') &&
             !!item.expiryOverride === expiryOverride &&
             !!item.batchFefoBypass === batchFefoBypass &&
@@ -704,15 +664,6 @@ export default function POS() {
           lookupProducts.find((p) => p.id === productId);
         if (!product) return;
 
-        if (product.trackImei) {
-          if ((Number(product.stock) || 0) < 1) {
-            toast({ title: 'Out of stock', variant: 'destructive' });
-            return;
-          }
-          setImeiPick(product);
-          return;
-        }
-
         const pack = getPack(product);
         const cap = stockCapForLine(product, undefined, pack);
         if (cap < 1) {
@@ -810,27 +761,6 @@ export default function POS() {
       if (scanBusyRef.current) return;
       scanBusyRef.current = true;
       try {
-        if (mobileUx && /[\dA-Za-z]{8,}/.test(term.replace(/\s+/g, ''))) {
-          try {
-            const unit = (await api.lookupProductUnit(term)) as ProductUnit;
-            if (unit?.status === 'in_stock' && unit.productId) {
-              let product =
-                products.find((p) => p.id === unit.productId) ||
-                lookupProducts.find((p) => p.id === unit.productId);
-              if (!product) {
-                product = (await api.getProduct(unit.productId)) as Product;
-              }
-              if (product) {
-                commitAddToCart(product, 1, { unit });
-                setSearchTerm('');
-                searchRef.current?.focus();
-                return;
-              }
-            }
-          } catch {
-            // not an IMEI — fall through to product search
-          }
-        }
         const product = await resolveProduct(term);
         if (!product) {
           toast({ title: 'Item not found', description: term, variant: 'destructive' });
@@ -849,10 +779,6 @@ export default function POS() {
   const updateQuantity = (lineId: string, nextQty: number) => {
     const line = cart.find((item) => (item.lineId || item.productId) === lineId);
     if (!line) return;
-    if (line.imei || line.unitId) {
-      toast({ title: 'IMEI lines are qty 1', variant: 'destructive' });
-      return;
-    }
     const product =
       products.find((p) => p.id === line.productId) ||
       lookupProducts.find((p) => p.id === line.productId);
@@ -1705,7 +1631,7 @@ export default function POS() {
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title={
-          pharmacyUx ? 'Pharmacy Sale' : mobileUx ? 'Mobile Sale' : 'Sale Invoice'
+          pharmacyUx ? 'Pharmacy Sale' : 'Sale Invoice'
         }
         icon={ShoppingCart}
         subtitle={shopTime}
@@ -1785,9 +1711,7 @@ export default function POS() {
             <Label className="text-[11px] font-semibold uppercase leading-none text-muted-foreground shrink-0">
               {pharmacyUx
                 ? 'Generic / Brand / Barcode'
-                : mobileUx
-                  ? 'Model / IMEI / Barcode'
-                  : 'Item Code / Barcode / Name'}
+                : 'Item Code / Barcode / Name'}
             </Label>
             {pharmacyUx && (
               <Button
@@ -1814,11 +1738,7 @@ export default function POS() {
                   handleScanAdd();
                 }
               }}
-              placeholder={
-                mobileUx
-                  ? 'Model / IMEI / barcode — scan or type, Enter'
-                  : pharmacySearchPlaceholder(pharmacyUx)
-              }
+              placeholder={pharmacySearchPlaceholder(pharmacyUx)}
               className="h-10 pl-9 font-medium"
               autoComplete="off"
             />
@@ -2161,21 +2081,13 @@ export default function POS() {
                                 item.productName
                               )}
                             </p>
-                            {(lineProduct?.sku || item.selectedBatchNo || item.imei) && (
+                            {(lineProduct?.sku || item.selectedBatchNo) && (
                               <p className="text-[10px] text-muted-foreground font-mono truncate leading-tight">
-                                {[lineProduct?.sku, item.selectedBatchNo, item.imei ? `IMEI ${item.imei}` : '']
+                                {[lineProduct?.sku, item.selectedBatchNo]
                                   .filter(Boolean)
                                   .join(' · ')}
                               </p>
                             )}
-                            {!item.imei &&
-                              lineProduct?.compatibleModels &&
-                              lineProduct.compatibleModels.length > 0 && (
-                                <p className="text-[10px] text-primary/80 truncate leading-tight">
-                                  Fits: {lineProduct.compatibleModels.slice(0, 4).join(', ')}
-                                  {lineProduct.compatibleModels.length > 4 ? '…' : ''}
-                                </p>
-                              )}
                           </div>
                           {packQty ? (
                             <Badge
@@ -2213,7 +2125,6 @@ export default function POS() {
                             size="icon"
                             variant="ghost"
                             className="h-6 w-6"
-                            disabled={!!(item.imei || item.unitId)}
                             onClick={(e) => {
                               e.stopPropagation();
                               updateQuantity(lineKey, item.quantity - step);
@@ -2226,7 +2137,6 @@ export default function POS() {
                             min={packQty ? (saleUnit === 'loose' ? 1 : 1) : 1}
                             step={step}
                             value={item.quantity}
-                            disabled={!!(item.imei || item.unitId)}
                             onClick={(e) => e.stopPropagation()}
                             onChange={(e) =>
                               updateQuantity(lineKey, parseFloat(e.target.value) || 0)
@@ -2238,7 +2148,6 @@ export default function POS() {
                             size="icon"
                             variant="ghost"
                             className="h-6 w-6"
-                            disabled={!!(item.imei || item.unitId)}
                             onClick={(e) => {
                               e.stopPropagation();
                               updateQuantity(lineKey, item.quantity + step);
@@ -2471,11 +2380,7 @@ export default function POS() {
         <div className="flex min-h-0 flex-col overflow-hidden rounded-md border bg-card">
           <div className="flex items-center justify-between gap-2 border-b bg-muted/50 px-3 py-1.5">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-              {pharmacyUx
-                ? 'Medicine Lookup'
-                : mobileUx
-                  ? 'Phone / Accessory Lookup'
-                  : 'Product Lookup'}
+              {pharmacyUx ? 'Medicine Lookup' : 'Product Lookup'}
             </span>
             <span className="text-[10px] text-muted-foreground tabular-nums">
               {lookupLoading
@@ -2596,20 +2501,6 @@ export default function POS() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <ImeiPickDialog
-        open={!!imeiPick}
-        product={imeiPick}
-        onOpenChange={(open) => {
-          if (!open) setImeiPick(null);
-        }}
-        onPick={(unit) => {
-          if (!imeiPick) return;
-          const product = imeiPick;
-          setImeiPick(null);
-          commitAddToCart(product, 1, { unit });
-        }}
-      />
 
       <HeldBillsDialog
         open={heldOpen}

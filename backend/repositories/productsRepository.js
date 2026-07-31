@@ -4,7 +4,7 @@ function nowSqlText() {
   return new Date().toISOString().slice(0, 19).replace('T', ' ');
 }
 
-function buildProductSearch({ q = '', category = '', itemType = '' } = {}) {
+function buildProductSearch({ q = '', category = '' } = {}) {
   const where = [];
   const params = [];
 
@@ -16,27 +16,15 @@ function buildProductSearch({ q = '', category = '', itemType = '' } = {}) {
         OR LOWER(COALESCE(company,'')) LIKE LOWER(?)
         OR LOWER(COALESCE(generic_name,'')) LIKE LOWER(?)
         OR LOWER(COALESCE(pack_size,'')) LIKE LOWER(?)
-        OR LOWER(COALESCE(location,'')) LIKE LOWER(?)
-        OR LOWER(COALESCE(model_key,'')) LIKE LOWER(?)
-        OR EXISTS (
-          SELECT 1 FROM product_units u
-          WHERE u.product_id = products.id AND LOWER(COALESCE(u.imei,'')) LIKE LOWER(?)
-        ))`
+        OR LOWER(COALESCE(location,'')) LIKE LOWER(?))`
     );
     const like = `%${q}%`;
-    params.push(like, like, like, like, like, like, like, like, like, like);
+    params.push(like, like, like, like, like, like, like, like);
   }
   if (category && category !== 'all') {
     where.push(`LOWER(COALESCE(category,'')) = LOWER(?)`);
     params.push(category);
   }
-  const type = String(itemType || '').trim().toLowerCase();
-  if (type === 'phone') {
-    where.push('track_imei = 1');
-  } else if (type === 'accessory') {
-    where.push('(track_imei = 0 OR track_imei IS NULL)');
-  }
-
   return {
     whereSql: where.length ? `WHERE ${where.join(' AND ')}` : '',
     params,
@@ -45,7 +33,7 @@ function buildProductSearch({ q = '', category = '', itemType = '' } = {}) {
 
 /**
  * Prisma-backed product master persistence (catalog / facets / CRUD).
- * Stock mutation helpers (batches, FEFO, IMEI sell) live in stockService.js.
+ * Stock mutation helpers (batches and FEFO) live in stockService.js.
  */
 export function createProductsRepository(prisma) {
   return {
@@ -97,18 +85,8 @@ export function createProductsRepository(prisma) {
       return rows.map((r) => r.company);
     },
 
-    async listDistinctModelKeys() {
-      const rows = await queryRaw(
-        prisma,
-        `SELECT DISTINCT model_key AS model_key FROM products
-         WHERE model_key IS NOT NULL AND TRIM(model_key) != ''
-         ORDER BY LOWER(model_key)`
-      );
-      return rows.map((r) => r.model_key);
-    },
-
-    async list({ q = '', category = '', itemType = '', limit = null, offset = 0 } = {}) {
-      const { whereSql, params } = buildProductSearch({ q, category, itemType });
+    async list({ q = '', category = '', limit = null, offset = 0 } = {}) {
+      const { whereSql, params } = buildProductSearch({ q, category });
       const orderSql = 'ORDER BY created_at DESC';
       if (limit == null) {
         return queryRaw(
@@ -126,8 +104,8 @@ export function createProductsRepository(prisma) {
       );
     },
 
-    async count({ q = '', category = '', itemType = '' } = {}) {
-      const { whereSql, params } = buildProductSearch({ q, category, itemType });
+    async count({ q = '', category = '' } = {}) {
+      const { whereSql, params } = buildProductSearch({ q, category });
       const rows = await queryRaw(
         prisma,
         `SELECT COUNT(*) AS c FROM products ${whereSql}`,
@@ -168,10 +146,6 @@ export function createProductsRepository(prisma) {
 
     async deleteStockAdjustments(productId) {
       return prisma.stock_adjustments.deleteMany({ where: { product_id: productId } });
-    },
-
-    async deleteUnits(productId) {
-      return prisma.product_units.deleteMany({ where: { product_id: productId } });
     },
 
     async countJsonItemRefs(productId) {

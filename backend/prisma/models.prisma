@@ -153,23 +153,6 @@ model product_batches {
   @@index([product_id], map: "idx_product_batches_product")
 }
 
-model product_units {
-  id          String   @id
-  product_id  String
-  imei        String   @unique
-  serial      String?  @default("")
-  status      String?  @default("in_stock")
-  cost_price  Float?   @default(0)
-  purchase_id String?
-  invoice_id  String?
-  sold_at     String?
-  created_at  String?  @default(dbgenerated("{{TIMESTAMP_NOW}}"))
-  products    products @relation(fields: [product_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@index([product_id, status], map: "idx_product_units_status")
-  @@index([product_id], map: "idx_product_units_product")
-}
-
 model products {
   id                String              @id
   name              String
@@ -195,14 +178,9 @@ model products {
   units_per_pack    Int?                @default(0)
   loose_qty         Float?              @default(0)
   location          String?             @default("")
-  track_imei        Int?                @default(0)
-  model_key         String?             @default("")
-  compatible_models String?             @default("[]")
   product_batches   product_batches[]
-  product_units     product_units[]
   stock_adjustments stock_adjustments[]
 
-  @@index([model_key], map: "idx_products_model_key")
   @@index([generic_name], map: "idx_products_generic")
   @@index([name], map: "idx_products_name")
   @@index([barcode_alt], map: "idx_products_barcode_alt")
