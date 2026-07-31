@@ -105,7 +105,7 @@ Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged / `electron:dev` on
 | API bind | Desktop backend forced to `127.0.0.1` (not LAN) |
 | CORS | Loopback only by default; hosted web must set `CORS_ORIGIN` |
 | DevTools | Disabled in packaged builds (shortcuts blocked) |
-| Electron fuses | `runAsNode` / Node CLI inspect off; ASAR integrity on |
+| Electron fuses | `afterPack` flips `runAsNode` / Node CLI inspect off; app loads from ASAR only |
 | License gate | Backend returns HTTP 402 when validation period ends or license is locked |
 
 **Installer checksum (until paid code signing):** after `npm run electron:build`, publish the SHA-256 of the artifact so shops can verify the download:

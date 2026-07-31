@@ -35,21 +35,23 @@ if (distRes?.filter && !JSON.stringify(distRes.filter).includes('*.map')) {
   console.warn('WARN: dist extraResources filter should exclude **/*.map');
 }
 
-const fuses = pkg.build?.electronFuses;
-if (!fuses || typeof fuses !== 'object') {
-  fail('package.json build.electronFuses missing — Phase 0 release harden required');
+if (pkg.build?.electronFuses) {
+  fail(
+    'package.json build.electronFuses is not supported by electron-builder 25.1.x — use afterPack ./scripts/after-pack-fuses.cjs'
+  );
 }
-const requiredFuses = {
-  runAsNode: false,
-  enableNodeOptionsEnvironmentVariable: false,
-  enableNodeCliInspectArguments: false,
-  onlyLoadAppFromAsar: true,
-};
-for (const [key, expected] of Object.entries(requiredFuses)) {
-  if (fuses[key] !== expected) {
-    fail(`electronFuses.${key} must be ${expected} (got ${JSON.stringify(fuses[key])})`);
-  }
+
+const afterPack = pkg.build?.afterPack;
+if (afterPack !== './scripts/after-pack-fuses.cjs') {
+  fail(
+    `build.afterPack must be "./scripts/after-pack-fuses.cjs" (got ${JSON.stringify(afterPack)})`
+  );
+}
+
+const fusesHook = path.join(root, 'scripts', 'after-pack-fuses.cjs');
+if (!fs.existsSync(fusesHook)) {
+  fail('scripts/after-pack-fuses.cjs missing — Phase 0 fuse harden required');
 }
 
 console.log('OK: packaging config uses backend-dist (not plain backend/).');
-console.log('OK: electronFuses hardened for release.');
+console.log('OK: afterPack fuses hook configured for release.');
