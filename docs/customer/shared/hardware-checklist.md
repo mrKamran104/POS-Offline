@@ -60,7 +60,7 @@ Optional: second display, UPS, USB hub.
 
 | Item | Location |
 |------|----------|
-| Shop database | `%APPDATA%\Payilo POS\pos.db` |
+| Shop database | `%APPDATA%\Payilo Pharmacy\pos.db` or `%APPDATA%\Payilo Retail\pos.db` |
 | Open folder | **Settings → Software info → Data folder** |
 
 Backup: [backup-restore.md](./backup-restore.md)

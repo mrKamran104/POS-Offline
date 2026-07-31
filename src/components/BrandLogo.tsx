@@ -1,21 +1,32 @@
 import { cn } from '@/lib/utils';
-import { BRAND, BRAND_LOGO_SRC, type BrandLogoVariant } from '@/lib/branding';
+import {
+  BRAND,
+  BRAND_LOGO_SRC,
+  getEditionBrand,
+  resolveBuildEdition,
+  type BrandLogoVariant,
+  type EditionId,
+} from '@/lib/branding';
 
 interface BrandLogoProps {
   variant?: BrandLogoVariant;
   className?: string;
   alt?: string;
+  /** Override edition (defaults to build / env edition). */
+  edition?: EditionId | string;
 }
 
 export function BrandLogo({
   variant = 'mark',
   className,
-  alt = BRAND.name,
+  alt,
+  edition,
 }: BrandLogoProps) {
+  const brand = getEditionBrand(edition ?? resolveBuildEdition());
   return (
     <img
       src={BRAND_LOGO_SRC[variant]}
-      alt={alt}
+      alt={alt ?? brand.name}
       className={cn('object-contain', className)}
       decoding="async"
     />
@@ -30,6 +41,8 @@ interface BrandHeaderProps {
   taglineClassName?: string;
   showTitle?: boolean;
   showTagline?: boolean;
+  /** Runtime edition from appInfo / shop settings. */
+  edition?: EditionId | string;
 }
 
 export function BrandHeader({
@@ -39,18 +52,21 @@ export function BrandHeader({
   taglineClassName,
   showTitle = true,
   showTagline = false,
+  edition,
 }: BrandHeaderProps) {
+  const brand = getEditionBrand(edition ?? resolveBuildEdition());
+
   if (layout === 'wordmark') {
     return (
       <div className={cn('flex justify-center', className)}>
-        <BrandLogo variant="wordmark" className="h-12 w-auto max-w-[240px]" />
+        <BrandLogo variant="wordmark" edition={edition} className="h-12 w-auto max-w-[240px]" />
       </div>
     );
   }
 
   return (
     <div className={cn('flex items-center gap-2 min-w-0 sm:gap-2.5', className)}>
-      <BrandLogo variant="mark" className="h-8 w-8 shrink-0 sm:h-9 sm:w-9" />
+      <BrandLogo variant="mark" edition={edition} className="h-8 w-8 shrink-0 sm:h-9 sm:w-9" />
       {showTitle && (
         <div className="min-w-0 overflow-x-hidden py-0.5">
           <p
@@ -59,7 +75,7 @@ export function BrandHeader({
               titleClassName
             )}
           >
-            {BRAND.name}
+            {brand.name}
           </p>
           {showTagline && (
             <p
@@ -68,7 +84,7 @@ export function BrandHeader({
                 taglineClassName
               )}
             >
-              {BRAND.tagline}
+              {brand.tagline}
             </p>
           )}
         </div>
@@ -76,3 +92,6 @@ export function BrandHeader({
     </div>
   );
 }
+
+/** @deprecated Prefer getEditionBrand — kept for rare static asset refs. */
+export { BRAND };

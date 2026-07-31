@@ -1,4 +1,4 @@
-import { Suspense, lazy, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -15,6 +15,8 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { isDesktopApp } from "./lib/isDesktop";
 import { getDefaultRoute } from "./lib/permissions";
 import { useShopLocale } from "@/hooks/useShopLocale";
+import { BRAND } from "@/lib/branding";
+import { useEditionBrand } from "@/hooks/useEditionBrand";
 
 const Products = lazy(() => import("./pages/Products"));
 const Customers = lazy(() => import("./pages/Customers"));
@@ -297,6 +299,14 @@ function AppRoutes() {
   );
 }
 
+function BrandDocumentTitle() {
+  const { windowTitle } = useEditionBrand();
+  useEffect(() => {
+    document.title = windowTitle || BRAND.windowTitle;
+  }, [windowTitle]);
+  return null;
+}
+
 const App = () => (
   <ErrorBoundary variant="app">
     <AuthProvider>
@@ -307,6 +317,7 @@ const App = () => (
             <Sonner />
             <BrowserRouter>
               <LicenseProvider>
+                <BrandDocumentTitle />
                 {isDesktop ? (
                   <LicenseGate>
                     <AppRoutes />

@@ -1,4 +1,4 @@
-# Payilo POS — Backend & dev quick reference
+# Payilo Pharmacy / Payilo Retail — Backend & dev quick reference
 
 Single-shop POS: **1 admin** + up to **4 cashiers** (5 accounts max), SQLite or PostgreSQL (build-time choice), offline-ready.
 
@@ -29,17 +29,18 @@ End users **cannot** switch database at runtime. The developer sets `DB_PROVIDER
 
 ## Shop edition (build-time)
 
-End users **cannot** switch shop type when the build is locked. Set `SHOP_TYPE` before generate / Electron build (same pattern as `DB_PROVIDER`):
+End users **cannot** switch shop type. Set `SHOP_TYPE` before generate / Electron build (same pattern as `DB_PROVIDER`):
 
 | Build | Behavior |
 |-------|----------|
-| **`SHOP_TYPE=choose`** (default) | First-run setup shows General / Pharmacy picker |
-| **`SHOP_TYPE=pharmacy`** | Pharmacy edition locked; setup shows read-only edition |
-| **`SHOP_TYPE=general`** | General retail locked; setup shows read-only edition |
+| **`SHOP_TYPE=pharmacy`** (default) | **Payilo Pharmacy** — product name / data folder / receipts |
+| **`SHOP_TYPE=general`** | **Payilo Retail** — product name / data folder / receipts |
 
-Mode is recorded in `backend/build-metadata.json` as `shopTypeMode`. Locked setup ignores a client-sent `shopType` body field.
+There is no `choose` / first-run edition picker. Mode is recorded in `backend/build-metadata.json` as `shopTypeMode`. Setup ignores a client-sent `shopType` body field (build-locked).
 
-Unlike `DB_PROVIDER`, shop type affects no generated artifact, so **no regenerate is needed to try an edition in dev** — just `SHOP_TYPE=pharmacy npm run electron:dev`. Packaged builds ignore the env var (warn + keep baked mode) so a shipped edition cannot be flipped at launch.
+Unlike `DB_PROVIDER`, shop type affects no Prisma generate step, so **no regenerate is needed to try an edition in dev** — just `SHOP_TYPE=pharmacy npm run electron:dev` (or `general`). Packaged builds ignore the env var (warn + keep baked mode) so a shipped edition cannot be flipped at launch.
+
+Desktop packaging also patches `productName` / `appId` / installer artifact names via `scripts/build-edition.mjs` (data folder = Electron product name).
 
 ---
 
@@ -75,7 +76,7 @@ WAL mode uses one database plus helper files:
 
 Stop the server before copying `pos.db`. Do not delete `.wal` / `.shm` while the server is running.
 
-**Desktop installed app:** database is in the Electron user data folder (`%APPDATA%\Payilo POS\` on Windows), not `backend/data/`.
+**Desktop installed app:** database is in the Electron user data folder (`%APPDATA%\Payilo Pharmacy\` or `%APPDATA%\Payilo Retail\` on Windows), not `backend/data/`.
 
 ---
 
@@ -83,8 +84,8 @@ Stop the server before copying `pos.db`. Do not delete `.wal` / `.shm` while the
 
 1. Open http://localhost:8080
 2. Click **Setup Shop** (shown when no admin exists)
-3. Step 1 — admin name, email, password
-4. Step 2 — shop name, phone (optional), **shop type** (picker only when `SHOP_TYPE=choose`)
+3. Step 1 — admin **Full Name ***, **Email ***, **Password ***
+4. Step 2 — **Shop Name *** (required); optional phone, shop email (receipts), address. Logo is set later under **Templates**. Edition is not chosen here — it comes from `SHOP_TYPE`.
 5. Sign in as admin
 6. **Users** → **Add Cashier** (optional; max 4 cashiers + 1 admin)
 
@@ -111,7 +112,7 @@ Beyond basic CRUD, the backend includes modules for:
 - Stock adjust, stock count, expired disposal
 - Customers, credit ledger, aging
 - Expenses, quotations, day close
-- Reports (analytics, stock, purchase, profit, audit)
+- Reports (analytics, stock, purchase, profit, **audit** with field-level / snapshot meta)
 - Settings, invoice/about templates, logo upload
 - License gate (desktop only — HTTP 402 when locked)
 
@@ -180,16 +181,32 @@ Optional `.env` in project root:
 ```env
 VITE_API_URL=/api
 
-# Developer/build-time only (default sqlite / choose):
+# Developer/build-time only (default sqlite / pharmacy):
 # DB_PROVIDER=sqlite
 # DB_PROVIDER=postgresql
 # DATABASE_URL=postgresql://user:pass@localhost:5432/payilo_pos
-# SHOP_TYPE=choose
 # SHOP_TYPE=pharmacy
 # SHOP_TYPE=general
 ```
 
+`npm run dev` / `npm run electron:dev` and the Express backend load this file automatically (does not override vars already set in the shell). After changing `SHOP_TYPE`, **restart** the backend/Electron process — Vite HMR alone is not enough for the API edition lock.
+
 Desktop sets `POS_DATA_DIR` to the Electron user data folder (license, logo, manager lock; SQLite `pos.db` when built for SQLite). Web dev defaults to `backend/data/` for SQLite.
+
+---
+
+## Audit log
+
+`GET /api/reports/audit` returns events with optional `meta` JSON. Newer writes store:
+
+| Event type | Typical meta |
+|------------|--------------|
+| Updates (product, customer, settings, …) | `changes[]` — field / from / to |
+| Sales, purchases, returns | Totals, payment, line `items[]` |
+| Day close / reopen | Cash counts, sales/returns/expenses snapshot |
+| Creates / deletes | Entity snapshot (name, amounts, …) |
+
+UI: **Audit Log** detail panel shows Details, Changes, and Items. Timestamps use seconds (`datetimeSeconds`). Older rows may have summary only; some (day close, invoice, product) can be enriched from the live record when still present.
 
 ---
 

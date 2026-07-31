@@ -1,6 +1,6 @@
-# Payilo POS
+# Payilo Pharmacy / Payilo Retail
 
-Single-shop **offline-capable** Point of Sale for retail and pharmacy. React + Express + SQLite (default) or PostgreSQL (build-time), with an optional **Electron desktop** build for Windows/macOS/Linux.
+Single-shop **offline-capable** Point of Sale. React + Express + SQLite (default) or PostgreSQL (build-time), with an optional **Electron desktop** build for Windows/macOS/Linux.
 
 | Audience | Start here |
 |----------|------------|
@@ -19,7 +19,7 @@ Single-shop **offline-capable** Point of Sale for retail and pharmacy. React + E
 | Desktop | Electron | `electron/` |
 | Database | SQLite (`pos.db`) or PostgreSQL | See [Data storage](#data-storage) |
 
-Shop type (**General retail** or **Pharmacy**) is chosen at first-run setup and stored in shop settings.
+**Shop edition is build-time** (`SHOP_TYPE=pharmacy` → **Payilo Pharmacy**, `SHOP_TYPE=general` → **Payilo Retail**). Product branding lives in `src/lib/branding.ts` (keep `electron/editionBrand.cjs` and `scripts/build-edition.mjs` in sync). Root `.env` is loaded by Vite, `npm run dev`, and the backend (`backend/loadRootEnv.js`) so `SHOP_TYPE` applies in web/desktop dev without packaging.
 
 ---
 
@@ -36,7 +36,7 @@ npm run dev
 | Frontend | http://localhost:8080 |
 | Backend API | http://localhost:3001 |
 
-**First run:** open the frontend → **Setup Shop** (2 steps: admin account, then shop name / phone / shop type) → sign in → add products under **Products**.
+**First run:** open the frontend → **Setup Shop** (admin account; then shop name *, phone, shop email, address — edition locked by `SHOP_TYPE`) → sign in → add logo under **Templates** → add products under **Products**.
 
 **Desktop dev:** see [DESKTOP.md](./DESKTOP.md) (`npm run electron:dev`).
 
@@ -51,10 +51,11 @@ npm run dev
 - **Stock** — adjustments, physical count, expired disposal, low-stock alerts
 - **Customers & credit** — credit sales, ledger, aging
 - **Sales & returns** — invoice history, sale returns
-- **Reports** — sales, stock, purchase, item profit, P&L, audit log
-- **Day close** — end-of-day cash reconciliation
+- **Reports** — sales, stock, purchase, item profit, P&L, **audit log** (timestamps to the second; detail panel shows field changes, sale/purchase snapshots, day-close totals)
+- **Day close** — end-of-day cash reconciliation (close/reopen recorded in audit)
 - **Expenses**, **quotations**, **users & permissions** (1 admin + up to 4 cashiers)
 - **Printing** — thermal (58/80 mm) and A4 templates via **Invoice Setup**
+- **Password fields** — show/hide eye toggle on login, setup, profile, users, and manager PIN
 - **Desktop only** — license activation, auto-updates, data folder in user profile
 
 Web dev (`npm run dev`) has **no license check**.
@@ -66,12 +67,13 @@ Web dev (`npm run dev`) has **no license check**.
 | Mode | Database |
 |------|----------|
 | Web / dev (default) | SQLite: `backend/data/pos.db` |
-| Installed desktop app (SQLite build) | `%APPDATA%\Payilo POS\pos.db` (Windows) |
+| Installed desktop (Pharmacy) | `%APPDATA%\Payilo Pharmacy\pos.db` (Windows) |
+| Installed desktop (Retail) | `%APPDATA%\Payilo Retail\pos.db` (Windows) |
 | PostgreSQL build | Server configured via runtime `DATABASE_URL` — no local `pos.db` |
 
 **Build-time provider:** set `DB_PROVIDER=sqlite` (default) or `DB_PROVIDER=postgresql` with `DATABASE_URL` before `npm run backend:prisma:generate` / `npm run electron:build`. End users cannot switch.
 
-**Build-time shop edition:** set `SHOP_TYPE=choose` (default picker), `pharmacy`, or `general` the same way. Locked builds hide the setup picker. See [README-BACKEND.md](./README-BACKEND.md).
+**Build-time shop edition:** set `SHOP_TYPE=pharmacy` (default) or `SHOP_TYPE=general` the same way. See [README-BACKEND.md](./README-BACKEND.md).
 
 `DB_PROVIDER` is baked into the generated Prisma client. PostgreSQL credentials
 are **not** baked into the installer: the deployed backend process must receive
@@ -88,30 +90,9 @@ SQLite WAL mode may create `pos.db-wal` and `pos.db-shm` alongside `pos.db` — 
 | Command | Description |
 |---------|-------------|
 | `npm run dev` | Backend + frontend (port 8080) |
-| `npm run dev:backend` | API only |
-| `npm run build` | Production frontend → `dist/` |
-| `npm start` | Build + serve API + static UI on 3001 |
-| `npm run electron:dev` | Desktop dev |
-| `npm run electron:build` | Installers → `release/` (uses `DB_PROVIDER` from env, default SQLite) |
-| `npm run backend:prisma:generate` | Generate Prisma client for selected provider |
-| `npm run backend:prisma:check-drift` | Validate both schemas and provider adapters |
-
----
-
-## Project layout
-
-```
-├── src/                 # React UI
-├── backend/
-│   ├── migrate/         # Provider adapters (sqlite / postgresql)
-│   ├── prisma/          # models.prisma + provider schemas
-│   ├── server.js
-│   └── dbProvider.js    # Build/runtime provider config
-├── electron/            # Desktop shell + license
-├── docs/customer/       # Shop-owner / sales PDFs
-├── DESKTOP.md
-└── package.json
-```
+| `npm run electron:dev` | Desktop development |
+| `SHOP_TYPE=pharmacy npm run electron:build` | Pharmacy installer |
+| `SHOP_TYPE=general npm run electron:build` | Retail installer |
 
 ---
 
@@ -127,11 +108,12 @@ VITE_API_URL=/api
 # DB_PROVIDER=postgresql
 # DATABASE_URL=postgresql://user:pass@localhost:5432/payilo_pos
 
-# Developer/build-time shop edition (default choose):
-# SHOP_TYPE=choose
+# Developer/build-time shop edition (default pharmacy):
 # SHOP_TYPE=pharmacy
 # SHOP_TYPE=general
 ```
+
+Loaded automatically by Vite, `npm run dev`, and the backend. Restart backend/Electron after changing `SHOP_TYPE`.
 
 Vite proxies `/api` → `http://localhost:3001` in development.
 

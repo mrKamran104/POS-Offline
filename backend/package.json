@@ -1,7 +1,7 @@
 {
   "name": "pos-backend",
   "version": "1.0.0",
-  "description": "Payilo POS API server",
+  "description": "Payilo Pharmacy / Payilo Retail API server",
   "type": "module",
   "main": "server.js",
   "scripts": {

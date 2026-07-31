@@ -20,6 +20,7 @@ import { buildSimpleA4TableHtml } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
+import { getEditionShopFallback } from '@/lib/branding';
 
 export type AgingRow = {
   customerId: string;
@@ -51,7 +52,7 @@ export function AgingOverviewPanel({
   onSelectCustomer,
   showToolbar = true,
 }: AgingOverviewPanelProps) {
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatMoney, formatDate, shopType } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
   const [data, setData] = useState<AgingData | null>(null);
@@ -119,7 +120,7 @@ export function AgingOverviewPanel({
       buildSimpleA4TableHtml({
         title: 'Receivables Aging',
         subtitle: `${isFiltered ? 'Filtered total' : 'Total outstanding'} ${formatMoney(filteredTotals.total)} · Showing ${filteredRows.length}${isFiltered ? ` of ${data.rows.length}` : ''}`,
-        shopName: settings?.companyName || 'Payilo POS',
+        shopName: settings?.companyName || getEditionShopFallback(shopType),
         columns: [
           { key: 'customerName', label: 'Customer' },
           { key: 'phone', label: 'Phone' },

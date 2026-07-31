@@ -9,12 +9,14 @@ export interface AppInfo {
   dbPath?: string;
   /** Build-time DB provider (sqlite | postgresql). */
   dbProvider?: string;
-  /** Build-time shop edition mode: choose | pharmacy | general. */
-  shopTypeMode?: 'choose' | 'pharmacy' | 'general' | string;
-  /** True when build locks edition (pharmacy or general). */
+  /** Build-time shop edition: pharmacy | general. */
+  shopTypeMode?: 'pharmacy' | 'general' | string;
+  /** Always true — edition is locked by the build. */
   shopTypeLocked?: boolean;
-  /** Locked edition when shopTypeLocked is true. */
+  /** Active edition (same as shopTypeMode). */
   shopType?: string;
+  /** Display product name: Payilo Pharmacy | Payilo Retail. */
+  productName?: string;
   /** Node process.platform from Electron (win32 / darwin / linux). */
   platform?: string;
   electronVersion?: string;

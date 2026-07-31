@@ -24,6 +24,7 @@
 
 - Confirm backup before destructive changes
 - Handle passwords in front of customer; do not store secrets in chat
+- For “who changed prices / settings / day close?” → **Audit Log** (detail panel: Details, Changes, Items; times include seconds)
 - Disconnect AnyDesk after session
 
 ---
@@ -31,7 +32,9 @@
 ## Backup folder (app closed)
 
 ```
-%APPDATA%\Payilo POS\
+%APPDATA%\Payilo Pharmacy\
+  or
+%APPDATA%\Payilo Retail\
 ```
 
 | File | Needed? |

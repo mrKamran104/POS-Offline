@@ -19,7 +19,7 @@ Payilo Retail has been **installed and activated** on this PC by your provider. 
 ## Step 1 — Log in
 
 1. Double-click the **Payilo Retail** icon on the desktop
-2. Enter the **email and password** your provider gave you
+2. Enter the **email and password** your provider gave you (eye icon shows/hides the password)
 3. Click **Log in**
 
 | Role | Typical user |
@@ -37,7 +37,7 @@ Complete these on day one:
 
 | # | Task | Where | Done |
 |---|------|-------|------|
-| 1 | Set shop name, logo, receipt layout | **Settings → Invoice Setup** | ☐ |
+| 1 | Confirm shop name, phone, email, address; add **logo** & receipt layout | **Templates** / Invoice Setup | ☐ |
 | 2 | Print a **test receipt** — check paper width (80mm / 58mm) | Invoice Setup → Test print | ☐ |
 | 3 | Add your products (or **CSV Import**) | **Products** | ☐ |
 | 4 | Make a **test sale** | **POS** → Save (F9) | ☐ |

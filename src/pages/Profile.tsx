@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { Label } from '@/components/ui/label';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
@@ -10,6 +11,7 @@ import { Save, Key, Loader2, User, Clock, LogIn } from 'lucide-react';
 import { PageShell, PageScroll } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useSessionClock } from '@/hooks/useSessionClock';
+import { BRAND } from '@/lib/branding';
 import { cn } from '@/lib/utils';
 
 function Panel({
@@ -135,7 +137,7 @@ export default function Profile() {
       <PageTitleBar
         title="My Profile"
         icon={User}
-        subtitle="Account details & password — Payilo POS"
+        subtitle={`Account details & password — ${BRAND.name}`}
       />
 
       {session && (
@@ -227,43 +229,43 @@ export default function Profile() {
           <Panel title="Change password">
             <form onSubmit={handlePasswordChange} className="space-y-3">
               <Field label="Current password">
-                <Input
+                <PasswordInput
                   id="currentPassword"
-                  type="password"
                   value={passwords.currentPassword}
                   onChange={(e) =>
                     setPasswords((prev) => ({ ...prev, currentPassword: e.target.value }))
                   }
                   placeholder="Enter current password"
                   className="h-8 text-sm"
+                  autoComplete="current-password"
                   required
                 />
               </Field>
 
               <Field label="New password" hint="At least 6 characters">
-                <Input
+                <PasswordInput
                   id="newPassword"
-                  type="password"
                   value={passwords.newPassword}
                   onChange={(e) =>
                     setPasswords((prev) => ({ ...prev, newPassword: e.target.value }))
                   }
                   placeholder="New password"
                   className="h-8 text-sm"
+                  autoComplete="new-password"
                   minLength={6}
                 />
               </Field>
 
               <Field label="Confirm password">
-                <Input
+                <PasswordInput
                   id="confirmPassword"
-                  type="password"
                   value={passwords.confirmPassword}
                   onChange={(e) =>
                     setPasswords((prev) => ({ ...prev, confirmPassword: e.target.value }))
                   }
                   placeholder="Confirm new password"
                   className="h-8 text-sm"
+                  autoComplete="new-password"
                   minLength={6}
                 />
               </Field>

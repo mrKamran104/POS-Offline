@@ -45,6 +45,7 @@ import type { DayClose, DayCloseSummary } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { FormFieldTip } from '@/components/FormFieldTip';
+import { getEditionShopFallback } from '@/lib/branding';
 
 function CashField({
   label,
@@ -99,7 +100,7 @@ function Stat({
 
 export default function DayClosePage() {
   const { can, canViewProfit } = usePermissions();
-  const { formatMoney, formatDate, timezone, todayKey, enableDayClose, currency, enableCustomers, enablePurchases, enableSuppliers } = useShopLocale();
+  const { formatMoney, formatDate, timezone, todayKey, enableDayClose, currency, enableCustomers, enablePurchases, enableSuppliers, shopType } = useShopLocale();
   const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
 
@@ -194,7 +195,7 @@ export default function DayClosePage() {
     if (!sheet) return;
     openDailySheetPreview({
       businessDate: date,
-      shopName: settings?.companyName || 'Payilo POS',
+      shopName: settings?.companyName || getEditionShopFallback(shopType),
       address: settings?.address,
       phone: settings?.phone,
       logoUrl,
@@ -265,7 +266,7 @@ export default function DayClosePage() {
         const diff = Number.isFinite(closeSnap) ? closeSnap - expected : null;
         openDailySheetPreview({
           businessDate: closed.businessDate || date,
-          shopName: settings?.companyName || 'Payilo POS',
+          shopName: settings?.companyName || getEditionShopFallback(shopType),
           address: settings?.address,
           phone: settings?.phone,
           logoUrl,

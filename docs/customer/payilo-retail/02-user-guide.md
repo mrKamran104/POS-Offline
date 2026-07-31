@@ -252,7 +252,7 @@ View all bills, search by number/date/customer, reprint any bill.
 | **Purchase Report** | Purchases by date & supplier |
 | **Profit & Loss** | Income vs expenses |
 | **Item Profit** | Profit per product |
-| **Audit Log** | Who changed what |
+| **Audit Log** | Who changed what — select a row for **Details**, field **Changes** (from → to), and line **Items** when available. Times include **seconds**. Day close shows cash/sales snapshot. |
 
 Use date filters. Preview and print from each report.
 
@@ -267,7 +267,7 @@ Use date filters. Preview and print from each report.
 3. **Close the day** — locks totals
 4. Print day-close report
 
-Admin/manager should day-close daily.
+Admin/manager should day-close daily. Close and reopen actions appear in **Audit Log** with the day’s cash and sales figures.
 
 ---
 
@@ -283,7 +283,7 @@ Admin/manager should day-close daily.
 
 **Cashiers** — restrict pages in **Users** (e.g. POS only, no reports).
 
-Change password: **Profile** (click name at bottom of menu).
+Change password: **Profile** (click name at bottom of menu). Password and PIN fields have an **eye icon** to show or hide the value while typing.
 
 ---
 

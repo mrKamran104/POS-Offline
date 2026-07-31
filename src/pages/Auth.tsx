@@ -4,6 +4,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { PasswordInput } from '@/components/ui/password-input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, Shield, Lock } from 'lucide-react';
@@ -13,9 +15,10 @@ import { BRAND } from '@/lib/branding';
 import { getDefaultRoute } from '@/lib/permissions';
 import { notifyError } from '@/lib/notifyError';
 import { DEFAULT_CURRENCY, DEFAULT_TIMEZONE } from '@/lib/shopLocale';
-import { DEFAULT_SHOP_TYPE, normalizeShopType, type ShopType } from '@/lib/shopType';
-import { ShopTypeSelect } from '@/components/setup/ShopTypeSelect';
-import { EditionReadonly } from '@/components/setup/EditionReadonly';
+import { normalizeShopType, type ShopType } from '@/lib/shopType';
+import { resolveBuildEdition } from '@/lib/branding';
+import { useEditionBrand } from '@/hooks/useEditionBrand';
+import { PRINT_FIELD_LIMITS, clampText } from '@/lib/fieldLimits';
 import { z } from 'zod';
 import { cn } from '@/lib/utils';
 
@@ -28,25 +31,47 @@ const setupSchema = z.object({
   email: z.string().email('Please enter a valid email'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
   fullName: z.string().min(1, 'Name is required').max(100),
-  companyName: z.string().min(1, 'Shop name is required').max(120),
+  companyName: z
+    .string()
+    .min(1, 'Shop name is required')
+    .max(PRINT_FIELD_LIMITS.companyName, `Shop name max ${PRINT_FIELD_LIMITS.companyName} characters`),
+  shopEmail: z
+    .string()
+    .max(PRINT_FIELD_LIMITS.email)
+    .refine((v) => !v.trim() || z.string().email().safeParse(v.trim()).success, {
+      message: 'Shop email is not valid',
+    }),
 });
 
 function FormRow({
   label,
   htmlFor,
   children,
+  align = 'center',
+  required = false,
 }: {
   label: string;
   htmlFor: string;
   children: React.ReactNode;
+  align?: 'center' | 'start';
+  required?: boolean;
 }) {
   return (
-    <div className="grid grid-cols-1 items-center gap-1.5 sm:grid-cols-[120px_1fr] sm:gap-2">
+    <div
+      className={cn(
+        'grid grid-cols-1 gap-1.5 sm:grid-cols-[120px_1fr] sm:gap-2',
+        align === 'start' ? 'sm:items-start' : 'items-center'
+      )}
+    >
       <Label
         htmlFor={htmlFor}
-        className="text-left text-xs font-semibold text-foreground/85 sm:text-right"
+        className={cn(
+          'text-left text-xs font-semibold text-foreground/85 sm:text-right',
+          align === 'start' && 'sm:pt-2'
+        )}
       >
         {label}
+        {required ? <span className="text-destructive"> *</span> : null}
       </Label>
       {children}
     </div>
@@ -59,12 +84,18 @@ function LoginWindow({
   footer,
   statusLeft = 'Ready',
   wide = false,
+  brandName = BRAND.name,
+  brandTagline = BRAND.tagline,
+  brandEdition,
 }: {
   title: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
   statusLeft?: string;
   wide?: boolean;
+  brandName?: string;
+  brandTagline?: string;
+  brandEdition?: ShopType | string;
 }) {
   return (
     <div
@@ -78,7 +109,7 @@ function LoginWindow({
         <Lock className="h-3.5 w-3.5 shrink-0 opacity-90" />
         <span className="flex-1 text-sm font-bold truncate">{title}</span>
         <span className="hidden sm:inline text-[10px] font-semibold uppercase tracking-wider opacity-75">
-          {BRAND.name}
+          {brandName}
         </span>
         <div className="flex items-center gap-0.5 ml-1" aria-hidden>
           <span className="h-3.5 w-3.5 rounded-[2px] border border-white/35 bg-white/10" />
@@ -89,12 +120,12 @@ function LoginWindow({
 
       {/* Brand strip */}
       <div className="flex items-center gap-3 border-b border-primary/10 bg-primary/[0.05] px-4 py-3">
-        <BrandLogo variant="mark" className="h-10 w-10 shrink-0" />
+        <BrandLogo variant="mark" edition={brandEdition} className="h-10 w-10 shrink-0" />
         <div className="min-w-0">
           <p className="text-lg font-bold tracking-tight text-primary leading-snug">
-            {BRAND.name}
+            {brandName}
           </p>
-          <p className="mt-0.5 pb-0.5 text-[11px] text-muted-foreground leading-snug">{BRAND.tagline}</p>
+          <p className="mt-0.5 pb-0.5 text-[11px] text-muted-foreground leading-snug">{brandTagline}</p>
         </div>
       </div>
 
@@ -137,13 +168,15 @@ export default function Auth() {
   const [fullName, setFullName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [shopPhone, setShopPhone] = useState('');
-  const [shopType, setShopType] = useState<ShopType>(DEFAULT_SHOP_TYPE);
-  const [shopTypeLocked, setShopTypeLocked] = useState(false);
+  const [shopAddress, setShopAddress] = useState('');
+  const [shopEmail, setShopEmail] = useState('');
+  const [shopType, setShopType] = useState<ShopType>(() => normalizeShopType(resolveBuildEdition()));
   const [setupStep, setSetupStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [adminExists, setAdminExists] = useState<boolean | null>(null);
   const [showSetup, setShowSetup] = useState(false);
+  const editionBrand = useEditionBrand();
 
   useEffect(() => {
     let cancelled = false;
@@ -153,10 +186,10 @@ export default function Auth() {
         const data = await api.adminExists();
         if (cancelled) return;
         setAdminExists(data.adminExists);
-        const locked = Boolean(data.shopTypeLocked);
-        setShopTypeLocked(locked);
-        if (locked && data.shopType) {
+        if (data.shopType) {
           setShopType(normalizeShopType(data.shopType));
+        } else if (data.shopTypeMode) {
+          setShopType(normalizeShopType(data.shopTypeMode));
         }
       } catch {
         // Don't offer first-time setup when the probe fails (admin may already exist).
@@ -255,7 +288,13 @@ export default function Auth() {
       return;
     }
 
-    const validation = setupSchema.safeParse({ email, password, fullName, companyName });
+    const validation = setupSchema.safeParse({
+      email,
+      password,
+      fullName,
+      companyName,
+      shopEmail,
+    });
     if (!validation.success) {
       toast({
         variant: 'destructive',
@@ -271,8 +310,10 @@ export default function Auth() {
         email,
         password,
         fullName,
-        companyName: companyName.trim(),
-        phone: shopPhone.trim(),
+        companyName: clampText('companyName', companyName.trim()),
+        phone: clampText('phone', shopPhone.trim()),
+        address: clampText('address', shopAddress.trim()),
+        shopEmail: clampText('email', shopEmail.trim()),
         currencySymbol: DEFAULT_CURRENCY,
         timezone: DEFAULT_TIMEZONE,
         shopType,
@@ -307,6 +348,9 @@ export default function Auth() {
           title={`Initial Setup — Step ${setupStep} of 2`}
           statusLeft="First-time setup"
           wide
+          brandName={editionBrand.name}
+          brandTagline={editionBrand.tagline}
+          brandEdition={editionBrand.edition}
         >
           <form onSubmit={handleSetup} className="space-y-3">
             <div className="flex gap-1.5 pb-1">
@@ -324,7 +368,7 @@ export default function Auth() {
             {setupStep === 1 && (
               <>
                 <p className="text-xs text-muted-foreground pb-1">Create the shop admin account.</p>
-                <FormRow label="Full Name" htmlFor="fullName">
+                <FormRow label="Full Name" htmlFor="fullName" required>
                   <Input
                     id="fullName"
                     type="text"
@@ -335,7 +379,7 @@ export default function Auth() {
                     className="h-8 text-sm"
                   />
                 </FormRow>
-                <FormRow label="Email" htmlFor="email">
+                <FormRow label="Email" htmlFor="email" required>
                   <Input
                     id="email"
                     type="email"
@@ -347,10 +391,9 @@ export default function Auth() {
                     className="h-8 text-sm"
                   />
                 </FormRow>
-                <FormRow label="Password" htmlFor="password">
-                  <Input
+                <FormRow label="Password" htmlFor="password" required>
+                  <PasswordInput
                     id="password"
-                    type="password"
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -365,16 +408,17 @@ export default function Auth() {
             {setupStep === 2 && (
               <>
                 <p className="text-xs text-muted-foreground pb-1">
-                  Shop name appears on receipts. Admin can edit later in Templates / Settings.
+                  These appear on receipts. Logo and more options are in Templates after setup.
                 </p>
-                <FormRow label="Shop Name" htmlFor="companyName">
+                <FormRow label="Shop Name" htmlFor="companyName" required>
                   <Input
                     id="companyName"
                     type="text"
                     placeholder="e.g. Your Shop Name"
                     value={companyName}
-                    onChange={(e) => setCompanyName(e.target.value)}
+                    onChange={(e) => setCompanyName(clampText('companyName', e.target.value))}
                     required
+                    maxLength={PRINT_FIELD_LIMITS.companyName}
                     className="h-8 text-sm"
                   />
                 </FormRow>
@@ -384,20 +428,34 @@ export default function Auth() {
                     type="text"
                     placeholder="Optional"
                     value={shopPhone}
-                    onChange={(e) => setShopPhone(e.target.value)}
+                    onChange={(e) => setShopPhone(clampText('phone', e.target.value))}
+                    maxLength={PRINT_FIELD_LIMITS.phone}
                     className="h-8 text-sm"
                   />
                 </FormRow>
-                <div className="space-y-1.5 pt-1">
-                  <Label htmlFor="shopEdition" className="text-xs font-semibold text-foreground/85">
-                    Shop type
-                  </Label>
-                  {shopTypeLocked ? (
-                    <EditionReadonly id="shopEdition" shopType={shopType} />
-                  ) : (
-                    <ShopTypeSelect id="shopEdition" value={shopType} onValueChange={setShopType} />
-                  )}
-                </div>
+                <FormRow label="Shop email" htmlFor="shopEmail">
+                  <Input
+                    id="shopEmail"
+                    type="email"
+                    placeholder="Optional — shop@email.com"
+                    value={shopEmail}
+                    onChange={(e) => setShopEmail(clampText('email', e.target.value))}
+                    maxLength={PRINT_FIELD_LIMITS.email}
+                    autoComplete="off"
+                    className="h-8 text-sm"
+                  />
+                </FormRow>
+                <FormRow label="Address" htmlFor="shopAddress" align="start">
+                  <Textarea
+                    id="shopAddress"
+                    rows={2}
+                    placeholder="Optional — shop address"
+                    value={shopAddress}
+                    onChange={(e) => setShopAddress(clampText('address', e.target.value))}
+                    maxLength={PRINT_FIELD_LIMITS.address}
+                    className="min-h-[56px] resize-none text-sm"
+                  />
+                </FormRow>
               </>
             )}
 
@@ -435,6 +493,9 @@ export default function Auth() {
       <LoginWindow
         title="User Login"
         statusLeft="Secure login"
+        brandName={editionBrand.name}
+        brandTagline={editionBrand.tagline}
+        brandEdition={editionBrand.edition}
         footer={
           adminExists === false ? (
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -462,9 +523,8 @@ export default function Auth() {
             />
           </FormRow>
           <FormRow label="Password" htmlFor="password">
-            <Input
+            <PasswordInput
               id="password"
-              type="password"
               placeholder="••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}

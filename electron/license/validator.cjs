@@ -113,7 +113,7 @@ async function evaluateLicense(_userDataDir, deviceInfo, stored) {
       valid: false,
       locked: true,
       requiresOnline: true,
-      message: 'Enter your license key to activate Payilo POS.',
+      message: `Enter your license key to activate ${require('../editionBrand.cjs').getEditionProductName(process.env.SHOP_TYPE)}.`,
     };
   }
 

@@ -27,6 +27,15 @@ import {
   invoiceLineNetRevenue,
   prorateBillDiscount,
 } from './reportHelpers.js';
+import { collectChanges, withChangesMeta, changesSummarySuffix } from './auditDiff.js';
+import { dayCloseMetaFromRow } from './dayCloseAudit.js';
+import {
+  expenseAuditMeta,
+  quotationAuditMeta,
+  paymentAuditMeta,
+  productAuditMeta,
+  invoiceAuditMeta,
+} from './auditMeta.js';
 import {
   resolveUnitsPerPack,
   productTabletsAvailable,
@@ -967,6 +976,11 @@ export function registerAbuzarRoutes(app, {
           entity: 'purchase_return',
           entityId: req.params.id,
           summary: `Deleted purchase return ${row.return_number}`,
+          meta: {
+            returnNumber: row.return_number,
+            supplierName: row.supplier_name,
+            total: row.total,
+          },
         });
         res.json({ message: 'Purchase return deleted and stock restored' });
       } catch (error) {
@@ -1188,7 +1202,15 @@ export function registerAbuzarRoutes(app, {
         entity: 'supplier_payment',
         entityId: id,
         summary: `Supplier payment ${paymentNumber} to ${supplier.name}: ${amt} (${payMethod})`,
-        meta: { amount: amt, method: payMethod, allocations },
+        meta: {
+          ...paymentAuditMeta({
+            paymentNumber,
+            partyName: supplier.name,
+            amount: amt,
+            method: payMethod,
+          }),
+          allocations,
+        },
       });
       res.status(201).json(mapSupplierPayment(payment));
     } catch (error) {
@@ -1454,6 +1476,13 @@ export function registerAbuzarRoutes(app, {
           entity: 'stock_adjustment',
           entityId: req.params.id,
           summary: `Deleted stock adjust ${row.adjustment_number}`,
+          meta: {
+            adjustmentNumber: row.adjustment_number,
+            productName: row.product_name,
+            reason: row.reason,
+            quantity: row.quantity_delta,
+            looseQty: row.loose_qty_delta,
+          },
         });
         res.json({ message: 'Adjustment deleted and stock reversed', product });
       } catch (error) {
@@ -1590,6 +1619,7 @@ export function registerAbuzarRoutes(app, {
         entity: 'expense',
         entityId: id,
         summary: `Expense ${expenseNumber}: ${cat} ${amt}`,
+        meta: expenseAuditMeta(created),
       });
       res.status(201).json(mapExpense(created));
     } catch (error) {
@@ -1635,11 +1665,30 @@ export function registerAbuzarRoutes(app, {
         expense_date: date,
         notes: noteVal,
       });
+      const expenseChanges = collectChanges(
+        {
+          category: existing.category,
+          description: existing.description,
+          amount: existing.amount,
+          method: existing.method,
+          expenseDate: existing.expense_date,
+          notes: existing.notes,
+        },
+        {
+          category: cat,
+          description: desc,
+          amount: amt,
+          method: payMethod,
+          expenseDate: date,
+          notes: noteVal,
+        }
+      );
       await writeAudit(req, {
         action: 'update',
         entity: 'expense',
         entityId: req.params.id,
-        summary: `Updated expense ${existing.expense_number}`,
+        summary: `Updated expense ${existing.expense_number}${changesSummarySuffix(expenseChanges)}`,
+        meta: withChangesMeta(undefined, expenseChanges),
       });
       res.json(mapExpense(updated));
     } catch (error) {
@@ -1662,6 +1711,7 @@ export function registerAbuzarRoutes(app, {
         entity: 'expense',
         entityId: req.params.id,
         summary: `Deleted expense ${row.expense_number}`,
+        meta: expenseAuditMeta(row),
       });
       res.json({ message: 'Expense deleted', expenseDate: row.expense_date });
     } catch (error) {
@@ -1765,6 +1815,7 @@ export function registerAbuzarRoutes(app, {
         entity: 'quotation',
         entityId: id,
         summary: `Quotation ${quotationNumber}`,
+        meta: quotationAuditMeta(created),
       });
       res.status(201).json(mapQuotation(created, req.perms));
     } catch (error) {
@@ -1795,6 +1846,9 @@ export function registerAbuzarRoutes(app, {
           entity: 'quotation',
           entityId: req.params.id,
           summary: `Cancelled quotation ${existing.quotation_number}`,
+          meta: withChangesMeta(undefined, [
+            { field: 'status', from: existing.status, to: 'cancelled' },
+          ]),
         });
         return res.json(mapQuotation(cancelled, req.perms));
       }
@@ -1837,11 +1891,32 @@ export function registerAbuzarRoutes(app, {
         total: tot,
         notes: notes !== undefined ? notes || null : existing.notes,
       });
+      const quotationChanges = collectChanges(
+        {
+          customerName: existing.customer_name,
+          subtotal: existing.subtotal,
+          discount: existing.discount,
+          tax: existing.tax,
+          total: existing.total,
+          notes: existing.notes,
+          itemCount: JSON.parse(existing.items || '[]').length,
+        },
+        {
+          customerName: updated.customer_name,
+          subtotal: updated.subtotal,
+          discount: updated.discount,
+          tax: updated.tax,
+          total: updated.total,
+          notes: updated.notes,
+          itemCount: items.length,
+        }
+      );
       await writeAudit(req, {
         action: 'update',
         entity: 'quotation',
         entityId: req.params.id,
-        summary: `Updated quotation ${existing.quotation_number}`,
+        summary: `Updated quotation ${existing.quotation_number}${changesSummarySuffix(quotationChanges)}`,
+        meta: withChangesMeta(undefined, quotationChanges),
       });
       res.json(mapQuotation(updated, req.perms));
     } catch (error) {
@@ -1867,6 +1942,7 @@ export function registerAbuzarRoutes(app, {
         entity: 'quotation',
         entityId: req.params.id,
         summary: `Deleted quotation ${existing.quotation_number}`,
+        meta: quotationAuditMeta(existing),
       });
       res.json({ message: 'Quotation deleted' });
     } catch (error) {
@@ -1890,6 +1966,7 @@ export function registerAbuzarRoutes(app, {
       const changed = await stockService.transaction(async (ops) => {
         const tx = ops.client;
         let count = 0;
+        const priceChanges = [];
         for (const u of updates) {
           if (!u.productId) continue;
           const product = await tx.products.findUnique({ where: { id: u.productId } });
@@ -1915,22 +1992,43 @@ export function registerAbuzarRoutes(app, {
             throw new Error('Prices cannot be negative');
           }
 
+          const itemChanges = collectChanges(
+            {
+              costPrice: product.cost_price,
+              sellingPrice: product.selling_price,
+              wholesalePrice: product.wholesale_price,
+            },
+            {
+              costPrice: cost,
+              sellingPrice: sell,
+              wholesalePrice: wholesale,
+            }
+          );
+          if (!itemChanges.length) continue;
+
           await tx.products.update({
             where: { id: u.productId },
             data: { cost_price: cost, selling_price: sell, wholesale_price: wholesale, updated_at: nowSqlText() },
           });
           count += 1;
+          for (const c of itemChanges) {
+            priceChanges.push({
+              field: `${product.sku || product.name}.${c.field}`,
+              from: c.from,
+              to: c.to,
+            });
+          }
         }
-        return count;
+        return { count, priceChanges };
       });
       await writeAudit(req, {
         action: 'update',
         entity: 'price_list',
         entityId: null,
-        summary: `Updated price list (${changed} item(s))`,
-        meta: { changed },
+        summary: `Updated price list (${changed.count} item(s))${changesSummarySuffix(changed.priceChanges)}`,
+        meta: withChangesMeta({ changed: changed.count }, changed.priceChanges),
       });
-      res.json({ message: `Updated ${changed} item(s)`, changed });
+      res.json({ message: `Updated ${changed.count} item(s)`, changed: changed.count });
     } catch (error) {
       const status = /negative|Invalid price/i.test(error.message || '') ? 400 : 500;
       res.status(status).json({ error: error.message });
@@ -2602,29 +2700,91 @@ export function registerAbuzarRoutes(app, {
         return Object.keys(rest).length ? rest : null;
       };
 
+      // Older day_close audits stored no meta — fill from day_closes row when still present.
+      const dayCloseIds = [
+        ...new Set(
+          rows
+            .filter((r) => r.entity === 'day_close' && r.entity_id && (!r.meta || r.meta === ''))
+            .map((r) => r.entity_id)
+        ),
+      ];
+      const dayCloseById = new Map();
+      if (salesRepository && dayCloseIds.length) {
+        await Promise.all(
+          dayCloseIds.map(async (id) => {
+            try {
+              const row = await salesRepository.getDayCloseById(id);
+              if (row) dayCloseById.set(id, row);
+            } catch {
+              /* ignore */
+            }
+          })
+        );
+      }
+
+      const enrichEmptyMeta = async (r, meta) => {
+        if (meta && typeof meta === 'object' && Object.keys(meta).length > 0) return meta;
+        if (!r.entity_id) return meta;
+        try {
+          if (r.entity === 'day_close' && dayCloseById.has(r.entity_id)) {
+            return dayCloseMetaFromRow(dayCloseById.get(r.entity_id));
+          }
+          if (r.entity === 'invoice' && salesRepository?.getInvoice) {
+            const inv = await salesRepository.getInvoice(r.entity_id);
+            if (inv) {
+              return invoiceAuditMeta({
+                invoiceNumber: inv.invoice_number,
+                customerName: inv.customer_name,
+                paymentMethod: inv.payment_method,
+                subtotal: inv.subtotal,
+                discount: inv.discount,
+                tax: inv.tax,
+                total: inv.total,
+                profit: inv.profit,
+                notes: inv.notes,
+              });
+            }
+          }
+          if (r.entity === 'product' && productsRepository?.getById) {
+            const p = await productsRepository.getById(r.entity_id);
+            if (p) return productAuditMeta(p);
+          }
+          if (r.entity === 'customer' && customerCredit?.repo?.getById) {
+            /* skip — customerCredit shape varies */
+          }
+        } catch {
+          /* ignore enrichment errors */
+        }
+        return meta;
+      };
+
+      const mappedRows = [];
+      for (const r of rows) {
+        let meta = null;
+        try {
+          meta = r.meta ? JSON.parse(r.meta) : null;
+        } catch {
+          meta = null;
+        }
+        meta = await enrichEmptyMeta(r, meta);
+        mappedRows.push({
+          id: r.id,
+          createdAt: r.created_at,
+          userId: r.user_id,
+          userName: r.user_name || '',
+          action: r.action,
+          entity: r.entity,
+          entityId: r.entity_id,
+          summary: r.summary,
+          meta: redactMeta(meta),
+        });
+      }
+
       res.json({
         from,
         to,
-        rows: rows.map((r) => {
-          let meta = null;
-          try {
-            meta = r.meta ? JSON.parse(r.meta) : null;
-          } catch {
-            meta = null;
-          }
-          return {
-            id: r.id,
-            createdAt: r.created_at,
-            userId: r.user_id,
-            userName: r.user_name || '',
-            action: r.action,
-            entity: r.entity,
-            entityId: r.entity_id,
-            summary: r.summary,
-            meta: redactMeta(meta),
-          };
-        }),
-        count: rows.length,
+        rows: mappedRows,
+        count: mappedRows.length,
         total,
         limit,
         offset,

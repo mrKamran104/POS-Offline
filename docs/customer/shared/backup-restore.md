@@ -1,18 +1,19 @@
 # Backup & Restore
 
-**For Payilo Retail and Payilo Pharmacy · Close the app before copying files**
+**For Payilo Pharmacy and Payilo Retail · Close the app before copying files**
 
 ---
 
 ## Where is data stored?
 
-Shop data is **not** in the install folder — it lives on the Windows PC:
+Shop data is **not** in the install folder — it lives on the Windows PC. The folder name matches your edition:
 
-```
-C:\Users\<username>\AppData\Roaming\Payilo POS\
-```
+| Edition | Folder |
+|---------|--------|
+| **Payilo Pharmacy** | `C:\Users\<username>\AppData\Roaming\Payilo Pharmacy\` |
+| **Payilo Retail** | `C:\Users\<username>\AppData\Roaming\Payilo Retail\` |
 
-Shortcut: `%APPDATA%\Payilo POS`
+Shortcuts: `%APPDATA%\Payilo Pharmacy` or `%APPDATA%\Payilo Retail`
 
 In the app: **Settings → Software info → Data folder** (opens the folder).
 
@@ -53,7 +54,7 @@ With all files, you may avoid re-activating the license after reinstall on the s
 ## How to back up
 
 1. **Fully close** the app (exit from tray too)
-2. Copy `%APPDATA%\Payilo POS\` folder  
+2. Copy `%APPDATA%\Payilo Pharmacy\` or `%APPDATA%\Payilo Retail\`  
    Or minimum: `pos.db` + `logos\` + `license.enc` + `device-id.json`
 3. Save to USB, external drive, or cloud
 4. **Back up regularly** — daily or weekly
@@ -68,9 +69,9 @@ If Windows is replaced or the PC fails, your provider will reinstall the softwar
 
 General steps (provider-assisted):
 
-1. Reinstall Payilo Retail or Payilo Pharmacy
+1. Reinstall the same edition (Payilo Pharmacy or Payilo Retail)
 2. Close app once (creates data folder)
-3. Paste backup files into `%APPDATA%\Payilo POS\`
+3. Paste backup files into that edition’s `%APPDATA%\…` folder
 4. Open app — data should return
 5. If license error: **Settings → License → Validate online**
 

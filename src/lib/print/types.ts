@@ -1,4 +1,5 @@
 import { normalizeShopType, defaultShowBatchExpiry, getShopTypeDefaults, type ShopType } from '@/lib/shopType';
+import { resolveBuildEdition } from '@/lib/branding';
 import { normalizeDiscountMode, type DiscountInputMode } from '@/lib/discount';
 
 export type { DiscountInputMode };
@@ -99,8 +100,8 @@ export interface PrintTemplateConfig {
 export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   currencySymbol: 'Rs',
   timezone: 'Asia/Karachi',
-  shopType: 'general',
-  showBatchExpiry: false,
+  shopType: resolveBuildEdition(),
+  showBatchExpiry: defaultShowBatchExpiry(resolveBuildEdition()),
   lowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
   enableDayClose: true,
   enableSuppliers: true,

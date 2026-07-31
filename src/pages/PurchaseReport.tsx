@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils';
 import type { StockInsights } from '@/lib/stockInsights';
 import { purchaseSuggestionLabel } from '@/lib/stockInsights';
 import { formatLooseStockDisplay } from '@/lib/looseStock';
+import { getEditionShopFallback } from '@/lib/branding';
 
 type LineItem = {
   productName?: string;
@@ -139,7 +140,7 @@ function formatExpiry(formatDate: (v: string, m?: 'short' | 'date') => string, r
 export default function PurchaseReport() {
   useEnsurePOSData('suppliers');
   const { suppliers } = usePOS();
-  const { formatMoney, formatDate, showBatchExpiry, todayKey, monthStartKey, timezone } =
+  const { formatMoney, formatDate, showBatchExpiry, todayKey, monthStartKey, timezone, shopType } =
     useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -262,7 +263,7 @@ export default function PurchaseReport() {
           subtitle: capped
             ? `Showing ${shown} of ${total} item(s) · low / out / expiring`
             : `${shown} item(s) · low / out / expiring`,
-          shopName: settings?.companyName || 'Payilo POS',
+          shopName: settings?.companyName || getEditionShopFallback(shopType),
           columns: [
             { key: 'name', label: 'Item' },
             { key: 'sku', label: 'SKU' },
@@ -290,7 +291,7 @@ export default function PurchaseReport() {
         buildSimpleA4TableHtml({
           title: 'Purchase Report',
           subtitle: `${from || '…'} → ${to || '…'} · ${data.totals.count} bills · ${formatMoney(data.totals.total)}`,
-          shopName: settings?.companyName || 'Payilo POS',
+          shopName: settings?.companyName || getEditionShopFallback(shopType),
           columns: [
             { key: 'purchaseNumber', label: 'Bill #' },
             { key: 'supplierName', label: 'Supplier' },
@@ -314,7 +315,7 @@ export default function PurchaseReport() {
         buildSimpleA4TableHtml({
           title: 'Purchase Returns Report',
           subtitle: `${from || '…'} → ${to || '…'} · ${returnsData.totals.count} returns · ${formatMoney(returnsData.totals.total)}`,
-          shopName: settings?.companyName || 'Payilo POS',
+          shopName: settings?.companyName || getEditionShopFallback(shopType),
           columns: [
             { key: 'returnNumber', label: 'Return #' },
             { key: 'purchaseNumber', label: 'Bill #' },

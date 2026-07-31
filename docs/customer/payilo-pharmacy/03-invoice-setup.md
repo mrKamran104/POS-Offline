@@ -39,6 +39,8 @@ Save after each change. Always run a **test print** before going live at the cou
 
 At the top of Invoice Setup, fill in your pharmacy information:
 
+> If you used **Setup Shop** on first run, name / phone / shop email / address may already be filled. Upload the **logo** here (not during Setup Shop).
+
 | Field | What to enter |
 |-------|---------------|
 | **Company name** | Your medical store name |

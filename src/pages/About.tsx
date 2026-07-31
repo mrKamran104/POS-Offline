@@ -2,14 +2,8 @@ import { Button } from '@/components/ui/button';
 import { DeveloperFooter } from '@/components/DeveloperFooter';
 import { PageShell, PageScroll } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
-import {
-  DEVELOPER,
-  PAYILO_LOGO,
-  PRODUCT,
-  SOFTWARE_ABOUT,
-  SOFTWARE_FEATURES,
-  SOFTWARE_HIGHLIGHTS,
-} from '@/lib/aboutMeta';
+import { DEVELOPER, PAYILO_LOGO, SOFTWARE_FEATURES, SOFTWARE_HIGHLIGHTS } from '@/lib/aboutMeta';
+import { useEditionBrand } from '@/hooks/useEditionBrand';
 import {
   ShoppingCart,
   Package,
@@ -45,13 +39,15 @@ function Panel({
 }
 
 export default function About() {
+  const brand = useEditionBrand();
+
   return (
     <div className="relative min-h-0 flex-1 flex flex-col pb-14">
       <PageShell fillViewport>
         <PageTitleBar
           title="About"
           icon={Info}
-          subtitle={`${PRODUCT.name} · ${PRODUCT.tagline}`}
+          subtitle={`${brand.name} · ${brand.aboutTagline}`}
         />
 
         <PageScroll>
@@ -61,17 +57,17 @@ export default function About() {
                 <div className="flex h-16 w-[200px] shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-background/80 px-3 py-2 shadow-sm sm:h-[72px] sm:w-[240px]">
                   <img
                     src={PAYILO_LOGO}
-                    alt={PRODUCT.name}
+                    alt={brand.name}
                     className="h-full w-full object-contain object-center"
                   />
                 </div>
                 <div className="min-w-0 flex-1 text-center sm:text-left">
                   <p className="text-xl font-black tracking-tight text-foreground sm:text-2xl">
-                    {PRODUCT.name}
+                    {brand.name}
                   </p>
-                  <p className="mt-1 text-sm font-medium text-primary">{PRODUCT.tagline}</p>
+                  <p className="mt-1 text-sm font-medium text-primary">{brand.aboutTagline}</p>
                   <p className="mt-2.5 max-w-2xl text-[12px] leading-relaxed text-muted-foreground">
-                    {SOFTWARE_ABOUT}
+                    {brand.aboutBlurb}
                   </p>
                   <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 sm:justify-start">
                     {SOFTWARE_HIGHLIGHTS.map((chip) => (
@@ -114,7 +110,7 @@ export default function About() {
             <Panel title="Support">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 max-w-2xl space-y-1.5 text-xs leading-relaxed text-muted-foreground">
-                  <p className="font-medium text-foreground/90">{DEVELOPER.shortBio}</p>
+                  <p className="font-medium text-foreground/90">{brand.shortBio}</p>
                   <p>{DEVELOPER.supportLine}</p>
                   <p className="text-[11px]">
                     Website:{' '}

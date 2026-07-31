@@ -12,7 +12,7 @@ import {
 /**
  * Prisma's SQLite connector treats everything after `file:` as a raw filesystem
  * path, so it must NOT be percent-encoded. Electron user data folders contain a
- * space ("Payilo POS"), which a real file:// URL would encode as %20 and Prisma
+ * space ("Payilo Pharmacy" / "Payilo Retail"), which a real file:// URL would encode as %20 and Prisma
  * would then fail to open (SQLite error 14).
  */
 export function sqliteDatasourceUrl(dbPath) {

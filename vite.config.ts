@@ -17,10 +17,19 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, repoRoot, '');
   const origin = siteOrigin(env);
   const ogImage = origin ? `${origin}/PayiloLogo.jpg` : '/PayiloLogo.jpg';
+  const shopTypeRaw = (env.SHOP_TYPE || env.VITE_SHOP_TYPE || 'pharmacy').trim().toLowerCase();
+  const shopType =
+    shopTypeRaw === 'general' || shopTypeRaw === 'retail' ? 'general' : 'pharmacy';
+  const productName = shopType === 'general' ? 'Payilo Retail' : 'Payilo Pharmacy';
+  const productTagline =
+    shopType === 'general' ? 'Smart billing for every shop' : 'Smart Billing for Pharmacies';
 
   return {
     envDir: repoRoot,
     publicDir: path.join(repoRoot, 'public'),
+    define: {
+      'import.meta.env.VITE_SHOP_TYPE': JSON.stringify(shopType),
+    },
     server: {
       host: '::',
       port: 8080,
@@ -41,7 +50,11 @@ export default defineConfig(({ mode }) => {
       {
         name: 'html-branding-meta',
         transformIndexHtml(html: string) {
-          return html.replaceAll('%SITE_URL%', origin).replaceAll('%OG_IMAGE%', ogImage);
+          return html
+            .replaceAll('%SITE_URL%', origin)
+            .replaceAll('%OG_IMAGE%', ogImage)
+            .replaceAll('%PRODUCT_NAME%', productName)
+            .replaceAll('%PRODUCT_TAGLINE%', productTagline);
         },
       },
     ],

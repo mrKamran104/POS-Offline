@@ -1,7 +1,7 @@
 {
-  "name": "Payilo POS",
+  "name": "Payilo Pharmacy",
   "short_name": "Payilo",
-  "description": "Smart billing and sales management for shops",
+  "description": "Medical store billing and inventory",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

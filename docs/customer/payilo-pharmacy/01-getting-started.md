@@ -19,7 +19,7 @@ Payilo Pharmacy has been **installed and activated** on this PC by your provider
 ## Step 1 — Log in
 
 1. Double-click the **Payilo Pharmacy** icon on the desktop
-2. Enter the **email and password** your provider gave you
+2. Enter the **email and password** your provider gave you (eye icon shows/hides the password)
 3. Click **Log in**
 
 | Role | Typical user |
@@ -35,7 +35,7 @@ Payilo Pharmacy has been **installed and activated** on this PC by your provider
 
 | # | Task | Where | Done |
 |---|------|-------|------|
-| 1 | Set pharmacy name, logo, receipt layout | **Settings → Invoice Setup** | ☐ |
+| 1 | Confirm pharmacy name, phone, email, address; add **logo** & receipt layout | **Templates** / Invoice Setup | ☐ |
 | 2 | Print **test receipt** — confirm batch & expiry show | Invoice Setup | ☐ |
 | 3 | Set **Manager PIN** | **Settings** | ☐ |
 | 4 | Add medicines with **batch & expiry** | **Products** | ☐ |

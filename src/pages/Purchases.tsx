@@ -81,6 +81,7 @@ import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { formatProductStockLabel, looseQtyInputTitle, usesLooseQtyColumn } from '@/lib/looseStock';
 import { LooseTableHead } from '@/components/UnitQtyColumnHeaders';
+import { getEditionShopFallback } from '@/lib/branding';
 
 const HISTORY_PAGE_SIZE = 50;
 
@@ -133,7 +134,7 @@ export default function Purchases() {
   const { suppliers, purchases, addPurchase, deletePurchase, mergeProducts } = usePOS();
   const { can, canAccessPage, canViewCostPrice } = usePermissions();
   const { isAdmin } = useAuth();
-  const { formatMoney, formatDate, showBatchExpiry, timezone, currency, discountMode, todayKey, subDaysFromKey, nowParts } =
+  const { formatMoney, formatDate, showBatchExpiry, timezone, currency, discountMode, todayKey, subDaysFromKey, nowParts, shopType } =
     useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { settings: printSettings } = usePrintAssets();
@@ -807,7 +808,7 @@ export default function Purchases() {
       buildSimpleA4TableHtml({
         title: 'Purchase Bill',
         subtitle: `${p.purchaseNumber} · ${p.supplierName} · ${formatDate(p.createdAt, 'short')} · ${status}`,
-        shopName: printSettings?.companyName || 'Payilo POS',
+        shopName: printSettings?.companyName || getEditionShopFallback(shopType),
         fileStem: 'Purchase-Bill',
         fileId: p.purchaseNumber,
         timezone,

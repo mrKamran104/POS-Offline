@@ -35,6 +35,7 @@ import { StockInsightsPanel } from '@/components/stock/StockInsightsPanel';
 import { ExpiryLossReportPanel } from '@/components/stock/ExpiryLossReportPanel';
 import type { StockInsights } from '@/lib/stockInsights';
 import { cn } from '@/lib/utils';
+import { getEditionShopFallback } from '@/lib/branding';
 
 function formatStockReportQty(strips: number, loose: number, pack: number, unit = 'Pcs'): string {
   const s = Math.max(0, Math.floor(strips));
@@ -148,7 +149,7 @@ function parseDaysParam(raw: string | null, fallback: number): number {
 
 export default function StockReport() {
   const { canViewCostPrice } = usePermissions();
-  const { formatMoney, formatDate, showBatchExpiry, expiryWarnDays, todayKey, monthStartKey, timezone } =
+  const { formatMoney, formatDate, showBatchExpiry, expiryWarnDays, todayKey, monthStartKey, timezone, shopType } =
     useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -405,7 +406,7 @@ export default function StockReport() {
           subtitle: `Filter: ${filter}${
             filter === 'dead' ? ` (${deadDays}d)` : filter === 'expiring' ? ` (${expiryDays}d)` : ''
           } · ${filteredInventory.length} items`,
-          shopName: settings?.companyName || 'Payilo POS',
+          shopName: settings?.companyName || getEditionShopFallback(shopType),
           columns: cols,
           rows: filteredInventory.map((r) => ({
             name: r.name,
@@ -436,7 +437,7 @@ export default function StockReport() {
       buildSimpleA4TableHtml({
         title: 'Stock Ledger',
         subtitle: `${ledger.product.name} (${ledger.product.sku || '—'}) · ${ledgerFrom || '…'} → ${ledgerTo || '…'}`,
-        shopName: settings?.companyName || 'Payilo POS',
+        shopName: settings?.companyName || getEditionShopFallback(shopType),
         columns: [
           { key: 'at', label: 'Date' },
           { key: 'type', label: 'Type' },

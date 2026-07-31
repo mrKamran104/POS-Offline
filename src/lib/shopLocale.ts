@@ -197,7 +197,7 @@ export function isShopThisWeek(
   return key >= weekStart && key <= todayKey;
 }
 
-export type ShopDateStyle = 'short' | 'medium' | 'long' | 'date' | 'time' | 'datetime';
+export type ShopDateStyle = 'short' | 'medium' | 'long' | 'date' | 'time' | 'datetime' | 'datetimeSeconds';
 
 const DATE_STYLE_PRESETS: Record<ShopDateStyle, Intl.DateTimeFormatOptions> = {
   /** Date only — expiry, due dates, list columns */
@@ -207,6 +207,16 @@ const DATE_STYLE_PRESETS: Record<ShopDateStyle, Intl.DateTimeFormatOptions> = {
   date: { day: '2-digit', month: 'short', year: 'numeric' },
   time: { hour: 'numeric', minute: '2-digit', hour12: true },
   datetime: { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true },
+  /** Audit trail — seconds so same-minute events stay ordered on screen */
+  datetimeSeconds: {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  },
 };
 
 export function formatShopDate(

@@ -41,6 +41,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { BrandHeader } from '@/components/BrandLogo';
+import { useEditionBrand } from '@/hooks/useEditionBrand';
 import {
   readSidebarCollapsed,
   sidebarWidthPx,
@@ -185,6 +186,7 @@ function NavContent({
 }: NavContentProps) {
   const session = useSessionClock(loginAt, 30_000);
   const displayName = user?.fullName || user?.email || 'User';
+  const { edition } = useEditionBrand();
 
   return (
     <>
@@ -195,6 +197,7 @@ function NavContent({
         )}
       >
         <BrandHeader
+          edition={edition}
           showTitle={!collapsed}
           showTagline={!collapsed}
           className={collapsed ? 'justify-center' : undefined}
@@ -408,6 +411,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const enablePurchases = mergePrintTemplate(invoiceSettings.templateConfig).enablePurchases;
   const enableCustomers = mergePrintTemplate(invoiceSettings.templateConfig).enableCustomers;
   const enableQuotations = mergePrintTemplate(invoiceSettings.templateConfig).enableQuotations;
+  const { edition } = useEditionBrand();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
 
@@ -524,6 +528,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           )}
         >
           <BrandHeader
+            edition={edition}
             className="min-w-0 flex-1"
             titleClassName="text-base text-primary sm:text-lg"
           />

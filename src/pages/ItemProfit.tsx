@@ -31,6 +31,7 @@ import { buildSimpleA4TableHtml } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { rowsToCsv, todayCsvStamp } from '@/lib/csvExport';
 import { formatLooseStockDisplay } from '@/lib/looseStock';
+import { getEditionShopFallback } from '@/lib/branding';
 
 type ItemRow = {
   productId?: string;
@@ -75,7 +76,7 @@ function marginPct(profit: number | undefined, revenue: number): string {
 
 export default function ItemProfit() {
   const { canViewProfit } = usePermissions();
-  const { formatMoney, todayKey: shopToday, monthStartKey, timezone, taxEnabled } = useShopLocale();
+  const { formatMoney, todayKey: shopToday, monthStartKey, timezone, taxEnabled, shopType } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
   const [from, setFrom] = useState(() => monthStartKey());
@@ -162,7 +163,7 @@ export default function ItemProfit() {
         subtitle: `${from} → ${to}${categoryFilter ? ` · ${categoryFilter}` : ''} · Revenue is ${
           taxEnabled ? 'ex-tax, ' : ''
         }after line discount`,
-        shopName: settings?.companyName || 'Payilo POS',
+        shopName: settings?.companyName || getEditionShopFallback(shopType),
         columns,
         rows: displayRows.map((r) => ({
           productName: r.productName,

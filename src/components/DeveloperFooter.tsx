@@ -1,5 +1,7 @@
 import { ExternalLink, Globe } from 'lucide-react';
-import { DEVELOPER, PRODUCT } from '@/lib/aboutMeta';
+import { DEVELOPER } from '@/lib/aboutMeta';
+import { BRAND_WEBSITE } from '@/lib/branding';
+import { useEditionBrand } from '@/hooks/useEditionBrand';
 
 type DeveloperFooterProps = {
   /** Offset for main app sidebar (About page). */
@@ -10,6 +12,7 @@ type DeveloperFooterProps = {
 
 export function DeveloperFooter({ withSidebar = false, fixed = true }: DeveloperFooterProps) {
   const year = new Date().getFullYear();
+  const { name } = useEditionBrand();
 
   const positionClass = fixed
     ? `fixed bottom-0 left-0 right-0 z-30${withSidebar ? ' md:left-[var(--app-sidebar-w,220px)]' : ''}`
@@ -22,13 +25,13 @@ export function DeveloperFooter({ withSidebar = false, fixed = true }: Developer
       <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-1.5 px-4 py-1.5 sm:flex-row sm:gap-2 md:px-8">
         <p className="text-center text-[11px] leading-snug text-muted-foreground sm:text-left">
           © {year}{' '}
-          <span className="font-semibold text-foreground/80">{PRODUCT.name}</span>
+          <span className="font-semibold text-foreground/80">{name}</span>
           <span className="mx-1.5 text-border">·</span>
           All rights reserved
         </p>
 
         <a
-          href={PRODUCT.website}
+          href={BRAND_WEBSITE}
           target="_blank"
           rel="noopener noreferrer"
           className="group inline-flex items-center gap-1.5 rounded-md border border-primary/20 bg-background/80 px-2.5 py-1 text-[11px] font-medium leading-none text-primary transition-colors hover:border-primary/40 hover:bg-primary/10"

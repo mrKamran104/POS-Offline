@@ -20,6 +20,7 @@ import {
 import { cn } from '@/lib/utils';
 import { isProductOutOfStock } from '@/lib/looseStock';
 import type { Product, ProductBatch } from '@/types/pos';
+import { getEditionShopFallback } from '@/lib/branding';
 
 function formatExpiryLabel(expiryDate?: string | null): string {
   if (!expiryDate) return '';
@@ -238,7 +239,7 @@ export function LabelsPanel() {
       setPreviewHtml(
         buildThermalLabelsHtml(
           expanded,
-          settings?.companyName?.trim() || 'Payilo POS',
+          settings?.companyName?.trim() || getEditionShopFallback(shopType),
           paperWidth
         )
       );

@@ -6,6 +6,7 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { getEditionProductName } = require('./editionBrand.cjs');
 
 /** ESC p 0 25 250 — open cash drawer pin 2 */
 const DRAWER_KICK = Buffer.from([0x1b, 0x70, 0x00, 0x19, 0xfa]);
@@ -38,6 +39,10 @@ function sendRawToPrinter(printerName, data) {
       return;
     }
 
+    const docName = getEditionProductName(process.env.SHOP_TYPE)
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"');
+
     const script = `
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
@@ -69,7 +74,7 @@ public class PayiloRawPrinter {
     IntPtr hPrinter;
     if (!OpenPrinter(printerName.Normalize(), out hPrinter, IntPtr.Zero)) return false;
     var di = new DOCINFOA();
-    di.pDocName = "Payilo POS";
+    di.pDocName = "${docName}";
     di.pDataType = "RAW";
     if (!StartDocPrinter(hPrinter, 1, di)) { ClosePrinter(hPrinter); return false; }
     StartPagePrinter(hPrinter);

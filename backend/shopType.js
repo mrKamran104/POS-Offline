@@ -1,4 +1,4 @@
-/** Keep in sync with src/lib/shopType.ts */
+/** Keep in sync with src/lib/shopType.ts and src/lib/branding.ts */
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,29 +7,42 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const SHOP_TYPES = ['general', 'pharmacy'];
-export const DEFAULT_SHOP_TYPE = 'general';
+/** Default edition when SHOP_TYPE / metadata missing. */
+export const DEFAULT_SHOP_TYPE = 'pharmacy';
 
-/** Build-time mode: choose = show setup picker; pharmacy|general = locked edition. */
-export const SHOP_TYPE_MODES = ['choose', 'general', 'pharmacy'];
-export const DEFAULT_SHOP_TYPE_MODE = 'choose';
+/** Build / runtime modes — choose picker removed; only locked editions. */
+export const SHOP_TYPE_MODES = ['general', 'pharmacy'];
+export const DEFAULT_SHOP_TYPE_MODE = 'pharmacy';
+
+/** Keep in sync with src/lib/branding.ts EDITION_BRANDS.*.name */
+export function getEditionProductName(shopType = DEFAULT_SHOP_TYPE) {
+  return normalizeShopType(shopType) === 'general' ? 'Payilo Retail' : 'Payilo Pharmacy';
+}
 
 export function normalizeShopType(raw) {
   const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (v === 'retail' || v === 'grocery' || v === 'kiryana' || v === 'mobile' || v === 'cafe') {
+    return 'general';
+  }
   return SHOP_TYPES.includes(v) ? v : DEFAULT_SHOP_TYPE;
 }
 
 /**
  * Normalize SHOP_TYPE env / build metadata.
- * @returns {'choose' | 'general' | 'pharmacy'}
+ * Legacy choose/ask/select → default pharmacy.
+ * @returns {'general' | 'pharmacy'}
  */
 export function normalizeShopTypeMode(raw) {
   const key = String(raw ?? DEFAULT_SHOP_TYPE_MODE)
     .trim()
     .toLowerCase();
-  if (!key || key === 'choose' || key === 'ask' || key === 'select') return 'choose';
+  if (!key || key === 'choose' || key === 'ask' || key === 'select') {
+    return DEFAULT_SHOP_TYPE_MODE;
+  }
+  if (key === 'retail') return 'general';
   if (key === 'pharmacy' || key === 'general') return key;
   throw new Error(
-    `Invalid SHOP_TYPE "${raw}". Use choose (setup picker), pharmacy, or general.`
+    `Invalid SHOP_TYPE "${raw}". Use pharmacy (default) or general (Payilo Retail).`
   );
 }
 
@@ -44,7 +57,6 @@ export function readBuiltShopTypeMode() {
     try {
       const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
       if (meta?.shopTypeMode != null) return normalizeShopTypeMode(meta.shopTypeMode);
-      // Legacy metadata without shopTypeMode = universal setup picker.
       if (meta?.shopType != null) return normalizeShopTypeMode(meta.shopType);
     } catch {
       /* fall through */
@@ -54,10 +66,7 @@ export function readBuiltShopTypeMode() {
 }
 
 /**
- * Runtime mode. Unlike DB_PROVIDER, shop type does not affect any generated
- * artifact, so SHOP_TYPE needs no regenerate to take effect during development.
- * Packaged builds ignore the env var so a shipped edition cannot be flipped by
- * whoever launches the app.
+ * Runtime mode. Packaged builds ignore env so a shipped edition cannot be flipped.
  */
 export function resolveRuntimeShopTypeMode() {
   const built = readBuiltShopTypeMode();
@@ -79,14 +88,14 @@ export function resolveRuntimeShopTypeMode() {
   return fromEnv;
 }
 
-export function isShopTypeLocked(mode = readBuiltShopTypeMode()) {
-  return mode === 'pharmacy' || mode === 'general';
+/** Editions are always locked (no setup picker). */
+export function isShopTypeLocked(_mode = readBuiltShopTypeMode()) {
+  return true;
 }
 
-/** Effective shop type for first-run setup (ignores client when build is locked). */
-export function resolveSetupShopType(mode, clientShopType) {
-  if (isShopTypeLocked(mode)) return mode;
-  return normalizeShopType(clientShopType);
+/** Effective shop type for first-run setup — always the baked/runtime edition. */
+export function resolveSetupShopType(mode, _clientShopType) {
+  return normalizeShopTypeMode(mode);
 }
 
 export function defaultShowBatchExpiry(shopType) {
@@ -196,17 +205,16 @@ export function upgradeStaleGeneralPrintCopy(tpl, shopType) {
   ) {
     thermal.thankYouLine = wanted;
   }
-  // Titles stay shared — never force pharmacy-specific receipt/invoice/report names.
   tpl.thermal = thermal;
   return tpl;
 }
 
-/** Locked builds always use the baked edition — never trust client/DB drift. */
+/** Always force the baked edition into template config. */
 export function enforceEditionShopType(tpl, mode) {
   if (!tpl || typeof tpl !== 'object') return tpl;
-  if (!isShopTypeLocked(mode)) return tpl;
-  tpl.shopType = mode;
-  if (mode === 'pharmacy') tpl.showBatchExpiry = true;
+  const edition = normalizeShopTypeMode(mode);
+  tpl.shopType = edition;
+  if (edition === 'pharmacy') tpl.showBatchExpiry = true;
   return tpl;
 }
 

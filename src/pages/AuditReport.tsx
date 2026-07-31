@@ -29,6 +29,15 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { cn } from '@/lib/utils';
+import { getEditionShopFallback } from '@/lib/branding';
+import {
+  extractChanges,
+  extractFacts,
+  extractItemRows,
+  formatAuditValue,
+  humanizeKey,
+  itemRowLabel,
+} from '@/lib/auditDetail';
 
 const PAGE_SIZE = 50;
 
@@ -84,19 +93,44 @@ const ACTION_OPTIONS = [
   'login',
   'convert',
   'override',
+  'import',
 ];
 
-function formatMeta(meta: unknown): string {
-  if (meta == null || meta === '') return '—';
-  try {
-    return JSON.stringify(meta, null, 2);
-  } catch {
-    return String(meta);
-  }
+function DetailSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <p className="text-[10px] uppercase font-bold text-muted-foreground">{title}</p>
+      <div className="mt-1">{children}</div>
+    </div>
+  );
+}
+
+function KvTable({
+  rows,
+}: {
+  rows: { key: string; label: string; value: string }[];
+}) {
+  if (!rows.length) return null;
+  return (
+    <div className="overflow-hidden rounded-md border">
+      <table className="w-full text-xs">
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.key} className="border-t align-top first:border-t-0">
+              <td className="w-[40%] px-2 py-1.5 font-medium whitespace-nowrap text-muted-foreground">
+                {row.label}
+              </td>
+              <td className="px-2 py-1.5 font-medium break-all">{row.value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 export default function AuditReport() {
-  const { formatDate, todayKey, monthStartKey, timezone } = useShopLocale();
+  const { formatDate, todayKey, monthStartKey, timezone, shopType } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
   const [from, setFrom] = useState(() => monthStartKey());
@@ -169,6 +203,9 @@ export default function AuditReport() {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
   const selected = filteredRows.find((r) => r.id === selectedId) ?? null;
+  const selectedChanges = useMemo(() => extractChanges(selected?.meta), [selected?.meta]);
+  const selectedFacts = useMemo(() => extractFacts(selected?.meta), [selected?.meta]);
+  const selectedItems = useMemo(() => extractItemRows(selected?.meta), [selected?.meta]);
 
   const applySearch = () => {
     const next = qInput.trim();
@@ -183,7 +220,7 @@ export default function AuditReport() {
       buildSimpleA4TableHtml({
         title: 'Audit Log',
         subtitle: `${from || '…'} → ${to || '…'} · ${filteredRows.length} events`,
-        shopName: settings?.companyName || 'Payilo POS',
+        shopName: settings?.companyName || getEditionShopFallback(shopType),
         columns: [
           { key: 'createdAt', label: 'When' },
           { key: 'userName', label: 'User' },
@@ -192,7 +229,7 @@ export default function AuditReport() {
           { key: 'summary', label: 'Summary' },
         ],
         rows: filteredRows.map((r) => ({
-          createdAt: formatDate(r.createdAt, 'datetime'),
+          createdAt: formatDate(r.createdAt, 'datetimeSeconds'),
           userName: r.userName || '—',
           action: r.action,
           entity: r.entity,
@@ -376,7 +413,7 @@ export default function AuditReport() {
                         onClick={() => setSelectedId(r.id)}
                       >
                         <TableCell className="py-1.5 text-xs whitespace-nowrap text-muted-foreground">
-                          {formatDate(r.createdAt, 'datetime')}
+                          {formatDate(r.createdAt, 'datetimeSeconds')}
                         </TableCell>
                         <TableCell className="py-1.5 font-medium">{r.userName || '—'}</TableCell>
                         <TableCell className="py-1.5 text-xs">{r.action}</TableCell>
@@ -440,40 +477,120 @@ export default function AuditReport() {
               <p className="text-sm text-muted-foreground text-center py-8">Select an event to view detail.</p>
             ) : (
               <div className="space-y-3 text-sm">
-                <div>
-                  <p className="text-[10px] uppercase font-bold text-muted-foreground">When</p>
-                  <p>{formatDate(selected.createdAt, 'datetime')}</p>
-                </div>
-                <div>
-                  <p className="text-[10px] uppercase font-bold text-muted-foreground">User</p>
-                  <p>{selected.userName || '—'}</p>
-                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <p className="text-[10px] uppercase font-bold text-muted-foreground">Action</p>
-                    <p>{selected.action}</p>
+                    <p className="text-[10px] uppercase font-bold text-muted-foreground">When</p>
+                    <p>{formatDate(selected.createdAt, 'datetimeSeconds')}</p>
                   </div>
                   <div>
-                    <p className="text-[10px] uppercase font-bold text-muted-foreground">Entity</p>
-                    <p>{selected.entity}</p>
+                    <p className="text-[10px] uppercase font-bold text-muted-foreground">User</p>
+                    <p>{selected.userName || '—'}</p>
                   </div>
                 </div>
-                {selected.entityId && (
-                  <div>
-                    <p className="text-[10px] uppercase font-bold text-muted-foreground">Entity ID</p>
-                    <p className="font-mono text-xs break-all">{selected.entityId}</p>
-                  </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Badge variant="secondary" className="text-[10px] uppercase">
+                    {selected.action}
+                  </Badge>
+                  <Badge variant="outline" className="text-[10px] uppercase">
+                    {selected.entity}
+                  </Badge>
+                </div>
+                <DetailSection title="Summary">
+                  <p className="whitespace-pre-wrap leading-snug">{selected.summary || '—'}</p>
+                </DetailSection>
+
+                {selectedFacts.length > 0 && (
+                  <DetailSection title="Details">
+                    <KvTable rows={selectedFacts} />
+                  </DetailSection>
                 )}
-                <div>
-                  <p className="text-[10px] uppercase font-bold text-muted-foreground">Summary</p>
-                  <p className="whitespace-pre-wrap">{selected.summary || '—'}</p>
-                </div>
-                <div>
-                  <p className="text-[10px] uppercase font-bold text-muted-foreground">Meta</p>
-                  <pre className="mt-1 rounded-md border bg-muted/40 p-2 text-[11px] font-mono overflow-x-auto whitespace-pre-wrap break-all">
-                    {formatMeta(selected.meta)}
-                  </pre>
-                </div>
+
+                {selectedChanges.length > 0 && (
+                  <DetailSection title="Changes">
+                    <div className="overflow-hidden rounded-md border">
+                      <table className="w-full text-xs">
+                        <thead className="bg-muted/50 text-[10px] uppercase text-muted-foreground">
+                          <tr>
+                            <th className="px-2 py-1.5 text-left font-bold">Field</th>
+                            <th className="px-2 py-1.5 text-left font-bold">From</th>
+                            <th className="px-2 py-1.5 text-left font-bold">To</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedChanges.map((c, i) => (
+                            <tr key={`${c.field}-${i}`} className="border-t align-top">
+                              <td className="px-2 py-1.5 font-medium whitespace-nowrap">
+                                {humanizeKey(c.field)}
+                              </td>
+                              <td className="px-2 py-1.5 text-muted-foreground break-all">
+                                {formatAuditValue(c.field, c.from)}
+                              </td>
+                              <td className="px-2 py-1.5 font-medium break-all">
+                                {formatAuditValue(c.field, c.to)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </DetailSection>
+                )}
+
+                {selectedItems.length > 0 && (
+                  <DetailSection title={`Items (${selectedItems.length})`}>
+                    <div className="overflow-hidden rounded-md border">
+                      <table className="w-full text-xs">
+                        <thead className="bg-muted/50 text-[10px] uppercase text-muted-foreground">
+                          <tr>
+                            <th className="px-2 py-1.5 text-left font-bold">Item</th>
+                            <th className="px-2 py-1.5 text-right font-bold">Qty</th>
+                            <th className="px-2 py-1.5 text-right font-bold">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedItems.map((item, i) => (
+                            <tr key={i} className="border-t align-top">
+                              <td className="px-2 py-1.5 font-medium break-all">
+                                {itemRowLabel(item)}
+                                {item.batchNo ? (
+                                  <span className="block text-[10px] text-muted-foreground">
+                                    Batch {String(item.batchNo)}
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="px-2 py-1.5 text-right tabular-nums">
+                                {formatAuditValue('quantity', item.quantity ?? item.qty)}
+                              </td>
+                              <td className="px-2 py-1.5 text-right tabular-nums">
+                                {formatAuditValue(
+                                  'total',
+                                  item.total ?? item.sellingPrice ?? item.amount
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </DetailSection>
+                )}
+
+                {selectedFacts.length === 0 &&
+                  selectedChanges.length === 0 &&
+                  selectedItems.length === 0 && (
+                    <DetailSection title="Details">
+                      <p className="text-muted-foreground text-xs">
+                        No stored snapshot for this event. New actions after app restart will include
+                        full details here.
+                      </p>
+                    </DetailSection>
+                  )}
+
+                {selected.entityId && (
+                  <p className="text-[10px] text-muted-foreground break-all pt-1">
+                    Ref: {selected.entityId}
+                  </p>
+                )}
               </div>
             )}
           </div>

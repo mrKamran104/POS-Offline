@@ -5,17 +5,56 @@ const fs = require('fs');
 const { fork } = require('child_process');
 const http = require('http');
 const { loadLicenseEnv } = require('./loadEnv.cjs');
+const {
+  getEditionProductName,
+  getEditionWindowTitle,
+  readBuiltEdition,
+  normalizeEdition,
+} = require('./editionBrand.cjs');
+
+const IS_DEV = !app.isPackaged;
+
+/**
+ * Resolve edition before touching userData — package.json productName is the
+ * pharmacy default, so without setPath both editions would share one folder.
+ */
+function resolveEditionId() {
+  const metaPath = path.join(
+    IS_DEV ? path.join(__dirname, '..', 'backend') : path.join(process.resourcesPath || __dirname, 'backend'),
+    'build-metadata.json'
+  );
+  if (!IS_DEV) return readBuiltEdition(metaPath);
+  const fromEnv = process.env.SHOP_TYPE;
+  if (fromEnv != null && String(fromEnv).trim() !== '') {
+    return normalizeEdition(fromEnv);
+  }
+  // Load project .env early so SHOP_TYPE is visible before setPath.
+  loadLicenseEnv({ packaged: false });
+  if (process.env.SHOP_TYPE != null && String(process.env.SHOP_TYPE).trim() !== '') {
+    return normalizeEdition(process.env.SHOP_TYPE);
+  }
+  return readBuiltEdition(metaPath);
+}
+
+const EDITION_ID = resolveEditionId();
+const PRODUCT_NAME = getEditionProductName(EDITION_ID);
+const WINDOW_TITLE = getEditionWindowTitle(EDITION_ID);
+
+// Must run before any app.getPath('userData') — separate Pharmacy vs Retail data.
+app.setName(PRODUCT_NAME);
+app.setPath('userData', path.join(app.getPath('appData'), PRODUCT_NAME));
 
 loadLicenseEnv({
   userDataDir: app.getPath('userData'),
   resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
   packaged: app.isPackaged,
 });
+// Keep process.env.SHOP_TYPE aligned with the edition that owns this data folder.
+process.env.SHOP_TYPE = EDITION_ID;
 
 const license = require('./license/index.cjs');
 license.config.setPackaged(app.isPackaged);
 
-const IS_DEV = !app.isPackaged;
 // Dev must match vite.config.ts proxy (3001). Ignore stray PORT=4000 from the shell —
 // that breaks login when Electron loads http://localhost:8080 and /api is proxied.
 const BACKEND_PORT =
@@ -76,7 +115,7 @@ function startBackend() {
     if (!fs.existsSync(serverEntry)) {
       reject(
         new Error(
-          `Backend server not found at:\n${serverEntry}\n\nRebuild the app or reinstall Payilo POS.`
+          `Backend server not found at:\n${serverEntry}\n\nRebuild the app or reinstall ${PRODUCT_NAME}.`
         )
       );
       return;
@@ -100,6 +139,7 @@ function startBackend() {
       IS_DESKTOP: '1',
       DIST_PATH: distDir,
       ELECTRON_IS_PACKAGED: app.isPackaged ? '1' : '0',
+      SHOP_TYPE: EDITION_ID,
       LICENSE_APP_PEPPER: process.env.LICENSE_APP_PEPPER || license.config.appPepper,
     };
     // Packaged builds must never inherit a skip flag into the backend child
@@ -129,7 +169,7 @@ function startBackend() {
         console.error(`Backend exited (code=${code}, signal=${signal})`);
         if (mainWindow) {
           dialog.showErrorBox(
-            'Payilo POS — Server stopped',
+            `${PRODUCT_NAME} — Server stopped`,
             `The database server exited unexpectedly (code ${code}).\n\nYour data is saved in:\n${userData}`
           );
         }
@@ -227,7 +267,7 @@ function createWindow() {
     height: 800,
     minWidth: 1024,
     minHeight: 640,
-    title: 'Payilo POS',
+    title: WINDOW_TITLE,
     show: false,
     autoHideMenuBar: true,
     ...(iconPath ? { icon: iconPath } : {}),
@@ -526,7 +566,7 @@ if (!gotLock) {
     } catch (err) {
       console.error(err);
       dialog.showErrorBox(
-        'Payilo POS could not start',
+        `${PRODUCT_NAME} could not start`,
         err.message || String(err)
       );
       app.exit(1);
@@ -547,7 +587,7 @@ if (!gotLock) {
         }
         createWindow();
       } catch (err) {
-        dialog.showErrorBox('Payilo POS could not start', err.message || String(err));
+        dialog.showErrorBox(`${PRODUCT_NAME} could not start`, err.message || String(err));
       }
     }
   });

@@ -41,6 +41,7 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import type { CreditLedger, CreditPaymentMethod } from '@/types/pos';
 import { getErrorMessage } from '@/lib/errors';
+import { getEditionShopFallback } from '@/lib/branding';
 
 type CustomerLedgerPanelProps = {
   customerId: string;
@@ -56,7 +57,7 @@ export function CustomerLedgerPanel({
   onBalanceChange,
 }: CustomerLedgerPanelProps) {
   const { can, isAdmin } = usePermissions();
-  const { formatMoney, formatDate, dateKey, timezone } = useShopLocale();
+  const { formatMoney, formatDate, dateKey, timezone, shopType } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -104,7 +105,7 @@ export function CustomerLedgerPanel({
       buildSimpleA4TableHtml({
         title: 'Credit Statement',
         subtitle: `${ledger.customerName}${ledger.phone ? ` · ${ledger.phone}` : ''} · Balance ${formatMoney(ledger.balance)}`,
-        shopName: settings?.companyName || 'Payilo POS',
+        shopName: settings?.companyName || getEditionShopFallback(shopType),
         fileId: ledger.customerName,
         timezone,
         columns: [

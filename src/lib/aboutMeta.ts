@@ -1,28 +1,51 @@
-/** Product & support copy for the About page */
-export const PRODUCT = {
-  name: 'Payilo POS',
-  tagline: 'Professional point of sale for single-shop retail',
-  website: 'https://payilo.vercel.app/',
-} as const;
+/**
+ * About / support copy — product names come from branding.ts (edition-aware).
+ */
+import {
+  BRAND,
+  BRAND_WEBSITE,
+  BRAND_WEBSITE_LABEL,
+  getEditionBrand,
+  getEditionReceiptLine,
+  resolveBuildEdition,
+  type EditionId,
+} from '@/lib/branding';
+
+export function getProductMeta(edition?: unknown) {
+  const b = getEditionBrand(edition ?? resolveBuildEdition());
+  return {
+    name: b.name,
+    tagline: b.aboutTagline,
+    website: BRAND_WEBSITE,
+  };
+}
+
+/** @deprecated Prefer getProductMeta(edition) — defaults to build edition. */
+export const PRODUCT = getProductMeta();
 
 export const DEVELOPER = {
-  name: 'Payilo',
-  url: 'https://payilo.vercel.app/',
-  label: 'payilo.vercel.app',
-  shortBio:
-    'Payilo POS is developed for retail operations that require reliable billing, inventory control, and reporting — including offline use on a shop computer.',
+  name: BRAND.shortName,
+  url: BRAND_WEBSITE,
+  label: BRAND_WEBSITE_LABEL,
+  get shortBio() {
+    return getEditionBrand(resolveBuildEdition()).shortBio;
+  },
   supportLine:
     'For licensing, deployment assistance, staff onboarding, or product customisation, please contact us through the website.',
   ctaLabel: 'Contact & support',
-} as const;
+};
 
-/** Hardcoded on every sale receipt (thermal + A4). Not editable in Templates. */
-export const RECEIPT_BRANDING_LINE = 'Powered by Payilo POS | Visit payilo.vercel.app';
+/** @deprecated Prefer getEditionReceiptLine(shopType). */
+export const RECEIPT_BRANDING_LINE = getEditionReceiptLine(resolveBuildEdition());
 
-export const PAYILO_LOGO = '/PayiloLogo.png';
+export const PAYILO_LOGO = BRAND.wordmark;
 
-export const SOFTWARE_ABOUT =
-  'Payilo POS is an offline-capable retail system for a single shop. It covers sales invoicing, inventory, purchasing, customer credit, and operational reports, with thermal and A4 printing and local data storage on your machine.';
+export function getSoftwareAbout(edition?: unknown): string {
+  return getEditionBrand(edition ?? resolveBuildEdition()).aboutBlurb;
+}
+
+/** @deprecated Prefer getSoftwareAbout(edition). */
+export const SOFTWARE_ABOUT = getSoftwareAbout();
 
 export const SOFTWARE_HIGHLIGHTS = [
   'Offline capable',
@@ -63,3 +86,5 @@ export const SOFTWARE_FEATURES = [
       'Windows desktop installation, print templates, and licensed distribution.',
   },
 ] as const;
+
+export type { EditionId };

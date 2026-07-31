@@ -140,6 +140,7 @@ export const api = {
     companyName: string;
     phone?: string;
     address?: string;
+    shopEmail?: string;
     currencySymbol?: string;
     timezone?: string;
     shopType?: string;

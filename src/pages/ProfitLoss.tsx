@@ -24,6 +24,7 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { cn } from '@/lib/utils';
+import { getEditionShopFallback } from '@/lib/branding';
 
 type ProfitLossData = {
   from: string | null;
@@ -59,7 +60,7 @@ type ProfitLossData = {
 
 export default function ProfitLoss() {
   const { canViewProfit } = usePermissions();
-  const { formatMoney, formatDate, todayKey: shopToday, monthStartKey, timezone, enablePurchases, taxEnabled, showBatchExpiry } = useShopLocale();
+  const { formatMoney, formatDate, todayKey: shopToday, monthStartKey, timezone, enablePurchases, taxEnabled, showBatchExpiry, shopType } = useShopLocale();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
   const [from, setFrom] = useState(() => monthStartKey());
@@ -151,7 +152,7 @@ export default function ProfitLoss() {
         subtitle: `${from} → ${to} · ${s.invoiceCount} invoices · ${s.expenseCount} expenses${
           enablePurchases ? ' · Purchases = stock-in spend, not COGS' : ''
         }${categoryFilter ? ` · Expense detail filtered: ${categoryFilter}` : ''}`,
-        shopName: settings?.companyName || 'Payilo POS',
+        shopName: settings?.companyName || getEditionShopFallback(shopType),
         columns: [
           { key: 'line', label: 'Line' },
           { key: 'amount', label: 'Amount', align: 'right' },

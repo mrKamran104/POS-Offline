@@ -46,6 +46,7 @@ import { buildSimpleA4TableHtml } from '@/lib/print';
 import type { PayableBalanceRow, SupplierPaymentMethod } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
+import { getEditionShopFallback } from '@/lib/branding';
 
 type LedgerEntry = {
   id: string;
@@ -80,7 +81,7 @@ function SupplierPayablesContent({
   const [searchParams] = useSearchParams();
   const { can, isAdmin } = usePermissions();
   const { ensureLoaded } = usePOS();
-  const { formatMoney, formatDate, dateKey, timezone } = useShopLocale();
+  const { formatMoney, formatDate, dateKey, timezone, shopType } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -320,7 +321,7 @@ function SupplierPayablesContent({
       buildSimpleA4TableHtml({
         title: 'Payable Statement',
         subtitle: `${ledger.supplierName}${ledger.phone ? ` · ${ledger.phone}` : ''} · Balance ${formatMoney(ledger.balance)}`,
-        shopName: settings?.companyName || 'Payilo POS',
+        shopName: settings?.companyName || getEditionShopFallback(shopType),
         fileId: ledger.supplierName,
         timezone,
         columns: [

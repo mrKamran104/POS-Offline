@@ -46,6 +46,7 @@ import { buildSimpleA4TableHtml } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import type { Expense } from '@/types/pos';
+import { getEditionShopFallback } from '@/lib/branding';
 
 const PAGE_SIZE = 50;
 
@@ -91,7 +92,7 @@ function round2(n: number) {
 
 export default function Expenses() {
   const { can, isAdmin } = usePermissions();
-  const { formatMoney, formatDate, todayKey, monthStartKey } = useShopLocale();
+  const { formatMoney, formatDate, todayKey, monthStartKey, shopType } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -283,7 +284,7 @@ export default function Expenses() {
       buildSimpleA4TableHtml({
         title: 'Expense Register',
         subtitle: `${periodLabel} · ${totals?.count ?? rows.length} entries · Total ${formatMoney(totals?.total ?? 0)} · Cash ${formatMoney(totals?.cashTotal ?? 0)}`,
-        shopName: settings?.companyName || 'Payilo POS',
+        shopName: settings?.companyName || getEditionShopFallback(shopType),
         columns: [
           { key: 'expenseNumber', label: '#' },
           { key: 'expenseDate', label: 'Date' },

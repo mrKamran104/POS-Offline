@@ -8,6 +8,7 @@ import {
   PRINT_FILE_STEMS,
   titleFromPrintHtml,
 } from './printFileTitle';
+import { getEditionShopFallback } from '@/lib/branding';
 import { DEFAULT_TIMEZONE } from '@/lib/shopLocale';
 
 export type SimpleReportColumn = {
@@ -35,6 +36,8 @@ export type SimpleA4TableOpts = {
   /** Optional id segment (invoice #, customer name, …). */
   fileId?: string;
   timezone?: string;
+  /** Pharmacy / general — fallback shop title + receipt promo. */
+  edition?: string;
 };
 
 function renderTable(columns: SimpleReportColumn[], rows: Record<string, string | number>[]): string {
@@ -84,14 +87,14 @@ export function buildSimpleA4TableHtml(opts: SimpleA4TableOpts): string {
     fileTitle,
     `
     <div style="margin-bottom:12px">
-      <div style="font-size:18px;font-weight:700">${escapeHtml(opts.shopName || 'Payilo POS')}</div>
+      <div style="font-size:18px;font-weight:700">${escapeHtml(opts.shopName || getEditionShopFallback(opts.edition))}</div>
       <div style="font-size:14px;font-weight:600;margin-top:4px">${escapeHtml(opts.title)}</div>
       ${opts.subtitle ? `<div style="font-size:11px;color:#555;margin-top:2px">${escapeHtml(opts.subtitle)}</div>` : ''}
     </div>
     ${renderTable(opts.columns, opts.rows)}
     ${extraSections}
     ${opts.footerNote ? `<p style="margin-top:12px;font-size:10px;color:#666">${escapeHtml(opts.footerNote)}</p>` : ''}
-    ${dualPrintFooterHtml(DEFAULT_COMPUTER_GENERATED)}
+    ${dualPrintFooterHtml(DEFAULT_COMPUTER_GENERATED, opts.edition)}
     <p style="margin-top:6px;font-size:10px;color:#999">Printed ${new Date().toLocaleString()}</p>
   `,
     A4_BASE_CSS

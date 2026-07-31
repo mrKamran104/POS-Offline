@@ -1,3 +1,4 @@
+import { getEditionProductName } from '../shopType.js';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -100,7 +101,7 @@ export function createLicenseMiddleware(dataDir) {
       message:
         check.reason === 'expired'
           ? 'License validation period ended. Connect to the internet to validate.'
-          : 'Activate or validate your license to use Payilo POS.',
+          : `Activate or validate your license to use ${getEditionProductName()}.`,
     });
   };
 }

@@ -5,9 +5,9 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { mergePrintTemplate, DEFAULT_LOW_STOCK_THRESHOLD } from '@/lib/print/types';
 import { DEFAULT_CURRENCY, DEFAULT_TIMEZONE } from '@/lib/shopLocale';
 import { shopTypeLabel } from '@/lib/shopType';
-import { EditionReadonly } from '@/components/setup/EditionReadonly';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
@@ -387,8 +387,6 @@ export default function SettingsPage() {
       <PageScroll>
         <div className="grid grid-cols-1 items-start gap-2 pt-2 pb-3 lg:grid-cols-[minmax(0,1fr)_minmax(380px,560px)]">
           <form id="shop-settings-form" onSubmit={handleSubmit} className="min-w-0 space-y-2">
-            <EditionReadonly id="shopEdition" shopType={shopEdition} />
-
             <SetupPanel
               title="Sales & modules"
               description="How sales work day to day — close the day, customers, quotes, tax, and stock rules."
@@ -603,17 +601,19 @@ export default function SettingsPage() {
                         : 'Optional — 4–6 digits for pharmacy override at checkout'
                     }
                   >
-                    <Input
-                      id="managerPin"
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="new-password"
-                      maxLength={6}
-                      value={managerPin}
-                      onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder={managerPinConfigured ? 'New PIN (optional)' : '4–6 digits'}
-                      className="h-9 max-w-[200px] font-mono tracking-widest"
-                    />
+                    <div className="max-w-[200px]">
+                      <PasswordInput
+                        id="managerPin"
+                        inputMode="numeric"
+                        autoComplete="new-password"
+                        maxLength={6}
+                        value={managerPin}
+                        onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder={managerPinConfigured ? 'New PIN (optional)' : '4–6 digits'}
+                        className="h-9 font-mono tracking-widest"
+                        toggleLabel="Show PIN"
+                      />
+                    </div>
                   </SetupField>
                   {managerPinConfigured && (
                     <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
@@ -634,7 +634,7 @@ export default function SettingsPage() {
             {isDesktop && <LicenseInfoCard />}
             {!isDesktop && (
               <p className="px-1 text-[10px] text-muted-foreground">
-                License tools appear in the installed Payilo POS app.
+                License tools appear in the installed desktop app.
               </p>
             )}
           </aside>

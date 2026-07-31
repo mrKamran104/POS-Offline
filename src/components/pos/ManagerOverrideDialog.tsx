@@ -8,7 +8,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { Label } from '@/components/ui/label';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -69,9 +69,8 @@ export function ManagerOverrideDialog({
         </DialogHeader>
         <div className="space-y-2 py-2">
           <Label htmlFor="manager-pin">Manager PIN</Label>
-          <Input
+          <PasswordInput
             id="manager-pin"
-            type="password"
             inputMode="numeric"
             autoComplete="off"
             maxLength={6}
@@ -82,6 +81,7 @@ export function ManagerOverrideDialog({
             }}
             placeholder="4–6 digits"
             className="font-mono tracking-widest"
+            toggleLabel="Show PIN"
           />
           {error && <p className="text-xs text-destructive">{error}</p>}
         </div>

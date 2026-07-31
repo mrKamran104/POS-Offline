@@ -4,6 +4,7 @@ import { dualPrintFooterHtml } from './brandingFooter';
 import type { DayCloseSummary } from '@/types/pos';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
 import { DEFAULT_TIMEZONE } from '@/lib/shopLocale';
+import { getEditionShopFallback } from '@/lib/branding';
 
 function money(n: number, symbol: string) {
   return fmt(n, symbol || 'Rs');
@@ -180,7 +181,7 @@ export type DayCloseReportOpts = {
 export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
   const {
     businessDate,
-    shopName = 'Payilo POS',
+    shopName = getEditionShopFallback(),
     address,
     phone,
     logoUrl,

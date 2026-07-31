@@ -226,13 +226,13 @@ Then:
 | **Purchase Report** | Purchases (if enabled) |
 | **Profit & Loss** | Income vs expenses |
 | **Item Profit** | Profit per medicine |
-| **Audit Log** | Change history |
+| **Audit Log** | Who changed what — open a row for **Details** (amounts, cash, names), **Changes** (field from → to), and line **Items** when relevant. Times show **seconds** so same-minute events stay ordered. Day close entries include sales/cash snapshot. |
 
 ---
 
 ## 10. Day close & expenses
 
-**Day Close** — count cash in drawer, close day, print report. Enable in Settings if not visible.
+**Day Close** — count cash in drawer, close day, print report. Enable in Settings if not visible. Closing (and reopening) a day is recorded in **Audit Log** with cash and sales totals.
 
 **Expenses** — record shop costs (rent, utilities). Shows in Profit & Loss.
 
@@ -244,7 +244,7 @@ Then:
 
 **Cashiers** — limit to POS only in **Users** for counter staff.
 
-Password: **Profile** (name at bottom of menu).
+Password: **Profile** (name at bottom of menu). On login, setup, profile, and user forms, use the **eye icon** on the password field to show or hide what you type. Manager PIN fields have the same toggle.
 
 ---
 

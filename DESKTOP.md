@@ -1,6 +1,19 @@
-# Payilo POS — Desktop App
+# Payilo Pharmacy / Payilo Retail — Desktop App
 
 Professional desktop build with **safe database updates**, **licensing**, and **app versioning**.
+
+Edition is build-time: `SHOP_TYPE=pharmacy` → **Payilo Pharmacy**, `SHOP_TYPE=general` → **Payilo Retail**. Installer `productName` / `appId` / artifact names follow the edition (see `scripts/build-edition.mjs`).
+
+Keep branding copy aligned across:
+
+| File | Role |
+|------|------|
+| `src/lib/branding.ts` | UI / receipts (source of truth) |
+| `electron/editionBrand.cjs` | Window title / Electron |
+| `backend/shopType.js` | API `productName` / edition lock |
+| `scripts/build-edition.mjs` | Installer names + `site.webmanifest` |
+
+Root `.env` `SHOP_TYPE` is loaded for Electron/dev; **restart** Electron after changing it (packaged builds stay locked to bake-time metadata).
 
 ## How it works
 
@@ -12,15 +25,22 @@ Professional desktop build with **safe database updates**, **licensing**, and **
 
 ### Data folder (per computer)
 
-- **Windows:** `%APPDATA%\Payilo POS\`
-- **macOS:** `~/Library/Application Support/Payilo POS/`
-- **Linux:** `~/.config/Payilo POS/`
+Folder name matches the installer / edition product name (Electron `userData`). **Pharmacy and Retail never share a folder** — Electron calls `app.setPath('userData', …/Payilo Pharmacy|Payilo Retail)` from `SHOP_TYPE` / build metadata before the backend starts.
+
+| Edition | Windows | macOS | Linux |
+|---------|---------|-------|-------|
+| **Payilo Pharmacy** | `%APPDATA%\Payilo Pharmacy\` | `~/Library/Application Support/Payilo Pharmacy/` | `~/.config/Payilo Pharmacy/` |
+| **Payilo Retail** | `%APPDATA%\Payilo Retail\` | `~/Library/Application Support/Payilo Retail/` | `~/.config/Payilo Retail/` |
+
+`npm run electron:dev` with `SHOP_TYPE=general` uses the Retail folder; `SHOP_TYPE=pharmacy` uses Pharmacy. Browser `npm run dev` still uses shared `backend/data/pos.db` (not edition-split).
 
 Your invoices, products, and users live in `pos.db` here — **not** inside the app install folder.
 
 In the app: **Settings → Software info → Data folder** opens this location.
 
 Before each DB schema upgrade, a backup is created: `pos.db.backup-pre-v{N}-{timestamp}`.
+
+**Note:** Renaming the product (e.g. from a generic “Payilo POS” folder) creates a **new** data folder. Migrate by copying `pos.db` (and license files) from the old folder into the new one with the app closed.
 
 ---
 
@@ -43,16 +63,16 @@ Customer-facing guide: [docs/customer/shared/backup-restore.md](./docs/customer/
 
 ### Restore on a new Windows PC
 
-1. Install Payilo POS from the setup file
+1. Install the matching edition (Pharmacy or Retail) from the setup file
 2. Launch once, then close the app (creates an empty data folder)
-3. Paste your backup files into `%APPDATA%\Payilo POS\`
+3. Paste your backup files into `%APPDATA%\Payilo Pharmacy\` or `%APPDATA%\Payilo Retail\`
 4. Open the app — data should load; re-activate license only if `license.enc` / `device-id.json` were not restored
 
 ---
 
 ## Development
 
-Single app in `src/`; shop edition is build-time (`SHOP_TYPE=choose|pharmacy|general`) and, when `choose`, selected at first-run setup then stored in shop settings.
+Single app in `src/`; shop edition is build-time (`SHOP_TYPE=pharmacy` default, or `SHOP_TYPE=general`). There is no first-run edition picker — branding follows the installed build.
 
 ### Web (browser)
 
@@ -73,7 +93,7 @@ npm run license:copy-public-key
 npm run electron:dev
 ```
 
-Starts Vite + Electron. DB uses Electron userData folder.
+Starts Vite + Electron. DB uses Electron userData folder (edition product name).
 
 ---
 
@@ -91,7 +111,7 @@ Starts Vite + Electron. DB uses Electron userData folder.
 
 JWT license tokens must include a signed **`startDate`** (ISO string or Unix seconds) so the app cannot be used before the licensed period. Fallback order: `startDate` → `nbf` → `iat`. Expiry uses standard JWT `exp`.
 
-**Installed app (.exe):** `.env.license` is bundled at build time from your project root. Rebuild after changing the key. Alternatively, copy `.env.license` into the data folder (`%APPDATA%\Payilo POS\` on Windows).
+**Installed app (.exe):** `.env.license` is bundled at build time from your project root. Rebuild after changing the key. Alternatively, copy `.env.license` into the data folder (`%APPDATA%\Payilo Pharmacy\` or `%APPDATA%\Payilo Retail\` on Windows).
 
 Web app (`npm run dev`) has **no license check**.
 
@@ -111,10 +131,11 @@ Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged Electron / `electro
 **Installer checksum (until paid code signing):** after `npm run electron:build`, publish the SHA-256 of the artifact so shops can verify the download:
 
 ```bash
-# macOS / Linux
-shasum -a 256 release/PayiloPOS-*
+# macOS / Linux (Pharmacy example)
+shasum -a 256 release/PayiloPharmacy-*
 # Windows PowerShell
-Get-FileHash .\release\PayiloPOS-Setup-1.0.0.exe -Algorithm SHA256
+Get-FileHash .\release\PayiloPharmacy-Setup-1.0.0.exe -Algorithm SHA256
+# Retail uses PayiloRetail-* stems
 ```
 
 **Offline behavior:** After activation, POS works offline until the next **check-in** (`nextValidationAt`). A warning appears in the last 7 days. After check-in is overdue, the app locks until **Validate online** succeeds (if the license is still active on the server). **Renewal / extension** is not automatic — contact the developer. Going online alone does not extend a expired plan.
@@ -132,10 +153,14 @@ Customer guide: [docs/customer/shared/license-guide.md](./docs/customer/shared/l
 ## Build installers
 
 ```bash
-npm run electron:build
+# Pharmacy (default)
+SHOP_TYPE=pharmacy npm run electron:build
+
+# Retail
+SHOP_TYPE=general npm run electron:build
 ```
 
-Output: `release/` folder (`.exe` / `.dmg` / `.AppImage` depending on OS).
+Output: `release/` folder (`.exe` / `.dmg` / `.AppImage` depending on OS). Artifact names: `PayiloPharmacy-Setup-…` or `PayiloRetail-Setup-…`.
 
 ### Clear / sharp installer on Windows
 
@@ -149,7 +174,7 @@ The **setup wizard** (`.exe` installer UI) can look blurry on 125%/150%/200% dis
 2. **Database schema** — bump `CURRENT_SCHEMA_VERSION` in `backend/migrate.js` and add a new `migrationVN()` function (baseline is currently **v1**; never rewrite past versions after you ship).
 3. Rebuild and distribute installers.
 
-Users install the new version; on first launch migrations run automatically; shop data is preserved.
+Users install the new version; on first launch migrations run automatically; shop data is preserved **within the same productName data folder**.
 
 ---
 
@@ -176,8 +201,8 @@ Without GitHub publish config, users can still **manually download** new install
 - Bump `package.json` version
 - Add DB migration if schema changed (`backend/migrate.js`)
 - `npm run build` (test web build)
-- `npm run electron:build`
-- Test install on a machine with **existing** `pos.db` (upgrade path)
+- `SHOP_TYPE=pharmacy` or `general` → `npm run electron:build`
+- Test install on a machine with **existing** `pos.db` (upgrade path for that edition’s data folder)
 - Upload installer to website / GitHub Releases
 
 ---
@@ -203,3 +228,5 @@ npm run electron:build
 **First install — no database needed:** App creates `pos.db` automatically in user data folder on first launch.
 
 **License locked:** Open **Settings → License** or `/license` → **Validate online** if the plan is active; otherwise contact the developer for renewal.
+
+**Empty shop after upgrade:** Confirm you opened the same edition, then copy `pos.db` from any old `%APPDATA%\Payilo POS\` folder into the new Pharmacy/Retail folder (app closed).

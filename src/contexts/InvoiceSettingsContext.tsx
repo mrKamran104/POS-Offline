@@ -8,6 +8,7 @@ import {
   type InvoiceSettingsContextType,
 } from '@/contexts/invoiceSettingsContextBase';
 import { useAuth } from '@/contexts/AuthContext';
+import { resolveBuildEdition } from '@/lib/branding';
 
 const defaultSettings: InvoiceSettings = {
   id: '',
@@ -15,7 +16,10 @@ const defaultSettings: InvoiceSettings = {
   address: '',
   phone: '',
   email: '',
-  footerText: 'Thank you for your business!',
+  footerText:
+    resolveBuildEdition() === 'pharmacy'
+      ? 'Thank you for trusting us with your health!'
+      : 'Thank you for your business!',
   templateConfig: DEFAULT_PRINT_TEMPLATE,
 };
 

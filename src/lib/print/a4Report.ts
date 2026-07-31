@@ -178,7 +178,7 @@ export function renderA4ReportHtml(
         }
       </table>
 
-      ${dualPrintFooterHtml(tpl.a4.reportFooter)}
+      ${dualPrintFooterHtml(tpl.a4.reportFooter, tpl.shopType)}
     </div>
   `;
 

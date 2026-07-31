@@ -1,7 +1,7 @@
 {
   "name": "payilo-pos",
-  "productName": "Payilo POS",
-  "description": "Single-shop offline Point of Sale",
+  "productName": "Payilo Pharmacy",
+  "description": "Medical store billing and inventory",
   "private": true,
   "version": "1.0.0",
   "author": "Payilo",
@@ -87,8 +87,8 @@
     "vite": "^5.4.19"
   },
   "build": {
-    "appId": "com.payilo.pos",
-    "productName": "Payilo POS",
+    "appId": "com.payilo.pharmacy",
+    "productName": "Payilo Pharmacy",
     "copyright": "Copyright © Payilo",
     "directories": {
       "output": "release",
@@ -163,21 +163,21 @@
       "target": [
         "nsis"
       ],
-      "artifactName": "PayiloPOS-Setup-${version}.${ext}"
+      "artifactName": "PayiloPharmacy-Setup-${version}.${ext}"
     },
     "mac": {
       "target": [
         "dmg"
       ],
       "category": "public.app-category.business",
-      "artifactName": "PayiloPOS-${version}-${arch}.${ext}"
+      "artifactName": "PayiloPharmacy-${version}-${arch}.${ext}"
     },
     "linux": {
       "target": [
         "AppImage"
       ],
       "category": "Office",
-      "artifactName": "PayiloPOS-${version}.${ext}"
+      "artifactName": "PayiloPharmacy-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,

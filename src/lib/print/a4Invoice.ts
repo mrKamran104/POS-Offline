@@ -1,7 +1,7 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
 import { isTaxInvoice } from '@/lib/tax';
-import { RECEIPT_BRANDING_LINE } from '@/lib/aboutMeta';
+import { getEditionReceiptLine } from '@/lib/branding';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { A4_BASE_CSS } from './styles';
@@ -245,7 +245,7 @@ export function renderA4InvoiceHtml(
       </div>
 
       ${settings.footerText ? '' : `<div class="footer">${escapeHtml(settings.companyName)}</div>`}
-      <div class="branding">${escapeHtml(RECEIPT_BRANDING_LINE)}</div>
+      <div class="branding">${escapeHtml(getEditionReceiptLine(tpl.shopType))}</div>
     </div>
   `;
 

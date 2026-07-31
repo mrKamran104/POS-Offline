@@ -72,6 +72,20 @@ import {
   pickSaleUnit,
 } from './looseStock.js';
 import { createAuditService } from './audit.js';
+import { collectChanges, withChangesMeta, changesSummarySuffix, collectNestedChanges } from './auditDiff.js';
+import { buildDayCloseAuditMeta, dayCloseMetaFromRow } from './dayCloseAudit.js';
+import {
+  productAuditMeta,
+  partyAuditMeta,
+  invoiceAuditMeta,
+  purchaseAuditMeta,
+  returnAuditMeta,
+  expenseAuditMeta,
+  quotationAuditMeta,
+  userAuditMeta,
+  paymentAuditMeta,
+  linesAuditMeta,
+} from './auditMeta.js';
 import {
   deleteLogoFile,
   findLogoFile,
@@ -93,6 +107,7 @@ import {
   enforceEditionShopType,
   upgradeStaleGeneralPrintCopy,
   resolveEditionFooterText,
+  getEditionProductName,
 } from './shopType.js';
 import { isExpiredProduct, expiryBlockMessage, expiryMissingBlockMessage, isMissingExpiry } from './expiry.js';
 import { getDefaultReorderLevel } from './stockAlerts.js';
@@ -104,6 +119,9 @@ import {
   applyManagerPinToTemplate,
 } from './managerPin.js';
 import { validateSaleItemExpiry, describeExpiryOverrideItem } from './saleExpiry.js';
+import { loadRootEnv } from './loadRootEnv.js';
+
+loadRootEnv();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -355,8 +373,9 @@ app.get('/api/auth/admin-exists', async (req, res) => {
     res.json({
       adminExists: count > 0,
       shopTypeMode,
-      shopTypeLocked,
-      ...(shopTypeLocked ? { shopType: shopTypeMode } : {}),
+      shopTypeLocked: true,
+      shopType: shopTypeMode,
+      productName: getEditionProductName(shopTypeMode),
     });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -398,6 +417,7 @@ app.post('/api/auth/login', async (req, res) => {
       entity: 'session',
       entityId: user.id,
       summary: `Login ${user.email}`,
+      meta: userAuditMeta(user),
     });
     res.json({
       user: formatUser(user),
@@ -490,6 +510,7 @@ app.post('/api/auth/register', async (req, res) => {
       entity: 'user',
       entityId: id,
       summary: `Created user ${mail} (${role})`,
+      meta: userAuditMeta(created),
     });
     if (isBootstrap) {
       const session = await createSession(id);
@@ -526,6 +547,7 @@ app.post('/api/auth/setup', async (req, res) => {
       companyName,
       phone = '',
       address = '',
+      shopEmail = '',
       currencySymbol = 'Rs',
       timezone = 'Asia/Karachi',
       shopType = DEFAULT_SHOP_TYPE,
@@ -540,6 +562,10 @@ app.post('/api/auth/setup', async (req, res) => {
     const shopName = String(companyName || '').trim();
     if (!shopName) {
       return res.status(400).json({ error: 'Shop name is required' });
+    }
+    const shopContactEmail = String(shopEmail || '').trim();
+    if (shopContactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(shopContactEmail)) {
+      return res.status(400).json({ error: 'Shop email is not valid' });
     }
 
     const existingUser = await authRepository.findUserByEmailInsensitive(email);
@@ -601,6 +627,7 @@ app.post('/api/auth/setup', async (req, res) => {
           company_name: shopName,
           address: String(address || ''),
           phone: String(phone || ''),
+          email: shopContactEmail,
           footer_text: seedIdentity.footerText,
           template_config: templateJson,
         });
@@ -613,6 +640,7 @@ app.post('/api/auth/setup', async (req, res) => {
       entity: 'user',
       entityId: id,
       summary: `First-run setup: admin ${email} (${type})`,
+      meta: { ...userAuditMeta(created), shopType: type },
     });
 
     res.status(201).json({
@@ -702,6 +730,7 @@ app.put('/api/auth/password/:userId', attachUser, requireSelfOrAdmin('userId'), 
       entity: 'user',
       entityId: userId,
       summary: `Password changed for ${user.email}`,
+      meta: { email: user.email, fullName: user.full_name },
     });
     res.json({ message: 'Password updated successfully' });
   } catch (error) {
@@ -780,11 +809,24 @@ app.put('/api/users/:id', attachUser, requireSelfOrAdmin(), async (req, res) => 
       Object.keys(updateData).length > 0
         ? await authRepository.updateUser(id, updateData)
         : existingUser;
+    const changes = collectChanges(
+      {
+        fullName: existingUser.full_name,
+        avatarUrl: existingUser.avatar_url,
+        role: existingUser.role,
+      },
+      {
+        fullName: user.full_name,
+        avatarUrl: user.avatar_url,
+        role: user.role,
+      }
+    );
     await writeAudit(req, {
       action: 'update',
       entity: 'user',
       entityId: id,
-      summary: `Updated user ${user.email}`,
+      summary: `Updated user ${user.email}${changesSummarySuffix(changes)}`,
+      meta: withChangesMeta(undefined, changes),
     });
     res.json(formatUser(user));
   } catch (error) {
@@ -807,17 +849,28 @@ app.put('/api/users/:id/permissions', attachUser, requireAdmin, async (req, res)
     }
 
     const sanitized = sanitizePermissionsPayload(pages, actions);
+    let prevPerms = { pages: [], actions: [] };
+    try {
+      prevPerms = user.permissions ? JSON.parse(user.permissions) : prevPerms;
+    } catch {
+      /* keep empty */
+    }
     const updated = await authRepository.updateUser(id, {
       permissions: JSON.stringify(sanitized),
     });
     // Force re-login so cashier FE picks up new ACLs (stale localStorage otherwise).
     await revokeUserSessions(id);
 
+    const changes = collectChanges(
+      { pages: prevPerms.pages || [], actions: prevPerms.actions || [] },
+      { pages: sanitized.pages || [], actions: sanitized.actions || [] }
+    );
     await writeAudit(req, {
       action: 'update',
       entity: 'user',
       entityId: id,
-      summary: `Updated permissions for ${updated.email}`,
+      summary: `Updated permissions for ${updated.email}${changesSummarySuffix(changes)}`,
+      meta: withChangesMeta(undefined, changes),
     });
     res.json(formatUser(updated));
   } catch (error) {
@@ -841,6 +894,7 @@ app.delete('/api/users/:id', attachUser, requireAdmin, async (req, res) => {
       entity: 'user',
       entityId: req.params.id,
       summary: `Deleted user ${existing.email}`,
+      meta: userAuditMeta(existing),
     });
     res.json({ message: 'User deleted successfully' });
   } catch (error) {
@@ -1123,6 +1177,7 @@ app.post('/api/products', attachUser, requireAction('products.create'), async (r
       entity: 'product',
       entityId: id,
       summary: `Created product ${nameVal} (${skuVal})`,
+      meta: productAuditMeta(product),
     });
 
     res.status(201).json(stripProduct(mapProduct(product), req.perms));
@@ -1335,11 +1390,60 @@ app.put('/api/products/:id', attachUser, requireAction('products.edit'), async (
       return row;
     });
 
+    const productChanges = collectChanges(
+      {
+        name: existing.name,
+        sku: existing.sku,
+        barcode: existing.barcode,
+        barcodeAlt: existing.barcode_alt,
+        unit: existing.unit,
+        company: existing.company,
+        genericName: existing.generic_name,
+        packSize: existing.pack_size,
+        unitsPerPack: existing.units_per_pack,
+        looseQty: existing.loose_qty,
+        costPrice: existing.cost_price,
+        sellingPrice: existing.selling_price,
+        wholesalePrice: existing.wholesale_price,
+        stock: existing.stock,
+        reorderLevel: existing.reorder_level,
+        maxStock: existing.max_stock,
+        category: existing.category,
+        location: existing.location,
+        description: existing.description,
+        batchNo: existing.batch_no,
+        expiryDate: existing.expiry_date,
+      },
+      {
+        name: product.name,
+        sku: product.sku,
+        barcode: product.barcode,
+        barcodeAlt: product.barcode_alt,
+        unit: product.unit,
+        company: product.company,
+        genericName: product.generic_name,
+        packSize: product.pack_size,
+        unitsPerPack: product.units_per_pack,
+        looseQty: product.loose_qty,
+        costPrice: product.cost_price,
+        sellingPrice: product.selling_price,
+        wholesalePrice: product.wholesale_price,
+        stock: product.stock,
+        reorderLevel: product.reorder_level,
+        maxStock: product.max_stock,
+        category: product.category,
+        location: product.location,
+        description: product.description,
+        batchNo: product.batch_no,
+        expiryDate: product.expiry_date,
+      }
+    );
     await writeAudit(req, {
       action: 'update',
       entity: 'product',
       entityId: id,
-      summary: `Updated product ${product.name} (${product.sku})`,
+      summary: `Updated product ${product.name} (${product.sku})${changesSummarySuffix(productChanges)}`,
+      meta: withChangesMeta(undefined, productChanges),
     });
     res.json(stripProduct(mapProduct(product), req.perms));
   } catch (error) {
@@ -1447,6 +1551,7 @@ app.delete('/api/products/:id', attachUser, requireAction('products.delete'), as
       summary: existing
         ? `Deleted product ${existing.name} (${existing.sku})`
         : `Deleted product ${id}`,
+      meta: productAuditMeta(existing),
     });
     res.json({ message: 'Product deleted successfully' });
   } catch (error) {
@@ -1559,6 +1664,7 @@ app.post('/api/suppliers', attachUser, requireAction('suppliers.create'), async 
       entity: 'supplier',
       entityId: id,
       summary: `Supplier created: ${nameTrim}`,
+      meta: partyAuditMeta(created, 'supplier'),
     });
 
     res.status(201).json(mapSupplier(created));
@@ -1635,11 +1741,32 @@ app.put('/api/suppliers/:id', attachUser, requireAction('suppliers.edit'), async
       await suppliersRepository.syncRelatedSupplierNames(id, name);
     }
 
+    const supplierChanges = collectChanges(
+      {
+        name: existing.name,
+        phone: existing.phone,
+        email: existing.email,
+        address: existing.address,
+        company: existing.company,
+        notes: existing.notes,
+        openingBalance: existing.opening_balance,
+      },
+      {
+        name,
+        phone,
+        email,
+        address,
+        company: company || '',
+        notes,
+        openingBalance: opening,
+      }
+    );
     await writeAudit(req, {
       action: 'update',
       entity: 'supplier',
       entityId: id,
-      summary: `Supplier updated: ${name}`,
+      summary: `Supplier updated: ${name}${changesSummarySuffix(supplierChanges)}`,
+      meta: withChangesMeta(undefined, supplierChanges),
     });
     res.json(mapSupplier(updated));
   } catch (error) {
@@ -1667,6 +1794,7 @@ app.delete('/api/suppliers/:id', attachUser, requireAction('suppliers.delete'), 
       entity: 'supplier',
       entityId: req.params.id,
       summary: `Supplier deleted: ${existing.name}`,
+      meta: partyAuditMeta(existing, 'supplier'),
     });
     res.json({ message: 'Supplier deleted successfully' });
   } catch (error) {
@@ -2010,6 +2138,33 @@ app.post('/api/purchases', attachUser, requireAction('purchases.create'), async 
       entity: 'purchase',
       entityId: id,
       summary: `Purchase ${purchaseNumber}: ${resolvedSupplierName} ${billTotal}`,
+      meta: {
+        ...purchaseAuditMeta({
+          purchaseNumber,
+          supplierName: resolvedSupplierName,
+          total: billTotal,
+          paidAmount: purchase.paid_amount,
+          status: purchase.status,
+          payMethod: purchase.pay_method,
+          itemCount: (() => {
+            try {
+              return JSON.parse(purchase.items || '[]').length;
+            } catch {
+              return undefined;
+            }
+          })(),
+          notes: purchase.notes,
+        }),
+        items: linesAuditMeta(
+          (() => {
+            try {
+              return JSON.parse(purchase.items || '[]');
+            } catch {
+              return [];
+            }
+          })()
+        ),
+      },
     });
     res.status(201).json(await mapPurchaseAsync(purchase, req.perms));
   } catch (error) {
@@ -2128,6 +2283,15 @@ app.delete('/api/purchases/:id', attachUser, requireAction('purchases.delete'), 
       entity: 'purchase',
       entityId: id,
       summary: `Deleted purchase ${purchase.purchase_number}`,
+      meta: purchaseAuditMeta({
+        purchaseNumber: purchase.purchase_number,
+        supplierName: purchase.supplier_name,
+        total: purchase.total,
+        paidAmount: purchase.paid_amount,
+        status: purchase.status,
+        payMethod: purchase.pay_method,
+        notes: purchase.notes,
+      }),
     });
     res.json({ message: 'Purchase deleted and stock reversed' });
   } catch (error) {
@@ -2278,6 +2442,7 @@ app.post('/api/customers', attachUser, requireAction('customers.create'), async 
       entity: 'customer',
       entityId: id,
       summary: `Created customer ${name}`,
+      meta: partyAuditMeta(customer, 'customer'),
     });
 
     res.status(201).json(mapCustomerRow(customer));
@@ -2345,11 +2510,30 @@ app.put('/api/customers/:id', attachUser, requireAction('customers.edit'), async
       await customersRepository.syncRelatedCustomerNames(id, name);
     }
 
+    const customerChanges = collectChanges(
+      {
+        name: existing.name,
+        phone: existing.phone,
+        email: existing.email,
+        address: existing.address,
+        notes: existing.notes,
+        openingBalance: existing.opening_balance,
+      },
+      {
+        name,
+        phone,
+        email,
+        address,
+        notes,
+        openingBalance: opening,
+      }
+    );
     await writeAudit(req, {
       action: 'update',
       entity: 'customer',
       entityId: id,
-      summary: `Updated customer ${name}`,
+      summary: `Updated customer ${name}${changesSummarySuffix(customerChanges)}`,
+      meta: withChangesMeta(undefined, customerChanges),
     });
     res.json(mapCustomerRow(customer));
   } catch (error) {
@@ -2390,6 +2574,7 @@ app.delete('/api/customers/:id', attachUser, requireAction('customers.delete'), 
       entity: 'customer',
       entityId: req.params.id,
       summary: `Deleted customer ${existing.name}`,
+      meta: partyAuditMeta(existing, 'customer'),
     });
     res.json({ message: 'Customer deleted successfully' });
   } catch (error) {
@@ -3059,6 +3244,38 @@ app.post('/api/invoices', attachUser, requirePage('pos'), async (req, res) => {
       entity: 'invoice',
       entityId: id,
       summary: `Sale ${invoiceNumber}`,
+      meta: {
+        ...invoiceAuditMeta({
+          invoiceNumber,
+          customerName: invoice.customer_name,
+          paymentMethod: invoice.payment_method,
+          subtotal: invoice.subtotal,
+          discount: invoice.discount,
+          tax: invoice.tax,
+          total: invoice.total,
+          profit: invoice.profit,
+          itemCount: (() => {
+            try {
+              return JSON.parse(invoice.items || '[]').length;
+            } catch {
+              return undefined;
+            }
+          })(),
+          cash: invoice.cash_amount,
+          card: invoice.card_amount,
+          credit: invoice.credit_amount,
+          notes: invoice.notes,
+        }),
+        items: linesAuditMeta(
+          (() => {
+            try {
+              return JSON.parse(invoice.items || '[]');
+            } catch {
+              return [];
+            }
+          })()
+        ),
+      },
     });
     if (overrideLines.length > 0) {
       const overrideDescriptions = await Promise.all(
@@ -3069,6 +3286,15 @@ app.post('/api/invoices', attachUser, requirePage('pos'), async (req, res) => {
         entity: 'invoice',
         entityId: id,
         summary: `Manager expiry override on ${invoiceNumber}: ${overrideDescriptions.join('; ')}`,
+        meta: {
+          invoiceNumber,
+          items: overrideLines.map((item) => ({
+            productName: item.productName,
+            quantity: item.quantity,
+            batchNo: item.batchNo,
+            expiryDate: item.expiryDate,
+          })),
+        },
       });
     }
     res.status(201).json(await mapInvoice(invoice, req.perms));
@@ -3163,6 +3389,17 @@ app.delete('/api/invoices/:id', attachUser, requireAction('invoices.delete'), as
       entity: 'invoice',
       entityId: id,
       summary: `Deleted sale ${invoice.invoice_number}`,
+      meta: invoiceAuditMeta({
+        invoiceNumber: invoice.invoice_number,
+        customerName: invoice.customer_name,
+        paymentMethod: invoice.payment_method,
+        subtotal: invoice.subtotal,
+        discount: invoice.discount,
+        tax: invoice.tax,
+        total: invoice.total,
+        profit: invoice.profit,
+        notes: invoice.notes,
+      }),
     });
     res.json({ message: 'Invoice deleted successfully', products });
   } catch (error) {
@@ -3553,6 +3790,31 @@ app.post('/api/returns', attachUser, requireAction('returns.create'), async (req
       entity: 'return',
       entityId: id,
       summary: `Return ${returnNumber} for ${invoice.invoice_number}`,
+      meta: {
+        ...returnAuditMeta({
+          returnNumber,
+          invoiceNumber: invoice.invoice_number,
+          customerName: invoice.customer_name,
+          total: created.total,
+          itemCount: (() => {
+            try {
+              return JSON.parse(created.items || '[]').length;
+            } catch {
+              return undefined;
+            }
+          })(),
+          notes: created.notes,
+        }),
+        items: linesAuditMeta(
+          (() => {
+            try {
+              return JSON.parse(created.items || '[]');
+            } catch {
+              return [];
+            }
+          })()
+        ),
+      },
     });
     res.status(201).json(formatReturn(created, req.perms));
   } catch (error) {
@@ -3642,6 +3904,13 @@ app.delete('/api/returns/:id', attachUser, requireAction('returns.delete'), asyn
       entity: 'return',
       entityId: id,
       summary: `Deleted return ${row.return_number}`,
+      meta: returnAuditMeta({
+        returnNumber: row.return_number,
+        invoiceNumber: row.invoice_number,
+        customerName: row.customer_name,
+        total: row.total,
+        notes: row.notes,
+      }),
     });
     res.json({ message: 'Return deleted successfully' });
   } catch (error) {
@@ -3793,6 +4062,16 @@ app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templa
       templateConfig,
     } = sanitizeInvoiceSettingsBody(req.body);
 
+    const beforeRow = await settingsRepository.getInvoiceSettingsById(id);
+    let beforeTpl = {};
+    if (beforeRow?.template_config) {
+      try {
+        beforeTpl = JSON.parse(beforeRow.template_config);
+      } catch {
+        beforeTpl = {};
+      }
+    }
+
     const canEditSettings = req.user.role === 'admin' || canAccessPage(req.perms, 'settings');
     if (templateConfig && typeof templateConfig === 'object' && !canEditSettings) {
       for (const field of SETTINGS_ONLY_TEMPLATE_FIELDS) {
@@ -3802,15 +4081,7 @@ app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templa
 
     let templateJson;
     if (templateConfig !== undefined) {
-      const existingRow = await settingsRepository.getInvoiceSettingsById(id);
-      let existingTpl = {};
-      if (existingRow?.template_config) {
-        try {
-          existingTpl = JSON.parse(existingRow.template_config);
-        } catch {
-          existingTpl = {};
-        }
-      }
+      const existingTpl = beforeTpl;
       const sanitized = sanitizeTemplateConfig(templateConfig) || {};
       const merged = applyManagerPinToTemplate(
         { ...existingTpl, ...sanitized },
@@ -3868,11 +4139,58 @@ app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templa
         parsedTemplate = {};
       }
     }
+
+    const seenFields = new Set();
+    const uniqueSettingsChanges = [];
+    for (const c of [
+      ...collectChanges(
+        {
+          companyName: beforeRow?.company_name,
+          address: beforeRow?.address,
+          phone: beforeRow?.phone,
+          email: beforeRow?.email,
+          footerText: beforeRow?.footer_text,
+        },
+        {
+          companyName: settings.company_name,
+          address: settings.address,
+          phone: settings.phone,
+          email: settings.email,
+          footerText: settings.footer_text,
+        }
+      ),
+      ...collectNestedChanges(beforeTpl, parsedTemplate),
+    ]) {
+      if (seenFields.has(c.field)) continue;
+      seenFields.add(c.field);
+      uniqueSettingsChanges.push(c);
+    }
+    const beforePin = Boolean(beforeTpl.managerPinHash || beforeTpl.hasManagerPin);
+    const afterPin = Boolean(parsedTemplate.managerPinHash || parsedTemplate.hasManagerPin);
+    if (beforePin !== afterPin) {
+      uniqueSettingsChanges.push({
+        field: 'managerPin',
+        from: beforePin ? '(set)' : null,
+        to: afterPin ? '(set)' : null,
+      });
+    } else if (
+      canEditSettings &&
+      templateConfig &&
+      (templateConfig.managerPin || templateConfig.clearManagerPin)
+    ) {
+      uniqueSettingsChanges.push({
+        field: 'managerPin',
+        from: '(set)',
+        to: templateConfig.clearManagerPin ? null : '(changed)',
+      });
+    }
+
     await writeAudit(req, {
       action: 'update',
       entity: 'invoice_settings',
       entityId: id,
-      summary: 'Saved invoice settings',
+      summary: `Saved invoice settings${changesSummarySuffix(uniqueSettingsChanges)}`,
+      meta: withChangesMeta(undefined, uniqueSettingsChanges, { always: true }),
     });
     res.json({
       id: settings.id,
@@ -4238,7 +4556,12 @@ app.post('/api/credit/payments', attachUser, requireAction('credit.pay'), async 
       entity: 'credit_payment',
       entityId: id,
       summary: `Credit payment ${paymentNumber} for ${customer.name}: ${payAmount} (${payMethod})`,
-      meta: { amount: payAmount, method: payMethod },
+      meta: paymentAuditMeta({
+        paymentNumber,
+        partyName: customer.name,
+        amount: payAmount,
+        method: payMethod,
+      }),
     });
     res.status(201).json(mapCreditPayment(payment));
   } catch (error) {
@@ -4266,6 +4589,12 @@ app.delete('/api/credit/payments/:id', attachUser, requireAction('credit.deleteP
       entity: 'credit_payment',
       entityId: req.params.id,
       summary: `Deleted credit payment ${existing.payment_number}`,
+      meta: paymentAuditMeta({
+        paymentNumber: existing.payment_number,
+        partyName: existing.customer_name,
+        amount: existing.amount,
+        method: existing.method,
+      }),
     });
     res.json({ message: 'Credit payment deleted' });
   } catch (error) {
@@ -4552,7 +4881,15 @@ app.post('/api/day-closes', attachUser, requireAction('dayClose.close'), async (
       action: 'create',
       entity: 'day_close',
       entityId: id,
-      summary: `Closed day ${businessDate}`,
+      summary: `Closed day ${businessDate} · sales ${summary.salesTotal || 0} · cash ${closingCash}`,
+      meta: buildDayCloseAuditMeta({
+        businessDate,
+        openingCash,
+        closingCash,
+        notes,
+        closedBy,
+        summary,
+      }),
     });
     res.status(201).json(mapDayClose(created));
   } catch (error) {
@@ -4564,12 +4901,26 @@ app.delete('/api/day-closes/:id', attachUser, requireAction('dayClose.reopen'), 
   try {
     const existing = await salesRepository.getDayCloseById(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Day close not found' });
+    let priorSummary = {};
+    try {
+      priorSummary = JSON.parse(existing.summary || '{}');
+    } catch {
+      priorSummary = {};
+    }
     await salesRepository.deleteDayClose(req.params.id);
     await writeAudit(req, {
       action: 'delete',
       entity: 'day_close',
       entityId: req.params.id,
       summary: `Reopened day ${existing.business_date}`,
+      meta: buildDayCloseAuditMeta({
+        businessDate: existing.business_date,
+        openingCash: existing.opening_cash,
+        closingCash: existing.closing_cash,
+        notes: existing.notes,
+        closedBy: existing.closed_by,
+        summary: priorSummary,
+      }),
     });
     res.json({ message: 'Day reopened' });
   } catch (error) {
@@ -4767,8 +5118,9 @@ app.get('/api/app/info', async (req, res) => {
       dataDir,
       dbProvider,
       shopTypeMode,
-      shopTypeLocked,
-      ...(shopTypeLocked ? { shopType: shopTypeMode } : {}),
+      shopTypeLocked: true,
+      shopType: shopTypeMode,
+      productName: getEditionProductName(shopTypeMode),
       ...(isSqliteProvider(dbProvider) ? { dbPath } : { databaseUrl: '[redacted]' }),
     });
   } catch (error) {

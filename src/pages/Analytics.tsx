@@ -33,6 +33,7 @@ import { getErrorMessage } from '@/lib/errors';
 import { useToast } from '@/hooks/use-toast';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import { formatLooseStockDisplay, formatSaleQtyLabel, formatStripTabStockDisplay, type SaleUnit } from '@/lib/looseStock';
+import { getEditionShopFallback } from '@/lib/branding';
 
 type DateRange = 'today' | 'week' | 'month' | 'custom';
 type TabId = 'trend' | 'products' | 'bills' | 'returns' | 'compare';
@@ -437,7 +438,7 @@ export default function Analytics() {
         buildSimpleA4TableHtml({
           title: 'Sale Returns Report',
           subtitle: `${periodLabel} · ${saleReturns.totals.count} returns · ${formatMoney(saleReturns.totals.total)}`,
-          shopName: settings?.companyName || 'Payilo POS',
+          shopName: settings?.companyName || getEditionShopFallback(shopType),
           columns: [
             { key: 'returnNumber', label: 'Return #' },
             { key: 'invoiceNumber', label: 'Invoice #' },
@@ -485,7 +486,7 @@ export default function Analytics() {
         buildSimpleA4TableHtml({
           title: 'Sale vs Purchase',
           subtitle: `${periodLabel} · Net sales ${formatMoney(compare.summary.netSales)} · Discounts ${formatMoney(compare.summary.discountsTotal || 0)} · Net purchases ${formatMoney(compare.summary.netPurchases)}`,
-          shopName: settings?.companyName || 'Payilo POS',
+          shopName: settings?.companyName || getEditionShopFallback(shopType),
           columns: [
             { key: 'day', label: 'Date' },
             { key: 'sales', label: 'Sales', align: 'right' },

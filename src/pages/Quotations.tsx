@@ -69,6 +69,7 @@ import {
 import type { Product, Quotation, QuotationItem, PaymentMethod } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
+import { getEditionShopFallback } from '@/lib/branding';
 
 type Line = QuotationItem & { key: string; unit?: string; pack?: number | null };
 
@@ -91,7 +92,7 @@ export default function Quotations() {
   const { customers, mergeProducts, refreshData } = usePOS();
   const { can } = usePermissions();
   const canOverrideRate = can('discount.apply');
-  const { formatMoney, formatDate, currency, discountMode, enableCustomers, timezone } = useShopLocale();
+  const { formatMoney, formatDate, currency, discountMode, enableCustomers, timezone, shopType } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -542,7 +543,7 @@ export default function Quotations() {
     setPreviewHtml(
       buildSimpleA4TableHtml({
         title: 'Quotation',
-        shopName: settings?.companyName?.trim() || 'Payilo POS',
+        shopName: settings?.companyName?.trim() || getEditionShopFallback(shopType),
         subtitle: `${q.quotationNumber} · ${q.customerName} · ${formatDate(q.createdAt, 'short')} · ${q.status}`,
         fileStem: 'Quotation',
         fileId: q.quotationNumber,
