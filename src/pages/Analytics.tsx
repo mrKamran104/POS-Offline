@@ -229,7 +229,7 @@ export default function Analytics() {
   const { settings, logoUrl } = usePrintAssets();
   const { canViewProfit } = usePermissions();
   const { toast } = useToast();
-  const { formatMoney, formatDate, nowParts, todayKey, subDaysFromKey, timezone, enablePurchases } =
+  const { formatMoney, formatDate, nowParts, todayKey, subDaysFromKey, timezone, enablePurchases, shopType } =
     useShopLocale();
 
   const [dateRange, setDateRange] = useState<DateRange>('month');
@@ -893,7 +893,7 @@ export default function Analytics() {
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="h-8 w-10 text-xs">#</TableHead>
-                  <TableHead className="h-8 text-xs">Item Name</TableHead>
+                  <TableHead className="h-8 text-xs">{shopType === 'pharmacy' ? 'Medicine' : 'Item Name'}</TableHead>
                   <TableHead className="h-8 text-right text-xs">Qty Sold</TableHead>
                   <TableHead className="h-8 text-right text-xs">Sales Amount</TableHead>
                 </TableRow>

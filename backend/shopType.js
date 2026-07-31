@@ -117,6 +117,84 @@ export function getShopTypeDefaults(shopType = DEFAULT_SHOP_TYPE) {
   };
 }
 
+/** Seed company / footer copy for first-run invoice settings. */
+export function getShopTypeSeedIdentity(shopType = DEFAULT_SHOP_TYPE) {
+  if (normalizeShopType(shopType) === 'pharmacy') {
+    return {
+      companyName: 'My Pharmacy',
+      footerText: 'Thank you for trusting us with your health!',
+    };
+  }
+  return {
+    companyName: 'My Shop',
+    footerText: 'Thank you for your business!',
+  };
+}
+
+/** Default receipt / A4 titles for a shop edition (applied at setup / first seed). */
+export function getShopTypePrintSeed(shopType = DEFAULT_SHOP_TYPE) {
+  if (normalizeShopType(shopType) === 'pharmacy') {
+    return {
+      thermal: {
+        receiptLabel: 'PHARMACY RECEIPT',
+        thankYouLine: 'Get well soon — thank you!',
+      },
+      a4: {
+        invoiceTitle: 'PHARMACY INVOICE',
+        reportTitle: 'PHARMACY SALES REPORT',
+      },
+    };
+  }
+  return {
+    thermal: {
+      receiptLabel: 'SALE RECEIPT',
+      thankYouLine: 'Thank you for shopping with us!',
+    },
+    a4: {
+      invoiceTitle: 'TAX INVOICE',
+      reportTitle: 'SALES REPORT',
+    },
+  };
+}
+
+const GENERAL_PRINT_DEFAULTS = getShopTypePrintSeed('general');
+
+/**
+ * When healing a locked pharmacy edition that still has retail/kiryana print
+ * copy from the universal seed, swap only known general defaults.
+ */
+export function upgradeStaleGeneralPrintCopy(tpl, shopType) {
+  if (!tpl || typeof tpl !== 'object') return tpl;
+  if (normalizeShopType(shopType) !== 'pharmacy') return tpl;
+  const thermal = tpl.thermal && typeof tpl.thermal === 'object' ? { ...tpl.thermal } : {};
+  const a4 = tpl.a4 && typeof tpl.a4 === 'object' ? { ...tpl.a4 } : {};
+  const pharmacyPrint = getShopTypePrintSeed('pharmacy');
+  if (!thermal.receiptLabel || thermal.receiptLabel === GENERAL_PRINT_DEFAULTS.thermal.receiptLabel) {
+    thermal.receiptLabel = pharmacyPrint.thermal.receiptLabel;
+  }
+  if (!thermal.thankYouLine || thermal.thankYouLine === GENERAL_PRINT_DEFAULTS.thermal.thankYouLine) {
+    thermal.thankYouLine = pharmacyPrint.thermal.thankYouLine;
+  }
+  if (!a4.invoiceTitle || a4.invoiceTitle === GENERAL_PRINT_DEFAULTS.a4.invoiceTitle) {
+    a4.invoiceTitle = pharmacyPrint.a4.invoiceTitle;
+  }
+  if (!a4.reportTitle || a4.reportTitle === GENERAL_PRINT_DEFAULTS.a4.reportTitle) {
+    a4.reportTitle = pharmacyPrint.a4.reportTitle;
+  }
+  tpl.thermal = thermal;
+  tpl.a4 = a4;
+  return tpl;
+}
+
+/** Locked builds always use the baked edition — never trust client/DB drift. */
+export function enforceEditionShopType(tpl, mode) {
+  if (!tpl || typeof tpl !== 'object') return tpl;
+  if (!isShopTypeLocked(mode)) return tpl;
+  tpl.shopType = mode;
+  if (mode === 'pharmacy') tpl.showBatchExpiry = true;
+  return tpl;
+}
+
 /** Fill in shop-type defaults for any fields the client left unset. Never overrides an explicit value. */
 export function applyShopTypeDefaults(tpl) {
   if (!tpl || typeof tpl !== 'object') return tpl;

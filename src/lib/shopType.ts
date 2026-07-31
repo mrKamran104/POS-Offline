@@ -81,6 +81,11 @@ export function getShopTypeDefaults(shopType: ShopType = DEFAULT_SHOP_TYPE): Pic
   };
 }
 
+/** Column / form label for catalog lines (POS, Products, receipts). */
+export function productLineLabel(shopType: ShopType | string): string {
+  return normalizeShopType(shopType) === 'pharmacy' ? 'Medicine' : 'Item';
+}
+
 export function shopTypeLabel(shopType: ShopType): string {
   return getEditionMeta(shopType).label;
 }

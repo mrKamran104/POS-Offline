@@ -81,7 +81,18 @@ import {
   UPLOADED_LOGO_URL,
 } from './logoStorage.js';
 import { sanitizeInvoiceSettingsBody, sanitizeAboutSettingsBody, sanitizeTemplateConfig } from './printLimits.js';
-import { getShopTypeDefaults, normalizeShopType, DEFAULT_SHOP_TYPE, resolveRuntimeShopTypeMode, isShopTypeLocked, resolveSetupShopType } from './shopType.js';
+import {
+  getShopTypeDefaults,
+  getShopTypePrintSeed,
+  getShopTypeSeedIdentity,
+  normalizeShopType,
+  DEFAULT_SHOP_TYPE,
+  resolveRuntimeShopTypeMode,
+  isShopTypeLocked,
+  resolveSetupShopType,
+  enforceEditionShopType,
+  upgradeStaleGeneralPrintCopy,
+} from './shopType.js';
 import { isExpiredProduct, expiryBlockMessage, expiryMissingBlockMessage, isMissingExpiry } from './expiry.js';
 import { getDefaultReorderLevel } from './stockAlerts.js';
 import { parseTemplateConfig, templateShopTimezone } from './templateConfig.js';
@@ -185,7 +196,19 @@ let cachedShopTimezone = 'Asia/Karachi';
 
 async function refreshTemplateConfigCache() {
   const row = await settingsRepository.getInvoiceSettings();
-  cachedTemplateConfig = parseTemplateConfig(row?.template_config);
+  let tpl = parseTemplateConfig(row?.template_config);
+  if (shopTypeLocked && row?.id) {
+    const prevType = normalizeShopType(tpl?.shopType);
+    enforceEditionShopType(tpl, shopTypeMode);
+    if (prevType !== shopTypeMode) {
+      upgradeStaleGeneralPrintCopy(tpl, shopTypeMode);
+      await settingsRepository.updateInvoiceSettings(row.id, {
+        template_config: JSON.stringify(tpl),
+      });
+      tpl = parseTemplateConfig(JSON.stringify(tpl));
+    }
+  }
+  cachedTemplateConfig = tpl;
   cachedShopTimezone = templateShopTimezone(cachedTemplateConfig);
   return cachedTemplateConfig;
 }
@@ -544,11 +567,23 @@ app.post('/api/auth/setup', async (req, res) => {
         }
       }
       const typeDefaults = getShopTypeDefaults(type);
+      const printSeed = getShopTypePrintSeed(type);
+      const seedIdentity = getShopTypeSeedIdentity(type);
       templateConfig = {
         ...templateConfig,
         ...typeDefaults,
         currencySymbol: String(currencySymbol || 'Rs').trim() || 'Rs',
         timezone: String(timezone || 'Asia/Karachi').trim() || 'Asia/Karachi',
+        thermal: {
+          ...(templateConfig.thermal && typeof templateConfig.thermal === 'object'
+            ? templateConfig.thermal
+            : {}),
+          ...printSeed.thermal,
+        },
+        a4: {
+          ...(templateConfig.a4 && typeof templateConfig.a4 === 'object' ? templateConfig.a4 : {}),
+          ...printSeed.a4,
+        },
       };
       const templateJson = JSON.stringify(templateConfig);
 
@@ -557,7 +592,7 @@ app.post('/api/auth/setup', async (req, res) => {
           company_name: shopName,
           address: String(address || ''),
           phone: String(phone || ''),
-          footer_text: 'Thank you for your business!',
+          footer_text: seedIdentity.footerText,
           template_config: templateJson,
         });
       }
@@ -3613,20 +3648,24 @@ app.get('/api/settings/invoice', attachUser, async (req, res) => {
   try {
     let settings = await settingsRepository.getInvoiceSettings();
     if (!settings) {
-      const type = normalizeShopType(DEFAULT_SHOP_TYPE);
+      const type = resolveSetupShopType(shopTypeMode, DEFAULT_SHOP_TYPE);
+      const printSeed = getShopTypePrintSeed(type);
+      const seedIdentity = getShopTypeSeedIdentity(type);
       const templateConfig = {
         ...getShopTypeDefaults(type),
         currencySymbol: 'Rs',
         timezone: 'Asia/Karachi',
+        thermal: { ...printSeed.thermal },
+        a4: { ...printSeed.a4 },
       };
       const id = uuidv4();
       settings = await settingsRepository.createInvoiceSettings({
         id,
-        company_name: 'My Shop',
+        company_name: seedIdentity.companyName,
         address: '',
         phone: '',
         email: '',
-        footer_text: 'Thank you for your business!',
+        footer_text: seedIdentity.footerText,
         template_config: JSON.stringify(templateConfig),
       });
     }
@@ -3636,6 +3675,25 @@ app.get('/api/settings/invoice', attachUser, async (req, res) => {
         templateConfig = JSON.parse(settings.template_config);
       } catch {
         templateConfig = {};
+      }
+    }
+    // Pharmacy/general locked builds: heal DB if setup/seed left the wrong edition.
+    if (shopTypeLocked) {
+      const prevType = normalizeShopType(templateConfig.shopType);
+      enforceEditionShopType(templateConfig, shopTypeMode);
+      if (prevType !== shopTypeMode) {
+        upgradeStaleGeneralPrintCopy(templateConfig, shopTypeMode);
+        settings = await settingsRepository.updateInvoiceSettings(settings.id, {
+          template_config: JSON.stringify(templateConfig),
+        });
+        await refreshTemplateConfigCache();
+        if (settings.template_config) {
+          try {
+            templateConfig = JSON.parse(settings.template_config);
+          } catch {
+            /* keep healed object */
+          }
+        }
       }
     }
     res.json({
@@ -3757,6 +3815,7 @@ app.put('/api/settings/invoice/:id', attachUser, requirePage('settings', 'templa
           }
         }
       }
+      enforceEditionShopType(merged, shopTypeMode);
       templateJson = JSON.stringify(merged);
     }
 

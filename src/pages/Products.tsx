@@ -496,7 +496,7 @@ export default function Products() {
     const name = form.name.trim();
     const sku = form.sku.trim();
     if (!name || !sku) {
-      toast({ title: 'Item Name and Item Code required', variant: 'destructive' });
+      toast({ title: isPharmacy ? 'Medicine name and item code required' : 'Item Name and Item Code required', variant: 'destructive' });
       return null;
     }
     const trade = parseFloat(form.costPrice) || 0;
@@ -918,7 +918,7 @@ export default function Products() {
         bodyClassName="p-3 space-y-3"
       >
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-x-3 gap-y-2.5">
-            <Field label="Item Name" required className="col-span-2">
+            <Field label={isPharmacy ? 'Medicine Name' : 'Item Name'} required className="col-span-2">
               <Input
                 ref={nameRef}
                 value={form.name}
@@ -1360,7 +1360,7 @@ export default function Products() {
             <TableHeader>
               <TableRow className="bg-muted/60 hover:bg-muted/60">
                 <TableHead className="h-9 text-xs font-bold">Item Code</TableHead>
-                <TableHead className="h-9 text-xs font-bold">Item Name</TableHead>
+                <TableHead className="h-9 text-xs font-bold">{isPharmacy ? 'Medicine' : 'Item Name'}</TableHead>
                 {isPharmacy && (
                   <TableHead className="h-9 text-xs font-bold hidden xl:table-cell">Generic</TableHead>
                 )}

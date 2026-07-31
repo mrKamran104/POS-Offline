@@ -390,7 +390,7 @@ export default function SettingsPage() {
             <EditionReadonly id="shopEdition" shopType={shopEdition} />
 
             <SetupPanel
-              title="General"
+              title="Sales & modules"
               description="How sales work day to day — close the day, customers, quotes, tax, and stock rules."
             >
               <div>

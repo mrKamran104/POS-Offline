@@ -53,10 +53,11 @@ import { PrintPreviewFrame } from '@/components/PrintPreviewFrame';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { cn } from '@/lib/utils';
+import { type ShopType } from '@/lib/shopType';
 
 type TemplateTab = 'thermal' | 'a4' | 'report';
 
-const SAMPLE_INVOICE: Invoice = {
+const SAMPLE_INVOICE_GENERAL: Invoice = {
   id: 'preview',
   invoiceNumber: 'INV-000042',
   customerName: 'Walk-in Customer',
@@ -74,6 +75,63 @@ const SAMPLE_INVOICE: Invoice = {
   salesman: 'Cashier 1',
   createdAt: new Date().toISOString(),
 };
+
+const SAMPLE_INVOICE_PHARMACY: Invoice = {
+  id: 'preview',
+  invoiceNumber: 'INV-000042',
+  customerName: 'Walk-in Customer',
+  items: [
+    {
+      productId: '1',
+      productName: 'Panadol 500mg (Strip)',
+      quantity: 2,
+      costPrice: 28,
+      sellingPrice: 40,
+      total: 80,
+    },
+    {
+      productId: '2',
+      productName: 'Augmentin 625mg Tab',
+      quantity: 1,
+      costPrice: 220,
+      sellingPrice: 280,
+      total: 280,
+    },
+    {
+      productId: '3',
+      productName: 'Calpol Syrup 60ml',
+      quantity: 1,
+      costPrice: 85,
+      sellingPrice: 115,
+      total: 115,
+    },
+  ],
+  subtotal: 475,
+  discount: 25,
+  total: 450,
+  profit: 117,
+  paymentMethod: 'cash',
+  cashAmount: 500,
+  salesman: 'Cashier 1',
+  createdAt: new Date().toISOString(),
+};
+
+function sampleInvoiceFor(shopType: ShopType): Invoice {
+  return shopType === 'pharmacy' ? SAMPLE_INVOICE_PHARMACY : SAMPLE_INVOICE_GENERAL;
+}
+
+function sampleTopProducts(shopType: ShopType) {
+  if (shopType === 'pharmacy') {
+    return [
+      { name: 'Panadol 500mg (Strip)', quantity: 120, revenue: 4800 },
+      { name: 'Augmentin 625mg Tab', quantity: 48, revenue: 13440 },
+    ];
+  }
+  return [
+    { name: 'Basmati Rice 5kg', quantity: 48, revenue: 45600 },
+    { name: 'Cooking Oil 1L', quantity: 36, revenue: 17280 },
+  ];
+}
 
 function DirectPrintPanel({
   printers,
@@ -318,19 +376,20 @@ export default function TemplatesPage() {
   );
 
   const previewInvoice = useMemo(() => {
+    const sample = sampleInvoiceFor(templateForm.shopType);
     const taxBase = () => {
-      if (!templateForm.taxEnabled || templateForm.taxRatePercent <= 0) return SAMPLE_INVOICE;
-      const taxable = SAMPLE_INVOICE.subtotal - SAMPLE_INVOICE.discount;
+      if (!templateForm.taxEnabled || templateForm.taxRatePercent <= 0) return sample;
+      const taxable = sample.subtotal - sample.discount;
       const tax = Math.round(((taxable * templateForm.taxRatePercent) / 100) * 100) / 100;
       return {
-        ...SAMPLE_INVOICE,
+        ...sample,
         tax,
         total: taxable + tax,
         cashAmount: taxable + tax,
       };
     };
     const base = taxBase();
-    const showBatchPreview = templateForm.a4.showBatchExpiry;
+    const showBatchPreview = templateForm.a4.showBatchExpiry || templateForm.shopType === 'pharmacy';
     if (!showBatchPreview) return base;
     return {
       ...base,
@@ -338,13 +397,14 @@ export default function TemplatesPage() {
         ...item,
         batchAllocations:
           i === 0
-            ? [{ batchId: 'b1', batchNo: 'B2401', expiryDate: '2026-08-15', qty: 2, costPrice: 800 }]
+            ? [{ batchId: 'b1', batchNo: 'B2401', expiryDate: '2026-08-15', qty: item.quantity, costPrice: item.costPrice }]
             : i === 1
-              ? [{ batchId: 'b2', batchNo: 'LOT-88', expiryDate: '2026-12-01', qty: 1, costPrice: 420 }]
-              : [{ batchId: 'b3', batchNo: 'TP-03', expiryDate: '2027-03-20', qty: 3, costPrice: 120 }],
+              ? [{ batchId: 'b2', batchNo: 'LOT-88', expiryDate: '2026-12-01', qty: item.quantity, costPrice: item.costPrice }]
+              : [{ batchId: 'b3', batchNo: 'CP-03', expiryDate: '2027-03-20', qty: item.quantity, costPrice: item.costPrice }],
       })),
     };
   }, [
+    templateForm.shopType,
     templateForm.taxEnabled,
     templateForm.taxRatePercent,
     templateForm.a4.showBatchExpiry,
@@ -383,15 +443,12 @@ export default function TemplatesPage() {
             { invoiceNumber: 'INV-000041', date: '02 Jun 2026', customerName: 'Ali Khan', itemCount: 5, total: 3200 },
             { invoiceNumber: 'INV-000042', date: '02 Jun 2026', customerName: 'Walk-in', itemCount: 3, total: 2700 },
           ],
-          topProducts: [
-            { name: 'Basmati Rice 5kg', quantity: 48, revenue: 45600 },
-            { name: 'Cooking Oil 1L', quantity: 36, revenue: 17280 },
-          ],
+          topProducts: sampleTopProducts(templateForm.shopType),
         },
         deferredSettings,
         deferredLogo
       ),
-    [deferredSettings, deferredLogo]
+    [deferredSettings, deferredLogo, templateForm.shopType]
   );
 
   // Must run before any early return below (Rules of Hooks — same hooks every render).
@@ -529,10 +586,7 @@ export default function TemplatesPage() {
             { invoiceNumber: 'INV-000041', date: '02 Jun 2026', customerName: 'Ali Khan', itemCount: 5, total: 3200 },
             { invoiceNumber: 'INV-000042', date: '02 Jun 2026', customerName: 'Walk-in', itemCount: 3, total: 2700 },
           ],
-          topProducts: [
-            { name: 'Basmati Rice 5kg', quantity: 48, revenue: 45600 },
-            { name: 'Cooking Oil 1L', quantity: 36, revenue: 17280 },
-          ],
+          topProducts: sampleTopProducts(templateForm.shopType),
         },
         previewSettings,
         previewLogo

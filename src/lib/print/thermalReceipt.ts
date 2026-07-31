@@ -8,6 +8,8 @@ import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDoc
 import { formatSaleQtyLabel } from '@/lib/looseStock';
 import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { renderThermalItemBatchHtml } from './invoiceBatchPrint';
+import { productLineLabel } from '@/lib/shopType';
+
 function thermalCss(paperWidth: '58mm' | '80mm') {
   const is58 = paperWidth === '58mm';
   const base = is58 ? 10 : 11;
@@ -211,7 +213,9 @@ export function renderThermalReceiptHtml(
   }
 
   lines.push('<div class="divider"></div>');
-  lines.push('<div class="items-head"><span>Item</span><span>Amount</span></div>');
+  lines.push(
+    `<div class="items-head"><span>${productLineLabel(tpl.shopType)}</span><span>Amount</span></div>`
+  );
 
   invoice.items.forEach((item) => {
     const qtyLabel =

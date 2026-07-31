@@ -92,6 +92,9 @@ export function renderA4ReportHtml(
 ): string {
   const tpl = mergePrintTemplate(settings.templateConfig);
   const sym = tpl.currencySymbol;
+  const isPharmacy = tpl.shopType === 'pharmacy';
+  const productNoun = isPharmacy ? 'Medicines' : 'Products';
+  const itemsSoldLabel = isPharmacy ? 'Medicines Sold' : 'Items Sold';
   const invoiceTotal = report.invoices.reduce((s, inv) => s + inv.total, 0);
 
   const topProductsRows = report.topProducts.length
@@ -101,7 +104,7 @@ export function renderA4ReportHtml(
             `<tr><td>${i + 1}</td><td>${escapeHtml(p.name)}</td><td class="num">${p.quantity}</td><td class="num">${formatMoney(p.revenue, sym)}</td></tr>`
         )
         .join('')
-    : '<tr><td colspan="4" class="empty">No product data</td></tr>';
+    : `<tr><td colspan="4" class="empty">No ${isPharmacy ? 'medicine' : 'product'} data</td></tr>`;
 
   const invoiceRows = report.invoices.length
     ? report.invoices
@@ -147,22 +150,22 @@ export function renderA4ReportHtml(
           ${
             report.showProfit !== false
               ? `<td><span class="label">Refunds</span><span class="value">${formatMoney(report.totalRefunds, sym)} (${report.totalReturns})</span></td>`
-              : `<td><span class="label">Items Sold</span><span class="value">${report.itemsSold}</span></td>`
+              : `<td><span class="label">${itemsSoldLabel}</span><span class="value">${report.itemsSold}</span></td>`
           }
-          <td><span class="label">${report.showProfit !== false ? 'Items Sold' : 'Bills listed'}</span><span class="value">${report.showProfit !== false ? report.itemsSold : report.invoices.length}</span></td>
+          <td><span class="label">${report.showProfit !== false ? itemsSoldLabel : 'Bills listed'}</span><span class="value">${report.showProfit !== false ? report.itemsSold : report.invoices.length}</span></td>
         </tr>
       </table>
 
-      <h2>Top Products</h2>
+      <h2>Top ${productNoun}</h2>
       <table>
-        <thead><tr><th>#</th><th>Product</th><th class="num">Qty</th><th class="num">Revenue</th></tr></thead>
+        <thead><tr><th>#</th><th>${isPharmacy ? 'Medicine' : 'Product'}</th><th class="num">Qty</th><th class="num">Revenue</th></tr></thead>
         <tbody>${topProductsRows}</tbody>
       </table>
 
       <h2>Invoices (${report.invoices.length}${report.billsNote ? ` · ${escapeHtml(report.billsNote)}` : ''})</h2>
       <table>
         <thead>
-          <tr><th>Invoice #</th><th>Date</th><th>Customer</th><th class="num">Items</th><th class="num">Total</th></tr>
+          <tr><th>Invoice #</th><th>Date</th><th>Customer</th><th class="num">${isPharmacy ? 'Lines' : 'Items'}</th><th class="num">Total</th></tr>
         </thead>
         <tbody>${invoiceRows}</tbody>
         ${

@@ -8,7 +8,7 @@ import { A4_BASE_CSS } from './styles';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 import { buildA4InvoiceTableRows } from './invoiceBatchPrint';
 import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
-
+import { productLineLabel } from '@/lib/shopType';
 const A4_INVOICE_CSS = `
   ${A4_BASE_CSS}
   .header {
@@ -134,6 +134,7 @@ export function renderA4InvoiceHtml(
 
   const salesman = invoice.salesman?.trim();
   const showBatch = tpl.a4.showBatchExpiry;
+  const lineLabel = productLineLabel(tpl.shopType);
 
   const tableRows: { index: number; row: ReturnType<typeof buildA4InvoiceTableRows>[number] }[] = [];
   invoice.items.forEach((item, itemIndex) => {
@@ -185,7 +186,7 @@ export function renderA4InvoiceHtml(
         <thead>
           <tr>
             <th style="width:32px">#</th>
-            <th>Item</th>
+            <th>${lineLabel}</th>
             ${showBatch ? '<th style="width:88px">Batch</th><th style="width:88px">Expiry</th>' : ''}
             <th class="center" style="width:48px">Qty</th>
             <th class="num" style="width:90px">Price</th>
