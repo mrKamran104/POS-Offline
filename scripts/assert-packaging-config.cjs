@@ -35,4 +35,21 @@ if (distRes?.filter && !JSON.stringify(distRes.filter).includes('*.map')) {
   console.warn('WARN: dist extraResources filter should exclude **/*.map');
 }
 
+const fuses = pkg.build?.electronFuses;
+if (!fuses || typeof fuses !== 'object') {
+  fail('package.json build.electronFuses missing — Phase 0 release harden required');
+}
+const requiredFuses = {
+  runAsNode: false,
+  enableNodeOptionsEnvironmentVariable: false,
+  enableNodeCliInspectArguments: false,
+  onlyLoadAppFromAsar: true,
+};
+for (const [key, expected] of Object.entries(requiredFuses)) {
+  if (fuses[key] !== expected) {
+    fail(`electronFuses.${key} must be ${expected} (got ${JSON.stringify(fuses[key])})`);
+  }
+}
+
 console.log('OK: packaging config uses backend-dist (not plain backend/).');
+console.log('OK: electronFuses hardened for release.');

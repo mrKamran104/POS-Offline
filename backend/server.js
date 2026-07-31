@@ -99,14 +99,52 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3001;
 /** Loopback only — desktop POS backend must not listen on LAN. */
-const HOST = process.env.HOST || '127.0.0.1';
+let HOST = process.env.HOST || '127.0.0.1';
 const APP_VERSION = process.env.APP_VERSION || '1.0.0';
 /** 1 admin + up to 4 cashiers */
 const MAX_USERS = 5;
 const MAX_CASHIERS = 4;
+const isDesktopProcess = process.env.IS_DESKTOP === '1';
 
-// Middleware
-app.use(cors());
+// Desktop builds must never expose the API on the LAN, even if HOST is mis-set.
+if (isDesktopProcess && HOST !== '127.0.0.1' && HOST !== 'localhost') {
+  console.warn(
+    `[security] Ignoring HOST=${HOST} on desktop; binding 127.0.0.1 only.`
+  );
+  HOST = '127.0.0.1';
+}
+
+function isLoopbackOrigin(origin) {
+  try {
+    const u = new URL(origin);
+    return (
+      (u.protocol === 'http:' || u.protocol === 'https:') &&
+      (u.hostname === '127.0.0.1' || u.hostname === 'localhost')
+    );
+  } catch {
+    return false;
+  }
+}
+
+const corsAllowlist = String(process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+// Middleware — CORS: desktop/loopback only by default; set CORS_ORIGIN for hosted web.
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Same-origin / Electron / curl often omit Origin.
+      if (!origin) return callback(null, true);
+      if (isLoopbackOrigin(origin)) return callback(null, true);
+      if (!isDesktopProcess && corsAllowlist.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
+  })
+);
 app.use(express.json({ limit: '100mb' }));
 app.use(express.urlencoded({ extended: false, limit: '100mb' }));
 
@@ -250,7 +288,7 @@ function verifyPassword(password, storedHash, salt) {
 }
 
 /** Session lifetime for offline shop PCs (days). */
-const SESSION_TTL_DAYS = 30;
+const SESSION_TTL_DAYS = 14;
 
 async function purgeExpiredSessions() {
   try {

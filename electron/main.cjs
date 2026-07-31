@@ -215,6 +215,11 @@ function createWindow() {
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      // Packaged: no DevTools affordances. Dev still opens tools below.
+      devTools: IS_DEV,
     },
   });
 
@@ -233,10 +238,33 @@ function createWindow() {
 
   if (IS_DEV) {
     mainWindow.webContents.openDevTools({ mode: 'detach' });
+  } else {
+    hardenPackagedWindow(mainWindow);
   }
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+  });
+}
+
+/** Block common DevTools shortcuts and force-close tools if opened in release builds. */
+function hardenPackagedWindow(win) {
+  win.webContents.on('before-input-event', (event, input) => {
+    const key = String(input.key || '').toLowerCase();
+    const openDevtools =
+      key === 'f12' ||
+      ((input.control || input.meta) && input.shift && (key === 'i' || key === 'j' || key === 'c')) ||
+      (input.meta && input.alt && key === 'i');
+    if (openDevtools) {
+      event.preventDefault();
+    }
+  });
+  win.webContents.on('devtools-opened', () => {
+    try {
+      win.webContents.closeDevTools();
+    } catch {
+      // ignore
+    }
   });
 }
 

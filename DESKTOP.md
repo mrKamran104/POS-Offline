@@ -97,6 +97,26 @@ Web app (`npm run dev`) has **no license check**.
 
 Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged / `electron:dev` only). Packaged builds ignore it, and `npm run electron:build` fails if it is set.
 
+### Phase 0 release harden (free)
+
+| Control | Behavior |
+|---------|----------|
+| Session TTL | Login sessions expire after **14 days** (re-login required) |
+| API bind | Desktop backend forced to `127.0.0.1` (not LAN) |
+| CORS | Loopback only by default; hosted web must set `CORS_ORIGIN` |
+| DevTools | Disabled in packaged builds (shortcuts blocked) |
+| Electron fuses | `runAsNode` / Node CLI inspect off; ASAR integrity on |
+| License gate | Backend returns HTTP 402 when validation period ends or license is locked |
+
+**Installer checksum (until paid code signing):** after `npm run electron:build`, publish the SHA-256 of the artifact so shops can verify the download:
+
+```bash
+# macOS / Linux
+shasum -a 256 release/PayiloPOS-*
+# Windows PowerShell
+Get-FileHash .\release\PayiloPOS-Setup-1.0.0.exe -Algorithm SHA256
+```
+
 **Offline behavior:** After activation, POS works offline until the next **check-in** (`nextValidationAt`). A warning appears in the last 7 days. After check-in is overdue, the app locks until **Validate online** succeeds (if the license is still active on the server). **Renewal / extension** is not automatic — contact the developer. Going online alone does not extend a expired plan.
 
 **Enforcement:** Electron writes a signed `license-gate.json` into the user data folder. The local desktop backend rejects `/api/*` (except `/api/health` and `/api/app/info`) with HTTP 402 until the gate is valid. Opening the data folder is also blocked while locked.

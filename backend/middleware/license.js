@@ -76,8 +76,10 @@ export function createLicenseMiddleware(dataDir) {
       return next();
     }
 
-    // Dev skip only when explicitly allowed for unpackaged Electron (main clears this when packaged)
-    if (process.env.LICENSE_SKIP === '1' && process.env.ELECTRON_IS_PACKAGED !== '1') {
+    // Packaged desktop: never honor LICENSE_SKIP, even if env was injected.
+    if (process.env.ELECTRON_IS_PACKAGED === '1') {
+      // fall through to gate check
+    } else if (process.env.LICENSE_SKIP === '1') {
       return next();
     }
 
