@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   activateLicense: (licenseKey, deviceLabel) =>
     ipcRenderer.invoke('activate-license', licenseKey, deviceLabel),
   validateLicenseOnline: () => ipcRenderer.invoke('validate-license-online'),
+  checkLicense: () => ipcRenderer.invoke('check-license'),
+  tryLicenseOnlineCheck: () => ipcRenderer.invoke('try-license-online-check'),
   listPrinters: () => ipcRenderer.invoke('list-printers'),
   printHtmlSilent: (opts) => ipcRenderer.invoke('print-html-silent', opts),
   openCashDrawer: (printerName) => ipcRenderer.invoke('open-cash-drawer', printerName),
@@ -19,5 +21,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('update-status', handler);
     return () => ipcRenderer.removeListener('update-status', handler);
+  },
+  onLicenseStatus: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('license-status', handler);
+    return () => ipcRenderer.removeListener('license-status', handler);
   },
 });

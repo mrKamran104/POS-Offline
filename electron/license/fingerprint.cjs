@@ -117,7 +117,16 @@ function getOrCreateDeviceId(userDataDir) {
             currentFingerprintHash: fingerprintHash,
           };
         }
-        return { ...data, fingerprintHash };
+        return {
+          ...data,
+          fingerprintHash,
+          fingerprintMeta: data.fingerprintMeta || {
+            hostname: os.hostname(),
+            platform: process.platform,
+            arch: os.arch(),
+            fingerprintVersion: 2,
+          },
+        };
       }
       if (data.stableSalt) stableSalt = data.stableSalt;
     } catch {

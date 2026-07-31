@@ -119,9 +119,11 @@ Get-FileHash .\release\PayiloPOS-Setup-1.0.0.exe -Algorithm SHA256
 
 **Offline behavior:** After activation, POS works offline until the next **check-in** (`nextValidationAt`). A warning appears in the last 7 days. After check-in is overdue, the app locks until **Validate online** succeeds (if the license is still active on the server). **Renewal / extension** is not automatic — contact the developer. Going online alone does not extend a expired plan.
 
+**Online revoke:** While the app is running and the machine is online, Electron re-validates with the license server about every **15 minutes**, plus on startup (~20s), window focus, OS resume/unlock, and when the browser reports `online` again. Admin **block / deactivate / remove device** then revokes locally and locks the UI (backend returns HTTP 402). Offline machines cannot be locked instantly — they stay usable until the next successful check-in or until `nextValidationAt` is overdue.
+
 **Enforcement:** Electron writes a signed `license-gate.json` into the user data folder. The local desktop backend rejects `/api/*` (except `/api/health` and `/api/app/info`) with HTTP 402 until the gate is valid. Opening the data folder is also blocked while locked.
 
-**Token epoch:** JWTs carry `tokenEpoch` (bumped on admin block/renew). Background validate revokes locally if the server reports blocked. Release builds require a custom `LICENSE_APP_PEPPER` (`npm run license:assert-release-env`).
+**Token epoch:** JWTs carry `tokenEpoch` (bumped on admin block/renew). Background validate revokes locally if the server reports blocked/deactivated. Release builds require a custom `LICENSE_APP_PEPPER` (`npm run license:assert-release-env`).
 
 Customer guide: [docs/customer/05-license-guide.md](./docs/customer/05-license-guide.md).
 

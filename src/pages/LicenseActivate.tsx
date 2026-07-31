@@ -17,6 +17,7 @@ import {
   getValidationRequiredDetail,
   getValidationWarningDetail,
   hasActiveLicenseDetails,
+  maskLicenseKey,
   needsDeveloperContact,
   showValidationWarning,
 } from '@/lib/licenseDisplay';
@@ -120,7 +121,12 @@ export default function LicenseActivate() {
                 {status.licenseKey && (
                   <div className="flex justify-between gap-4 border-b border-border/60 py-1.5 last:border-0">
                     <span className="text-muted-foreground">License key</span>
-                    <span className="font-mono text-[10px] font-medium">{status.licenseKey}</span>
+                    <span
+                      className="font-mono text-[10px] font-medium"
+                      title="Full key is hidden. Contact support if needed."
+                    >
+                      {maskLicenseKey(status.licenseKey)}
+                    </span>
                   </div>
                 )}
                 {status.planName && (

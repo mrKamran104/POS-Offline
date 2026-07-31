@@ -64,7 +64,9 @@ Backup detail: [04-backup-restore.md](./04-backup-restore.md)
 ## Reseller / support notes
 
 - Do not store license keys long-term in customer chat  
-- Block / renew happens on the server — have the customer try **Validate online** first  
+- Block / renew happens on the server — online apps re-check about every **15 minutes** (also on focus/resume). For an immediate refresh, have the customer try **Validate online** first  
+- The app shows only a **masked** license key. Full keys are not revealed in the UI — issue or re-send keys from your admin portal / chat if the customer needs one  
+
 - Dev builds may use `LICENSE_SKIP` — give customers the packaged **`.exe`**, not the dev folder
 
 Technical (developers): [DESKTOP.md](../../DESKTOP.md)

@@ -132,6 +132,29 @@ export function getCustomerDisplayName(status: LicenseStatus): string | undefine
   return status.customerName || status.accountName;
 }
 
+/**
+ * Always mask the license key in the UI — never reveal the full value.
+ * Format: PAYILO-*********-AB12 (brand prefix + stars + last 4 chars).
+ * No in-app reveal — contact the license admin for the full key.
+ */
+export function maskLicenseKey(key?: string | null): string {
+  const raw = String(key || '').trim().toUpperCase();
+  if (!raw) return '—';
+  // Already masked (e.g. after LicenseContext sanitize).
+  if (/\*{3,}/.test(raw) || /•{3,}/.test(raw)) return raw;
+
+  const compact = raw.replace(/\s+/g, '');
+  const alnum = compact.replace(/[^A-Z0-9]/gi, '');
+  if (alnum.length < 4) {
+    return 'PAYILO-*********';
+  }
+
+  const parts = compact.split('-').filter(Boolean);
+  const prefix = parts[0] && /^[A-Z]+$/i.test(parts[0]) ? parts[0] : alnum.slice(0, Math.min(6, alnum.length - 4)) || 'PAYILO';
+  const suffix = alnum.slice(-4);
+  return `${prefix}-*********-${suffix}`;
+}
+
 export function hasActiveLicenseDetails(status: LicenseStatus): boolean {
   return Boolean(
     status.licenseKey &&

@@ -1,4 +1,5 @@
-const { app, BrowserWindow, Menu, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, shell, dialog, powerMonitor, net } =
+  require('electron');
 const path = require('path');
 const fs = require('fs');
 const { fork } = require('child_process');
@@ -27,6 +28,25 @@ let autoUpdater = null;
 
 function getUserDataDir() {
   return app.getPath('userData');
+}
+
+function broadcastLicenseStatus(status) {
+  if (!status || !mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.send('license-status', status);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Extra online check on resume/focus/network — rate-limited inside license module. */
+async function runOpportunisticLicenseCheck(force = false) {
+  if (typeof net.isOnline === 'function' && !net.isOnline()) return null;
+  try {
+    return await license.tryOpportunisticValidate(getUserDataDir(), { force });
+  } catch {
+    return null;
+  }
 }
 
 /** Dev: project folder. Production: Contents/Resources (outside app.asar). */
@@ -242,6 +262,10 @@ function createWindow() {
     hardenPackagedWindow(mainWindow);
   }
 
+  mainWindow.on('focus', () => {
+    void runOpportunisticLicenseCheck(false);
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -424,6 +448,14 @@ ipcMain.handle('validate-license-online', async () => {
   return license.validateLicenseOnline(getUserDataDir());
 });
 
+ipcMain.handle('check-license', async () => {
+  return license.checkLicenseOnline(getUserDataDir());
+});
+
+ipcMain.handle('try-license-online-check', async () => {
+  return runOpportunisticLicenseCheck(false);
+});
+
 const { printHtmlSilent, listPrinters } = require('./printSilent.cjs');
 const { openCashDrawer } = require('./rawPrint.cjs');
 
@@ -479,7 +511,14 @@ if (!gotLock) {
       await startBackend();
       createWindow();
       setupAutoUpdater();
-      license.startOpportunisticValidation(getUserDataDir);
+      license.startOpportunisticValidation(getUserDataDir, broadcastLicenseStatus);
+
+      powerMonitor.on('resume', () => {
+        void runOpportunisticLicenseCheck(false);
+      });
+      powerMonitor.on('unlock-screen', () => {
+        void runOpportunisticLicenseCheck(false);
+      });
     } catch (err) {
       console.error(err);
       dialog.showErrorBox(

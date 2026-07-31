@@ -1,7 +1,6 @@
 import {
   createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -11,8 +10,9 @@ import {
 import type { DeviceInfo, LicenseStatus } from '@/types/electron';
 import { isDesktopApp } from '@/lib/isDesktop';
 import { LICENSE_REQUIRED_EVENT, notifyLicenseUnlocked } from '@/lib/licenseEvents';
+import { maskLicenseKey } from '@/lib/licenseDisplay';
 
-interface LicenseContextValue {
+export interface LicenseContextValue {
   status: LicenseStatus | null;
   device: DeviceInfo | null;
   loading: boolean;
@@ -21,11 +21,22 @@ interface LicenseContextValue {
   needsValidation: boolean;
   isLocked: boolean;
   refresh: (options?: { quiet?: boolean }) => Promise<void>;
+  /** Online check first; falls back to local if unreachable. Device remove → lock. */
+  checkLicense: () => Promise<{
+    source: 'online' | 'local';
+    status: LicenseStatus | null;
+    message?: string;
+  }>;
   activate: (licenseKey: string, deviceLabel?: string) => Promise<LicenseStatus>;
   validateOnline: () => Promise<LicenseStatus>;
 }
 
-const LicenseContext = createContext<LicenseContextValue | null>(null);
+export const LicenseContext = createContext<LicenseContextValue | null>(null);
+
+function sanitizeStatusForUi(status: LicenseStatus): LicenseStatus {
+  if (!status.licenseKey) return status;
+  return { ...status, licenseKey: maskLicenseKey(status.licenseKey) };
+}
 
 function isUnlockedStatus(status: LicenseStatus | null | undefined): boolean {
   return Boolean(status?.valid) && !status?.locked;
@@ -38,6 +49,7 @@ const LOCKED_ERROR_STATUS: LicenseStatus = {
   message: 'Could not read license status. Activate or re-validate to continue.',
 };
 
+/** Fast Refresh: this file exports only the Provider component (hooks live in useLicense.ts). */
 export function LicenseProvider({ children }: { children: ReactNode }) {
   const isDesktop = isDesktopApp();
   const [status, setStatus] = useState<LicenseStatus | null>(null);
@@ -46,12 +58,13 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
   const wasLockedRef = useRef(false);
 
   const applyStatus = useCallback((next: LicenseStatus) => {
-    const unlocked = isUnlockedStatus(next);
+    const sanitized = sanitizeStatusForUi(next);
+    const unlocked = isUnlockedStatus(sanitized);
     if (unlocked && wasLockedRef.current) {
       notifyLicenseUnlocked();
     }
     wasLockedRef.current = !unlocked;
-    setStatus(next);
+    setStatus(sanitized);
   }, []);
 
   const refresh = useCallback(
@@ -89,7 +102,7 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
     if (!isDesktop) return;
     const id = window.setInterval(() => {
       void refresh({ quiet: true });
-    }, 30 * 60 * 1000);
+    }, 5 * 60 * 1000);
     return () => window.clearInterval(id);
   }, [isDesktop, refresh]);
 
@@ -102,6 +115,24 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
     window.addEventListener(LICENSE_REQUIRED_EVENT, onRequired);
     return () => window.removeEventListener(LICENSE_REQUIRED_EVENT, onRequired);
   }, [isDesktop, applyStatus, refresh]);
+
+  useEffect(() => {
+    if (!isDesktop || !window.electronAPI?.onLicenseStatus) return;
+    return window.electronAPI.onLicenseStatus((next) => {
+      applyStatus(next);
+    });
+  }, [isDesktop, applyStatus]);
+
+  useEffect(() => {
+    if (!isDesktop || !window.electronAPI?.tryLicenseOnlineCheck) return;
+    const onOnline = () => {
+      void window.electronAPI?.tryLicenseOnlineCheck?.().then((next) => {
+        if (next) applyStatus(next);
+      });
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [isDesktop, applyStatus]);
 
   const activate = useCallback(
     async (licenseKey: string, deviceLabel?: string) => {
@@ -126,6 +157,44 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
     return result;
   }, [applyStatus]);
 
+  const checkLicense = useCallback(async () => {
+    if (!isDesktop || !window.electronAPI?.getLicenseStatus) {
+      const skipped: LicenseStatus = { status: 'skipped', valid: true, locked: false };
+      setStatus(skipped);
+      return { source: 'local' as const, status: skipped };
+    }
+
+    setLoading(true);
+    try {
+      if (window.electronAPI.checkLicense) {
+        const result = await window.electronAPI.checkLicense();
+        if (result?.status) applyStatus(result.status);
+        if (window.electronAPI.getDeviceInfo) {
+          setDevice(await window.electronAPI.getDeviceInfo());
+        }
+        return {
+          source: result.source === 'online' ? ('online' as const) : ('local' as const),
+          status: result.status ?? null,
+          message: result.message,
+        };
+      }
+
+      // Older preload fallback
+      const [licenseStatus, deviceInfo] = await Promise.all([
+        window.electronAPI.getLicenseStatus(),
+        window.electronAPI.getDeviceInfo(),
+      ]);
+      applyStatus(licenseStatus);
+      setDevice(deviceInfo);
+      return { source: 'local' as const, status: licenseStatus };
+    } catch {
+      applyStatus(LOCKED_ERROR_STATUS);
+      return { source: 'local' as const, status: LOCKED_ERROR_STATUS };
+    } finally {
+      setLoading(false);
+    }
+  }, [isDesktop, applyStatus]);
+
   const needsActivation = isDesktop && status?.status === 'missing';
   const needsValidation =
     isDesktop &&
@@ -144,6 +213,7 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
       needsValidation,
       isLocked,
       refresh,
+      checkLicense,
       activate,
       validateOnline,
     }),
@@ -156,37 +226,11 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
       needsValidation,
       isLocked,
       refresh,
+      checkLicense,
       activate,
       validateOnline,
     ]
   );
 
   return <LicenseContext.Provider value={value}>{children}</LicenseContext.Provider>;
-}
-
-export function useLicense() {
-  const ctx = useContext(LicenseContext);
-  if (!ctx) {
-    throw new Error('useLicense must be used within LicenseProvider');
-  }
-  return ctx;
-}
-
-/** Web build: no license provider — hook returns permissive defaults. */
-export function useLicenseOptional(): LicenseContextValue {
-  const ctx = useContext(LicenseContext);
-  if (ctx) return ctx;
-
-  return {
-    status: { status: 'skipped', valid: true, locked: false },
-    device: null,
-    loading: false,
-    isDesktop: false,
-    needsActivation: false,
-    needsValidation: false,
-    isLocked: false,
-    refresh: async () => {},
-    activate: async () => ({ status: 'skipped', valid: true, locked: false }),
-    validateOnline: async () => ({ status: 'skipped', valid: true, locked: false }),
-  };
 }

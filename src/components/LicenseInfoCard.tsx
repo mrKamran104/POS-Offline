@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
+import { useState } from 'react';
 import { Loader2, Mail, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useLicense } from '@/hooks/useLicense';
+import { useToast } from '@/hooks/use-toast';
 import { DEVELOPER } from '@/lib/aboutMeta';
 import { LicenseActivationForm } from '@/components/LicenseActivationForm';
 import { Badge } from '@/components/ui/badge';
@@ -15,6 +17,7 @@ import {
   getValidationRequiredDetail,
   getValidationWarningDetail,
   hasActiveLicenseDetails,
+  maskLicenseKey,
   needsDeveloperContact,
   showValidationWarning,
 } from '@/lib/licenseDisplay';
@@ -40,8 +43,10 @@ function ContactDeveloperButton({ className }: { className?: string }) {
 }
 
 export function LicenseInfoCard() {
-  const { status, device, loading, isDesktop, refresh, needsActivation, needsValidation } =
+  const { status, device, loading, isDesktop, refresh, checkLicense, needsActivation, needsValidation } =
     useLicense();
+  const { toast } = useToast();
+  const [checking, setChecking] = useState(false);
 
   if (!isDesktop) {
     return null;
@@ -49,6 +54,51 @@ export function LicenseInfoCard() {
 
   const showContact = status ? needsDeveloperContact(status.status) : false;
   const showDetails = status ? hasActiveLicenseDetails(status) : false;
+
+  const handleCheckLicense = async () => {
+    if (checking) return;
+    setChecking(true);
+    try {
+      const result = await checkLicense();
+      const next = result.status;
+
+      if (next?.locked) {
+        toast({
+          title: 'License locked',
+          description:
+            result.message ||
+            next.message ||
+            'This device is no longer authorized. Contact support.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      if (result.source === 'online') {
+        toast({
+          title: 'License verified online',
+          description: result.message || next?.message || getLicenseStatusLabel(next?.status ?? 'valid'),
+        });
+        return;
+      }
+
+      toast({
+        title: 'Showing local license status',
+        description:
+          result.message ||
+          next?.message ||
+          'Could not reach the license server. Status below is from this computer.',
+      });
+    } catch {
+      toast({
+        title: 'License check failed',
+        description: 'Could not read license status.',
+        variant: 'destructive',
+      });
+    } finally {
+      setChecking(false);
+    }
+  };
 
   return (
     <div className="rounded-md border border-border bg-card overflow-hidden">
@@ -107,7 +157,11 @@ export function LicenseInfoCard() {
                 {status.licenseKey && (
                   <InfoRow
                     label="License key"
-                    value={<span className="font-mono text-[10px]">{status.licenseKey}</span>}
+                    value={
+                      <span className="font-mono text-[10px]" title="Full key is hidden. Contact support if needed.">
+                        {maskLicenseKey(status.licenseKey)}
+                      </span>
+                    }
                   />
                 )}
                 {status.planName && (
@@ -155,9 +209,20 @@ export function LicenseInfoCard() {
             <div className="flex flex-wrap gap-1.5">
               {showContact && <ContactDeveloperButton className="h-8" />}
               {!needsActivation && (
-                <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => refresh()}>
-                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                  Refresh status
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8"
+                  disabled={checking || loading}
+                  onClick={() => void handleCheckLicense()}
+                >
+                  {checking ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  Check license
                 </Button>
               )}
               {(needsActivation || needsValidation) && (

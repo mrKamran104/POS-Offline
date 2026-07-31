@@ -7,10 +7,86 @@ const { loadLicense, saveLicense } = require('./storage.cjs');
 const { verifyToken, evaluateLicense, tokenEpochOf } = require('./validator.cjs');
 const { writeGateStatus } = require('./gateStatus.cjs');
 
-const OPPORTUNISTIC_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
-const OPPORTUNISTIC_STARTUP_DELAY_MS = 45 * 1000;
+/** While online, re-check the license server so admin block/deactivate locks soon. */
+const OPPORTUNISTIC_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes
+const OPPORTUNISTIC_STARTUP_DELAY_MS = 20 * 1000;
+/** Min gap between extra checks (focus / resume / online). */
+const OPPORTUNISTIC_MIN_GAP_MS = 2 * 60 * 1000;
 
 let opportunisticTimer = null;
+let opportunisticStartupTimer = null;
+let lastOpportunisticAt = 0;
+let onStatusChange = null;
+
+function isServerRevokeError(err) {
+  if (!err) return false;
+  if (err.code === 'LICENSE_BLOCKED' || err.code === 'LICENSE_DEVICE_REMOVED') return true;
+  const msg = String(err.message || '');
+  // Admin block/deactivate OR device removed from license on the server.
+  if (
+    !/(blocked|revoked|deactivat|disabled|suspended|not registered|activate first|device.*(removed|deleted)|removed from)/i.test(
+      msg
+    )
+  ) {
+    return false;
+  }
+  const status = Number(err.status || 0);
+  return status === 401 || status === 403 || status === 402 || status === 0;
+}
+
+function revokeReasonFromError(err) {
+  const msg = String(err?.message || '');
+  if (/not registered|activate first|device.*(removed|deleted)|removed from/i.test(msg)) {
+    return (
+      msg ||
+      'This device was removed from the license. Contact support or activate again if authorized.'
+    );
+  }
+  return msg || 'License blocked by administrator.';
+}
+
+function buildFingerprintMeta(deviceInfo) {
+  const os = require('os');
+  const meta = deviceInfo?.fingerprintMeta || {};
+  return {
+    hostname: meta.hostname || os.hostname(),
+    platform: meta.platform || process.platform,
+    arch: meta.arch || os.arch(),
+    fingerprintVersion: Number(meta.fingerprintVersion) || 2,
+  };
+}
+
+/** Activate/validate bodies must not send JSON nulls — license API Zod rejects them as invalid. */
+function buildActivatePayload(deviceInfo, licenseKey, deviceLabel) {
+  const meta = buildFingerprintMeta(deviceInfo);
+  const label = String(deviceLabel || 'This PC').trim() || 'This PC';
+  return {
+    licenseKey: String(licenseKey || '').trim().toUpperCase(),
+    deviceId: deviceInfo.deviceId,
+    fingerprintHash: deviceInfo.fingerprintHash,
+    deviceLabel: label,
+    hostname: meta.hostname,
+    platform: meta.platform,
+    appVersion: process.env.APP_VERSION || '1.0.0',
+    fingerprintMeta: meta,
+  };
+}
+
+function formatServerError(json, statusCode) {
+  const base =
+    (typeof json?.error === 'string' && json.error) ||
+    (typeof json?.message === 'string' && json.message) ||
+    `HTTP ${statusCode}`;
+  const details = json?.details || json?.issues || json?.errors || json?.hint;
+  if (!details) return base;
+  try {
+    const extra = typeof details === 'string' ? details : JSON.stringify(details);
+    if (!extra || extra === '{}' || extra === '[]') return base;
+    return `${base} (${extra})`;
+  } catch {
+    return base;
+  }
+}
 
 function httpRequest(url, options, body) {
   return new Promise((resolve, reject) => {
@@ -39,10 +115,22 @@ function httpRequest(url, options, body) {
           try {
             const json = raw ? JSON.parse(raw) : {};
             if (res.statusCode >= 400) {
-              const err = new Error(json.error || `HTTP ${res.statusCode}`);
+              const err = new Error(formatServerError(json, res.statusCode));
               err.status = res.statusCode;
               if (json.requiresRenewal) err.code = 'REQUIRES_RENEWAL';
-              else if (/blocked/i.test(String(json.error || ''))) err.code = 'LICENSE_BLOCKED';
+              else if (
+                /not registered|activate first|device.*(removed|deleted)|removed from/i.test(
+                  String(json.error || json.message || '')
+                )
+              ) {
+                err.code = 'LICENSE_DEVICE_REMOVED';
+              } else if (
+                /(blocked|revoked|deactivat|disabled|suspended)/i.test(
+                  String(json.error || json.message || '')
+                )
+              ) {
+                err.code = 'LICENSE_BLOCKED';
+              }
               reject(err);
             } else {
               resolve(json);
@@ -165,16 +253,11 @@ async function activateLicense(userDataDir, licenseKey, deviceLabel) {
     throw new Error('Hardware fingerprint changed. Request a device transfer from support.');
   }
 
-  const response = await httpRequest(apiUrl('/activate'), { method: 'POST' }, {
-    licenseKey: trimmed,
-    deviceId: deviceInfo.deviceId,
-    fingerprintHash: deviceInfo.fingerprintHash,
-    deviceLabel: deviceLabel || null,
-    hostname: deviceInfo.fingerprintMeta?.hostname,
-    platform: deviceInfo.fingerprintMeta?.platform,
-    appVersion: process.env.APP_VERSION || '1.0.0',
-    fingerprintMeta: deviceInfo.fingerprintMeta,
-  });
+  const response = await httpRequest(
+    apiUrl('/activate'),
+    { method: 'POST' },
+    buildActivatePayload(deviceInfo, trimmed, deviceLabel)
+  );
 
   const payload = await verifyToken(response.token);
   persistVerifiedToken(
@@ -201,12 +284,26 @@ async function validateLicenseOnline(userDataDir) {
     throw new Error('No license activated');
   }
 
-  const response = await httpRequest(apiUrl('/validate'), { method: 'POST' }, {
-    licenseKey: stored.licenseKey,
-    deviceId: deviceInfo.deviceId,
-    fingerprintHash: deviceInfo.fingerprintHash,
-    appVersion: process.env.APP_VERSION || '1.0.0',
-  });
+  let response;
+  try {
+    response = await httpRequest(apiUrl('/validate'), { method: 'POST' }, {
+      licenseKey: stored.licenseKey,
+      deviceId: deviceInfo.deviceId,
+      fingerprintHash: deviceInfo.fingerprintHash,
+      appVersion: process.env.APP_VERSION || '1.0.0',
+    });
+  } catch (err) {
+    if (isServerRevokeError(err)) {
+      const revoked = await revokeLocalLicense(userDataDir, revokeReasonFromError(err));
+      emitStatus(revoked);
+      const locked = new Error(revoked.message || err.message || 'License locked');
+      locked.status = err.status || 403;
+      locked.code = err.code || 'LICENSE_BLOCKED';
+      locked.licenseStatus = revoked;
+      throw locked;
+    }
+    throw err;
+  }
 
   if (!response.token) {
     throw new Error('License server returned no token');
@@ -220,16 +317,85 @@ async function validateLicenseOnline(userDataDir) {
     deviceInfo,
     loadLicense(userDataDir, deviceInfo.fingerprintHash)
   );
-  return publishGate(userDataDir, status);
+  return emitStatus(publishGate(userDataDir, status));
+}
+
+/**
+ * User-facing / IPC-safe check: validate online.
+ * Admin block / device remove → local revoke + lock.
+ * Network failures fall back to local status (no throw).
+ */
+async function checkLicenseOnline(userDataDir) {
+  if (config.skipLicenseCheck) {
+    const status = await getLicenseStatus(userDataDir);
+    return { source: 'local', status, message: 'License check disabled (dev)' };
+  }
+
+  try {
+    const status = await validateLicenseOnline(userDataDir);
+    return {
+      source: 'online',
+      status,
+      message: status.message || 'License verified with the server.',
+    };
+  } catch (err) {
+    if (err?.licenseStatus) {
+      return {
+        source: 'online',
+        status: err.licenseStatus,
+        message: err.message || err.licenseStatus.message,
+      };
+    }
+
+    if (isServerRevokeError(err)) {
+      try {
+        const revoked = await revokeLocalLicense(userDataDir, revokeReasonFromError(err));
+        return {
+          source: 'online',
+          status: emitStatus(revoked),
+          message: revoked.message,
+        };
+      } catch {
+        /* fall through */
+      }
+    }
+
+    const status = await getLicenseStatus(userDataDir);
+    return {
+      source: 'local',
+      status,
+      message:
+        err?.message ||
+        'Could not reach the license server. Status below is from this computer.',
+    };
+  }
+}
+
+function emitStatus(status) {
+  if (status && typeof onStatusChange === 'function') {
+    try {
+      onStatusChange(status);
+    } catch (err) {
+      console.error('[license] onStatusChange failed:', err.message || err);
+    }
+  }
+  return status;
 }
 
 /**
  * If the network is up, refresh the token when the offline window is still open,
  * or when validation is already required (so a server-side renewal unlocks the app).
- * Network failures are ignored. Server "blocked" responses revoke the local license.
+ * Network failures are ignored. Server block / device-remove responses revoke locally.
  */
-async function tryOpportunisticValidate(userDataDir) {
+async function tryOpportunisticValidate(userDataDir, options = {}) {
   if (config.skipLicenseCheck) return null;
+
+  const force = Boolean(options.force);
+  const now = Date.now();
+  if (!force && lastOpportunisticAt && now - lastOpportunisticAt < OPPORTUNISTIC_MIN_GAP_MS) {
+    return null;
+  }
+  lastOpportunisticAt = now;
 
   try {
     const status = await getLicenseStatus(userDataDir);
@@ -238,45 +404,51 @@ async function tryOpportunisticValidate(userDataDir) {
       status.status === 'validation_required' ||
       status.status === 'clock_tamper';
     if (!canRefresh) return null;
-    return await validateLicenseOnline(userDataDir);
-  } catch (err) {
-    if (err?.code === 'LICENSE_BLOCKED' || (err?.status === 403 && /blocked/i.test(err.message || ''))) {
-      try {
-        await revokeLocalLicense(
-          userDataDir,
-          err.message || 'License blocked by administrator.'
-        );
-      } catch {
-        /* ignore */
-      }
-    }
+    const result = await checkLicenseOnline(userDataDir);
+    return result?.status || null;
+  } catch {
     return null;
   }
 }
 
-function startOpportunisticValidation(getUserDataDir) {
+function startOpportunisticValidation(getUserDataDir, statusListener) {
   stopOpportunisticValidation();
+  onStatusChange = typeof statusListener === 'function' ? statusListener : null;
 
-  const run = async () => {
+  const run = async (force = false) => {
     try {
-      await tryOpportunisticValidate(getUserDataDir());
+      await tryOpportunisticValidate(getUserDataDir(), { force });
     } catch {
       /* ignore */
     }
   };
 
-  setTimeout(run, OPPORTUNISTIC_STARTUP_DELAY_MS);
-  opportunisticTimer = setInterval(run, OPPORTUNISTIC_INTERVAL_MS);
+  opportunisticStartupTimer = setTimeout(() => {
+    opportunisticStartupTimer = null;
+    void run(true);
+  }, OPPORTUNISTIC_STARTUP_DELAY_MS);
+  if (typeof opportunisticStartupTimer.unref === 'function') {
+    opportunisticStartupTimer.unref();
+  }
+
+  opportunisticTimer = setInterval(() => {
+    void run(true);
+  }, OPPORTUNISTIC_INTERVAL_MS);
   if (typeof opportunisticTimer.unref === 'function') {
     opportunisticTimer.unref();
   }
 }
 
 function stopOpportunisticValidation() {
+  if (opportunisticStartupTimer) {
+    clearTimeout(opportunisticStartupTimer);
+    opportunisticStartupTimer = null;
+  }
   if (opportunisticTimer) {
     clearInterval(opportunisticTimer);
     opportunisticTimer = null;
   }
+  onStatusChange = null;
 }
 
 function getDeviceInfo(userDataDir) {
@@ -292,6 +464,7 @@ module.exports = {
   getLicenseStatus,
   activateLicense,
   validateLicenseOnline,
+  checkLicenseOnline,
   tryOpportunisticValidate,
   startOpportunisticValidation,
   stopOpportunisticValidation,
