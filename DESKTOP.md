@@ -39,7 +39,7 @@ Before each DB schema upgrade, a backup is created: `pos.db.backup-pre-v{N}-{tim
 
 **Do not need:** Program Files install folder, `license-gate.json` (recreated on launch), `manager-pin-lock.json` (temporary).
 
-Customer-facing guide: [docs/customer/04-backup-restore.md](./docs/customer/04-backup-restore.md).
+Customer-facing guide: [docs/customer/shared/backup-restore.md](./docs/customer/shared/backup-restore.md).
 
 ### Restore on a new Windows PC
 
@@ -125,7 +125,7 @@ Get-FileHash .\release\PayiloPOS-Setup-1.0.0.exe -Algorithm SHA256
 
 **Token epoch:** JWTs carry `tokenEpoch` (bumped on admin block/renew). Background validate revokes locally if the server reports blocked/deactivated. Release builds require a custom `LICENSE_APP_PEPPER` (`npm run license:assert-release-env`).
 
-Customer guide: [docs/customer/05-license-guide.md](./docs/customer/05-license-guide.md).
+Customer guide: [docs/customer/shared/license-guide.md](./docs/customer/shared/license-guide.md).
 
 ---
 

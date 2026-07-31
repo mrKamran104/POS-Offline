@@ -77,7 +77,7 @@ Web dev (`npm run dev`) has **no license check**.
 are **not** baked into the installer: the deployed backend process must receive
 the real `DATABASE_URL` again at runtime.
 
-See [DESKTOP.md](./DESKTOP.md) and [docs/customer/04-backup-restore.md](./docs/customer/04-backup-restore.md) for full backup paths (logo, license files, auto backups).
+See [DESKTOP.md](./DESKTOP.md) and [docs/customer/shared/backup-restore.md](./docs/customer/shared/backup-restore.md) for full backup paths (logo, license files, auto backups).
 
 SQLite WAL mode may create `pos.db-wal` and `pos.db-shm` alongside `pos.db` — stop the app before copying for a clean backup.
 
@@ -151,4 +151,4 @@ Desktop license config: `.env.license` (see `.env.license.example` and [DESKTOP.
 
 ## License
 
-Application code: MIT. **Commercial desktop licenses** are issued separately — see [DESKTOP.md](./DESKTOP.md) and [docs/customer/05-license-guide.md](./docs/customer/05-license-guide.md).
+Application code: MIT. **Commercial desktop licenses** are issued separately — see [DESKTOP.md](./DESKTOP.md) and [docs/customer/shared/license-guide.md](./docs/customer/shared/license-guide.md).
