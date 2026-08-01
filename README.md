@@ -131,7 +131,7 @@ Desktop license config: `.env.license` (see `.env.license.example` and [DESKTOP.
 
 ## Troubleshooting
 
-**Port 3001 in use** — stop other dev instances or change the backend port and update `VITE_API_PROXY_TARGET`.
+**Port 3001 in use** — `npm run free:port` (or `npm run free:port -- --force`). `npm run dev` / `electron:dev` also clear a leftover Payilo backend automatically.
 
 **Database errors (dev)** — stop the server, then delete `backend/data/pos.db` and restart (data loss).
 

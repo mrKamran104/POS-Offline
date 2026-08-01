@@ -15,12 +15,14 @@ import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { packTargetsFromElectronBuilderArgs } from '../backend/pack-targets.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, '..', '..');
 
-const flags = new Set(process.argv.slice(2).filter((a) => a.startsWith('--')));
+const argv = process.argv.slice(2);
+const flags = new Set(argv.filter((a) => a.startsWith('--')));
 require('../../electron/loadEnv.cjs').loadLicenseEnv();
 
 /** Keep in sync with src/lib/branding.ts EDITION_BRANDS */
@@ -136,12 +138,23 @@ try {
   run('npm run frontend:assert-dist');
   run('npm run license:copy-public-key');
   run('npm run backend:prisma:generate');
+
+  // Keep only the Prisma engines needed for this electron-builder target set.
+  const packTargets = packTargetsFromElectronBuilderArgs(argv);
+  process.env.POS_PACK_TARGETS = packTargets.join(',');
+  console.log(`POS_PACK_TARGETS=${process.env.POS_PACK_TARGETS}`);
+
   run('npm run backend:obfuscate');
   run('npm run backend:assert-dist');
 
   const ebArgs = [
     'electron-builder',
     flags.has('--dir') ? '--dir' : '',
+    flags.has('--mac') ? '--mac' : '',
+    flags.has('--win') ? '--win' : '',
+    flags.has('--linux') ? '--linux' : '',
+    flags.has('--x64') ? '--x64' : '',
+    flags.has('--arm64') ? '--arm64' : '',
     flags.has('--publish') ? '--publish always' : '',
   ]
     .filter(Boolean)

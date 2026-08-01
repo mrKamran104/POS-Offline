@@ -21,8 +21,9 @@ Scripts are grouped by purpose. Prefer **npm run …** commands from the project
 
 | Command | Script |
 |---------|--------|
-| `npm run dev` | `dev/dev.mjs` |
-| `npm run electron:dev` | `dev/electron-dev.mjs` |
+| `npm run dev` | `dev/dev.mjs` (frees leftover Payilo backend on 3001 first) |
+| `npm run electron:dev` | `dev/electron-dev.mjs` (same port clear) |
+| `npm run free:port` | `dev/free-port.mjs` — Mac/Windows/Linux; `--force` kills any listener |
 
 ### Customer docs & marketing
 
@@ -52,7 +53,7 @@ How-to: [docs/customer/marketing/VIDEO-README.md](../docs/customer/marketing/VID
 |---------|--------|
 | `npm run backend:prisma:generate` | `backend/prisma-generate.mjs` |
 | `npm run backend:prisma:check-drift` | `backend/check-db-provider-drift.mjs` |
-| `npm run backend:obfuscate` | `backend/obfuscate-backend.mjs` |
+| `npm run backend:obfuscate` | `backend/obfuscate-backend.mjs` (slim pack; `POS_PACK_TARGETS`) |
 | `npm --prefix backend run prisma:assemble` | `backend/assemble-prisma-schema.mjs` |
 | `npm --prefix backend run prisma:validate` | assemble + `backend/validate-prisma-schemas.mjs` |
 

@@ -19,8 +19,8 @@ const modelsPath = path.join(prismaDir, 'models.prisma');
 
 const GENERATOR_BLOCK = `generator client {
   provider = "prisma-client-js"
-  // Electron ships backend-dist from the build machine — generate engines for
-  // every installer target (mac Intel/ARM, Windows, Linux AppImage).
+  // Generate engines for every installer target; obfuscate-backend.mjs keeps
+  // only POS_PACK_TARGETS in backend-dist (default: host OS/arch).
   binaryTargets = ["native", "darwin", "darwin-arm64", "windows", "debian-openssl-3.0.x"]
 }
 `;

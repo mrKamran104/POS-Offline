@@ -2,10 +2,12 @@ import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { ensureDevPortFree } from './free-port.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, '..', '..');
 const backendDir = path.join(root, 'backend');
+const BACKEND_PORT = Number(process.env.PORT || 3001);
 
 /** Load root `.env` so SHOP_TYPE / DB_PROVIDER reach the backend child. */
 function loadRootEnv() {
@@ -38,7 +40,7 @@ function run(command, args, cwd, label, env = {}) {
     cwd,
     stdio: 'inherit',
     shell: true,
-    env: { ...process.env, PORT: '3001', ...env },
+    env: { ...process.env, PORT: String(BACKEND_PORT), ...env },
   });
 
   child.on('exit', (code) => {
@@ -54,7 +56,7 @@ function run(command, args, cwd, label, env = {}) {
 async function waitForBackend(maxAttempts = 40) {
   for (let i = 0; i < maxAttempts; i++) {
     try {
-      const res = await fetch('http://localhost:3001/api/health');
+      const res = await fetch(`http://localhost:${BACKEND_PORT}/api/health`);
       if (res.ok) return true;
     } catch {
       // backend still starting
@@ -62,6 +64,14 @@ async function waitForBackend(maxAttempts = 40) {
     await new Promise((r) => setTimeout(r, 500));
   }
   return false;
+}
+
+console.log(`Checking port ${BACKEND_PORT}…`);
+try {
+  ensureDevPortFree(BACKEND_PORT);
+} catch (err) {
+  console.error(err.message || err);
+  process.exit(1);
 }
 
 console.log(
@@ -76,7 +86,7 @@ process.on('SIGINT', () => {
 
 const ready = await waitForBackend();
 if (!ready) {
-  console.error('Backend failed to start on http://localhost:3001');
+  console.error(`Backend failed to start on http://localhost:${BACKEND_PORT}`);
   backend.kill();
   process.exit(1);
 }

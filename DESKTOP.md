@@ -231,7 +231,9 @@ npm run electron:build
 
 **Cannot GET / in desktop app:** Frontend must be in `Resources/dist` (included via `extraResources`). Always run `npm run build` before `electron:build`.
 
-**Port in use:** Close other `npm run dev` instances.
+**Port in use:** Run `npm run free:port` (or `npm run free:port -- --force`). `npm run electron:dev` clears a leftover Payilo backend on 3001 automatically.
+
+**Installer size:** `backend:obfuscate` ships a slim backend (bundled deps + one Prisma engine for the build target). Cross-build example: `POS_PACK_TARGETS=windows npm run backend:obfuscate` before a Windows pack from Mac.
 
 **DB reset in dev only:** Delete `backend/data/pos.db` (web dev) or Electron userData folder (desktop).
 

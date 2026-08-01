@@ -222,7 +222,8 @@ DB_PROVIDER=postgresql DATABASE_URL=postgresql://user:pass@localhost:5432/payilo
 - Desktop SQLite startup overrides the CLI URL with `POS_DATA_DIR/pos.db`; PostgreSQL uses `DATABASE_URL`
 - All business data access goes through Prisma and portable SQL (`backend/rawSql.js`); schema migrations run via provider adapters at startup
 - Keep `prisma` and `@prisma/client` on the exact same version. Prisma 6 is pinned because the current Electron runtime does not meet Prisma 7's Node requirement
-- `binaryTargets` include mac/Windows/Linux so `backend-dist` can ship all installer platforms from one generate step
+- `binaryTargets` generate mac/Windows/Linux engines; `npm run backend:obfuscate` keeps only `POS_PACK_TARGETS` (default: host) in `backend-dist`
+- Packaged `backend-dist` bundles express/etc. into `server.js` and ships a slim `@prisma/client` (no Prisma CLI / vitest)
 
 ---
 

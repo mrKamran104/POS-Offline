@@ -61,6 +61,16 @@ if (!fs.existsSync(prismaClient) || !fs.existsSync(prismaGeneratedClient)) {
   fail('backend-dist Prisma client missing — run npm install in backend/ and rebuild backend-dist');
 }
 
+// Slim packaging: CLI / test tooling / bundled deps must not ship.
+const forbiddenPackages = ['prisma', 'vitest', 'vite', 'express', 'cors', 'uuid'];
+for (const name of forbiddenPackages) {
+  if (fs.existsSync(path.join(outDir, 'node_modules', name))) {
+    fail(
+      `backend-dist must not include node_modules/${name} — re-run npm run backend:obfuscate (slim pack)`
+    );
+  }
+}
+
 if (!fs.existsSync(buildMetadataPath)) {
   fail('backend-dist/build-metadata.json missing — run npm run backend:prisma:generate before obfuscate');
 }
@@ -86,6 +96,17 @@ const prismaEngineNames = engineFiles.filter(
 );
 if (prismaEngineNames.length === 0) {
   fail('backend-dist Prisma query engines missing — run npm run backend:prisma:generate');
+}
+
+// Cross-platform engines bloat installers — expect a slim set unless POS_PACK_TARGETS=all.
+const packTargets = String(process.env.POS_PACK_TARGETS || '')
+  .trim()
+  .toLowerCase();
+if (packTargets !== 'all' && prismaEngineNames.length > 2) {
+  fail(
+    `backend-dist has ${prismaEngineNames.length} Prisma engines (${prismaEngineNames.join(', ')}). ` +
+      `Expected ≤2 for a single-platform pack. Re-run obfuscate with POS_PACK_TARGETS set.`
+  );
 }
 
 if (builtProvider === 'postgresql') {
