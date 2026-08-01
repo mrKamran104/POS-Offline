@@ -9,6 +9,11 @@ lerna-debug.log*
 
 node_modules
 backend/node_modules
+
+# Legacy local folders (app uses src/ + backend/ — not client/ or server/)
+/client/
+/server/
+/prisma/
 backend/data/*.db
 backend/data/*.db-*
 backend/data/backups/
