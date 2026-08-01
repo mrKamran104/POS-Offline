@@ -1,0 +1,376 @@
+/**
+ * Record Payilo promo video (Pharmacy or Retail): UI capture + TTS + ffmpeg merge.
+ *
+ * Usage:
+ *   npm run docs:video              # Pharmacy (default)
+ *   npm run docs:video:retail       # Retail
+ *   npm run docs:video -- --lang=ur
+ *   npm run docs:video:retail -- --skip=customers,suppliers
+ *   npm run docs:video -- --list
+ *
+ * Output:
+ *   docs/customer/marketing/Payilo-Pharmacy-Demo.mp4
+ *   docs/customer/marketing/Payilo-Retail-Demo.mp4
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import puppeteer from 'puppeteer';
+import { EdgeTTS } from 'edge-tts-universal';
+import ffmpegPath from 'ffmpeg-static';
+import ffprobeStatic from 'ffprobe-static';
+import {
+  PHARMACY_EDITION,
+  RETAIL_EDITION,
+  injectSession,
+  posSearchSelector,
+  root,
+  sleep,
+  startDemoEnvironment,
+} from './docs-demo-env.mjs';
+import {
+  PHARMACY_VIDEO_SCENES,
+  defaultEnabledSceneIds as defaultPharmacyScenes,
+  listScenesHelp as listPharmacyScenes,
+} from './pharmacy-promo-config.mjs';
+import { getPharmacyPromoSteps } from './pharmacy-promo-scenario.mjs';
+import { VOICES, TTS_RATE } from './promo-voices.mjs';
+import {
+  RETAIL_VIDEO_SCENES,
+  defaultEnabledSceneIds as defaultRetailScenes,
+  listScenesHelp as listRetailScenes,
+} from './retail-promo-config.mjs';
+import { getRetailPromoSteps } from './retail-promo-scenario.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const outDir = path.join(root, 'docs/customer/marketing');
+
+const FPS = 15;
+const VISUAL_PAD_SEC = 0.45;
+const ffprobe = ffprobeStatic.path;
+
+const EDITIONS = {
+  pharmacy: {
+    edition: PHARMACY_EDITION,
+    outputFile: 'Payilo-Pharmacy-Demo.mp4',
+    workDirName: '.video-build-pharmacy',
+    defaultConfig: 'pharmacy-video.config.json',
+    sceneCatalog: PHARMACY_VIDEO_SCENES,
+    defaultEnabled: defaultPharmacyScenes,
+    listScenes: listPharmacyScenes,
+    getSteps: getPharmacyPromoSteps,
+  },
+  retail: {
+    edition: RETAIL_EDITION,
+    outputFile: 'Payilo-Retail-Demo.mp4',
+    workDirName: '.video-build-retail',
+    defaultConfig: 'retail-video.config.json',
+    sceneCatalog: RETAIL_VIDEO_SCENES,
+    defaultEnabled: defaultRetailScenes,
+    listScenes: listRetailScenes,
+    getSteps: getRetailPromoSteps,
+  },
+};
+
+function parseArgs() {
+  const editionArg = process.argv.find((a) => a.startsWith('--edition='));
+  const editionKey = editionArg?.split('=')[1] === 'retail' ? 'retail' : 'pharmacy';
+  const profile = EDITIONS[editionKey];
+
+  if (process.argv.includes('--list')) {
+    console.log(`Edition: ${editionKey}`);
+    profile.listScenes();
+    process.exit(0);
+  }
+
+  const langArg = process.argv.find((a) => a.startsWith('--lang='));
+  const lang = langArg?.split('=')[1] === 'ur' ? 'ur' : 'en';
+
+  const skipArg = process.argv.find((a) => a.startsWith('--skip='));
+  const onlyArg = process.argv.find((a) => a.startsWith('--only='));
+  const configArg = process.argv.find((a) => a.startsWith('--config='));
+
+  const skip = new Set(
+    (skipArg?.split('=')[1] || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  const only = new Set(
+    (onlyArg?.split('=')[1] || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+
+  const defaultConfigPath = path.join(outDir, profile.defaultConfig);
+  let configPath = null;
+  if (configArg) {
+    configPath = path.resolve(root, configArg.split('=').slice(1).join('='));
+  } else if (fs.existsSync(defaultConfigPath)) {
+    configPath = defaultConfigPath;
+  }
+
+  return { lang, skip, only, configPath, profile, editionKey };
+}
+
+function loadEnabledFromConfig(configPath) {
+  const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  const ids = raw.enabledScenes || raw.scenes || raw.include;
+  if (!Array.isArray(ids)) {
+    throw new Error(`Config ${configPath} must have "enabledScenes": ["intro", ...]`);
+  }
+  return new Set(ids.map(String));
+}
+
+function filterSteps(allSteps, profile, { skip, only, configPath }) {
+  const known = new Set(profile.sceneCatalog.map((s) => s.id));
+
+  let enabled = null;
+  if (only.size) {
+    enabled = only;
+  } else if (configPath && fs.existsSync(configPath)) {
+    enabled = loadEnabledFromConfig(configPath);
+    console.log(`Using scene config: ${path.relative(root, configPath)}`);
+  } else {
+    enabled = new Set(profile.defaultEnabled());
+  }
+
+  for (const id of [...enabled, ...skip, ...only]) {
+    if (id && !known.has(id)) {
+      console.warn(`Unknown scene id "${id}" — run with --list`);
+    }
+  }
+
+  return allSteps.filter((step) => {
+    if (only.size) return only.has(step.id);
+    if (skip.has(step.id)) return false;
+    return enabled.has(step.id);
+  });
+}
+
+function ensureFfmpeg() {
+  if (!ffmpegPath) {
+    throw new Error('ffmpeg-static not available. Run npm install.');
+  }
+}
+
+function runFfmpeg(args) {
+  execFileSync(ffmpegPath, args, { stdio: 'inherit' });
+}
+
+function audioDurationSec(file) {
+  const out = execFileSync(
+    ffprobe,
+    [
+      '-v',
+      'error',
+      '-show_entries',
+      'format=duration',
+      '-of',
+      'default=noprint_wrappers=1:nokey=1',
+      file,
+    ],
+    { encoding: 'utf8' }
+  );
+  return Math.max(0.5, parseFloat(out.trim()) || 1);
+}
+
+async function synthesizeSpeech(text, outFile, voice) {
+  const client = new EdgeTTS(text, voice, { rate: TTS_RATE });
+  const { audio } = await client.synthesize();
+  const buf = Buffer.from(await audio.arrayBuffer());
+  fs.writeFileSync(outFile, buf);
+}
+
+async function captureStepFrames(page, framesDir, durationSec) {
+  fs.mkdirSync(framesDir, { recursive: true });
+  const frameCount = Math.max(1, Math.ceil(durationSec * FPS));
+  for (let i = 0; i < frameCount; i++) {
+    const file = path.join(framesDir, `frame_${String(i).padStart(5, '0')}.png`);
+    await page.screenshot({ path: file, fullPage: false, type: 'png' });
+    if (i < frameCount - 1) await sleep(1000 / FPS);
+  }
+}
+
+function encodeSilentVideo(framesDir, outFile) {
+  runFfmpeg([
+    '-y',
+    '-framerate',
+    String(FPS),
+    '-i',
+    path.join(framesDir, 'frame_%05d.png'),
+    '-c:v',
+    'libx264',
+    '-preset',
+    'medium',
+    '-crf',
+    '22',
+    '-pix_fmt',
+    'yuv420p',
+    '-movflags',
+    '+faststart',
+    outFile,
+  ]);
+}
+
+function mergeVideoAudio(videoFile, audioFile, outFile) {
+  runFfmpeg([
+    '-y',
+    '-i',
+    videoFile,
+    '-i',
+    audioFile,
+    '-c:v',
+    'libx264',
+    '-preset',
+    'medium',
+    '-crf',
+    '22',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '192k',
+    '-shortest',
+    '-pix_fmt',
+    'yuv420p',
+    '-movflags',
+    '+faststart',
+    outFile,
+  ]);
+}
+
+function concatSegments(segmentFiles, workDir, outFile) {
+  const listFile = path.join(workDir, 'concat-list.txt');
+  const listBody = segmentFiles.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n');
+  fs.writeFileSync(listFile, listBody);
+  runFfmpeg([
+    '-y',
+    '-f',
+    'concat',
+    '-safe',
+    '0',
+    '-i',
+    listFile,
+    '-c:v',
+    'libx264',
+    '-preset',
+    'medium',
+    '-crf',
+    '22',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '192k',
+    '-pix_fmt',
+    'yuv420p',
+    '-movflags',
+    '+faststart',
+    outFile,
+  ]);
+}
+
+async function renderStep(page, step, voice, ctx, workDir) {
+  const stepDir = path.join(workDir, step.id);
+  const audioFile = path.join(stepDir, 'narration.mp3');
+  const framesDir = path.join(stepDir, 'frames');
+  const silentVideo = path.join(stepDir, 'silent.mp4');
+  const merged = path.join(stepDir, 'segment.mp4');
+
+  fs.mkdirSync(stepDir, { recursive: true });
+
+  console.log(`  → TTS: ${step.id}`);
+  await synthesizeSpeech(step.text, audioFile, voice);
+  const durationSec = audioDurationSec(audioFile) + VISUAL_PAD_SEC;
+
+  console.log(`  → UI:  ${step.id} (${durationSec.toFixed(1)}s)`);
+  await step.run(page, ctx);
+  await captureStepFrames(page, framesDir, durationSec);
+
+  console.log(`  → Encode ${step.id}`);
+  encodeSilentVideo(framesDir, silentVideo);
+  mergeVideoAudio(silentVideo, audioFile, merged);
+  return merged;
+}
+
+function resolveChromeExecutable() {
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) return process.env.PUPPETEER_EXECUTABLE_PATH;
+  const mac = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  if (fs.existsSync(mac)) return mac;
+  return undefined;
+}
+
+async function launchBrowser() {
+  const executablePath = resolveChromeExecutable();
+  return puppeteer.launch({
+    headless: true,
+    ...(executablePath ? { executablePath } : {}),
+    defaultViewport: { width: 1366, height: 900 },
+  });
+}
+
+async function main() {
+  ensureFfmpeg();
+  const { lang, skip, only, configPath, profile, editionKey } = parseArgs();
+  const voice = VOICES[lang];
+  const allSteps = profile.getSteps(lang);
+  const steps = filterSteps(allSteps, profile, { skip, only, configPath });
+
+  const workDir = path.join(outDir, profile.workDirName);
+  const finalMp4 = path.join(outDir, profile.outputFile);
+
+  if (!steps.length) {
+    console.error(`No scenes selected. Edit ${profile.defaultConfig} or use --only=...`);
+    process.exit(1);
+  }
+
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.rmSync(workDir, { recursive: true, force: true });
+  fs.mkdirSync(workDir, { recursive: true });
+
+  console.log(`\nPayilo ${editionKey} promo video`);
+  const dataDir = path.join(workDir, 'demo-data');
+  const env = await startDemoEnvironment(profile.edition, dataDir);
+  const browser = await launchBrowser();
+
+  let authed = false;
+  const ctx = {
+    uiBase: env.uiBase,
+    sleep,
+    posSearchSelector,
+    _posCartReady: false,
+    ensureAuth: async (page) => {
+      if (authed) return;
+      await injectSession(page, env.uiBase, env.session);
+      authed = true;
+    },
+  };
+
+  try {
+    const page = await browser.newPage();
+    const segments = [];
+
+    console.log(`Recording ${steps.length} scene(s): ${steps.map((s) => s.id).join(', ')}`);
+    console.log(`Voice: ${voice}\n`);
+
+    for (const step of steps) {
+      console.log(`[${step.id}]`);
+      const segment = await renderStep(page, step, voice, ctx, workDir);
+      segments.push(segment);
+    }
+
+    console.log('\nMerging segments…');
+    concatSegments(segments, workDir, finalMp4);
+    console.log(`\nDone → ${path.relative(root, finalMp4)}`);
+    console.log(`Edit scenes: docs/customer/marketing/${profile.defaultConfig}`);
+  } finally {
+    await browser.close();
+    env.stop();
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

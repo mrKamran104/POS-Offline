@@ -1,0 +1,19 @@
+{
+  "enabledScenes": [
+    "intro",
+    "products",
+    "pos",
+    "pos-sale",
+    "pos-save",
+    "sales",
+    "purchases",
+    "customers",
+    "suppliers",
+    "stock-report",
+    "sales-report",
+    "invoice-setup",
+    "settings",
+    "expenses",
+    "about"
+  ]
+}

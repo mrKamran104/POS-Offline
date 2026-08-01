@@ -23,8 +23,7 @@ release
 build/icon.iconset
 build/electron-builder.*.json
 *.local
-# .env
-# .env.license
+# .env / .env.license — kept in repo (private project; team env sync)
 tsc-output.txt
 electron/license/public.pem
 
@@ -41,3 +40,12 @@ electron/license/public.pem
 
 # Doc screenshot temp DBs (npm run docs:screenshots)
 docs/customer/assets/**/.capture-data/
+
+# Promo video temp build (npm run docs:video / docs:video:retail)
+docs/customer/marketing/.video-build*/
+
+# SQLite auto-backups from schema migrations (any folder)
+**/*.backup-pre-v*
+
+# Windows thumbnail cache
+Thumbs.db

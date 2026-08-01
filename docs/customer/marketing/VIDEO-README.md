@@ -1,0 +1,147 @@
+# Payilo — Promo Video (How to Build)
+
+Automated demo videos: app screens + English/Urdu voice-over.
+
+| Edition | Command | Output |
+|---------|---------|--------|
+| **Pharmacy** | `npm run docs:video` | `Payilo-Pharmacy-Demo.mp4` |
+| **Retail** | `npm run docs:video:retail` | `Payilo-Retail-Demo.mp4` |
+
+All files live in this folder: `docs/customer/marketing/`
+
+---
+
+## Quick start
+
+**Pharmacy:**
+
+```bash
+npm run docs:video
+```
+
+**Retail:**
+
+```bash
+npm run docs:video:retail
+```
+
+**Urdu voice (either edition):**
+
+```bash
+npm run docs:video -- --lang=ur
+npm run docs:video:retail -- --lang=ur
+```
+
+Wait ~3–6 minutes (depends on enabled scenes).
+
+---
+
+## Choose which screens to include
+
+### Config files
+
+| Edition | Edit this file |
+|---------|----------------|
+| Pharmacy | `pharmacy-video.config.json` |
+| Retail | `retail-video.config.json` |
+
+Remove any scene `id` from `enabledScenes` → save → run the command again.
+
+### Command line
+
+List scene ids:
+
+```bash
+npm run docs:video -- --list
+npm run docs:video:retail -- --list
+```
+
+Skip scenes:
+
+```bash
+npm run docs:video -- --skip=customers,suppliers,expenses
+npm run docs:video:retail -- --skip=customers,suppliers
+```
+
+Only these scenes:
+
+```bash
+npm run docs:video -- --only=intro,products,pos-sale,stock-report,about
+```
+
+---
+
+## Scene ids (same for both editions)
+
+| id | Screen |
+|----|--------|
+| `intro` | Login |
+| `products` | Products |
+| `pos` | POS overview |
+| `pos-sale` | POS — search & add item |
+| `pos-save` | POS — save bill (F9) |
+| `sales` | Sales history |
+| `purchases` | Purchases |
+| `customers` | Customers |
+| `suppliers` | Suppliers |
+| `stock-report` | Stock report |
+| `sales-report` | Sales report |
+| `invoice-setup` | Invoice setup |
+| `settings` | Settings |
+| `expenses` | Expenses |
+| `about` | About / outro |
+
+**Note:** Keep `pos-sale` before `pos-save` when both are enabled.
+
+---
+
+## Change narration or demo data
+
+| What | Pharmacy | Retail |
+|------|----------|--------|
+| TTS voice (EN/UR) + speed | `scripts/promo-voices.mjs` (shared) | same |
+| Voice lines + screen actions | `scripts/pharmacy-promo-scenario.mjs` | `scripts/retail-promo-scenario.mjs` |
+| Scene list | `scripts/pharmacy-promo-config.mjs` | `scripts/retail-promo-config.mjs` |
+| Demo products & stock | `scripts/docs-demo-env.mjs` (shared) | same file |
+| Video engine | `scripts/record-promo-video.mjs` (both) | same |
+
+After UI changes: update scenario text if needed → re-run the video command.
+
+---
+
+## Demo data notes
+
+Uses an **isolated temp database** (not your real shop).
+
+**Pharmacy:** batch + expiry, Panadol stock kept for POS demo, Augmentin +5 from purchase.
+
+**Retail:** Basmati Rice kept for POS demo, Cooking Oil +10 from purchase, Milk −1 sample sale.
+
+Seed is validated against the API before recording starts.
+
+---
+
+## Troubleshooting
+
+| Problem | Fix |
+|---------|-----|
+| `Could not find Chrome` | `npx puppeteer browsers install chrome` |
+| Port in use | Close old backend/vite; run again |
+| Wrong edition video | Use `docs:video` vs `docs:video:retail` |
+| No scenes selected | Check config JSON or use `--only=...` |
+
+Temp build folders (safe to delete):
+
+- `.video-build-pharmacy/`
+- `.video-build-retail/`
+
+---
+
+## Related
+
+| Command | Purpose |
+|---------|---------|
+| `npm run docs:screenshots` | PNGs for Word guides |
+| `npm run docs:word` | Rebuild `.docx` guides |
+
+Word guides: [../README.md](../README.md)

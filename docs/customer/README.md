@@ -30,6 +30,11 @@ npm run docs:word           # Word only (uses existing screenshots)
 
 Screenshots: `docs/customer/assets/{retail,pharmacy}/*.png`
 
+**Promo videos:** see [marketing/VIDEO-README.md](./marketing/VIDEO-README.md)
+
+- Pharmacy: `npm run docs:video`
+- Retail: `npm run docs:video:retail`
+
 ---
 
 ## Reseller-only
