@@ -1,6 +1,7 @@
 /**
  * Payilo Pharmacy promo video — narration + UI actions per scene.
- * Scene list / enable-disable: scripts/pharmacy-promo-config.mjs
+ * Scene list / enable-disable: scripts/docs/pharmacy-promo-config.mjs
+ * Voices: scripts/docs/promo-voices.mjs
  */
 import { ensurePosWithItem, go } from './promo-scenario-utils.mjs';
 

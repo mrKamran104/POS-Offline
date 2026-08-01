@@ -4,7 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const backendDir = path.join(root, 'backend');
 
 /** Load root `.env` so SHOP_TYPE / DB_PROVIDER reach the backend child. */

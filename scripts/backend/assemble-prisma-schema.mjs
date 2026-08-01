@@ -2,7 +2,7 @@
  * Assemble provider-specific Prisma schemas from backend/prisma/models.prisma.
  *
  * Usage:
- *   node scripts/assemble-prisma-schema.mjs [--provider sqlite|postgresql] [--write-all]
+ *   node scripts/backend/assemble-prisma-schema.mjs [--provider sqlite|postgresql] [--write-all]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,10 +10,10 @@ import { fileURLToPath } from 'node:url';
 import {
   normalizeDbProvider,
   timestampDefaultExpression,
-} from '../backend/dbProvider.js';
+} from '../../backend/dbProvider.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const prismaDir = path.join(root, 'backend', 'prisma');
 const modelsPath = path.join(prismaDir, 'models.prisma');
 

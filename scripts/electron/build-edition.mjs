@@ -3,9 +3,9 @@
  * (pharmacy → Payilo Pharmacy, general → Payilo Retail).
  *
  * Usage:
- *   SHOP_TYPE=pharmacy node scripts/build-edition.mjs
- *   SHOP_TYPE=general node scripts/build-edition.mjs --dir
- *   node scripts/build-edition.mjs --publish
+ *   SHOP_TYPE=pharmacy node scripts/electron/build-edition.mjs
+ *   SHOP_TYPE=general node scripts/electron/build-edition.mjs --dir
+ *   node scripts/electron/build-edition.mjs --publish
  *
  * Patches package.json productName / appId / artifact names for the edition,
  * then restores the previous package.json after the build.
@@ -18,10 +18,10 @@ import { fileURLToPath } from 'url';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 
 const flags = new Set(process.argv.slice(2).filter((a) => a.startsWith('--')));
-require('../electron/loadEnv.cjs').loadLicenseEnv();
+require('../../electron/loadEnv.cjs').loadLicenseEnv();
 
 /** Keep in sync with src/lib/branding.ts EDITION_BRANDS */
 const EDITIONS = {

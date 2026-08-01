@@ -2,8 +2,8 @@
  * Provider-aware Prisma generate: assemble schema, generate client, write build metadata.
  *
  * Usage:
- *   node scripts/prisma-generate.mjs
- *   DB_PROVIDER=postgresql DATABASE_URL=postgresql://... node scripts/prisma-generate.mjs
+ *   node scripts/backend/prisma-generate.mjs
+ *   DB_PROVIDER=postgresql DATABASE_URL=postgresql://... node scripts/backend/prisma-generate.mjs
  */
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,14 +12,24 @@ import { fileURLToPath } from 'node:url';
 import {
   resolveBuildDbProvider,
   resolveDatabaseUrl,
-} from '../backend/dbProvider.js';
-import { resolveShopTypeModeFromEnv } from '../backend/shopType.js';
+} from '../../backend/dbProvider.js';
+import { resolveShopTypeModeFromEnv } from '../../backend/shopType.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const prismaBin = path.join(root, 'backend', 'node_modules', '.bin', 'prisma');
 const backendDir = path.join(root, 'backend');
 const prismaDir = path.join(backendDir, 'prisma');
+
+function runNode(relScript, args = '', env = {}) {
+  const cmd = `node ${path.join('scripts', 'backend', relScript)}${args ? ` ${args}` : ''}`;
+  console.log(`> ${cmd}`);
+  execSync(cmd, {
+    stdio: 'inherit',
+    cwd: root,
+    env: { ...process.env, ...env },
+  });
+}
 
 function run(cmd, env = {}) {
   console.log(`> ${cmd}`);
@@ -35,7 +45,7 @@ if (provider === 'postgresql') {
   resolveDatabaseUrl(provider);
 }
 
-run(`node scripts/assemble-prisma-schema.mjs --provider ${provider} --write-all`);
+runNode('assemble-prisma-schema.mjs', `--provider ${provider} --write-all`);
 
 const generateEnv =
   provider === 'postgresql'
@@ -61,7 +71,7 @@ fs.writeFileSync(
 );
 
 if (provider === 'postgresql') {
-  run('node scripts/generate-postgresql-bootstrap.mjs');
+  runNode('generate-postgresql-bootstrap.mjs');
 }
 
 console.log(`OK: Prisma client generated for ${provider} (SHOP_TYPE=${shopTypeMode})`);

@@ -40,7 +40,7 @@ There is no `choose` / first-run edition picker. Mode is recorded in `backend/bu
 
 Unlike `DB_PROVIDER`, shop type affects no Prisma generate step, so **no regenerate is needed to try an edition in dev** — just `SHOP_TYPE=pharmacy npm run electron:dev` (or `general`). Packaged builds ignore the env var (warn + keep baked mode) so a shipped edition cannot be flipped at launch.
 
-Desktop packaging also patches `productName` / `appId` / installer artifact names via `scripts/build-edition.mjs` (data folder = Electron product name).
+Desktop packaging also patches `productName` / `appId` / installer artifact names via `scripts/electron/build-edition.mjs` (data folder = Electron product name).
 
 ---
 
@@ -165,7 +165,7 @@ DB_PROVIDER=postgresql DATABASE_URL=postgresql://user:pass@localhost:5432/payilo
 ## Prisma & dual schema
 
 - Canonical models: `backend/prisma/models.prisma`
-- Checked provider schemas: `schema.sqlite.prisma`, `schema.postgresql.prisma` (assembled by `scripts/assemble-prisma-schema.mjs`)
+- Checked provider schemas: `schema.sqlite.prisma`, `schema.postgresql.prisma` (assembled by `scripts/backend/assemble-prisma-schema.mjs`)
 - Active `schema.prisma` is copied from the selected provider at generate time
 - Desktop SQLite startup overrides the CLI URL with `POS_DATA_DIR/pos.db`; PostgreSQL uses `DATABASE_URL`
 - All business data access goes through Prisma and portable SQL (`backend/rawSql.js`); schema migrations run via provider adapters at startup

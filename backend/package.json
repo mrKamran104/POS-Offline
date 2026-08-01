@@ -7,10 +7,10 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "prisma:assemble": "node ../scripts/assemble-prisma-schema.mjs --write-all",
-    "prisma:validate": "node ../scripts/assemble-prisma-schema.mjs --write-all && node ../scripts/validate-prisma-schemas.mjs",
-    "prisma:generate": "node ../scripts/prisma-generate.mjs",
-    "prisma:check-drift": "node ../scripts/check-db-provider-drift.mjs"
+    "prisma:assemble": "node ../scripts/backend/assemble-prisma-schema.mjs --write-all",
+    "prisma:validate": "node ../scripts/backend/assemble-prisma-schema.mjs --write-all && node ../scripts/backend/validate-prisma-schemas.mjs",
+    "prisma:generate": "node ../scripts/backend/prisma-generate.mjs",
+    "prisma:check-drift": "node ../scripts/backend/check-db-provider-drift.mjs"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",

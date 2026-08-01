@@ -2,7 +2,7 @@
  * Capture documentation screenshots for Payilo Retail & Payilo Pharmacy.
  * Isolated temp DB + sample demo data (products, customers, suppliers, purchases).
  *
- * Usage: node scripts/capture-doc-screenshots.mjs
+ * Usage: node scripts/docs/capture-doc-screenshots.mjs
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +25,7 @@ import {
 } from './docs-demo-env.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const assetsRoot = path.join(root, 'docs/customer/assets');
 
 const EDITIONS = [

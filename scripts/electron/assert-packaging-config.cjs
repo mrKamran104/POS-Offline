@@ -1,12 +1,13 @@
 /**
  * Ensure electron-builder ships obfuscated backend-dist (not plain backend/).
- * Usage: node scripts/assert-packaging-config.cjs
+ * Usage: node scripts/electron/assert-packaging-config.cjs
  */
 const fs = require('fs');
 const path = require('path');
 
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const pkgPath = path.join(root, 'package.json');
+const AFTER_PACK = './scripts/electron/after-pack-fuses.cjs';
 
 function fail(msg) {
   console.error(`\nERROR: ${msg}\n`);
@@ -37,20 +38,18 @@ if (distRes?.filter && !JSON.stringify(distRes.filter).includes('*.map')) {
 
 if (pkg.build?.electronFuses) {
   fail(
-    'package.json build.electronFuses is not supported by electron-builder 25.1.x — use afterPack ./scripts/after-pack-fuses.cjs'
+    `package.json build.electronFuses is not supported by electron-builder 25.1.x — use afterPack ${AFTER_PACK}`
   );
 }
 
 const afterPack = pkg.build?.afterPack;
-if (afterPack !== './scripts/after-pack-fuses.cjs') {
-  fail(
-    `build.afterPack must be "./scripts/after-pack-fuses.cjs" (got ${JSON.stringify(afterPack)})`
-  );
+if (afterPack !== AFTER_PACK) {
+  fail(`build.afterPack must be "${AFTER_PACK}" (got ${JSON.stringify(afterPack)})`);
 }
 
-const fusesHook = path.join(root, 'scripts', 'after-pack-fuses.cjs');
+const fusesHook = path.join(root, 'scripts', 'electron', 'after-pack-fuses.cjs');
 if (!fs.existsSync(fusesHook)) {
-  fail('scripts/after-pack-fuses.cjs missing — Phase 0 fuse harden required');
+  fail('scripts/electron/after-pack-fuses.cjs missing — Phase 0 fuse harden required');
 }
 
 console.log('OK: packaging config uses backend-dist (not plain backend/).');

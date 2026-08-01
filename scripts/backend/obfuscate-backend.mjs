@@ -2,7 +2,7 @@
  * Phase 1–2: Bundle backend app JS → obfuscate → backend-dist/
  * node_modules copied as-is (Prisma query engines must stay real).
  *
- * Usage: node scripts/obfuscate-backend.mjs
+ * Usage: node scripts/backend/obfuscate-backend.mjs
  */
 import fs from 'fs';
 import path from 'path';
@@ -11,7 +11,7 @@ import * as esbuild from 'esbuild';
 import JavaScriptObfuscator from 'javascript-obfuscator';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const srcDir = path.join(root, 'backend');
 const outDir = path.join(root, 'backend-dist');
 const entry = path.join(srcDir, 'server.js');

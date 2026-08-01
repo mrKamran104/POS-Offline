@@ -2,7 +2,7 @@
 
 Professional desktop build with **safe database updates**, **licensing**, and **app versioning**.
 
-Edition is build-time: `SHOP_TYPE=pharmacy` → **Payilo Pharmacy**, `SHOP_TYPE=general` → **Payilo Retail**. Installer `productName` / `appId` / artifact names follow the edition (see `scripts/build-edition.mjs`).
+Edition is build-time: `SHOP_TYPE=pharmacy` → **Payilo Pharmacy**, `SHOP_TYPE=general` → **Payilo Retail**. Installer `productName` / `appId` / artifact names follow the edition (see `scripts/electron/build-edition.mjs`).
 
 Keep branding copy aligned across:
 
@@ -11,7 +11,7 @@ Keep branding copy aligned across:
 | `src/lib/branding.ts` | UI / receipts (source of truth) |
 | `electron/editionBrand.cjs` | Window title / Electron |
 | `backend/shopType.js` | API `productName` / edition lock |
-| `scripts/build-edition.mjs` | Installer names + `site.webmanifest` |
+| `scripts/electron/build-edition.mjs` | Installer names + `site.webmanifest` |
 
 Root `.env` `SHOP_TYPE` is loaded for Electron/dev; **restart** Electron after changing it (packaged builds stay locked to bake-time metadata).
 

@@ -1,11 +1,11 @@
 /**
  * Fail release builds if LICENSE_SKIP=1 is set in env or .env.license.
- * Usage: node scripts/assert-no-license-skip.cjs
+ * Usage: node scripts/electron/assert-no-license-skip.cjs
  */
 const fs = require('fs');
 const path = require('path');
 
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const envFile = path.join(root, '.env.license');
 
 function readLicenseSkipFromFile() {

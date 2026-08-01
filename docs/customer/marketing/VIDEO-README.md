@@ -99,13 +99,15 @@ npm run docs:video -- --only=intro,products,pos-sale,stock-report,about
 
 | What | Pharmacy | Retail |
 |------|----------|--------|
-| TTS voice (EN/UR) + speed | `scripts/promo-voices.mjs` (shared) | same |
-| Voice lines + screen actions | `scripts/pharmacy-promo-scenario.mjs` | `scripts/retail-promo-scenario.mjs` |
-| Scene list | `scripts/pharmacy-promo-config.mjs` | `scripts/retail-promo-config.mjs` |
-| Demo products & stock | `scripts/docs-demo-env.mjs` (shared) | same file |
-| Video engine | `scripts/record-promo-video.mjs` (both) | same |
+| TTS voice (EN/UR) + speed | `scripts/docs/promo-voices.mjs` (shared) | same |
+| Voice lines + screen actions | `scripts/docs/pharmacy-promo-scenario.mjs` | `scripts/docs/retail-promo-scenario.mjs` |
+| Scene list | `scripts/docs/pharmacy-promo-config.mjs` | `scripts/docs/retail-promo-config.mjs` |
+| Demo products & stock | `scripts/docs/docs-demo-env.mjs` (shared) | same file |
+| Video engine | `scripts/docs/record-promo-video.mjs` (both) | same |
 
 After UI changes: update scenario text if needed → re-run the video command.
+
+Script index: [scripts/README.md](../../../scripts/README.md)
 
 ---
 

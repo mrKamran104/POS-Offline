@@ -3,7 +3,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const dest = path.join(root, 'electron/license/public.pem');
 const DEFAULT_SERVER = 'https://pos-offline.onrender.com';
 

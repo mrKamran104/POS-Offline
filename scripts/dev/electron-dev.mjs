@@ -5,9 +5,9 @@ import { createRequire } from 'module';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 
-require('../electron/loadEnv.cjs').loadLicenseEnv();
+require('../../electron/loadEnv.cjs').loadLicenseEnv();
 
 function run(command, args, label, envOverrides = {}, cwd = root) {
   const child = spawn(command, args, {

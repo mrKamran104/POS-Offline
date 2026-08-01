@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const prismaBin = path.join(root, 'backend', 'node_modules', '.bin', 'prisma');
 
 function run(cmd, env = {}) {

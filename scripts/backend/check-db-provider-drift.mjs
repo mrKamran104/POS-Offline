@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const prismaDir = path.join(root, 'backend', 'prisma');
 const prismaBin = path.join(root, 'backend', 'node_modules', '.bin', 'prisma');
 
@@ -22,7 +22,7 @@ function run(cmd, env = {}) {
 }
 
 function assemble(provider) {
-  run(`node scripts/assemble-prisma-schema.mjs --provider ${provider}`);
+  run(`node scripts/backend/assemble-prisma-schema.mjs --provider ${provider}`);
 }
 
 function readSchema(name) {
@@ -48,13 +48,13 @@ function assertCheckedSchemaMatches(provider) {
   const checked = readSchema(`schema.${provider}.prisma`);
   if (normalizeForCompare(expected) !== normalizeForCompare(checked)) {
     fail(
-      `schema.${provider}.prisma is out of date. Run: node scripts/assemble-prisma-schema.mjs --write-all`
+      `schema.${provider}.prisma is out of date. Run: node scripts/backend/assemble-prisma-schema.mjs --write-all`
     );
   }
 }
 
 console.log('Checking canonical models → provider schema drift …');
-run('node scripts/assemble-prisma-schema.mjs --write-all');
+run('node scripts/backend/assemble-prisma-schema.mjs --write-all');
 assertCheckedSchemaMatches('sqlite');
 assertCheckedSchemaMatches('postgresql');
 
@@ -78,7 +78,7 @@ for (const rel of requiredFiles) {
 }
 
 console.log('Generating PostgreSQL bootstrap SQL …');
-run('node scripts/generate-postgresql-bootstrap.mjs', {
+run('node scripts/backend/generate-postgresql-bootstrap.mjs', {
   DATABASE_URL: process.env.DATABASE_URL || 'postgresql://localhost:5432/payilo_pos',
 });
 
@@ -90,18 +90,18 @@ const restoreProvider =
     : 'sqlite';
 
 console.log(`Generating Prisma clients (sqlite, then postgresql) …`);
-run('node scripts/prisma-generate.mjs', { DB_PROVIDER: 'sqlite' });
-run('node scripts/prisma-generate.mjs', {
+run('node scripts/backend/prisma-generate.mjs', { DB_PROVIDER: 'sqlite' });
+run('node scripts/backend/prisma-generate.mjs', {
   DB_PROVIDER: 'postgresql',
   DATABASE_URL: process.env.DATABASE_URL || 'postgresql://localhost:5432/payilo_pos',
 });
 
 if (restoreProvider === 'sqlite') {
   console.log('Restoring default SQLite client …');
-  run('node scripts/prisma-generate.mjs');
+  run('node scripts/backend/prisma-generate.mjs');
 } else {
   console.log(`Keeping ${restoreProvider} client (DB_PROVIDER set).`);
-  run('node scripts/prisma-generate.mjs', {
+  run('node scripts/backend/prisma-generate.mjs', {
     DB_PROVIDER: restoreProvider,
     ...(restoreProvider === 'postgresql'
       ? {

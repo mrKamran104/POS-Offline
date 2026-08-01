@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const root = path.join(__dirname, '..');
+export const root = path.join(__dirname, '..', '..');
 
 export const DOC_EMAIL = 'docs@payilo.local';
 export const DOC_PASSWORD = 'docs123456';

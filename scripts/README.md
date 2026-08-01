@@ -1,0 +1,74 @@
+# Payilo scripts
+
+Scripts are grouped by purpose. Prefer **npm run …** commands from the project root (paths stay stable if files move later).
+
+| Folder | Purpose |
+|--------|---------|
+| [`dev/`](./dev/) | Local web + Electron development |
+| [`docs/`](./docs/) | Customer Word guides, screenshots, promo videos |
+| [`backend/`](./backend/) | Prisma schema, DB checks, backend obfuscation |
+| [`electron/`](./electron/) | Desktop build, license, icons, packaging asserts |
+
+---
+
+## Commands → scripts
+
+### Dev
+
+| Command | Script |
+|---------|--------|
+| `npm run dev` | `dev/dev.mjs` |
+| `npm run electron:dev` | `dev/electron-dev.mjs` |
+
+### Customer docs & marketing
+
+| Command | Script |
+|---------|--------|
+| `npm run docs:screenshots` | `docs/capture-doc-screenshots.mjs` |
+| `npm run docs:word` | `docs/build-customer-docx.mjs` |
+| `npm run docs:build` | `docs/build-customer-docx.mjs --screenshots` |
+| `npm run docs:video` | `docs/record-promo-video.mjs --edition=pharmacy` |
+| `npm run docs:video:retail` | `docs/record-promo-video.mjs --edition=retail` |
+
+Related helpers (not usually run alone):
+
+| File | Role |
+|------|------|
+| `docs/docs-demo-env.mjs` | Temp demo DB + seed for screenshots/videos |
+| `docs/promo-voices.mjs` | EN/UR TTS voices + speech rate |
+| `docs/promo-scenario-utils.mjs` | Shared Puppeteer helpers |
+| `docs/*-promo-scenario.mjs` | Narration + UI steps per edition |
+| `docs/*-promo-config.mjs` | Scene catalog / `--list` help |
+
+How-to: [docs/customer/marketing/VIDEO-README.md](../docs/customer/marketing/VIDEO-README.md) · [docs/customer/README.md](../docs/customer/README.md)
+
+### Backend / database
+
+| Command | Script |
+|---------|--------|
+| `npm run backend:prisma:generate` | `backend/prisma-generate.mjs` |
+| `npm run backend:prisma:check-drift` | `backend/check-db-provider-drift.mjs` |
+| `npm run backend:obfuscate` | `backend/obfuscate-backend.mjs` |
+| `npm --prefix backend run prisma:assemble` | `backend/assemble-prisma-schema.mjs` |
+| `npm --prefix backend run prisma:validate` | assemble + `backend/validate-prisma-schemas.mjs` |
+
+Also: `backend/generate-postgresql-bootstrap.mjs`, `backend/db-smoke-test.mjs`
+
+### Electron / release
+
+| Command | Script |
+|---------|--------|
+| `npm run electron:build` | `electron/build-edition.mjs` |
+| `npm run electron:build:dir` | `electron/build-edition.mjs --dir` |
+| `npm run electron:publish` | `electron/build-and-publish.mjs` |
+| `npm run icons:prepare` | `electron/prepare-icons.mjs` |
+| `npm run license:copy-public-key` | `electron/copy-license-public-key.cjs` |
+| `npm run license:assert-no-skip` | `electron/assert-no-license-skip.cjs` |
+| `npm run license:assert-release-env` | `electron/assert-release-license-env.cjs` |
+| `npm run packaging:assert` | `electron/assert-packaging-config.cjs` |
+| `npm run frontend:assert-dist` | `electron/assert-frontend-dist.cjs` |
+| `npm run backend:assert-dist` | `electron/assert-backend-dist.cjs` |
+
+`package.json` → `build.afterPack` → `electron/after-pack-fuses.cjs`
+
+Desktop notes: [DESKTOP.md](../DESKTOP.md)

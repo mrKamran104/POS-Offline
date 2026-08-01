@@ -11,7 +11,7 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// Canonical model definitions — assembled into provider schemas by scripts/assemble-prisma-schema.mjs
+// Canonical model definitions — assembled into provider schemas by scripts/backend/assemble-prisma-schema.mjs
 // Timestamp defaults use to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS') placeholder replaced per provider.
 
 model about_settings {

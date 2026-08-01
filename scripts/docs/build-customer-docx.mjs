@@ -2,8 +2,8 @@
  * Build Payilo Retail & Payilo Pharmacy Word guides (shop-owner friendly).
  *
  * Usage:
- *   node scripts/build-customer-docx.mjs
- *   node scripts/build-customer-docx.mjs --screenshots
+ *   node scripts/docs/build-customer-docx.mjs
+ *   node scripts/docs/build-customer-docx.mjs --screenshots
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,7 +42,7 @@ import {
 } from 'docx';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const assetsRoot = path.join(root, 'docs/customer/assets');
 const LOGO_SRC = path.join(root, 'public/PayiloLogo_1.png');
 

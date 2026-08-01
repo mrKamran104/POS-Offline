@@ -1,5 +1,5 @@
 -- Auto-generated from schema.postgresql.prisma — do not edit by hand.
--- Regenerate: node scripts/generate-postgresql-bootstrap.mjs
+-- Regenerate: node scripts/backend/generate-postgresql-bootstrap.mjs
 -- CreateSchema
 CREATE SCHEMA IF NOT EXISTS "public";
 

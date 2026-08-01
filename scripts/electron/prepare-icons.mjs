@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 import sharp from 'sharp';
 import png2icons from 'png2icons';
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const publicDir = path.join(root, 'public');
 const buildDir = path.join(root, 'build');
 

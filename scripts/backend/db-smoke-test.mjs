@@ -2,24 +2,24 @@
  * Disposable DB smoke test — never touches backend/data/pos.db.
  *
  * Usage:
- *   node scripts/db-smoke-test.mjs
- *   DB_PROVIDER=postgresql DATABASE_URL=postgresql://... node scripts/db-smoke-test.mjs
+ *   node scripts/backend/db-smoke-test.mjs
+ *   DB_PROVIDER=postgresql DATABASE_URL=postgresql://... node scripts/backend/db-smoke-test.mjs
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createPrismaClient, verifyPrismaConnection } from '../backend/prismaClient.js';
-import { runMigrations } from '../backend/migrate.js';
+import { createPrismaClient, verifyPrismaConnection } from '../../backend/prismaClient.js';
+import { runMigrations } from '../../backend/migrate.js';
 import {
   resolveRuntimeDbProvider,
   isSqliteProvider,
   sqliteDbPath,
-} from '../backend/dbProvider.js';
-import { executeRaw, queryRaw } from '../backend/rawSql.js';
+} from '../../backend/dbProvider.js';
+import { executeRaw, queryRaw } from '../../backend/rawSql.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 
 async function main() {
   const provider = resolveRuntimeDbProvider();

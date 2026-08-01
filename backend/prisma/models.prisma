@@ -1,4 +1,4 @@
-// Canonical model definitions — assembled into provider schemas by scripts/assemble-prisma-schema.mjs
+// Canonical model definitions — assembled into provider schemas by scripts/backend/assemble-prisma-schema.mjs
 // Timestamp defaults use {{TIMESTAMP_NOW}} placeholder replaced per provider.
 
 model about_settings {

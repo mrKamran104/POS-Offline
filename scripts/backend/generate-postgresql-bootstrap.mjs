@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const prismaBin = path.join(root, 'backend', 'node_modules', '.bin', 'prisma');
 const schemaPath = path.join(root, 'backend', 'prisma', 'schema.postgresql.prisma');
 const outSql = path.join(root, 'backend', 'migrate', 'postgresql-bootstrap.v1.sql');
@@ -30,7 +30,7 @@ const sql = execSync(
 );
 
 const header = `-- Auto-generated from schema.postgresql.prisma — do not edit by hand.
--- Regenerate: node scripts/generate-postgresql-bootstrap.mjs
+-- Regenerate: node scripts/backend/generate-postgresql-bootstrap.mjs
 `;
 const fullSql = header + sql;
 fs.mkdirSync(path.dirname(outSql), { recursive: true });

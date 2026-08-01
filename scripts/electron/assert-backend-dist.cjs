@@ -1,11 +1,11 @@
 /**
  * Fail release if backend-dist is missing / looks like plain source.
- * Usage: node scripts/assert-backend-dist.cjs
+ * Usage: node scripts/electron/assert-backend-dist.cjs
  */
 const fs = require('fs');
 const path = require('path');
 
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const outDir = path.join(root, 'backend-dist');
 const serverJs = path.join(outDir, 'server.js');
 const prismaClient = path.join(outDir, 'node_modules', '@prisma', 'client');

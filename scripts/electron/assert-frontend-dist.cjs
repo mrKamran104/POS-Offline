@@ -1,11 +1,11 @@
 /**
  * Fail release if Vite dist looks unsafe (source maps / missing build).
- * Usage: node scripts/assert-frontend-dist.cjs
+ * Usage: node scripts/electron/assert-frontend-dist.cjs
  */
 const fs = require('fs');
 const path = require('path');
 
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const distDir = path.join(root, 'dist');
 
 function fail(msg) {

@@ -7,6 +7,7 @@ Single-shop **offline-capable** Point of Sale. React + Express + SQLite (default
 | Shop owner / buyer | [docs/customer/](./docs/customer/) — quickstart, backup, hardware |
 | Desktop build & license | [DESKTOP.md](./DESKTOP.md) |
 | Backend dev quick ref | [README-BACKEND.md](./README-BACKEND.md) |
+| Scripts index (npm commands) | [scripts/README.md](./scripts/README.md) |
 
 ---
 
@@ -19,7 +20,7 @@ Single-shop **offline-capable** Point of Sale. React + Express + SQLite (default
 | Desktop | Electron | `electron/` |
 | Database | SQLite (`pos.db`) or PostgreSQL | See [Data storage](#data-storage) |
 
-**Shop edition is build-time** (`SHOP_TYPE=pharmacy` → **Payilo Pharmacy**, `SHOP_TYPE=general` → **Payilo Retail**). Product branding lives in `src/lib/branding.ts` (keep `electron/editionBrand.cjs` and `scripts/build-edition.mjs` in sync). Root `.env` is loaded by Vite, `npm run dev`, and the backend (`backend/loadRootEnv.js`) so `SHOP_TYPE` applies in web/desktop dev without packaging.
+**Shop edition is build-time** (`SHOP_TYPE=pharmacy` → **Payilo Pharmacy**, `SHOP_TYPE=general` → **Payilo Retail**). Product branding lives in `src/lib/branding.ts` (keep `electron/editionBrand.cjs` and `scripts/electron/build-edition.mjs` in sync). Root `.env` is loaded by Vite, `npm run dev`, and the backend (`backend/loadRootEnv.js`) so `SHOP_TYPE` applies in web/desktop dev without packaging.
 
 ---
 

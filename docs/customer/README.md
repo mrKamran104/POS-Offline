@@ -59,4 +59,4 @@ Screenshots: `docs/customer/assets/{retail,pharmacy}/*.png`
 | PDF exported and sent | ☐ |
 | Receipt test at shop | ☐ |
 
-Developer docs: [DESKTOP.md](../../DESKTOP.md)
+Developer docs: [DESKTOP.md](../../DESKTOP.md) · [scripts/README.md](../../scripts/README.md) (npm commands → script files)
