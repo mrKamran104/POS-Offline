@@ -9,7 +9,7 @@ import {
 } from '../permissions.js';
 import { partyAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
-import { purchasePayStatus } from '../supplierPayables.js';
+import { purchasePayStatus } from '../services/supplierPayables.js';
 
 export function registerSupplierRoutes(app, {
   attachUser,

@@ -1,8 +1,8 @@
 /** Expiry loss + supplier return-by-batch report (Phase 9A). */
 
 import { resolveUnitsPerPack } from './looseStock.js';
-import { shopRangeWhereSql } from './dateKey.js';
-import { queryRaw } from './rawSql.js';
+import { shopRangeWhereSql } from './utils/dateKey.js';
+import { queryRaw } from './utils/rawSql.js';
 
 const BATCH_NOTE = /\[batch:([^\]]+)\]/;
 

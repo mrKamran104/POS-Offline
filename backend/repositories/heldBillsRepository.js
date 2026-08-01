@@ -1,4 +1,4 @@
-import { queryRaw } from '../rawSql.js';
+import { queryRaw } from '../utils/rawSql.js';
 
 export function createHeldBillsRepository(prisma) {
   return {

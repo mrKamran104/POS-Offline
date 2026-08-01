@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { queryRaw, executeRaw } from '../rawSql.js';
+import { queryRaw, executeRaw } from '../utils/rawSql.js';
 import {
   CURRENT_SCHEMA_VERSION,
   seedDefaultSettings,

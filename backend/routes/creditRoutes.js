@@ -2,9 +2,9 @@
  * Customer credit balances and payments.
  */
 import { v4 as uuidv4 } from 'uuid';
-import { normalizeCreditPayMethod } from '../customerCredit.js';
+import { normalizeCreditPayMethod } from '../services/customerCredit.js';
 import { paymentAuditMeta } from '../auditMeta.js';
-import { shopRangeUtcSql } from '../dateKey.js';
+import { shopRangeUtcSql } from '../utils/dateKey.js';
 
 export function registerCreditRoutes(app, {
   attachUser,

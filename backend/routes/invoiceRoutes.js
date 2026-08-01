@@ -2,19 +2,17 @@
  * POS sales invoices.
  */
 import { v4 as uuidv4 } from 'uuid';
-import { createSaleWithStock } from '../saleCreate.js';
 import { validateSaleItemExpiry, describeExpiryOverrideItem } from '../saleExpiry.js';
 import {
   canReadInvoices,
   canPerformAction,
-  stripInvoice,
 } from '../permissions.js';
 import {
   invoicePaymentSplit,
   invoiceCreditPortion,
   normalizeCreditPayMethod,
-} from '../customerCredit.js';
-import { shopRangeUtcSql } from '../dateKey.js';
+} from '../services/customerCredit.js';
+import { shopRangeUtcSql } from '../utils/dateKey.js';
 import { invoiceLineCogs, invoiceLineNetRevenue, prorateBillDiscount } from '../reportHelpers.js';
 import {
   resolveUnitsPerPack,
@@ -28,7 +26,8 @@ import { attemptManagerPin } from '../managerPin.js';
 import { invoiceAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { createSalesRepository } from '../repositories/salesRepository.js';
-import { nowSqlText } from '../nowSqlText.js';
+import { nowSqlText } from '../utils/nowSqlText.js';
+import { createInvoiceMapper } from '../mappers/invoiceMapper.js';
 
 export function registerInvoiceRoutes(app, {
   attachUser,
@@ -46,46 +45,7 @@ export function registerInvoiceRoutes(app, {
   toDateKeyInTz,
   prisma,
 }) {
-  // ===================== INVOICE ROUTES =====================
-
-  async function mapInvoice(row, perms, extras = {}) {
-    const createdBy = row.created_by || extras.createdBy || null;
-    let createdByName = extras.createdByName;
-    if (createdByName == null && createdBy) {
-      try {
-        const u = await authRepository.getUserById(createdBy);
-        createdByName = u?.full_name || '';
-      } catch {
-        createdByName = '';
-      }
-    }
-    return stripInvoice({
-      id: row.id,
-      invoiceNumber: row.invoice_number,
-      customerId: row.customer_id,
-      customerName: row.customer_name,
-      items: JSON.parse(row.items || '[]'),
-      subtotal: row.subtotal,
-      discount: row.discount,
-      tax: row.tax ?? 0,
-      total: row.total,
-      profit: row.profit,
-      paymentMethod: row.payment_method || 'cash',
-      cashAmount: row.cash_amount ?? 0,
-      cardAmount: row.card_amount ?? 0,
-      creditAmount: row.credit_amount ?? 0,
-      bankAmount: row.bank_amount ?? 0,
-      chequeAmount: row.cheque_amount ?? 0,
-      jazzcashAmount: row.jazzcash_amount ?? 0,
-      easypaisaAmount: row.easypaisa_amount ?? 0,
-      salesman: row.salesman || undefined,
-      createdBy: createdBy || undefined,
-      createdByName: createdByName || undefined,
-      createdAt: row.created_at,
-      notes: row.notes,
-      ...(extras.returnCount != null ? { returnCount: Number(extras.returnCount) || 0 } : {}),
-    }, perms);
-  }
+  const mapInvoice = createInvoiceMapper(authRepository);
 
   /** Batch return counts for a page of invoices (avoids N+1). */
   function returnCountsByInvoiceIds(ids) {

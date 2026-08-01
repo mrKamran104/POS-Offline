@@ -2,13 +2,13 @@
  * Shared sale creation used by POS invoices and quotation convert.
  * Caller must already validate prices, tax, payment split, and expiry overrides.
  */
-import { createSalesRepository } from './repositories/salesRepository.js';
+import { createSalesRepository } from '../repositories/salesRepository.js';
 import {
   resolveUnitsPerPack,
   pickSaleUnit,
   saleQtyToTablets,
-} from './looseStock.js';
-import { invoiceLineCogs, invoiceLineNetRevenue } from './reportHelpers.js';
+} from '../looseStock.js';
+import { invoiceLineCogs, invoiceLineNetRevenue } from '../reportHelpers.js';
 
 function nowSqlText() {
   return new Date().toISOString().slice(0, 19).replace('T', ' ');

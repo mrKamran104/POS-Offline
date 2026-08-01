@@ -1,9 +1,9 @@
 import { toExpiryKey, isMissingExpiry } from './expiry.js';
-import { shopTodayKey, calendarDateKey, toDateKeyInTz } from './dateKey.js';
+import { shopTodayKey, calendarDateKey, toDateKeyInTz } from './utils/dateKey.js';
 import { getDefaultReorderLevel, isProductLowStock } from './stockAlerts.js';
 import { isBatchInventoryEnabledFromTemplate } from './templateConfig.js';
 import { resolveUnitsPerPack, productTabletsAvailable } from './looseStock.js';
-import { queryRaw } from './rawSql.js';
+import { queryRaw } from './utils/rawSql.js';
 
 function mapProductRow(p, { defaultReorder, filter, soldRecently, todayKey, soonKey }) {
   const strips = Number(p.stock) || 0;

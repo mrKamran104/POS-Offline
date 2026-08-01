@@ -8,7 +8,7 @@ import {
 } from '../permissions.js';
 import { partyAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
-import { invoiceCreditPortion } from '../customerCredit.js';
+import { invoiceCreditPortion } from '../services/customerCredit.js';
 
 export function registerCustomerRoutes(app, {
   attachUser,

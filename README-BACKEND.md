@@ -3,7 +3,56 @@
 Single-shop POS: **1 admin** + up to **4 cashiers** (5 accounts max), SQLite or PostgreSQL (build-time choice), offline-ready.
 
 **Desktop installers, license, and data folder:** [DESKTOP.md](./DESKTOP.md)  
-**Shop-owner docs:** [docs/customer/](./docs/customer/)
+**Shop-owner docs:** [docs/customer/](./docs/customer/)  
+**All documentation index:** [docs/README.md](./docs/README.md)
+
+---
+
+## Backend code layout
+
+Entry point: [`backend/server.js`](./backend/server.js) — Express boot, CORS, license gate, Prisma client, `createAppContext` + `registerRoutes`, static UI, shutdown.
+
+| Path | Role |
+|------|------|
+| [`createAppContext.js`](./backend/createAppContext.js) | Repos, services, auth middleware, template cache, day-close helpers |
+| [`registerRoutes.js`](./backend/registerRoutes.js) | Wires all `register*Routes` modules |
+| [`backend/routes/`](./backend/routes/) | Domain HTTP handlers (`registerXRoutes(app, deps)`) |
+| [`backend/abuzarRoutes.js`](./backend/abuzarRoutes.js) | Thin aggregator → purchase returns, payables, stock, expenses, quotations, reports |
+| [`backend/services/`](./backend/services/) | Business services (stock, credit, payables, audit, sale create, product import) |
+| [`backend/utils/`](./backend/utils/) | `dateKey`, `rawSql`, `nowSqlText`, `phoneNormalize` |
+| [`backend/mappers/`](./backend/mappers/) | API DTO mappers (product, invoice, …) |
+| [`backend/repositories/`](./backend/repositories/) | Prisma data access |
+| [`backend/middleware/`](./backend/middleware/) | Auth sessions, desktop license gate |
+| [`backend/migrate/`](./backend/migrate/) | SQLite / PostgreSQL schema adapters |
+| [`backend/prisma/`](./backend/prisma/) | Canonical `models.prisma` + assembled provider schemas |
+
+**Adding a route:** create `backend/routes/fooRoutes.js` with `export function registerFooRoutes(app, deps) { … }`, register it from [`registerRoutes.js`](./backend/registerRoutes.js).
+
+### Route modules → API
+
+| Module | Endpoints |
+|--------|-----------|
+| `authRoutes.js` | `/api/auth/*`, `/api/users/*`, manager PIN verify |
+| `healthRoutes.js` | `/api/health`, `/api/app/info` |
+| `productRoutes.js` | `/api/products/*` (CRUD, batches, CSV import) |
+| `supplierRoutes.js` | `/api/suppliers` |
+| `purchaseRoutes.js` | `/api/purchases` |
+| `customerRoutes.js` | `/api/customers` |
+| `invoiceRoutes.js` | `/api/invoices` (POS sales; exports `mapInvoice` for reports) |
+| `returnRoutes.js` | `/api/returns` |
+| `settingsRoutes.js` | `/api/settings/invoice`, `/api/settings/about`, logo upload |
+| `creditRoutes.js` | `/api/credit/*` |
+| `dayCloseRoutes.js` | `/api/day-close/summary`, `/api/day-closes` |
+| `heldBillRoutes.js` | `/api/held-bills` |
+| `purchaseReturnRoutes.js` | `/api/purchase-returns` |
+| `payableRoutes.js` | `/api/payables/*` |
+| `stockAdjustRoutes.js` | `/api/stock-adjustments/*` |
+| `expenseRoutes.js` | `/api/expenses` |
+| `quotationRoutes.js` | `/api/quotations/*` |
+| `priceListRoutes.js` | `/api/price-list` |
+| `reportRoutes.js` | `/api/reports/*` |
+
+Health check: `GET /api/health` · App metadata: `GET /api/app/info`
 
 ---
 
@@ -102,21 +151,20 @@ Stop the server before copying `pos.db`. Do not delete `.wal` / `.shm` while the
 
 ## Main API areas
 
-Beyond basic CRUD, the backend includes modules for:
+Grouped by product feature (see [route modules](#route-modules--api) above for file names):
 
-- Auth & users (`/api/auth`, `/api/users`)
-- Products, batches, barcodes (`/api/products`, stock alerts)
-- POS sales & held bills (`/api/invoices`, `/api/pos/...`)
-- Sale returns, purchase returns
-- Purchases, suppliers, supplier payments
-- Stock adjust, stock count, expired disposal
-- Customers, credit ledger, aging
-- Expenses, quotations, day close
-- Reports (analytics, stock, purchase, profit, **audit** with field-level / snapshot meta)
-- Settings, invoice/about templates, logo upload
-- License gate (desktop only — HTTP 402 when locked)
-
-Health check: `GET /api/health`
+- **Auth & users** — login, setup, sessions, cashier permissions
+- **Products** — master, batches, barcodes, CSV import, low-stock alerts
+- **POS** — invoices (`/api/invoices`), held bills (`/api/held-bills`)
+- **Returns** — sale returns; purchase returns (in `abuzarRoutes.js`)
+- **Purchases & suppliers** — purchase register, supplier master, supplier payments / payables
+- **Stock** — adjustments, bulk adjust, expired disposal, stock reports
+- **Customers & credit** — ledger, payments, aging report
+- **Expenses & quotations** — expense register, quote → convert to sale
+- **Day close** — end-of-day summary, close/reopen business date
+- **Reports** — analytics, stock, purchase, P&L, item profit, audit log (field-level meta)
+- **Settings** — shop profile, receipt templates, logo, manager PIN, tax/day-close flags
+- **Desktop license** — `/api/*` blocked until valid gate file (HTTP 402 when locked)
 
 ---
 
@@ -129,9 +177,14 @@ Health check: `GET /api/health`
 | `npm run dev:frontend` | UI only (backend must be running) |
 | `npm run build` | Build frontend to `dist/` |
 | `npm start` | Build + serve API + static UI on port 3001 |
+| `npm test` | Frontend unit tests (Vitest) |
+| `npm run test:backend` | API integration tests (temp SQLite + Supertest) |
+| `npm run test:all` | Frontend + backend tests |
 | `npm run backend:prisma:generate` | Assemble schema + generate Prisma client for `DB_PROVIDER` |
 | `npm run backend:prisma:validate` | Validate both SQLite and PostgreSQL schemas |
 | `npm run backend:prisma:check-drift` | Drift check (schemas, bootstrap SQL, adapters) |
+
+Backend integration tests live in [`backend/tests/`](./backend/tests/) and use [`createApp.js`](./backend/createApp.js) with an isolated temp data dir (no license gate — `IS_DESKTOP=0`).
 
 Backend-only from `backend/`:
 

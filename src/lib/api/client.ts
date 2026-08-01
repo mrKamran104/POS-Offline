@@ -1,0 +1,108 @@
+import { ApiError, messageForHttpStatus } from '@/lib/errors';
+import { notifyLicenseRequired } from '@/lib/licenseEvents';
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
+const AUTH_STORAGE_KEY = 'pos_auth_user';
+
+export function getApiBaseUrl(): string {
+  return API_BASE_URL.replace(/\/$/, '');
+}
+
+function getSessionToken(): string | null {
+  try {
+    const saved = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!saved) return null;
+    const parsed = JSON.parse(saved);
+    const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
+    return token || null;
+  } catch {
+    return null;
+  }
+}
+
+export function getAuthHeaders(): HeadersInit {
+  const token = getSessionToken();
+  if (token) return { 'X-Session-Token': token };
+  return {};
+}
+
+function clearAuthStorage() {
+  try {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('pos-auth-invalid'));
+  }
+}
+
+/** Shared 401/402 handling for fetchAPI and raw blob/CSV fetches. */
+export function handleAuthLicenseStatus(response: Response, endpoint: string) {
+  if (response.status === 401) {
+    const isAuthAttempt =
+      endpoint.startsWith('/auth/login') ||
+      endpoint.startsWith('/auth/register') ||
+      endpoint.startsWith('/auth/setup');
+    // Wrong current-password on profile must not kill the session (server now 403;
+    // keep this exclude as defense-in-depth).
+    const isPasswordCheck = endpoint.startsWith('/auth/password');
+    if (!isAuthAttempt && !isPasswordCheck && getSessionToken()) {
+      clearAuthStorage();
+    }
+  }
+  if (response.status === 402) {
+    notifyLicenseRequired();
+  }
+}
+
+export async function fetchAPI(endpoint: string, options: RequestInit = {}) {
+  const url = `${API_BASE_URL}${endpoint}`;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+        ...options.headers,
+      },
+    });
+  } catch {
+    throw new ApiError(
+      'Cannot reach the server. Make sure the backend is running and try again.',
+      0,
+      'NETWORK',
+    );
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  let data: unknown = {};
+  if (contentType.includes('application/json')) {
+    data = await response.json().catch(() => ({}));
+  } else {
+    const text = await response.text().catch(() => '');
+    data = text ? { error: text.slice(0, 200) } : {};
+  }
+
+  handleAuthLicenseStatus(response, endpoint);
+
+  if (!response.ok) {
+    const serverMessage =
+      typeof data === 'object' && data && 'error' in data
+        ? String((data as { error?: unknown }).error || '')
+        : '';
+    const code =
+      typeof data === 'object' && data && 'code' in data
+        ? String((data as { code?: unknown }).code || '')
+        : undefined;
+    throw new ApiError(
+      messageForHttpStatus(response.status, serverMessage),
+      response.status,
+      code || undefined,
+    );
+  }
+
+  return data;
+}

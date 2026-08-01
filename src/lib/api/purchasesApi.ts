@@ -1,0 +1,152 @@
+import type { PurchaseItem } from '@/types/pos';
+import { fetchAPI } from './client';
+
+async function getPurchases(params?: {
+  q?: string;
+  status?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+  paged?: boolean;
+  tz?: string;
+}): Promise<
+  | unknown[]
+  | { items: unknown[]; total: number; limit: number; offset: number }
+> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (params?.status) qs.set('status', params.status);
+  if (params?.from) qs.set('from', params.from);
+  if (params?.to) qs.set('to', params.to);
+  if (params?.limit != null) qs.set('limit', String(params.limit));
+  if (params?.offset != null) qs.set('offset', String(params.offset));
+  if (params?.paged) qs.set('paged', '1');
+  if (params?.tz) qs.set('tz', params.tz);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return fetchAPI(`/purchases${suffix}`);
+}
+
+export const purchasesApi = {
+  getPurchases,
+
+  async getPurchasesPage(params?: {
+    q?: string;
+    status?: string;
+    from?: string;
+    to?: string;
+    tz?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: unknown[]; total: number; limit: number; offset: number }> {
+    const data = await getPurchases({
+      ...params,
+      limit: params?.limit ?? 50,
+      offset: params?.offset ?? 0,
+      paged: true,
+    });
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length, limit: data.length, offset: 0 };
+    }
+    return {
+      items: data?.items ?? [],
+      total: Number(data?.total) || 0,
+      limit: Number(data?.limit) || params?.limit || 50,
+      offset: Number(data?.offset) || 0,
+    };
+  },
+
+  async getPurchase(id: string) {
+    return fetchAPI(`/purchases/${id}`);
+  },
+
+  async createPurchase(purchase: {
+    supplierId?: string;
+    supplierName: string;
+    items: PurchaseItem[];
+    subtotal: number;
+    discount: number;
+    total: number;
+    notes?: string;
+    paidAmount?: number;
+    dueDate?: string;
+    payMethod?: string;
+  }) {
+    return fetchAPI('/purchases', {
+      method: 'POST',
+      body: JSON.stringify(purchase),
+    });
+  },
+
+  async deletePurchase(id: string) {
+    return fetchAPI(`/purchases/${id}`, { method: 'DELETE' });
+  },
+
+  // Purchase returns
+  async getPurchaseReturns(params?: { q?: string; limit?: number; offset?: number; paged?: boolean }) {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    if (params?.paged) qs.set('paged', '1');
+    const q = qs.toString();
+    const data = await fetchAPI(`/purchase-returns${q ? `?${q}` : ''}`);
+    if (Array.isArray(data)) return data;
+    return data?.items ?? [];
+  },
+
+  async getPurchaseReturnsPage(params?: {
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: unknown[]; total: number }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    qs.set('paged', '1');
+    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('offset', String(params?.offset ?? 0));
+    const data = await fetchAPI(`/purchase-returns?${qs.toString()}`);
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length };
+    }
+    return {
+      items: data?.items ?? [],
+      total: Number(data?.total) || 0,
+    };
+  },
+
+  async createPurchaseReturn(data: Record<string, unknown>) {
+    return fetchAPI('/purchase-returns', { method: 'POST', body: JSON.stringify(data) });
+  },
+
+  async deletePurchaseReturn(id: string) {
+    return fetchAPI(`/purchase-returns/${id}`, { method: 'DELETE' });
+  },
+
+  // Supplier payables
+  async getPayableBalances(params?: { withBalance?: boolean }) {
+    const qs = params?.withBalance ? '?withBalance=1' : '';
+    return fetchAPI(`/payables/balances${qs}`);
+  },
+
+  async getPayableLedger(supplierId: string) {
+    return fetchAPI(`/payables/ledger/${supplierId}`);
+  },
+
+  async getSupplierPayments() {
+    return fetchAPI('/payables/payments');
+  },
+
+  async createSupplierPayment(data: {
+    supplierId: string;
+    amount: number;
+    method?: string;
+    notes?: string;
+  }) {
+    return fetchAPI('/payables/payments', { method: 'POST', body: JSON.stringify(data) });
+  },
+
+  async deleteSupplierPayment(id: string) {
+    return fetchAPI(`/payables/payments/${id}`, { method: 'DELETE' });
+  },
+};

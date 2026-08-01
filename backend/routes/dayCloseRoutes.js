@@ -2,9 +2,9 @@
  * Day close summary and business-day locking.
  */
 import { v4 as uuidv4 } from 'uuid';
-import { shopRangeUtcSql } from '../dateKey.js';
-import { invoicePaymentSplit } from '../customerCredit.js';
-import { normalizePurchasePayMethod } from '../supplierPayables.js';
+import { shopRangeUtcSql } from '../utils/dateKey.js';
+import { invoicePaymentSplit } from '../services/customerCredit.js';
+import { normalizePurchasePayMethod } from '../services/supplierPayables.js';
 import { saleReturnGross } from '../reportHelpers.js';
 import { buildDayCloseAuditMeta, dayCloseMetaFromRow } from '../dayCloseAudit.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';

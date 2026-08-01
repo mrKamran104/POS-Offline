@@ -13,9 +13,10 @@ import {
 import { resolveUnitsPerPack } from '../looseStock.js';
 import { isMissingExpiry } from '../expiry.js';
 import { getDefaultReorderLevel } from '../stockAlerts.js';
-import { importProductsCsv } from '../productImport.js';
+import { importProductsCsv } from '../services/productImport.js';
 import { productAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
+import { mapProduct } from '../mappers/productMapper.js';
 
 export function registerProductRoutes(app, {
   attachUser,
@@ -26,37 +27,6 @@ export function registerProductRoutes(app, {
   writeAudit,
   getCachedTemplateConfig,
 }) {
-  // ===================== PRODUCT ROUTES =====================
-
-  function mapProduct(p) {
-    return {
-      id: p.id,
-      name: p.name,
-      sku: p.sku,
-      barcode: p.barcode || '',
-      barcodeAlt: p.barcode_alt || '',
-      unit: p.unit || 'Pcs',
-      company: p.company || '',
-      genericName: p.generic_name || '',
-      packSize: p.pack_size || '',
-      unitsPerPack: Number(p.units_per_pack) || 0,
-      looseQty: Number(p.loose_qty) || 0,
-      costPrice: p.cost_price,
-      sellingPrice: p.selling_price,
-      wholesalePrice: p.wholesale_price ?? 0,
-      stock: p.stock,
-      reorderLevel: p.reorder_level ?? 5,
-      maxStock: p.max_stock ?? 0,
-      category: p.category,
-      location: p.location || '',
-      description: p.description,
-      batchNo: p.batch_no || '',
-      expiryDate: p.expiry_date || null,
-      createdAt: p.created_at,
-      updatedAt: p.updated_at,
-    };
-  }
-
   // Distinct product categories (must be before /products/:id)
   app.get('/api/products/categories', attachUser, async (req, res) => {
     try {

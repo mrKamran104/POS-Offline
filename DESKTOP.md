@@ -15,6 +15,8 @@ Keep branding copy aligned across:
 
 Root `.env` `SHOP_TYPE` is loaded for Electron/dev; **restart** Electron after changing it (packaged builds stay locked to bake-time metadata).
 
+**Developer docs:** [docs/README.md](./docs/README.md) · [README-BACKEND.md](./README-BACKEND.md) · [scripts/README.md](./scripts/README.md)
+
 ## How it works
 
 | Layer | Location | Updates? |

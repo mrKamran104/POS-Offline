@@ -1,6 +1,6 @@
 /** Keep expiry date logic aligned with src/lib/expiry.ts */
 
-import { calendarDateKey } from './dateKey.js';
+import { calendarDateKey } from './utils/dateKey.js';
 
 export function toExpiryKey(expiryDate) {
   if (!expiryDate) return null;

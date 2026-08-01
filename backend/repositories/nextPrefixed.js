@@ -1,4 +1,4 @@
-import { queryRaw } from '../rawSql.js';
+import { queryRaw } from '../utils/rawSql.js';
 
 /**
  * Shared "PREFIX-000123" sequence-number generator for Prisma-backed document

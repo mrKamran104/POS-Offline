@@ -13,11 +13,11 @@
  * normalizeBatchKey, mapBatchRow, and sliceSaleAllocationsForReturn.
  */
 import { v4 as uuidv4 } from 'uuid';
-import { sanitizeTemplateConfig } from './printLimits.js';
-import { isExpiredProduct, isMissingExpiry } from './expiry.js';
-import { normalizeBatchKey, mapBatchRow, sliceSaleAllocationsForReturn } from './batchInventory.js';
-import { resolveUnitsPerPack, saleQtyToTablets, productTabletsAvailable, batchTabletsAvailable } from './looseStock.js';
-import { queryRaw, executeRaw } from './rawSql.js';
+import { sanitizeTemplateConfig } from '../printLimits.js';
+import { isExpiredProduct, isMissingExpiry } from '../expiry.js';
+import { normalizeBatchKey, mapBatchRow, sliceSaleAllocationsForReturn } from '../batchInventory.js';
+import { resolveUnitsPerPack, saleQtyToTablets, productTabletsAvailable, batchTabletsAvailable } from '../looseStock.js';
+import { queryRaw, executeRaw } from '../utils/rawSql.js';
 
 const STOCK_ADJUST_REASONS = new Set(['damage', 'lost', 'opening', 'adjustment', 'expired', 'other']);
 

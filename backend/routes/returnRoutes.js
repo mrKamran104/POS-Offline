@@ -9,9 +9,9 @@ import {
 import { proportionalReturnTax, invoiceLineCogs, prorateBillDiscount, saleReturnGross } from '../reportHelpers.js';
 import { returnAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
-import { shopRangeUtcSql } from '../dateKey.js';
+import { shopRangeUtcSql } from '../utils/dateKey.js';
 import { canAccessPage } from '../permissions.js';
-import { nowSqlText } from '../nowSqlText.js';
+import { nowSqlText } from '../utils/nowSqlText.js';
 
 export function registerReturnRoutes(app, {
   attachUser,

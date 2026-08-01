@@ -17,9 +17,15 @@ Single-shop **offline-capable** Point of Sale. React + Express + SQLite (default
 | Layer | Stack | Location |
 |-------|-------|----------|
 | Frontend | React, TypeScript, Vite, Tailwind, shadcn/ui | `src/` |
-| Backend | Node.js, Express, Prisma (SQLite default or PostgreSQL build) | `backend/` |
+| Backend API | Node.js, Express, Prisma | `backend/` — entry [`server.js`](./backend/server.js) |
+| Backend routes | Domain handlers (`registerXRoutes`) | `backend/routes/` (+ thin [`abuzarRoutes.js`](./backend/abuzarRoutes.js) aggregator) |
+| Backend services | Business logic | `backend/services/`, `backend/mappers/`, `backend/utils/` |
+| Backend data | Repositories | `backend/repositories/` |
 | Desktop | Electron | `electron/` |
+| Tooling | npm scripts | `scripts/{dev,docs,backend,electron}/` |
 | Database | SQLite (`pos.db`) or PostgreSQL | See [Data storage](#data-storage) |
+| Docs | Customer + dev guides | [`docs/`](./docs/README.md) |
+| Release output | Installers (gitignored) | `release/pharmacy/`, `release/retail/` |
 
 **Shop edition is build-time** (`SHOP_TYPE=pharmacy` → **Payilo Pharmacy**, `SHOP_TYPE=general` → **Payilo Retail**). Product branding lives in `src/lib/branding.ts` (keep `electron/editionBrand.cjs` and `scripts/electron/build-edition.mjs` in sync). Root `.env` is loaded by Vite, `npm run dev`, and the backend (`backend/loadRootEnv.js`) so `SHOP_TYPE` applies in web/desktop dev without packaging.
 

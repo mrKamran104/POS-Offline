@@ -6,8 +6,8 @@
  * `stockService` `ops` object bound to a single Prisma interactive
  * transaction — Prisma only in this file.
  */
-import { resolveUnitsPerPack } from './looseStock.js';
-import { queryRaw, executeRaw } from './rawSql.js';
+import { resolveUnitsPerPack } from '../looseStock.js';
+import { queryRaw, executeRaw } from '../utils/rawSql.js';
 
 function nowSqlText() {
   return new Date().toISOString().slice(0, 19).replace('T', ' ');

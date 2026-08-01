@@ -1,4 +1,4 @@
-import { queryRaw } from '../rawSql.js';
+import { queryRaw } from '../utils/rawSql.js';
 
 function nowSqlText() {
   return new Date().toISOString().slice(0, 19).replace('T', ' ');

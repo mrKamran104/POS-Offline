@@ -59,4 +59,4 @@ Screenshots: `docs/customer/assets/{retail,pharmacy}/*.png`
 | PDF exported and sent | ☐ |
 | Receipt test at shop | ☐ |
 
-Developer docs: [docs/README.md](../README.md) · [DESKTOP.md](../../DESKTOP.md) · [scripts/README.md](../../scripts/README.md)
+Developer docs: [docs/README.md](../README.md) · [README-BACKEND.md](../../README-BACKEND.md) (API & route modules) · [DESKTOP.md](../../DESKTOP.md) · [scripts/README.md](../../scripts/README.md)

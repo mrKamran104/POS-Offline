@@ -1,4 +1,4 @@
-import { queryRaw } from '../rawSql.js';
+import { queryRaw } from '../utils/rawSql.js';
 
 function rangeWhere(startSql, endSql, alias = '') {
   const column = alias ? `${alias}.created_at` : 'created_at';

@@ -16,7 +16,7 @@ import {
   isSqliteProvider,
   sqliteDbPath,
 } from '../../backend/dbProvider.js';
-import { executeRaw, queryRaw } from '../../backend/rawSql.js';
+import { executeRaw, queryRaw } from '../../backend/utils/rawSql.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, '..', '..');

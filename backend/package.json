@@ -19,6 +19,7 @@
     "uuid": "^9.0.0"
   },
   "devDependencies": {
-    "prisma": "6.19.3"
+    "prisma": "6.19.3",
+    "vitest": "^4.1.10"
   }
 }

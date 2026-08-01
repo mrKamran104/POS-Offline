@@ -2,6 +2,10 @@
 
 Scripts are grouped by purpose. Prefer **npm run …** commands from the project root (paths stay stable if files move later).
 
+**Docs index:** [docs/README.md](../docs/README.md) · **Backend layout:** [README-BACKEND.md](../README-BACKEND.md#backend-code-layout)
+
+**Tests:** `npm test` (frontend) · `npm run test:backend` (API integration) · CI: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
+
 | Folder | Purpose |
 |--------|---------|
 | [`dev/`](./dev/) | Local web + Electron development |
