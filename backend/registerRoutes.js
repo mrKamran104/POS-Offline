@@ -1,9 +1,7 @@
 /**
  * Register all HTTP route modules on the Express app.
  */
-import { v4 as uuidv4 } from 'uuid';
 import { canPerformAction } from './permissions.js';
-import { registerAbuzarRoutes } from './abuzarRoutes.js';
 import { registerAuthRoutes } from './routes/authRoutes.js';
 import { registerHealthRoutes } from './routes/healthRoutes.js';
 import { registerProductRoutes } from './routes/productRoutes.js';
@@ -16,6 +14,13 @@ import { registerSettingsRoutes } from './routes/settingsRoutes.js';
 import { registerCreditRoutes } from './routes/creditRoutes.js';
 import { registerDayCloseRoutes } from './routes/dayCloseRoutes.js';
 import { registerHeldBillRoutes } from './routes/heldBillRoutes.js';
+import { registerPurchaseReturnRoutes } from './routes/purchaseReturnRoutes.js';
+import { registerPayableRoutes } from './routes/payableRoutes.js';
+import { registerStockAdjustRoutes } from './routes/stockAdjustRoutes.js';
+import { registerExpenseRoutes } from './routes/expenseRoutes.js';
+import { registerQuotationRoutes } from './routes/quotationRoutes.js';
+import { registerPriceListRoutes } from './routes/priceListRoutes.js';
+import { registerReportRoutes } from './routes/reportRoutes.js';
 
 const MAX_USERS = 5;
 const MAX_CASHIERS = 4;
@@ -196,29 +201,35 @@ export function registerRoutes(app, ctx, meta) {
     heldBillsRepository,
   });
 
-  registerAbuzarRoutes(app, {
+  const sharedCommercial = {
     attachUser,
-    requireAdmin,
     requirePage,
     requireAction,
     canPerformAction,
-    uuidv4,
-    toDateKeyInTz,
-    customerCredit,
+    commercialRepository,
     suppliersRepository,
     supplierPayables,
-    commercialRepository,
-    reportingRepository,
     stockRepository,
-    salesRepository,
     stockService,
     productsRepository,
+    salesRepository,
+    reportingRepository,
+    customerCredit,
     writeAudit,
     getTemplateConfig,
     getShopTimezone,
     mapInvoice,
+    toDateKeyInTz,
     isBusinessDateClosed,
-  });
+  };
+
+  registerPurchaseReturnRoutes(app, sharedCommercial);
+  registerPayableRoutes(app, sharedCommercial);
+  registerStockAdjustRoutes(app, sharedCommercial);
+  registerExpenseRoutes(app, sharedCommercial);
+  registerQuotationRoutes(app, sharedCommercial);
+  registerPriceListRoutes(app, sharedCommercial);
+  registerReportRoutes(app, sharedCommercial);
 
   registerHealthRoutes(app, {
     prisma,

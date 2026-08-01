@@ -4,6 +4,7 @@ import { createTestApp, setupShop, authHeaders } from './helpers.js';
 describe('API products', () => {
   let t;
   let token;
+  let productId;
 
   beforeAll(async () => {
     t = await createTestApp();
@@ -43,10 +44,11 @@ describe('API products', () => {
     expect(created.body.id).toBeTruthy();
     expect(created.body.sku).toBe('PARA500');
     expect(created.body.name).toBe('Paracetamol 500mg');
+    productId = created.body.id;
 
     const one = await t
       .request()
-      .get(`/api/products/${created.body.id}`)
+      .get(`/api/products/${productId}`)
       .set(authHeaders(token));
     expect(one.status).toBe(200);
     expect(one.body.sku).toBe('PARA500');
@@ -54,6 +56,16 @@ describe('API products', () => {
     const list = await t.request().get('/api/products').set(authHeaders(token));
     expect(list.status).toBe(200);
     expect(list.body.some((p) => p.sku === 'PARA500')).toBe(true);
+  });
+
+  it('updates selling price', async () => {
+    const res = await t
+      .request()
+      .put(`/api/products/${productId}`)
+      .set(authHeaders(token))
+      .send({ sellingPrice: 25 });
+    expect(res.status).toBe(200);
+    expect(Number(res.body.sellingPrice)).toBe(25);
   });
 
   it('rejects duplicate SKU', async () => {

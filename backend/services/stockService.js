@@ -1,7 +1,7 @@
 /**
  * Async Prisma port of the stock-mutation helpers from batchInventory.js
  * and looseStock.js, plus the
- * stock-adjustment create/reverse flows previously embedded in abuzarRoutes.js.
+ * stock-adjustment create/reverse flows used by stockAdjustRoutes.
  *
  * Every mutating helper below takes a Prisma client (`prisma` or an
  * interactive-transaction `tx`) as its first argument so the same logic can

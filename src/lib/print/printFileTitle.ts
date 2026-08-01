@@ -70,6 +70,7 @@ function shopStampParts(
 export function sanitizePrintFilePart(raw: string, fallback = 'Doc'): string {
   const cleaned = String(raw || '')
     .trim()
+    // eslint-disable-next-line no-control-regex -- strip C0 controls unsafe in filenames
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')

@@ -16,8 +16,7 @@ Entry point: [`backend/server.js`](./backend/server.js) — Express boot, CORS, 
 |------|------|
 | [`createAppContext.js`](./backend/createAppContext.js) | Repos, services, auth middleware, template cache, day-close helpers |
 | [`registerRoutes.js`](./backend/registerRoutes.js) | Wires all `register*Routes` modules |
-| [`backend/routes/`](./backend/routes/) | Domain HTTP handlers (`registerXRoutes(app, deps)`) |
-| [`backend/abuzarRoutes.js`](./backend/abuzarRoutes.js) | Thin aggregator → purchase returns, payables, stock, expenses, quotations, reports |
+| [`backend/routes/`](./backend/routes/) | Domain HTTP handlers (`registerXRoutes(app, deps)`); reports split under `report*Routes.js` |
 | [`backend/services/`](./backend/services/) | Business services (stock, credit, payables, audit, sale create, product import) |
 | [`backend/utils/`](./backend/utils/) | `dateKey`, `rawSql`, `nowSqlText`, `phoneNormalize` |
 | [`backend/mappers/`](./backend/mappers/) | API DTO mappers (product, invoice, …) |
@@ -156,7 +155,7 @@ Grouped by product feature (see [route modules](#route-modules--api) above for f
 - **Auth & users** — login, setup, sessions, cashier permissions
 - **Products** — master, batches, barcodes, CSV import, low-stock alerts
 - **POS** — invoices (`/api/invoices`), held bills (`/api/held-bills`)
-- **Returns** — sale returns; purchase returns (in `abuzarRoutes.js`)
+- **Returns** — sale returns (`returnRoutes.js`); purchase returns (`purchaseReturnRoutes.js`)
 - **Purchases & suppliers** — purchase register, supplier master, supplier payments / payables
 - **Stock** — adjustments, bulk adjust, expired disposal, stock reports
 - **Customers & credit** — ledger, payments, aging report

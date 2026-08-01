@@ -47,3 +47,129 @@ export async function setupShop(agent, overrides = {}) {
 export function authHeaders(token) {
   return { 'X-Session-Token': token };
 }
+
+let uniqSeq = 0;
+function uniq(prefix) {
+  uniqSeq += 1;
+  return `${prefix}${Date.now().toString(36).toUpperCase()}${uniqSeq}`;
+}
+
+/** Create a product with pharmacy-safe batch/expiry when opening stock is set. */
+export function createProduct(agent, token, overrides = {}) {
+  const stock = overrides.stock ?? 10;
+  const payload = {
+    name: 'Test Product',
+    sku: uniq('SKU'),
+    unit: 'Pcs',
+    sellingPrice: 100,
+    costPrice: 50,
+    stock,
+    category: 'Test',
+    ...(stock > 0
+      ? {
+          batchNo: overrides.batchNo || 'B1',
+          expiryDate: overrides.expiryDate || '2030-12-31',
+        }
+      : {}),
+    ...overrides,
+  };
+  return agent.post('/api/products').set(authHeaders(token)).send(payload);
+}
+
+export function createCustomer(agent, token, overrides = {}) {
+  const payload = {
+    name: 'Test Customer',
+    phone: uniq('03').slice(0, 11),
+    ...overrides,
+  };
+  return agent.post('/api/customers').set(authHeaders(token)).send(payload);
+}
+
+export function createSupplier(agent, token, overrides = {}) {
+  const payload = {
+    name: uniq('Supplier '),
+    phone: uniq('03').slice(0, 11),
+    ...overrides,
+  };
+  return agent.post('/api/suppliers').set(authHeaders(token)).send(payload);
+}
+
+/** Fully-paid purchase that receives stock for a product. */
+export function createPurchase(agent, token, { supplier, product, quantity = 5, tradePrice } = {}) {
+  const qty = Number(quantity) || 1;
+  const tp = tradePrice != null ? Number(tradePrice) : Number(product.costPrice) || 50;
+  const lineTotal = Math.round(qty * tp * 100) / 100;
+  return agent
+    .post('/api/purchases')
+    .set(authHeaders(token))
+    .send({
+      supplierId: supplier?.id,
+      supplierName: supplier?.name || 'Walk-in Supplier',
+      items: [
+        {
+          productId: product.id,
+          productName: product.name,
+          quantity: qty,
+          receivedQty: qty,
+          tradePrice: tp,
+          total: lineTotal,
+          batchNo: 'PUR1',
+          expiryDate: '2031-06-30',
+        },
+      ],
+      discount: 0,
+      paidAmount: lineTotal,
+      payMethod: 'cash',
+    });
+}
+
+function saleLinePayload(product, quantity) {
+  const qty = Number(quantity) || 1;
+  const price = Number(product.sellingPrice) || 0;
+  const subtotal = Math.round(qty * price * 100) / 100;
+  return {
+    items: [
+      {
+        productId: product.id,
+        productName: product.name,
+        quantity: qty,
+        sellingPrice: price,
+        costPrice: Number(product.costPrice) || 0,
+        total: subtotal,
+      },
+    ],
+    subtotal,
+    discount: 0,
+    tax: 0,
+    total: subtotal,
+  };
+}
+
+/** Cash sale for a single product line at catalog selling price. */
+export async function createCashSale(agent, token, product, { quantity = 1 } = {}) {
+  const base = saleLinePayload(product, quantity);
+  return agent
+    .post('/api/invoices')
+    .set(authHeaders(token))
+    .send({
+      customerName: 'Walk-in Customer',
+      ...base,
+      paymentMethod: 'cash',
+      cashAmount: base.total,
+    });
+}
+
+/** Full credit sale for a registered customer. */
+export async function createCreditSale(agent, token, product, customer, { quantity = 1 } = {}) {
+  const base = saleLinePayload(product, quantity);
+  return agent
+    .post('/api/invoices')
+    .set(authHeaders(token))
+    .send({
+      customerId: customer.id,
+      customerName: customer.name,
+      ...base,
+      paymentMethod: 'credit',
+      creditAmount: base.total,
+    });
+}

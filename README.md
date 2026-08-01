@@ -18,7 +18,7 @@ Single-shop **offline-capable** Point of Sale. React + Express + SQLite (default
 |-------|-------|----------|
 | Frontend | React, TypeScript, Vite, Tailwind, shadcn/ui | `src/` |
 | Backend API | Node.js, Express, Prisma | `backend/` — entry [`server.js`](./backend/server.js) |
-| Backend routes | Domain handlers (`registerXRoutes`) | `backend/routes/` (+ thin [`abuzarRoutes.js`](./backend/abuzarRoutes.js) aggregator) |
+| Backend routes | Domain handlers (`registerXRoutes`) | `backend/routes/` (wired from [`registerRoutes.js`](./backend/registerRoutes.js)) |
 | Backend services | Business logic | `backend/services/`, `backend/mappers/`, `backend/utils/` |
 | Backend data | Repositories | `backend/repositories/` |
 | Desktop | Electron | `electron/` |

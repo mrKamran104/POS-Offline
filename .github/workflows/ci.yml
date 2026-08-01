@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   test:
-    name: Test & Prisma validate
+    name: Lint, typecheck, test & Prisma
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -36,6 +36,12 @@ jobs:
 
       - name: Validate Prisma schemas
         run: npm run backend:prisma:validate
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
 
       - name: Frontend unit tests
         run: npm test

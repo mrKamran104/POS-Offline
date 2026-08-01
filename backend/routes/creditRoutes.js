@@ -2,7 +2,12 @@
  * Customer credit balances and payments.
  */
 import { v4 as uuidv4 } from 'uuid';
-import { normalizeCreditPayMethod } from '../services/customerCredit.js';
+import {
+  normalizeCreditPayMethod,
+  invoiceCreditPortion,
+  createCustomerCreditService,
+} from '../services/customerCredit.js';
+import { createCustomersRepository } from '../repositories/customersRepository.js';
 import { paymentAuditMeta } from '../auditMeta.js';
 import { shopRangeUtcSql } from '../utils/dateKey.js';
 

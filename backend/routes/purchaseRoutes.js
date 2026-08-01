@@ -14,7 +14,7 @@ import { collectChanges, withChangesMeta, changesSummarySuffix, collectNestedCha
 import { linesAuditMeta } from '../auditMeta.js';
 import { isMissingExpiry } from '../expiry.js';
 import { resolveUnitsPerPack } from '../looseStock.js';
-import { resolveReportTz } from '../utils/dateKey.js';
+import { resolveReportTz, shopRangeUtcSql } from '../utils/dateKey.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
 
 export function registerPurchaseRoutes(app, {

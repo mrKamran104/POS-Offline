@@ -1,0 +1,439 @@
+import { canAccessPage } from '../permissions.js';
+import { buildExpiryLossReport } from '../expiryLossReport.js';
+import { shopRangeUtcSql } from '../utils/dateKey.js';
+import {
+  saleReturnGross,
+  saleReturnNetItems,
+  invoiceSalesExTax,
+  invoiceTaxAmount,
+  invoiceLineCogs,
+  invoiceLineNetRevenue,
+} from '../reportHelpers.js';
+import { dayCloseMetaFromRow } from '../dayCloseAudit.js';
+import { invoiceAuditMeta, productAuditMeta } from '../auditMeta.js';
+import {
+  resolveUnitsPerPack,
+  saleQtyToTablets,
+  pickSaleUnit,
+} from '../looseStock.js';
+import { createReportHelpers } from './reportShared.js';
+
+export function registerReportFinanceRoutes(app, {
+  attachUser,
+  requirePage,
+  canPerformAction,
+  customerCredit,
+  reportingRepository,
+  stockService,
+  salesRepository,
+  productsRepository,
+  getShopTimezone,
+  toDateKeyInTz,
+}) {
+  const { reportTz } = createReportHelpers({
+    getShopTimezone,
+    canPerformAction,
+    toDateKeyInTz,
+  });
+
+  app.get('/api/reports/profit-loss', attachUser, requirePage('profitLoss'), async (req, res) => {
+    try {
+      if (!reportingRepository) {
+        return res.status(500).json({ error: 'Reporting service unavailable' });
+      }
+      const showProfit = canPerformAction(req.perms, 'view.profit');
+      const showCost = canPerformAction(req.perms, 'view.costPrice');
+      const showExpiryLoss = showProfit || showCost;
+      const from = req.query.from || null;
+      const to = req.query.to || null;
+      const tz = reportTz(req);
+      // Push the date range into SQL so large historical tables aren't fully paged
+      // into memory (with all their line-item JSON) just to filter most rows out.
+      const { startSql, endSql } = shopRangeUtcSql(from, to, tz);
+      const [invoices, saleReturns, purchases, purchaseReturns, expenses] = await Promise.all([
+        reportingRepository.listInvoices({ startSql, endSql }),
+        reportingRepository.listSaleReturns({ startSql, endSql }),
+        reportingRepository.listPurchases({ startSql, endSql }),
+        reportingRepository.listPurchaseReturns({ startSql, endSql }),
+        reportingRepository.listExpensesForBusinessRange({
+          from,
+          to,
+          timeZoneDateKey: (value) => toDateKeyInTz(value, tz),
+        }),
+      ]);
+
+      const grossSales = Math.round(
+        invoices.reduce((s, i) => s + invoiceSalesExTax(i), 0) * 100
+      ) / 100;
+      const taxCollected = Math.round(
+        invoices.reduce((s, i) => s + invoiceTaxAmount(i), 0) * 100
+      ) / 100;
+      const discountsTotal =
+        Math.round(invoices.reduce((s, i) => s + (Number(i.discount) || 0), 0) * 100) / 100;
+      // Returns on the same ex-tax basis as grossSales so netSales is consistent
+      const saleReturnsTotal = Math.round(
+        saleReturns.reduce((s, r) => s + saleReturnNetItems(r), 0) * 100
+      ) / 100;
+      const netSales = Math.round((grossSales - saleReturnsTotal) * 100) / 100;
+      const grossProfit = invoices.reduce((s, i) => s + (i.profit || 0), 0);
+      const profitReversed = saleReturns.reduce((s, r) => s + (r.profit_reversed || 0), 0);
+      const netProfit = grossProfit - profitReversed;
+      const expensesTotal = expenses.reduce((s, e) => s + (e.amount || 0), 0);
+      const purchasesGross = purchases.reduce((s, p) => s + (p.total || 0), 0);
+      const purchaseReturnsTotal = purchaseReturns.reduce((s, r) => s + (r.total || 0), 0);
+      const purchasesTotal = Math.round((purchasesGross - purchaseReturnsTotal) * 100) / 100;
+      const expiryLoss = await buildExpiryLossReport(stockService.client, { from, to, timeZone: tz });
+      const expiryLossTotal = expiryLoss.totals.disposalLoss;
+
+      const byCategory = {};
+      for (const e of expenses) {
+        const key = e.category || 'Other';
+        byCategory[key] = (byCategory[key] || 0) + (e.amount || 0);
+      }
+
+      res.json({
+        from,
+        to,
+        showProfit,
+        summary: {
+          grossSales,
+          taxCollected,
+          discountsTotal,
+          saleReturnsTotal,
+          netSales,
+          grossProfit: showProfit ? grossProfit : null,
+          netProfit: showProfit ? netProfit : null,
+          expensesTotal,
+          purchasesTotal,
+          purchasesGross,
+          purchaseReturnsTotal,
+          expiryLossTotal: showExpiryLoss ? expiryLossTotal : null,
+          netAfterExpenses: showProfit ? netProfit - expensesTotal - expiryLossTotal : null,
+          invoiceCount: invoices.length,
+          returnCount: saleReturns.length,
+          expenseCount: expenses.length,
+          expiryLossRows: expiryLoss.totals.rowCount,
+        },
+        expensesByCategory: Object.entries(byCategory)
+          .map(([category, total]) => ({ category, total }))
+          .sort((a, b) => b.total - a.total),
+        expenseRows: expenses.map((e) => ({
+          id: e.id,
+          date: e.expense_date || e.created_at,
+          category: e.category || '',
+          description: e.description || '',
+          amount: e.amount || 0,
+          method: e.method || '',
+        })),
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/reports/audit', attachUser, requirePage('auditReport'), async (req, res) => {
+    try {
+      if (!reportingRepository) {
+        return res.status(500).json({ error: 'Reporting service unavailable' });
+      }
+      const from = req.query.from || null;
+      const to = req.query.to || null;
+      const entity = req.query.entity || null;
+      const action = req.query.action || null;
+      const userId = req.query.userId || null;
+      const q = String(req.query.q || '')
+        .trim()
+        .toLowerCase();
+      const limit = Math.min(2000, Math.max(1, Number(req.query.limit) || 500));
+      const offset = Math.max(0, Number(req.query.offset) || 0);
+      const tz = reportTz(req);
+      const canSeeMeta =
+        req.user?.role === 'admin' || canPerformAction(req.perms, 'view.profit');
+
+      const { startSql, endSql } = shopRangeUtcSql(from, to, tz);
+      const { rows, total } = await reportingRepository.listAudit({
+        startSql,
+        endSql,
+        entity,
+        action,
+        userId,
+        q,
+        limit,
+        offset,
+      });
+
+      const redactMeta = (meta) => {
+        if (meta == null) return null;
+        if (canSeeMeta) return meta;
+        if (typeof meta !== 'object') return null;
+        const { lossValue, unitCost, costPrice, profit, ...rest } = meta;
+        void lossValue;
+        void unitCost;
+        void costPrice;
+        void profit;
+        return Object.keys(rest).length ? rest : null;
+      };
+
+      // Older day_close audits stored no meta — fill from day_closes row when still present.
+      const dayCloseIds = [
+        ...new Set(
+          rows
+            .filter((r) => r.entity === 'day_close' && r.entity_id && (!r.meta || r.meta === ''))
+            .map((r) => r.entity_id)
+        ),
+      ];
+      const dayCloseById = new Map();
+      if (salesRepository && dayCloseIds.length) {
+        await Promise.all(
+          dayCloseIds.map(async (id) => {
+            try {
+              const row = await salesRepository.getDayCloseById(id);
+              if (row) dayCloseById.set(id, row);
+            } catch {
+              /* ignore */
+            }
+          })
+        );
+      }
+
+      const enrichEmptyMeta = async (r, meta) => {
+        if (meta && typeof meta === 'object' && Object.keys(meta).length > 0) return meta;
+        if (!r.entity_id) return meta;
+        try {
+          if (r.entity === 'day_close' && dayCloseById.has(r.entity_id)) {
+            return dayCloseMetaFromRow(dayCloseById.get(r.entity_id));
+          }
+          if (r.entity === 'invoice' && salesRepository?.getInvoice) {
+            const inv = await salesRepository.getInvoice(r.entity_id);
+            if (inv) {
+              return invoiceAuditMeta({
+                invoiceNumber: inv.invoice_number,
+                customerName: inv.customer_name,
+                paymentMethod: inv.payment_method,
+                subtotal: inv.subtotal,
+                discount: inv.discount,
+                tax: inv.tax,
+                total: inv.total,
+                profit: inv.profit,
+                notes: inv.notes,
+              });
+            }
+          }
+          if (r.entity === 'product' && productsRepository?.getById) {
+            const p = await productsRepository.getById(r.entity_id);
+            if (p) return productAuditMeta(p);
+          }
+          if (r.entity === 'customer' && customerCredit?.repo?.getById) {
+            /* skip — customerCredit shape varies */
+          }
+        } catch {
+          /* ignore enrichment errors */
+        }
+        return meta;
+      };
+
+      const mappedRows = [];
+      for (const r of rows) {
+        let meta = null;
+        try {
+          meta = r.meta ? JSON.parse(r.meta) : null;
+        } catch {
+          meta = null;
+        }
+        meta = await enrichEmptyMeta(r, meta);
+        mappedRows.push({
+          id: r.id,
+          createdAt: r.created_at,
+          userId: r.user_id,
+          userName: r.user_name || '',
+          action: r.action,
+          entity: r.entity,
+          entityId: r.entity_id,
+          summary: r.summary,
+          meta: redactMeta(meta),
+        });
+      }
+
+      res.json({
+        from,
+        to,
+        rows: mappedRows,
+        count: mappedRows.length,
+        total,
+        limit,
+        offset,
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/reports/item-profit', attachUser, requirePage('itemProfit'), async (req, res) => {
+    try {
+      if (!reportingRepository) {
+        return res.status(500).json({ error: 'Reporting service unavailable' });
+      }
+      const showProfit = canPerformAction(req.perms, 'view.profit');
+      const from = req.query.from || null;
+      const to = req.query.to || null;
+      const tz = reportTz(req);
+      const { startSql, endSql } = shopRangeUtcSql(from, to, tz);
+      const [invoices, returns, products] = await Promise.all([
+        reportingRepository.listInvoices({ startSql, endSql }),
+        reportingRepository.listSaleReturns({ startSql, endSql }),
+        reportingRepository.listProducts(),
+      ]);
+      const linkedInvoices = await reportingRepository.getInvoicesByIds(
+        returns.map((ret) => ret.invoice_id).filter(Boolean)
+      );
+      const invoiceById = new Map(
+        [...invoices, ...linkedInvoices].map((invoice) => [invoice.id, invoice])
+      );
+      const productById = Object.fromEntries(products.map((p) => [p.id, p]));
+      const catById = Object.fromEntries(products.map((p) => [p.id, p.category || '']));
+
+      const map = new Map();
+      const bump = (key, patch) => {
+        if (!map.has(key)) {
+          map.set(key, {
+            productId: patch.productId,
+            productName: patch.productName,
+            category: '',
+            qtySold: 0,
+            qtySoldTablets: 0,
+            pack: patch.pack || 0,
+            unit: patch.unit || '',
+            revenue: 0,
+            cost: 0,
+            profit: 0,
+          });
+        }
+        const row = map.get(key);
+        row.qtySold += patch.qtySold || 0;
+        row.qtySoldTablets += patch.qtySoldTablets ?? patch.qtySold ?? 0;
+        row.revenue += patch.revenue || 0;
+        row.cost += patch.cost || 0;
+        row.profit += patch.profit || 0;
+        if (patch.productName) row.productName = patch.productName;
+        if (patch.productId) row.productId = patch.productId;
+        if (patch.pack) row.pack = patch.pack;
+        if (patch.unit) row.unit = patch.unit;
+      };
+
+      // Strip/loose products mix strip-qty and tablet-qty lines — aggregate in
+      // tablets (base unit) so a running total is coherent, then re-expand to
+      // strip+tab for display using the product's pack size.
+      const lineTablets = (item, product) => {
+        const qty = Number(item.quantity) || 0;
+        const pack = resolveUnitsPerPack(product) || Number(item.unitsPerPack) || 0;
+        if (pack <= 1) return { tablets: qty, pack: 0 };
+        const saleUnit = pickSaleUnit(item, product);
+        return { tablets: saleQtyToTablets(qty, saleUnit, pack), pack };
+      };
+
+      for (const inv of invoices) {
+        const items = JSON.parse(inv.items || '[]');
+        for (const item of items) {
+          const key = item.productId || item.productName;
+          const product = productById[item.productId];
+          const qty = Number(item.quantity) || 0;
+          const { tablets, pack } = lineTablets(item, product);
+          const revenue = invoiceLineNetRevenue(item, inv);
+          const cost = invoiceLineCogs(item);
+          bump(key, {
+            productId: item.productId,
+            productName: item.productName,
+            qtySold: qty,
+            qtySoldTablets: tablets,
+            pack,
+            unit: product?.unit || '',
+            revenue,
+            cost,
+            profit: revenue - cost,
+          });
+        }
+      }
+
+      for (const ret of returns) {
+        const items = JSON.parse(ret.items || '[]');
+        const inv = invoiceById.get(ret.invoice_id);
+        for (const item of items) {
+          const key = item.productId || item.productName;
+          const product = productById[item.productId];
+          const qty = Number(item.quantity) || 0;
+          const { tablets, pack } = lineTablets(item, product);
+          const revenue = invoiceLineNetRevenue(item, inv || { subtotal: 0, discount: 0 });
+          const cost = invoiceLineCogs(item);
+          bump(key, {
+            productId: item.productId,
+            productName: item.productName,
+            qtySold: -qty,
+            qtySoldTablets: -tablets,
+            pack,
+            unit: product?.unit || '',
+            revenue: -revenue,
+            cost: -cost,
+            profit: -(revenue - cost),
+          });
+        }
+      }
+
+      let rows = [...map.values()]
+        .filter((r) => r.qtySoldTablets !== 0 || r.revenue !== 0)
+        .map((r) => ({
+          ...r,
+          qtySold: r.qtySoldTablets,
+          category: catById[r.productId] || '',
+          profit: showProfit ? r.profit : undefined,
+          cost: showProfit || canPerformAction(req.perms, 'view.costPrice') ? r.cost : undefined,
+        }));
+      rows.sort((a, b) => (b.revenue || 0) - (a.revenue || 0));
+
+      const byCategory = {};
+      for (const r of rows) {
+        const cat = r.category || 'Uncategorized';
+        if (!byCategory[cat]) byCategory[cat] = { category: cat, qtySold: 0, revenue: 0, profit: 0 };
+        // Category mixes products with different pack sizes (strips vs loose tabs
+        // vs plain units) — tablet-equivalent total is the only coherent sum here.
+        byCategory[cat].qtySold += r.qtySoldTablets;
+        byCategory[cat].revenue += r.revenue;
+        if (showProfit) byCategory[cat].profit += r.profit || 0;
+      }
+
+      res.json({
+        from,
+        to,
+        rows,
+        byCategory: Object.values(byCategory).sort((a, b) => b.revenue - a.revenue),
+        showProfit,
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/reports/aging', attachUser, async (req, res) => {
+    try {
+      // Full aging report: agingReport page or credit (overdue chips / AR)
+      if (!canAccessPage(req.perms, 'agingReport') && !canAccessPage(req.perms, 'credit')) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      const shopTz = getShopTimezone();
+
+      if (!customerCredit) {
+        return res.status(500).json({ error: 'Credit service unavailable' });
+      }
+      const report = await customerCredit.buildCustomerAgingReport({
+        timeZone: shopTz,
+        toDateKeyInTz,
+      });
+      res.json({
+        rows: report.rows,
+        buckets: report.buckets,
+        totalBalance: report.totals.totalBalance,
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+}

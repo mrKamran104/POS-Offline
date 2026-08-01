@@ -6,12 +6,20 @@ import {
   canPerformAction,
   stripReturn,
 } from '../permissions.js';
-import { proportionalReturnTax, invoiceLineCogs, prorateBillDiscount, saleReturnGross } from '../reportHelpers.js';
-import { returnAuditMeta } from '../auditMeta.js';
+import {
+  proportionalReturnTax,
+  invoiceLineCogs,
+  invoiceLineNetRevenue,
+  prorateBillDiscount,
+  saleReturnGross,
+} from '../reportHelpers.js';
+import { returnAuditMeta, linesAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { shopRangeUtcSql } from '../utils/dateKey.js';
 import { canAccessPage } from '../permissions.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
+import { resolveUnitsPerPack, pickSaleUnit, saleQtyToTablets } from '../looseStock.js';
+import { createSalesRepository } from '../repositories/salesRepository.js';
 
 export function registerReturnRoutes(app, {
   attachUser,

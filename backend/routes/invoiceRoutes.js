@@ -23,7 +23,7 @@ import {
 } from '../looseStock.js';
 import { isExpiredProduct, expiryBlockMessage, expiryMissingBlockMessage, isMissingExpiry } from '../expiry.js';
 import { attemptManagerPin } from '../managerPin.js';
-import { invoiceAuditMeta } from '../auditMeta.js';
+import { invoiceAuditMeta, linesAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { createSalesRepository } from '../repositories/salesRepository.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
