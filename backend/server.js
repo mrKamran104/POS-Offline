@@ -3,13 +3,8 @@ import cors from 'cors';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import fs from 'fs';
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';
-import {
-  runMigrations,
-  CURRENT_SCHEMA_VERSION,
-  readCurrentSchemaVersionForProvider,
-} from './migrate.js';
+import { runMigrations } from './migrate.js';
 import { createPrismaClient, verifyPrismaConnection } from './prismaClient.js';
 import { resolveRuntimeDbProvider, isSqliteProvider } from './dbProvider.js';
 import { createAuthRepository } from './repositories/authRepository.js';
@@ -17,7 +12,6 @@ import { createSettingsRepository } from './repositories/settingsRepository.js';
 import { createCustomersRepository } from './repositories/customersRepository.js';
 import { createSuppliersRepository } from './repositories/suppliersRepository.js';
 import { createProductsRepository } from './repositories/productsRepository.js';
-import { nextPrefixed } from './repositories/nextPrefixed.js';
 import { createCommercialRepository } from './repositories/commercialRepository.js';
 import { createSalesRepository } from './repositories/salesRepository.js';
 import { createReportingRepository } from './repositories/reportingRepository.js';
@@ -25,18 +19,7 @@ import { createStockRepository } from './repositories/stockRepository.js';
 import { createHeldBillsRepository } from './repositories/heldBillsRepository.js';
 import { createAuditRepository } from './repositories/auditRepository.js';
 import { createStockService } from './stockService.js';
-import {
-  stripInvoice,
-  stripProduct,
-  stripBatch,
-  stripReturn,
-  canReadProducts,
-  canReadCustomers,
-  canReadSuppliers,
-  canReadInvoices,
-  canPerformAction,
-  canAccessPage,
-} from './permissions.js';
+import { canPerformAction } from './permissions.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createLicenseMiddleware } from './middleware/license.js';
 import { registerAbuzarRoutes } from './abuzarRoutes.js';
@@ -51,82 +34,21 @@ import { registerReturnRoutes } from './routes/returnRoutes.js';
 import { registerSettingsRoutes } from './routes/settingsRoutes.js';
 import { registerCreditRoutes } from './routes/creditRoutes.js';
 import { registerDayCloseRoutes } from './routes/dayCloseRoutes.js';
-import { importProductsCsv } from './productImport.js';
-import {
-  purchasePayStatus,
-  linePurchaseAmount,
-  normalizePurchasePayMethod,
-  createSupplierPayablesService,
-} from './supplierPayables.js';
-import {
-  invoicePaymentSplit,
-  invoiceCreditPortion,
-  normalizeCreditPayMethod,
-  createCustomerCreditService,
-} from './customerCredit.js';
-import {
-  shopRangeUtcSql,
-  shopRangeWhereSql,
-  toDateKeyInTz as toDateKeyInTzShared,
-  inShopDateRange,
-  resolveReportTz,
-  shopTodayKey,
-} from './dateKey.js';
-import { proportionalReturnTax, invoiceLineCogs, invoiceLineNetRevenue, prorateBillDiscount, saleReturnGross } from './reportHelpers.js';
-import {
-  resolveUnitsPerPack,
-  isLooseCapableProduct,
-  saleQtyToTablets,
-  productTabletsAvailable,
-  pickSaleUnit,
-} from './looseStock.js';
+import { registerHeldBillRoutes } from './routes/heldBillRoutes.js';
+import { createSupplierPayablesService } from './supplierPayables.js';
+import { createCustomerCreditService } from './customerCredit.js';
+import { toDateKeyInTz as toDateKeyInTzShared } from './dateKey.js';
 import { createAuditService } from './audit.js';
-import { collectChanges, withChangesMeta, changesSummarySuffix, collectNestedChanges } from './auditDiff.js';
-import { buildDayCloseAuditMeta, dayCloseMetaFromRow } from './dayCloseAudit.js';
 import {
-  productAuditMeta,
-  partyAuditMeta,
-  invoiceAuditMeta,
-  purchaseAuditMeta,
-  returnAuditMeta,
-  expenseAuditMeta,
-  quotationAuditMeta,
-  paymentAuditMeta,
-  linesAuditMeta,
-} from './auditMeta.js';
-import {
-  deleteLogoFile,
-  findLogoFile,
-  parseLogoUploadBody,
-  readLogoFile,
-  saveLogoFile,
-  UPLOADED_LOGO_URL,
-} from './logoStorage.js';
-import { sanitizeInvoiceSettingsBody, sanitizeAboutSettingsBody, sanitizeTemplateConfig } from './printLimits.js';
-import {
-  getShopTypeDefaults,
-  getShopTypePrintSeed,
-  getShopTypeSeedIdentity,
   normalizeShopType,
-  DEFAULT_SHOP_TYPE,
   resolveRuntimeShopTypeMode,
   isShopTypeLocked,
-  resolveSetupShopType,
   enforceEditionShopType,
   upgradeStaleGeneralPrintCopy,
   resolveEditionFooterText,
-  getEditionProductName,
 } from './shopType.js';
-import { isExpiredProduct, expiryBlockMessage, expiryMissingBlockMessage, isMissingExpiry } from './expiry.js';
-import { getDefaultReorderLevel } from './stockAlerts.js';
 import { parseTemplateConfig, templateShopTimezone } from './templateConfig.js';
-import {
-  attemptManagerPin,
-  initManagerPinLockPersist,
-  publicTemplateConfig,
-  applyManagerPinToTemplate,
-} from './managerPin.js';
-import { validateSaleItemExpiry, describeExpiryOverrideItem } from './saleExpiry.js';
+import { initManagerPinLockPersist } from './managerPin.js';
 import { loadRootEnv } from './loadRootEnv.js';
 
 loadRootEnv();
@@ -255,11 +177,6 @@ async function getTemplateConfig() {
 
 function getShopTimezone() {
   return cachedShopTimezone || 'Asia/Karachi';
-}
-
-/** App-generated UTC SQL text timestamp (YYYY-MM-DD HH:MM:SS) for Prisma updates. */
-function nowSqlText() {
-  return new Date().toISOString().slice(0, 19).replace('T', ' ');
 }
 
 async function initializeDatabase() {
@@ -425,12 +342,17 @@ registerDayCloseRoutes(app, {
   requireAction,
   salesRepository,
   supplierPayables,
-  heldBillsRepository,
   writeAudit,
   getShopTimezone,
   isBusinessDateClosed,
   toDateKeyInTz,
   isDayCloseEnforced,
+});
+
+registerHeldBillRoutes(app, {
+  attachUser,
+  requirePage,
+  heldBillsRepository,
 });
 
 registerAbuzarRoutes(app, {

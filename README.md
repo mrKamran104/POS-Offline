@@ -5,6 +5,7 @@ Single-shop **offline-capable** Point of Sale. React + Express + SQLite (default
 | Audience | Start here |
 |----------|------------|
 | Shop owner / buyer | [docs/customer/](./docs/customer/) — quickstart, backup, hardware |
+| All documentation | [docs/README.md](./docs/README.md) |
 | Desktop build & license | [DESKTOP.md](./DESKTOP.md) |
 | Backend dev quick ref | [README-BACKEND.md](./README-BACKEND.md) |
 | Scripts index (npm commands) | [scripts/README.md](./scripts/README.md) |

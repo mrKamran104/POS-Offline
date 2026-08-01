@@ -15,10 +15,7 @@ import { linesAuditMeta } from '../auditMeta.js';
 import { isMissingExpiry } from '../expiry.js';
 import { resolveUnitsPerPack } from '../looseStock.js';
 import { resolveReportTz } from '../dateKey.js';
-
-function nowSqlText() {
-  return new Date().toISOString().slice(0, 19).replace('T', ' ');
-}
+import { nowSqlText } from '../nowSqlText.js';
 
 export function registerPurchaseRoutes(app, {
   attachUser,

@@ -11,10 +11,7 @@ import { returnAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { shopRangeUtcSql } from '../dateKey.js';
 import { canAccessPage } from '../permissions.js';
-
-function nowSqlText() {
-  return new Date().toISOString().slice(0, 19).replace('T', ' ');
-}
+import { nowSqlText } from '../nowSqlText.js';
 
 export function registerReturnRoutes(app, {
   attachUser,
