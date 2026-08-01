@@ -27,6 +27,7 @@ require('../../electron/loadEnv.cjs').loadLicenseEnv();
 const EDITIONS = {
   pharmacy: {
     id: 'pharmacy',
+    releaseFolder: 'pharmacy',
     productName: 'Payilo Pharmacy',
     appId: 'com.payilo.pharmacy',
     artifactStem: 'PayiloPharmacy',
@@ -36,6 +37,7 @@ const EDITIONS = {
   },
   general: {
     id: 'general',
+    releaseFolder: 'retail',
     productName: 'Payilo Retail',
     appId: 'com.payilo.retail',
     artifactStem: 'PayiloRetail',
@@ -102,6 +104,10 @@ const pkg = JSON.parse(pkgBackup);
 pkg.productName = edition.productName;
 pkg.description = edition.description;
 pkg.build = pkg.build || {};
+pkg.build.directories = {
+  ...(pkg.build.directories || {}),
+  output: path.join('release', edition.releaseFolder),
+};
 pkg.build.appId = edition.appId;
 pkg.build.productName = edition.productName;
 pkg.build.win = { ...(pkg.build.win || {}), artifactName: `${edition.artifactStem}-Setup-\${version}.\${ext}` };
@@ -118,7 +124,8 @@ process.env.SHOP_TYPE = edition.id;
 fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 writeWebManifest(edition);
 
-console.log(`\nBuilding edition: ${edition.productName} (${edition.id})\n`);
+console.log(`\nBuilding edition: ${edition.productName} (${edition.id})`);
+console.log(`Output folder: release/${edition.releaseFolder}/\n`);
 
 let buildError = null;
 try {
@@ -152,4 +159,4 @@ if (buildError) {
   process.exit(1);
 }
 
-console.log(`\nOK: ${edition.productName} build finished.\n`);
+console.log(`\nOK: ${edition.productName} build finished → release/${edition.releaseFolder}/\n`);

@@ -58,8 +58,8 @@ Also: `backend/generate-postgresql-bootstrap.mjs`, `backend/db-smoke-test.mjs`
 
 | Command | Script |
 |---------|--------|
-| `npm run electron:build` | `electron/build-edition.mjs` |
-| `npm run electron:build:dir` | `electron/build-edition.mjs --dir` |
+| `npm run electron:build` | `electron/build-edition.mjs` → `release/pharmacy/` or `release/retail/` |
+| `npm run electron:build:dir` | same (unpacked dir inside edition folder) |
 | `npm run electron:publish` | `electron/build-and-publish.mjs` |
 | `npm run icons:prepare` | `electron/prepare-icons.mjs` |
 | `npm run license:copy-public-key` | `electron/copy-license-public-key.cjs` |

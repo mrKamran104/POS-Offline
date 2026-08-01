@@ -132,9 +132,12 @@ Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged Electron / `electro
 
 ```bash
 # macOS / Linux (Pharmacy example)
-shasum -a 256 release/PayiloPharmacy-*
+shasum -a 256 release/pharmacy/PayiloPharmacy-*
+# Retail:
+shasum -a 256 release/retail/PayiloRetail-*
 # Windows PowerShell
-Get-FileHash .\release\PayiloPharmacy-Setup-1.0.0.exe -Algorithm SHA256
+Get-FileHash .\release\pharmacy\PayiloPharmacy-Setup-1.0.0.exe -Algorithm SHA256
+Get-FileHash .\release\retail\PayiloRetail-Setup-1.0.0.exe -Algorithm SHA256
 # Retail uses PayiloRetail-* stems
 ```
 
@@ -160,7 +163,14 @@ SHOP_TYPE=pharmacy npm run electron:build
 SHOP_TYPE=general npm run electron:build
 ```
 
-Output: `release/` folder (`.exe` / `.dmg` / `.AppImage` depending on OS). Artifact names: `PayiloPharmacy-Setup-…` or `PayiloRetail-Setup-…`.
+Output (separate folder per edition):
+
+| Edition | Command | Folder |
+|---------|---------|--------|
+| Pharmacy | `SHOP_TYPE=pharmacy npm run electron:build` | `release/pharmacy/` |
+| Retail | `SHOP_TYPE=general npm run electron:build` | `release/retail/` |
+
+Installers: `PayiloPharmacy-Setup-…` / `PayiloRetail-Setup-…` (`.exe` / `.dmg` / `.AppImage` by OS). Both builds can stay on disk without overwriting each other.
 
 ### Clear / sharp installer on Windows
 
