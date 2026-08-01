@@ -1,8 +1,7 @@
-const { app, BrowserWindow, Menu, ipcMain, shell, dialog, powerMonitor, net } =
+const { app, BrowserWindow, Menu, ipcMain, shell, dialog, powerMonitor, net, utilityProcess } =
   require('electron');
 const path = require('path');
 const fs = require('fs');
-const { fork } = require('child_process');
 const http = require('http');
 const { loadLicenseEnv } = require('./loadEnv.cjs');
 const {
@@ -107,10 +106,30 @@ function getBackendPaths() {
   };
 }
 
+/** Keep crash dialogs readable — obfuscated bundles dump megabytes of hex into stderr. */
+function summarizeBackendLog(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const useful = lines.filter((l) =>
+    /^(error|database|prisma|cannot|enoent|typeerror|referenceerror|syntaxerror|port |server )/i.test(
+      l
+    ) ||
+    /\b(Error:|failed|EADDRINUSE|Dynamic require)\b/i.test(l)
+  );
+  const picked = (useful.length ? useful : lines.slice(-8))
+    .map((l) => (l.length > 240 ? `${l.slice(0, 240)}…` : l))
+    .slice(-12);
+  let out = picked.join('\n');
+  if (out.length > 1200) out = `${out.slice(0, 1200)}…`;
+  return out;
+}
+
 function startBackend() {
   return new Promise((resolve, reject) => {
     const userData = getUserDataDir();
     const { backendDir, serverEntry, distDir } = getBackendPaths();
+    const port = Number(BACKEND_PORT) || 3001;
 
     if (!fs.existsSync(serverEntry)) {
       reject(
@@ -132,9 +151,8 @@ function startBackend() {
 
     const backendEnv = {
       ...process.env,
-      ELECTRON_RUN_AS_NODE: '1',
       POS_DATA_DIR: userData,
-      PORT: String(BACKEND_PORT),
+      PORT: String(port),
       APP_VERSION,
       IS_DESKTOP: '1',
       DIST_PATH: distDir,
@@ -146,27 +164,62 @@ function startBackend() {
     if (app.isPackaged) {
       delete backendEnv.LICENSE_SKIP;
     }
+    // Fuse RunAsNode is OFF — never rely on ELECTRON_RUN_AS_NODE (child would
+    // boot as a second GUI and quit with code 0 under single-instance lock).
+    delete backendEnv.ELECTRON_RUN_AS_NODE;
 
-    // fork + execPath works reliably in packaged .app (avoids spawn ENOTDIR)
-    backendProcess = fork(serverEntry, [], {
+    let settled = false;
+    let logTail = '';
+    const appendLog = (chunk) => {
+      // Keep a modest buffer; summarizeBackendLog extracts the useful line(s).
+      logTail = `${logTail}${String(chunk)}`.slice(-8000);
+    };
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+    const ok = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+
+    // utilityProcess = real Node child without enabling the RunAsNode fuse.
+    backendProcess = utilityProcess.fork(serverEntry, [], {
       cwd: backendDir,
       env: backendEnv,
-      execPath: process.execPath,
-      stdio: IS_DEV ? 'inherit' : 'pipe',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      serviceName: `${PRODUCT_NAME} Backend`,
     });
 
-    backendProcess.on('error', reject);
-
-    if (!IS_DEV && backendProcess.stdout) {
-      backendProcess.stdout.on('data', (d) => console.log(`[backend] ${d}`));
+    if (backendProcess.stdout) {
+      backendProcess.stdout.on('data', (d) => {
+        appendLog(d);
+        console.log(`[backend] ${d}`);
+      });
     }
-    if (!IS_DEV && backendProcess.stderr) {
-      backendProcess.stderr.on('data', (d) => console.error(`[backend] ${d}`));
+    if (backendProcess.stderr) {
+      backendProcess.stderr.on('data', (d) => {
+        appendLog(d);
+        console.error(`[backend] ${String(d).slice(0, 500)}`);
+      });
     }
 
-    backendProcess.on('exit', (code, signal) => {
+    backendProcess.on('exit', (code) => {
+      if (!settled) {
+        const hint =
+          summarizeBackendLog(logTail) ||
+          'No backend logs. If this persists after rebuild, check Console.app for utility process errors.';
+        fail(
+          new Error(
+            `Backend exited before ready (code ${code}).\n\n${hint}\n\nPaths:\n  Backend: ${serverEntry}\n  Data: ${path.join(userData, 'pos.db')}`
+          )
+        );
+        return;
+      }
       if (code !== null && code !== 0) {
-        console.error(`Backend exited (code=${code}, signal=${signal})`);
+        console.error(`Backend exited (code=${code})`);
         if (mainWindow) {
           dialog.showErrorBox(
             `${PRODUCT_NAME} — Server stopped`,
@@ -176,22 +229,27 @@ function startBackend() {
       }
     });
 
-    waitForHealth(80, 500).then(resolve).catch((err) => {
-      reject(
-        new Error(
-          `${err.message}\n\nPaths:\n  Backend: ${serverEntry}\n  Data: ${path.join(userData, 'pos.db')}`
-        )
-      );
-    });
+    waitForHealth(port, 100, 500)
+      .then(ok)
+      .catch((err) => {
+        const summary = summarizeBackendLog(logTail);
+        const detail = summary ? `\n\nBackend log:\n${summary}` : '';
+        fail(
+          new Error(
+            `${err.message}${detail}\n\nPaths:\n  Backend: ${serverEntry}\n  Data: ${path.join(userData, 'pos.db')}\n\n` +
+              `Quit other ${PRODUCT_NAME} windows if port ${port} is already in use.`
+          )
+        );
+      });
   });
 }
 
-function waitForHealth(maxAttempts, delayMs) {
+function waitForHealth(port, maxAttempts, delayMs) {
   return new Promise((resolve, reject) => {
     let attempts = 0;
 
     const check = () => {
-      const req = http.get(`http://127.0.0.1:${BACKEND_PORT}/api/health`, (res) => {
+      const req = http.get(`http://127.0.0.1:${port}/api/health`, (res) => {
         if (res.statusCode === 200) {
           resolve();
         } else {
@@ -234,14 +292,15 @@ function stopBackend() {
     };
     proc.once('exit', done);
     try {
-      proc.kill('SIGTERM');
+      // utilityProcess.kill() takes no signal argument
+      proc.kill();
     } catch {
       done();
       return;
     }
     setTimeout(() => {
       try {
-        proc.kill('SIGKILL');
+        proc.kill();
       } catch {
         // ignore
       }

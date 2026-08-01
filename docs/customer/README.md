@@ -36,6 +36,7 @@ Screenshots: `docs/customer/assets/{retail,pharmacy}/*.png`
 
 - Pharmacy: `npm run docs:video`
 - Retail: `npm run docs:video:retail`
+- Urdu: `--lang=ur` (script) or `--lang=ur-roman`
 
 ---
 

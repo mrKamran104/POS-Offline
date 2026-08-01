@@ -131,7 +131,7 @@ Desktop license config: `.env.license` (see `.env.license.example` and [DESKTOP.
 
 ## Troubleshooting
 
-**Port 3001 in use** — `npm run free:port` (or `npm run free:port -- --force`). `npm run dev` / `electron:dev` also clear a leftover Payilo backend automatically.
+**Port in use** — `npm run free:ports` (3001 + 8080). Add `-- --force` if needed. `npm run dev` / `electron:dev` also clear a leftover Payilo backend automatically.
 
 **Database errors (dev)** — stop the server, then delete `backend/data/pos.db` and restart (data loss).
 

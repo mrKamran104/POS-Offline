@@ -56,6 +56,9 @@ npm run docs:screenshots    # screenshots only
 npm run docs:word           # Word only (existing screenshots)
 npm run docs:video          # pharmacy promo → docs/customer/marketing/Payilo-Pharmacy-Demo.mp4
 npm run docs:video:retail   # retail promo → docs/customer/marketing/Payilo-Retail-Demo.mp4
+npm run docs:video -- --lang=ur          # Urdu script voice-over
+npm run docs:video -- --lang=ur-roman    # Roman Urdu voice-over
+npm run playwright:install  # browser for screenshots/video (if Chrome not installed)
 ```
 
 ---

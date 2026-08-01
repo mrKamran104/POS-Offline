@@ -1,20 +1,21 @@
 /**
- * Free a TCP listen port used by a leftover Payilo POS backend (macOS / Windows / Linux).
+ * Free Payilo POS listen ports on this machine (dev only — not in the .app).
  *
- * Usage:
- *   node scripts/dev/free-port.mjs [port]
- *   node scripts/dev/free-port.mjs --force [port]
- *   npm run free:port
- *   npm run free:port -- --force
+ *   npm run free:ports           # backend 3001 + frontend 8080
+ *   npm run free:ports -- --force
  *
  * Import:
- *   import { freePort } from './free-port.mjs';
- *   await freePort(3001);
+ *   import { freePort, ensureDevPortFree } from './free-port.mjs';
  */
 import { execFileSync } from 'node:child_process';
 import process from 'node:process';
 
-const DEFAULT_PORT = 3001;
+/** POS API (Express) — same as electron/dev default. */
+export const BACKEND_PORT = Number(process.env.POS_BACKEND_PORT || process.env.PORT || 3001);
+/** Vite frontend. */
+export const FRONTEND_PORT = Number(process.env.POS_FRONTEND_PORT || 8080);
+/** @deprecated use BACKEND_PORT — kept for existing imports */
+export const DEFAULT_PORT = BACKEND_PORT;
 
 const POS_CMD_HINTS = [
   'server.js',
@@ -25,8 +26,13 @@ const POS_CMD_HINTS = [
   'pos\\backend',
   'createapp.js',
   'vitest.backend',
-  // Electron forks backend as: Electron …/backend/server.js
   'electron',
+  'payilo pharmacy.app',
+  'payilo retail.app',
+  // frontend (Vite)
+  'vite',
+  'scripts/dev/dev.mjs',
+  'scripts/dev/electron-dev.mjs',
 ];
 
 const POS_OPEN_FILE_HINTS = [
@@ -36,22 +42,10 @@ const POS_OPEN_FILE_HINTS = [
   '\\backend\\',
   'payilo pharmacy',
   'payilo retail',
+  'application support/payilo',
+  '/pos/pos/',
+  'vite.config',
 ];
-
-function parseArgs(argv) {
-  let force = false;
-  let port = DEFAULT_PORT;
-  for (const arg of argv) {
-    if (arg === '--force' || arg === '-f') {
-      force = true;
-      continue;
-    }
-    if (/^\d+$/.test(arg)) {
-      port = Number(arg);
-    }
-  }
-  return { force, port };
-}
 
 function uniquePids(pids) {
   return [...new Set(pids.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
@@ -75,8 +69,6 @@ function listListeningPidsWindows(port) {
     const out = execFileSync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'utf8' });
     const pids = [];
     for (const line of out.split(/\r?\n/)) {
-      // TCP    0.0.0.0:3001    0.0.0.0:0    LISTENING    1234
-      // TCP    [::]:3001       [::]:0       LISTENING    1234
       if (!/LISTENING/i.test(line)) continue;
       const parts = line.trim().split(/\s+/);
       if (parts.length < 5) continue;
@@ -144,12 +136,11 @@ function processOpenFilesHint(pid) {
   }
 }
 
+/** True when the listener looks like a Payilo backend / Vite / Electron-dev process. */
 export function looksLikePosBackend(commandLine, pid) {
   const cmd = String(commandLine || '').toLowerCase();
   if (cmd && POS_CMD_HINTS.some((hint) => cmd.includes(hint.toLowerCase()))) {
-    // Require a backend marker when the only hit is bare "electron"
-    // (avoid killing unrelated Electron apps).
-    if (cmd.includes('electron') && !/(server\.js|\/backend|\\backend|payilo)/i.test(cmd)) {
+    if (cmd.includes('electron') && !/(server\.js|\/backend|\\backend|payilo|vite)/i.test(cmd)) {
       /* fall through to open-files check */
     } else {
       return true;
@@ -164,7 +155,7 @@ export function looksLikePosBackend(commandLine, pid) {
 function sleepMs(ms) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
-    /* spin — short wait only, avoids platform sleep binaries */
+    /* spin — short wait only */
   }
 }
 
@@ -199,14 +190,15 @@ function killPid(pid) {
  * @param {{ force?: boolean, quiet?: boolean }} [opts]
  * @returns {{ freed: number[], skipped: { pid: number, cmd: string }[], stillBusy: number[] }}
  */
-export function freePort(port = DEFAULT_PORT, opts = {}) {
+export function freePort(port = BACKEND_PORT, opts = {}) {
   const force = Boolean(opts.force);
   const quiet = Boolean(opts.quiet);
   const log = quiet ? () => {} : (...args) => console.log(...args);
+  const n = Number(port) || BACKEND_PORT;
 
-  const pids = listListeningPids(port).filter((pid) => pid !== process.pid);
+  const pids = listListeningPids(n).filter((pid) => pid !== process.pid);
   if (pids.length === 0) {
-    log(`Port ${port} is already free.`);
+    log(`Port ${n} is already free.`);
     return { freed: [], skipped: [], stillBusy: [] };
   }
 
@@ -219,43 +211,61 @@ export function freePort(port = DEFAULT_PORT, opts = {}) {
     if (!isOurs && !force) {
       skipped.push({ pid, cmd: cmd || '(unknown command)' });
       log(
-        `Port ${port}: leaving PID ${pid} (not a Payilo backend). Use --force to kill anyway.`
+        `Port ${n}: leaving PID ${pid} (not a Payilo process). Use --force to kill anyway.`
       );
       if (cmd) log(`  ${cmd.slice(0, 200)}`);
       continue;
     }
     log(
-      `Port ${port}: stopping PID ${pid}${isOurs ? ' (Payilo backend)' : ' (--force)'}…`
+      `Port ${n}: stopping PID ${pid}${isOurs ? ' (Payilo)' : ' (--force)'}…`
     );
     if (cmd && !quiet) log(`  ${cmd.slice(0, 200)}`);
     if (killPid(pid)) freed.push(pid);
   }
 
-  // Confirm
-  const stillBusy = listListeningPids(port).filter((pid) => pid !== process.pid);
+  const stillBusy = listListeningPids(n).filter((pid) => pid !== process.pid);
   if (stillBusy.length === 0) {
-    if (freed.length) log(`Port ${port} is free.`);
+    if (freed.length) log(`Port ${n} is free.`);
   } else if (!quiet) {
     console.error(
-      `Port ${port} still in use by PID(s): ${stillBusy.join(', ')}. ` +
-        `Run: npm run free:port -- --force ${port}`
+      `Port ${n} still in use by PID(s): ${stillBusy.join(', ')}. ` +
+        `Run: npm run free:ports -- --force`
     );
   }
 
   return { freed, skipped, stillBusy };
 }
 
-/** Ensure port is free enough to start POS; exit 1 if an unknown process blocks it. */
-export function ensureDevPortFree(port = DEFAULT_PORT, opts = {}) {
+/** Ensure port is free enough to start POS; throws if an unknown process blocks it. */
+export function ensureDevPortFree(port = BACKEND_PORT, opts = {}) {
   const result = freePort(port, opts);
   if (result.stillBusy.length > 0) {
     const err = new Error(
-      `Port ${port} is still in use. Stop the other process or run: npm run free:port -- --force ${port}`
+      `Port ${port} is still in use. Stop the other process or run: npm run free:ports -- --force`
     );
     err.code = 'EADDRINUSE';
     throw err;
   }
   return result;
+}
+
+function parseArgs(argv) {
+  let force = false;
+  const ports = [];
+  for (const arg of argv) {
+    if (arg === '--force' || arg === '-f') {
+      force = true;
+      continue;
+    }
+    if (/^\d+$/.test(arg)) {
+      ports.push(Number(arg));
+    }
+  }
+  // Default: both POS ports
+  if (ports.length === 0) {
+    ports.push(BACKEND_PORT, FRONTEND_PORT);
+  }
+  return { force, ports: [...new Set(ports)] };
 }
 
 const isMain =
@@ -264,8 +274,15 @@ const isMain =
     process.argv[1].includes(`${process.platform === 'win32' ? '\\' : '/'}free-port.mjs`));
 
 if (isMain) {
-  const { force, port } = parseArgs(process.argv.slice(2));
-  const result = freePort(port, { force });
-  if (result.stillBusy.length > 0) process.exit(1);
-  if (result.skipped.length > 0 && result.freed.length === 0) process.exit(1);
+  const { force, ports } = parseArgs(process.argv.slice(2));
+  let exitCode = 0;
+  for (const port of ports) {
+    const label =
+      port === BACKEND_PORT ? 'backend' : port === FRONTEND_PORT ? 'frontend' : 'port';
+    console.log(`Checking ${label} port ${port}…`);
+    const result = freePort(port, { force });
+    if (result.stillBusy.length > 0) exitCode = 1;
+    if (result.skipped.length > 0 && result.freed.length === 0) exitCode = 1;
+  }
+  process.exit(exitCode);
 }

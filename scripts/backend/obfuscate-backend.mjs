@@ -271,7 +271,7 @@ console.log('Cleaning backend-dist …');
 rmRetry(outDir);
 fs.mkdirSync(outDir, { recursive: true });
 
-console.log('Bundling backend (esbuild; @prisma/client external) …');
+console.log('Bundling backend (esbuild ESM; @prisma/client external) …');
 await esbuild.build({
   entryPoints: [entry],
   bundle: true,
@@ -282,6 +282,18 @@ await esbuild.build({
   minify: true,
   sourcemap: false,
   logLevel: 'warning',
+  // Packaged Node/Electron has no free `require` in ESM — without this, esbuild's
+  // dynamic-require shim throws: Dynamic require of "path" is not supported.
+  banner: {
+    js: [
+      'import{createRequire as __payiloCreateRequire}from"node:module";',
+      'import{fileURLToPath as __payiloFileURLToPath}from"node:url";',
+      'import{dirname as __payiloDirname}from"node:path";',
+      'const require=__payiloCreateRequire(import.meta.url);',
+      'const __filename=__payiloFileURLToPath(import.meta.url);',
+      'const __dirname=__payiloDirname(__filename);',
+    ].join(''),
+  },
   // Prisma must load native engines from node_modules at runtime.
   external: ['@prisma/client', '@prisma/client/*', '.prisma/client', '.prisma/client/*'],
 });
@@ -296,6 +308,16 @@ const obfuscated = JavaScriptObfuscator.obfuscate(rawCode, {
   selfDefending: false,
   debugProtection: false,
   disableConsoleOutput: false,
+  // Keep require / ESM banner bindings intact (dynamic require shim depends on them).
+  reservedNames: [
+    'require',
+    '__payiloCreateRequire',
+    '__payiloFileURLToPath',
+    '__payiloDirname',
+    '__filename',
+    '__dirname',
+  ],
+  reservedStrings: ['node:module', 'node:url', 'node:path'],
   // Slightly lighter than before — still breaks readable markers for assert-backend-dist
   controlFlowFlattening: true,
   controlFlowFlatteningThreshold: 0.5,

@@ -34,6 +34,13 @@ if (code.length < 20_000) {
   fail('backend-dist/server.js looks too small — obfuscate step may have failed');
 }
 
+// ESM banner must expose createRequire so esbuild's dynamic-require shim can work.
+if (!code.includes('createRequire') && !code.includes('__payiloCreateRequire')) {
+  fail(
+    'backend-dist/server.js missing createRequire banner — re-run: npm run backend:obfuscate'
+  );
+}
+
 const leaks = [
   'registerAbuzarRoutes',
   'createLicenseMiddleware',

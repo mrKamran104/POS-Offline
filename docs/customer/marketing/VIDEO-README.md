@@ -27,8 +27,15 @@ npm run docs:video:retail
 
 **Urdu voice (either edition):**
 
+| Flag | Narration | Voice |
+|------|-----------|-------|
+| (default) | English | Jenny (`en-US-JennyNeural`) |
+| `--lang=ur` | Urdu script (اردو) — **recommended** | Asad (`ur-PK-AsadNeural`) |
+| `--lang=ur-roman` | Roman Urdu | Asad |
+
 ```bash
 npm run docs:video -- --lang=ur
+npm run docs:video -- --lang=ur-roman
 npm run docs:video:retail -- --lang=ur
 ```
 
@@ -100,7 +107,10 @@ npm run docs:video -- --only=intro,products,pos-sale,stock-report,about
 | What | Pharmacy | Retail |
 |------|----------|--------|
 | TTS voice (EN/UR) + speed | `scripts/docs/promo-voices.mjs` (shared) | same |
+| Urdu script vs Roman text | `T_UR_SCRIPT` / `T_UR_ROMAN` in `*-promo-scenario.mjs` | same |
 | Voice lines + screen actions | `scripts/docs/pharmacy-promo-scenario.mjs` | `scripts/docs/retail-promo-scenario.mjs` |
+| Lang picker (`en` / `ur` / `ur-roman`) | `scripts/docs/promo-narration.mjs` | same |
+| Live capture + cursor | `scripts/docs/promo-recorder.mjs` | same |
 | Scene list | `scripts/docs/pharmacy-promo-config.mjs` | `scripts/docs/retail-promo-config.mjs` |
 | Demo products & stock | `scripts/docs/docs-demo-env.mjs` (shared) | same file |
 | Video engine | `scripts/docs/record-promo-video.mjs` (both) | same |
@@ -143,7 +153,8 @@ Temp build folders (safe to delete):
 
 | Command | Purpose |
 |---------|---------|
-| `npm run docs:screenshots` | PNGs for Word guides |
+| `npm run docs:screenshots` | PNGs for Word guides (Playwright) |
 | `npm run docs:word` | Rebuild `.docx` guides |
+| `npm run playwright:install` | Install Chromium if Google Chrome is not available |
 
 Word guides: [../README.md](../README.md)

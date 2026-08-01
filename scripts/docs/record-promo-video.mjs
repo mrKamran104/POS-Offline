@@ -4,7 +4,8 @@
  * Usage:
  *   npm run docs:video              # Pharmacy (default)
  *   npm run docs:video:retail       # Retail
- *   npm run docs:video -- --lang=ur
+ *   npm run docs:video -- --lang=ur          # Urdu script (default Urdu)
+ *   npm run docs:video -- --lang=ur-roman    # Roman Urdu
  *   npm run docs:video:retail -- --skip=customers,suppliers
  *   npm run docs:video -- --list
  *
@@ -36,7 +37,8 @@ import {
   listScenesHelp as listPharmacyScenes,
 } from './pharmacy-promo-config.mjs';
 import { getPharmacyPromoSteps } from './pharmacy-promo-scenario.mjs';
-import { VOICES, TTS_RATE } from './promo-voices.mjs';
+import { parsePromoLang } from './promo-narration.mjs';
+import { TTS_RATE, voiceForLang } from './promo-voices.mjs';
 import {
   RETAIL_VIDEO_SCENES,
   defaultEnabledSceneIds as defaultRetailScenes,
@@ -90,7 +92,7 @@ function parseArgs() {
   }
 
   const langArg = process.argv.find((a) => a.startsWith('--lang='));
-  const lang = langArg?.split('=')[1] === 'ur' ? 'ur' : 'en';
+  const lang = parsePromoLang(langArg?.split('=')[1] || 'en');
 
   const skipArg = process.argv.find((a) => a.startsWith('--skip='));
   const onlyArg = process.argv.find((a) => a.startsWith('--only='));
@@ -322,7 +324,7 @@ async function renderStep(page, step, voice, ctx, workDir) {
 async function main() {
   ensureFfmpeg();
   const { lang, skip, only, configPath, profile, editionKey } = parseArgs();
-  const voice = VOICES[lang];
+  const voice = voiceForLang(lang);
   const allSteps = profile.getSteps(lang);
   const steps = filterSteps(allSteps, profile, { skip, only, configPath });
 
@@ -362,6 +364,7 @@ async function main() {
     const segments = [];
 
     console.log(`Recording ${steps.length} scene(s): ${steps.map((s) => s.id).join(', ')}`);
+    console.log(`Language: ${lang}`);
     console.log(`Voice: ${voice}\n`);
 
     for (const step of steps) {

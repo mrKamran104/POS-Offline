@@ -127,7 +127,7 @@ Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged Electron / `electro
 | API bind | Desktop backend forced to `127.0.0.1` (not LAN) |
 | CORS | Loopback only by default; hosted web must set `CORS_ORIGIN` |
 | DevTools | Disabled in packaged builds (shortcuts blocked) |
-| Electron fuses | `afterPack` flips `runAsNode` / Node CLI inspect off; app loads from ASAR only |
+| Electron fuses | `afterPack` flips `runAsNode` / Node CLI inspect off; app loads from ASAR only. Backend runs via `utilityProcess.fork` (does not need `ELECTRON_RUN_AS_NODE`). |
 | License gate | Backend returns HTTP 402 when validation period ends or license is locked |
 
 **Installer checksum (until paid code signing):** after `npm run electron:build`, publish the SHA-256 of the artifact so shops can verify the download:
@@ -231,7 +231,7 @@ npm run electron:build
 
 **Cannot GET / in desktop app:** Frontend must be in `Resources/dist` (included via `extraResources`). Always run `npm run build` before `electron:build`.
 
-**Port in use:** Run `npm run free:port` (or `npm run free:port -- --force`). `npm run electron:dev` clears a leftover Payilo backend on 3001 automatically.
+**Port in use:** `npm run free:ports` (3001 + 8080). `npm run electron:dev` clears a leftover Payilo backend on 3001 automatically.
 
 **Installer size:** `backend:obfuscate` ships a slim backend (bundled deps + one Prisma engine for the build target). Cross-build example: `POS_PACK_TARGETS=windows npm run backend:obfuscate` before a Windows pack from Mac.
 

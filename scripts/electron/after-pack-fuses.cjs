@@ -28,7 +28,7 @@ exports.default = async function afterPackFuses(context) {
     // Apple Silicon: re-sign ad-hoc after binary rewrite when not code-signing.
     resetAdHocDarwinSignature:
       electronPlatformName === 'darwin' && String(arch) === 'arm64',
-    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.RunAsNode]: false, // keep OFF — backend uses utilityProcess.fork, not ELECTRON_RUN_AS_NODE
     [FuseV1Options.EnableCookieEncryption]: true,
     [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
     [FuseV1Options.EnableNodeCliInspectArguments]: false,

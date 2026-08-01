@@ -23,7 +23,8 @@ Scripts are grouped by purpose. Prefer **npm run …** commands from the project
 |---------|--------|
 | `npm run dev` | `dev/dev.mjs` (frees leftover Payilo backend on 3001 first) |
 | `npm run electron:dev` | `dev/electron-dev.mjs` (same port clear) |
-| `npm run free:port` | `dev/free-port.mjs` — Mac/Windows/Linux; `--force` kills any listener |
+| `npm run free:ports` | Free backend **3001** + frontend **8080**; add `-- --force` if needed |
+
 
 ### Customer docs & marketing
 
@@ -34,13 +35,18 @@ Scripts are grouped by purpose. Prefer **npm run …** commands from the project
 | `npm run docs:build` | `docs/build-customer-docx.mjs --screenshots` |
 | `npm run docs:video` | `docs/record-promo-video.mjs --edition=pharmacy` |
 | `npm run docs:video:retail` | `docs/record-promo-video.mjs --edition=retail` |
+| `npm run playwright:install` | Playwright Chromium (only if system Chrome missing) |
+
+Urdu video: `--lang=ur` (Urdu script) or `--lang=ur-roman` — see [VIDEO-README.md](../docs/customer/marketing/VIDEO-README.md).
 
 Related helpers (not usually run alone):
 
 | File | Role |
 |------|------|
 | `docs/docs-demo-env.mjs` | Temp demo DB + seed for screenshots/videos |
-| `docs/promo-voices.mjs` | EN/UR TTS voices + speech rate |
+| `docs/promo-voices.mjs` | EN/UR TTS voices + speech rate (`--lang=ur` / `ur-roman`) |
+| `docs/promo-narration.mjs` | Pick Urdu script vs Roman vs English text |
+| `docs/promo-recorder.mjs` | Live frame capture + on-screen cursor |
 | `docs/promo-scenario-utils.mjs` | Shared Playwright helpers |
 | `docs/playwright-browser.mjs` | Chromium launcher for docs/video |
 | `docs/*-promo-scenario.mjs` | Narration + UI steps per edition |
