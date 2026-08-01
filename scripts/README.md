@@ -41,7 +41,8 @@ Related helpers (not usually run alone):
 |------|------|
 | `docs/docs-demo-env.mjs` | Temp demo DB + seed for screenshots/videos |
 | `docs/promo-voices.mjs` | EN/UR TTS voices + speech rate |
-| `docs/promo-scenario-utils.mjs` | Shared Puppeteer helpers |
+| `docs/promo-scenario-utils.mjs` | Shared Playwright helpers |
+| `docs/playwright-browser.mjs` | Chromium launcher for docs/video |
 | `docs/*-promo-scenario.mjs` | Narration + UI steps per edition |
 | `docs/*-promo-config.mjs` | Scene catalog / `--list` help |
 

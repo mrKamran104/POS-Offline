@@ -23,7 +23,12 @@ import {
   resolveEditionFooterText,
 } from '../shopType.js';
 import { publicTemplateConfig, applyManagerPinToTemplate } from '../managerPin.js';
-import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
+import {
+  collectChanges,
+  collectNestedChanges,
+  withChangesMeta,
+  changesSummarySuffix,
+} from '../auditDiff.js';
 import { canAccessPage } from '../permissions.js';
 
 export function registerSettingsRoutes(app, {

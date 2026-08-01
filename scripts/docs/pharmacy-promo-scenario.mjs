@@ -3,7 +3,7 @@
  * Scene list / enable-disable: scripts/docs/pharmacy-promo-config.mjs
  * Voices: scripts/docs/promo-voices.mjs
  */
-import { ensurePosWithItem, go } from './promo-scenario-utils.mjs';
+import { ensurePosWithItem, go, pressKeyWithCursor } from './promo-scenario-utils.mjs';
 
 const POS_DEMO_SEARCH = 'Panadol';
 
@@ -99,7 +99,7 @@ export function getPharmacyPromoSteps(lang = 'en') {
       async run(page, ctx) {
         await ctx.ensureAuth(page);
         await ensurePosWithItem(page, ctx, POS_DEMO_SEARCH);
-        await page.keyboard.press('F9');
+        await pressKeyWithCursor(page, ctx, 'F9');
         await ctx.sleep(2000);
       },
     },

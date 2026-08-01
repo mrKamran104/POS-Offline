@@ -7,13 +7,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
-import puppeteer from 'puppeteer';
 import {
-  DOC_EMAIL,
-  DOC_PASSWORD,
-  api,
   injectSession,
+  killPort,
+  killProc,
   posSearchSelector,
   seedDemoData,
   setupEdition,
@@ -21,8 +18,8 @@ import {
   spawnProc,
   waitForHealth,
   waitForUi,
-  killProc,
 } from './docs-demo-env.mjs';
+import { launchDocsBrowser } from './playwright-browser.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, '..', '..');
@@ -82,6 +79,11 @@ async function captureEdition(edition) {
 
   console.log(`\n=== Capturing ${edition.productName} ===`);
 
+  // Stale demo backend/vite from a previous run would keep an old DB on this port.
+  killPort(edition.apiPort);
+  killPort(edition.uiPort);
+  await sleep(600);
+
   const backend = spawnProc(
     'backend',
     'node',
@@ -115,13 +117,9 @@ async function captureEdition(edition) {
 
   await waitForUi(edition.uiPort);
 
-  const browser = await puppeteer.launch({
-    headless: true,
-    defaultViewport: { width: 1366, height: 900 },
-  });
+  const { browser, page } = await launchDocsBrowser();
 
   try {
-    const page = await browser.newPage();
     let authed = false;
 
     for (const shot of edition.pages) {
@@ -132,15 +130,15 @@ async function captureEdition(edition) {
         authed = true;
       }
 
-      await page.goto(url, { waitUntil: 'networkidle2', timeout: 60000 });
+      await page.goto(url, { waitUntil: 'networkidle', timeout: 60000 });
       await sleep(1200);
 
       if (shot.prep === 'posSearch') {
         const term = edition.id === 'pharmacy' ? 'Panadol' : 'Rice';
-        const search = await page.$(posSearchSelector());
-        if (search) {
+        const search = page.locator(posSearchSelector()).first();
+        if (await search.count()) {
           await search.click({ clickCount: 3 });
-          await search.type(term, { delay: 25 });
+          await search.pressSequentially(term, { delay: 25 });
           await sleep(900);
         }
       }

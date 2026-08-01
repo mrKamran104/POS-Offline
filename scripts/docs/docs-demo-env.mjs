@@ -291,13 +291,59 @@ function retailProducts() {
   ];
 }
 
+async function listProducts(edition, token) {
+  const data = await api(edition.apiPort, token, 'GET', '/api/products');
+  return Array.isArray(data) ? data : data?.items || [];
+}
+
+async function ensureProduct(edition, token, product) {
+  try {
+    return await api(edition.apiPort, token, 'POST', '/api/products', product);
+  } catch (err) {
+    const msg = String(err.message || '');
+    if (!/already exists|duplicate|400/i.test(msg)) throw err;
+    const rows = await listProducts(edition, token);
+    const sku = String(product.sku || '').toUpperCase();
+    const existing = rows.find((p) => String(p.sku || '').toUpperCase() === sku);
+    if (!existing) throw err;
+    return existing;
+  }
+}
+
+async function ensureCustomer(edition, token, customer) {
+  try {
+    return await api(edition.apiPort, token, 'POST', '/api/customers', customer);
+  } catch (err) {
+    const msg = String(err.message || '');
+    if (!/already exists|duplicate|400/i.test(msg)) throw err;
+    return null;
+  }
+}
+
+async function ensureSupplier(edition, token, supplier) {
+  try {
+    return await api(edition.apiPort, token, 'POST', '/api/suppliers', supplier);
+  } catch (err) {
+    const msg = String(err.message || '');
+    if (!/already exists|duplicate|400/i.test(msg)) throw err;
+    const data = await api(edition.apiPort, token, 'GET', '/api/suppliers');
+    const rows = Array.isArray(data) ? data : data?.items || [];
+    const phone = String(supplier.phone || '').replace(/\D/g, '');
+    const existing = rows.find(
+      (s) => String(s.phone || '').replace(/\D/g, '') === phone || s.name === supplier.name
+    );
+    if (!existing) throw err;
+    return existing;
+  }
+}
+
 export async function seedDemoData(edition, token) {
   await enableAllModules(edition, token);
 
   const products = edition.id === 'pharmacy' ? pharmacyProducts() : retailProducts();
   const createdProducts = [];
   for (const product of products) {
-    const row = await api(edition.apiPort, token, 'POST', '/api/products', product);
+    const row = await ensureProduct(edition, token, product);
     createdProducts.push(row);
   }
 
@@ -317,7 +363,7 @@ export async function seedDemoData(edition, token) {
     },
   ];
   for (const c of customers) {
-    await api(edition.apiPort, token, 'POST', '/api/customers', c);
+    await ensureCustomer(edition, token, c);
   }
 
   const suppliers = [
@@ -338,8 +384,8 @@ export async function seedDemoData(edition, token) {
   ];
   const createdSuppliers = [];
   for (const s of suppliers) {
-    const row = await api(edition.apiPort, token, 'POST', '/api/suppliers', s);
-    createdSuppliers.push(row);
+    const row = await ensureSupplier(edition, token, s);
+    if (row) createdSuppliers.push(row);
   }
 
   // Pharmacy: purchase on Augmentin (+5 strips). Retail: purchase on Cooking Oil (+10 pcs).
@@ -626,7 +672,7 @@ export async function startDemoEnvironment(edition, dataDir) {
 }
 
 export async function injectSession(page, uiBase, session) {
-  await page.goto(`${uiBase}/auth`, { waitUntil: 'networkidle2', timeout: 90000 });
+  await page.goto(`${uiBase}/auth`, { waitUntil: 'networkidle', timeout: 90000 });
   await page.evaluate(
     ({ session: s }) => {
       const user = {

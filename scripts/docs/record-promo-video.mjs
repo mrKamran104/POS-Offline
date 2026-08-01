@@ -16,7 +16,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import puppeteer from 'puppeteer';
 import { EdgeTTS } from 'edge-tts-universal';
 import ffmpegPath from 'ffmpeg-static';
 import ffprobeStatic from 'ffprobe-static';
@@ -29,6 +28,8 @@ import {
   sleep,
   startDemoEnvironment,
 } from './docs-demo-env.mjs';
+import { launchDocsBrowser } from './playwright-browser.mjs';
+import { initPromoCursor, installPromoRecorder, PROMO_FPS, recordScene } from './promo-recorder.mjs';
 import {
   PHARMACY_VIDEO_SCENES,
   defaultEnabledSceneIds as defaultPharmacyScenes,
@@ -46,8 +47,12 @@ import { getRetailPromoSteps } from './retail-promo-scenario.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.join(root, 'docs/customer/marketing');
 
-const FPS = 15;
+const FPS = PROMO_FPS;
 const VISUAL_PAD_SEC = 0.45;
+/** Very short scene blend — long crossfades are hard on the eyes. */
+const SCENE_CROSSFADE_SEC = 0.08;
+const VIEWPORT_W = 1366;
+const VIEWPORT_H = 900;
 const ffprobe = ffprobeStatic.path;
 
 const EDITIONS = {
@@ -184,16 +189,6 @@ async function synthesizeSpeech(text, outFile, voice) {
   fs.writeFileSync(outFile, buf);
 }
 
-async function captureStepFrames(page, framesDir, durationSec) {
-  fs.mkdirSync(framesDir, { recursive: true });
-  const frameCount = Math.max(1, Math.ceil(durationSec * FPS));
-  for (let i = 0; i < frameCount; i++) {
-    const file = path.join(framesDir, `frame_${String(i).padStart(5, '0')}.png`);
-    await page.screenshot({ path: file, fullPage: false, type: 'png' });
-    if (i < frameCount - 1) await sleep(1000 / FPS);
-  }
-}
-
 function encodeSilentVideo(framesDir, outFile) {
   runFfmpeg([
     '-y',
@@ -241,18 +236,49 @@ function mergeVideoAudio(videoFile, audioFile, outFile) {
   ]);
 }
 
+function segmentDurationSec(file) {
+  return audioDurationSec(file);
+}
+
 function concatSegments(segmentFiles, workDir, outFile) {
-  const listFile = path.join(workDir, 'concat-list.txt');
-  const listBody = segmentFiles.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n');
-  fs.writeFileSync(listFile, listBody);
+  if (segmentFiles.length === 1) {
+    fs.copyFileSync(segmentFiles[0], outFile);
+    return;
+  }
+
+  const fade = SCENE_CROSSFADE_SEC;
+  const durations = segmentFiles.map(segmentDurationSec);
+  const inputs = segmentFiles.flatMap((f) => ['-i', f]);
+
+  const filters = [];
+  let vIn = '[0:v]';
+  for (let i = 1; i < segmentFiles.length; i++) {
+    const vOut = i === segmentFiles.length - 1 ? '[vout]' : `[v${i}]`;
+    let offset = 0;
+    for (let j = 0; j < i; j++) offset += durations[j];
+    offset -= i * fade;
+    filters.push(
+      `${vIn}[${i}:v]xfade=transition=fade:duration=${fade}:offset=${offset.toFixed(3)}${vOut}`
+    );
+    vIn = vOut;
+  }
+
+  let aIn = '[0:a]';
+  for (let i = 1; i < segmentFiles.length; i++) {
+    const aOut = i === segmentFiles.length - 1 ? '[aout]' : `[a${i}]`;
+    filters.push(`${aIn}[${i}:a]acrossfade=d=${fade}:c1=tri:c2=tri${aOut}`);
+    aIn = aOut;
+  }
+
   runFfmpeg([
     '-y',
-    '-f',
-    'concat',
-    '-safe',
-    '0',
-    '-i',
-    listFile,
+    ...inputs,
+    '-filter_complex',
+    filters.join(';'),
+    '-map',
+    '[vout]',
+    '-map',
+    '[aout]',
     '-c:v',
     'libx264',
     '-preset',
@@ -284,30 +310,13 @@ async function renderStep(page, step, voice, ctx, workDir) {
   await synthesizeSpeech(step.text, audioFile, voice);
   const durationSec = audioDurationSec(audioFile) + VISUAL_PAD_SEC;
 
-  console.log(`  → UI:  ${step.id} (${durationSec.toFixed(1)}s)`);
-  await step.run(page, ctx);
-  await captureStepFrames(page, framesDir, durationSec);
+  console.log(`  → UI:  ${step.id} (${durationSec.toFixed(1)}s, live capture)`);
+  await recordScene(page, ctx, durationSec, () => step.run(page, ctx), framesDir);
 
   console.log(`  → Encode ${step.id}`);
   encodeSilentVideo(framesDir, silentVideo);
   mergeVideoAudio(silentVideo, audioFile, merged);
   return merged;
-}
-
-function resolveChromeExecutable() {
-  if (process.env.PUPPETEER_EXECUTABLE_PATH) return process.env.PUPPETEER_EXECUTABLE_PATH;
-  const mac = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  if (fs.existsSync(mac)) return mac;
-  return undefined;
-}
-
-async function launchBrowser() {
-  const executablePath = resolveChromeExecutable();
-  return puppeteer.launch({
-    headless: true,
-    ...(executablePath ? { executablePath } : {}),
-    defaultViewport: { width: 1366, height: 900 },
-  });
 }
 
 async function main() {
@@ -332,7 +341,8 @@ async function main() {
   console.log(`\nPayilo ${editionKey} promo video`);
   const dataDir = path.join(workDir, 'demo-data');
   const env = await startDemoEnvironment(profile.edition, dataDir);
-  const browser = await launchBrowser();
+  const { browser, page } = await launchDocsBrowser();
+  await installPromoRecorder(page, VIEWPORT_W / 2, VIEWPORT_H / 2);
 
   let authed = false;
   const ctx = {
@@ -340,15 +350,15 @@ async function main() {
     sleep,
     posSearchSelector,
     _posCartReady: false,
-    ensureAuth: async (page) => {
+    ensureAuth: async (p) => {
       if (authed) return;
-      await injectSession(page, env.uiBase, env.session);
+      await injectSession(p, env.uiBase, env.session);
       authed = true;
     },
   };
+  initPromoCursor(ctx, VIEWPORT_W / 2, VIEWPORT_H / 2);
 
   try {
-    const page = await browser.newPage();
     const segments = [];
 
     console.log(`Recording ${steps.length} scene(s): ${steps.map((s) => s.id).join(', ')}`);

@@ -41,7 +41,8 @@
     "docs:build": "node scripts/docs/build-customer-docx.mjs --screenshots",
     "docs:video": "node scripts/docs/record-promo-video.mjs --edition=pharmacy",
     "docs:video:retail": "node scripts/docs/record-promo-video.mjs --edition=retail",
-    "postinstall": "electron-builder install-app-deps"
+    "postinstall": "electron-builder install-app-deps",
+    "playwright:install": "npx playwright install chromium"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.1.14",
@@ -93,9 +94,9 @@
     "ffprobe-static": "^3.1.0",
     "globals": "^15.15.0",
     "javascript-obfuscator": "^5.5.0",
+    "playwright": "^1.62.1",
     "png2icons": "^2.0.1",
     "postcss": "^8.5.6",
-    "puppeteer": "^25.4.0",
     "sharp": "^0.35.1",
     "supertest": "^7.2.2",
     "tailwindcss": "^3.4.17",
@@ -107,7 +108,7 @@
   "build": {
     "appId": "com.payilo.pharmacy",
     "productName": "Payilo Pharmacy",
-    "copyright": "Copyright © Payilo",
+    "copyright": "Copyright © 2026 Payilo. All rights reserved.",
     "directories": {
       "output": "release",
       "buildResources": "build"

@@ -1,7 +1,7 @@
 /**
  * Payilo Retail promo video — narration + UI actions per scene.
  */
-import { ensurePosWithItem, go } from './promo-scenario-utils.mjs';
+import { ensurePosWithItem, go, pressKeyWithCursor } from './promo-scenario-utils.mjs';
 
 const POS_DEMO_SEARCH = 'Rice';
 
@@ -94,7 +94,7 @@ export function getRetailPromoSteps(lang = 'en') {
       async run(page, ctx) {
         await ctx.ensureAuth(page);
         await ensurePosWithItem(page, ctx, POS_DEMO_SEARCH);
-        await page.keyboard.press('F9');
+        await pressKeyWithCursor(page, ctx, 'F9');
         await ctx.sleep(2000);
       },
     },

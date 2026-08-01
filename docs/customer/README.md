@@ -24,8 +24,10 @@ Fill in on cover before sending:
 
 ```bash
 npm run docs:build          # screenshots + Word files
-npm run docs:screenshots    # screenshots only
+npm run docs:screenshots    # screenshots only (Playwright)
 npm run docs:word           # Word only (uses existing screenshots)
+
+If browser is missing: `npm run playwright:install` (or install Google Chrome — docs/video prefer system Chrome when present).
 ```
 
 Screenshots: `docs/customer/assets/{retail,pharmacy}/*.png`

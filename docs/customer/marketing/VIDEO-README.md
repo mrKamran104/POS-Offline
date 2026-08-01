@@ -127,7 +127,7 @@ Seed is validated against the API before recording starts.
 
 | Problem | Fix |
 |---------|-----|
-| `Could not find Chrome` | `npx puppeteer browsers install chrome` |
+| `Could not find Chrome` / browser missing | `npm run playwright:install` (or install Google Chrome) |
 | Port in use | Close old backend/vite; run again |
 | Wrong edition video | Use `docs:video` vs `docs:video:retail` |
 | No scenes selected | Check config JSON or use `--only=...` |
