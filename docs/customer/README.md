@@ -34,9 +34,9 @@ Screenshots: `docs/customer/assets/{retail,pharmacy}/*.png`
 
 **Promo videos:** see [marketing/VIDEO-README.md](./marketing/VIDEO-README.md)
 
-- Pharmacy: `npm run docs:video`
-- Retail: `npm run docs:video:retail`
-- Urdu: `--lang=ur` (script) or `--lang=ur-roman`
+- Pharmacy: `npm run docs:video` → `marketing/en/`
+- Retail: `npm run docs:video:retail` → `marketing/en/`
+- Urdu: `--lang=ur` → `marketing/ur/` · Roman: `--lang=ur-roman` → `marketing/ur-roman/`
 
 ---
 

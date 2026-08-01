@@ -9,9 +9,11 @@
  *   npm run docs:video:retail -- --skip=customers,suppliers
  *   npm run docs:video -- --list
  *
- * Output:
- *   docs/customer/marketing/Payilo-Pharmacy-Demo.mp4
- *   docs/customer/marketing/Payilo-Retail-Demo.mp4
+ * Output (by --lang):
+ *   docs/customer/marketing/en/Payilo-Pharmacy-Demo.mp4
+ *   docs/customer/marketing/ur/Payilo-Pharmacy-Demo.mp4
+ *   docs/customer/marketing/ur-roman/Payilo-Pharmacy-Demo.mp4
+ *   (same pattern for Retail)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,7 +49,12 @@ import {
 import { getRetailPromoSteps } from './retail-promo-scenario.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const outDir = path.join(root, 'docs/customer/marketing');
+const marketingRoot = path.join(root, 'docs/customer/marketing');
+
+/** Final .mp4 + build temp dirs live under marketing/{en|ur|ur-roman}/ */
+function videoOutputDir(lang) {
+  return path.join(marketingRoot, lang);
+}
 
 const FPS = PROMO_FPS;
 const VISUAL_PAD_SEC = 0.45;
@@ -111,7 +118,7 @@ function parseArgs() {
       .filter(Boolean)
   );
 
-  const defaultConfigPath = path.join(outDir, profile.defaultConfig);
+  const defaultConfigPath = path.join(marketingRoot, profile.defaultConfig);
   let configPath = null;
   if (configArg) {
     configPath = path.resolve(root, configArg.split('=').slice(1).join('='));
@@ -328,15 +335,16 @@ async function main() {
   const allSteps = profile.getSteps(lang);
   const steps = filterSteps(allSteps, profile, { skip, only, configPath });
 
-  const workDir = path.join(outDir, profile.workDirName);
-  const finalMp4 = path.join(outDir, profile.outputFile);
+  const videoOutDir = videoOutputDir(lang);
+  const workDir = path.join(videoOutDir, profile.workDirName);
+  const finalMp4 = path.join(videoOutDir, profile.outputFile);
 
   if (!steps.length) {
     console.error(`No scenes selected. Edit ${profile.defaultConfig} or use --only=...`);
     process.exit(1);
   }
 
-  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(videoOutDir, { recursive: true });
   fs.rmSync(workDir, { recursive: true, force: true });
   fs.mkdirSync(workDir, { recursive: true });
 

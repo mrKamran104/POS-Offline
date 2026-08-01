@@ -2,12 +2,20 @@
 
 Automated demo videos: app screens + English/Urdu voice-over.
 
-| Edition | Command | Output |
-|---------|---------|--------|
-| **Pharmacy** | `npm run docs:video` | `Payilo-Pharmacy-Demo.mp4` |
-| **Retail** | `npm run docs:video:retail` | `Payilo-Retail-Demo.mp4` |
+| Edition | Command | Output folder |
+|---------|---------|---------------|
+| **Pharmacy** | `npm run docs:video` | `marketing/en/` (default) |
+| **Retail** | `npm run docs:video:retail` | `marketing/en/` (default) |
 
-All files live in this folder: `docs/customer/marketing/`
+Final files: `Payilo-Pharmacy-Demo.mp4` and `Payilo-Retail-Demo.mp4` inside the language folder.
+
+| `--lang` | Output folder |
+|----------|---------------|
+| (default / `en`) | `docs/customer/marketing/en/` |
+| `ur` | `docs/customer/marketing/ur/` |
+| `ur-roman` | `docs/customer/marketing/ur-roman/` |
+
+Shared config + this guide stay in `docs/customer/marketing/`.
 
 ---
 
@@ -142,10 +150,10 @@ Seed is validated against the API before recording starts.
 | Wrong edition video | Use `docs:video` vs `docs:video:retail` |
 | No scenes selected | Check config JSON or use `--only=...` |
 
-Temp build folders (safe to delete):
+Temp build folders (safe to delete, inside each language folder):
 
-- `.video-build-pharmacy/`
-- `.video-build-retail/`
+- `en/.video-build-pharmacy/`, `en/.video-build-retail/`
+- `ur/.video-build-pharmacy/`, … same for `ur-roman/`
 
 ---
 

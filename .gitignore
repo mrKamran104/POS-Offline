@@ -48,6 +48,7 @@ docs/customer/assets/**/.capture-data/
 
 # Promo video temp build (npm run docs:video / docs:video:retail)
 docs/customer/marketing/.video-build*/
+docs/customer/marketing/*/.video-build*/
 
 # SQLite auto-backups from schema migrations (any folder)
 **/*.backup-pre-v*

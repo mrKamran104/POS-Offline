@@ -8,7 +8,7 @@
 // English: en-US-JennyNeural
 export const VOICES = {
   en: 'en-US-JennyNeural',
-  ur: 'ur-PK-AsadNeural',
+  ur: 'ur-IN-GulNeural',
 };
 
 /** Speech rate passed to edge-tts-universal (e.g. '-8%' = slightly slower). */

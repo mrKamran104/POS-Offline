@@ -37,7 +37,7 @@ Scripts are grouped by purpose. Prefer **npm run …** commands from the project
 | `npm run docs:video:retail` | `docs/record-promo-video.mjs --edition=retail` |
 | `npm run playwright:install` | Playwright Chromium (only if system Chrome missing) |
 
-Urdu video: `--lang=ur` (Urdu script) or `--lang=ur-roman` — see [VIDEO-README.md](../docs/customer/marketing/VIDEO-README.md).
+Urdu video: `--lang=ur` → `marketing/ur/` · `--lang=ur-roman` → `marketing/ur-roman/` · English → `marketing/en/` — see [VIDEO-README.md](../docs/customer/marketing/VIDEO-README.md).
 
 Related helpers (not usually run alone):
 
