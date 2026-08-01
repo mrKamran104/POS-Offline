@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Payilo — Promo Flyer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Source+Sans+3:wght@400;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --navy: #0b1c33;
+        --teal: #0f766e;
+        --mint: #5eead4;
+        --orange: #ea7a3a;
+        --ink: #0f172a;
+        --muted: #64748b;
+        --paper: #f8fafc;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family: 'Source Sans 3', system-ui, sans-serif;
+        background: #334155;
+        color: var(--ink);
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+      }
+
+      .sheet {
+        width: 210mm;
+        min-height: 297mm;
+        background: var(--paper);
+        display: grid;
+        grid-template-rows: 1.15fr 0.85fr;
+        overflow: hidden;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+      }
+
+      .hero {
+        position: relative;
+        background:
+          radial-gradient(ellipse 90% 70% at 70% 20%, rgba(14, 116, 144, 0.55), transparent 55%),
+          radial-gradient(ellipse 70% 60% at 15% 80%, rgba(234, 122, 58, 0.28), transparent 50%),
+          linear-gradient(165deg, #071526 0%, #0b2a3d 42%, #0f4c4a 100%);
+        color: #fff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 28mm 18mm 22mm;
+      }
+
+      .hero::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background-image: url('PayiloLogo_1.png');
+        background-repeat: no-repeat;
+        background-position: center 38%;
+        background-size: 52%;
+        opacity: 0.1;
+        pointer-events: none;
+      }
+
+      .logo {
+        width: 92px;
+        height: auto;
+        margin-bottom: 18px;
+        position: relative;
+        z-index: 1;
+        filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.35));
+      }
+
+      .brand {
+        font-family: Sora, sans-serif;
+        font-weight: 700;
+        font-size: 54px;
+        letter-spacing: 0.14em;
+        line-height: 1;
+        position: relative;
+        z-index: 1;
+      }
+
+      .headline {
+        font-family: Sora, sans-serif;
+        font-weight: 600;
+        font-size: 26px;
+        margin-top: 22px;
+        letter-spacing: -0.02em;
+        position: relative;
+        z-index: 1;
+      }
+
+      .sub {
+        margin-top: 12px;
+        max-width: 28ch;
+        font-size: 16px;
+        line-height: 1.45;
+        color: rgba(255, 255, 255, 0.82);
+        position: relative;
+        z-index: 1;
+      }
+
+      .cta {
+        margin-top: 28px;
+        font-family: Sora, sans-serif;
+        font-weight: 600;
+        font-size: 15px;
+        letter-spacing: 0.04em;
+        color: var(--mint);
+        text-decoration: none;
+        border-bottom: 1px solid rgba(94, 234, 212, 0.5);
+        padding-bottom: 2px;
+        position: relative;
+        z-index: 1;
+      }
+
+      .body {
+        padding: 16mm 18mm 14mm;
+        display: grid;
+        grid-template-rows: auto auto 1fr auto;
+        gap: 14mm;
+      }
+
+      .editions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10mm;
+      }
+
+      .editions h2 {
+        font-family: Sora, sans-serif;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--teal);
+        margin-bottom: 6px;
+      }
+
+      .editions p {
+        font-size: 14px;
+        line-height: 1.4;
+        color: var(--muted);
+      }
+
+      .benefits {
+        list-style: none;
+        display: grid;
+        gap: 8px;
+      }
+
+      .benefits li {
+        font-size: 15px;
+        line-height: 1.35;
+        padding-left: 18px;
+        position: relative;
+      }
+
+      .benefits li::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 0.55em;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--orange);
+      }
+
+      .shot {
+        width: 100%;
+        max-height: 58mm;
+        object-fit: cover;
+        object-position: top;
+        border-radius: 2px;
+      }
+
+      .foot {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        border-top: 1px solid #e2e8f0;
+        padding-top: 8mm;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .foot strong {
+        color: var(--navy);
+        font-family: Sora, sans-serif;
+        font-weight: 600;
+      }
+
+      .print-hint {
+        position: fixed;
+        bottom: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #0f172a;
+        color: #fff;
+        font-size: 13px;
+        padding: 10px 16px;
+        border-radius: 999px;
+        z-index: 20;
+      }
+
+      @media print {
+        body {
+          background: none;
+          padding: 0;
+          display: block;
+        }
+        .sheet {
+          box-shadow: none;
+          width: 210mm;
+          min-height: 297mm;
+        }
+        .print-hint {
+          display: none;
+        }
+        @page {
+          size: A4;
+          margin: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <p class="print-hint">Print → Save as PDF (A4) · Edit WhatsApp number below before sharing</p>
+    <article class="sheet">
+      <section class="hero">
+        <img class="logo" src="PayiloLogo_1.png" alt="Payilo" />
+        <div class="brand">PAYILO</div>
+        <h1 class="headline">Smart billing for every shop</h1>
+        <p class="sub">
+          Offline desktop POS for retail counters and medical stores — install once, bill every day.
+        </p>
+        <a class="cta" href="https://payilo.vercel.app/">payilo.vercel.app</a>
+      </section>
+
+      <section class="body">
+        <div class="editions">
+          <div>
+            <h2>Payilo Retail</h2>
+            <p>Shops &amp; general stores — fast billing, stock, credit, and daily reports.</p>
+          </div>
+          <div>
+            <h2>Payilo Pharmacy</h2>
+            <p>Medical stores — batch, expiry, Strip/Tab sales, and salt search.</p>
+          </div>
+        </div>
+
+        <ul class="benefits">
+          <li>Counter billing with barcode scanner &amp; thermal receipt</li>
+          <li>Stock, purchases, day close, and profit reports</li>
+          <li>Works offline on your shop PC — license activated for you</li>
+        </ul>
+
+        <img class="shot" src="pos-preview.png" alt="Payilo POS screen" />
+
+        <footer class="foot">
+          <span><strong>WhatsApp:</strong> ________________</span>
+          <span>payilo.vercel.app</span>
+        </footer>
+      </section>
+    </article>
+  </body>
+</html>
