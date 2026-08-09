@@ -67,11 +67,13 @@ interface POSContextType {
     items: PurchaseItem[];
     subtotal: number;
     discount: number;
+    tax?: number;
     total: number;
     notes?: string;
     paidAmount?: number;
     dueDate?: string;
     payMethod?: string;
+    purchaseOrderId?: string;
   }) => Promise<{ purchaseNumber: string; id: string }>;
   deletePurchase: (id: string) => Promise<void>;
   /** Full reload of core + any already-loaded lazy sets */
@@ -611,11 +613,13 @@ export function POSProvider({ children }: { children: ReactNode }) {
     items: PurchaseItem[];
     subtotal: number;
     discount: number;
+    tax?: number;
     total: number;
     notes?: string;
     paidAmount?: number;
     dueDate?: string;
     payMethod?: string;
+    purchaseOrderId?: string;
   }): Promise<{ purchaseNumber: string; id: string }> => {
     setSyncStatus('saving');
     setSyncMessage('Saving purchase…');

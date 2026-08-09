@@ -44,14 +44,13 @@ import {
   Loader2,
   Truck,
   Users,
-  Minus,
-  Plus,
   PackagePlus,
   RotateCcw,
   ArrowLeft,
   Eye,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
@@ -67,19 +66,27 @@ import {
   PurchaseReturnsPanel,
   PurchaseReturnDialog,
 } from '@/components/purchases/PurchaseReturnsPanel';
+import { PurchaseOrdersPanel } from '@/components/purchases/PurchaseOrdersPanel';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { resolveDiscountAmount, discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
+import { lineExclusiveTax } from '@/lib/tax';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { buildSimpleA4TableHtml } from '@/lib/print';
 import { StockInsightsPanel } from '@/components/stock/StockInsightsPanel';
 import type { PurchaseSuggestion, StockInsights } from '@/lib/stockInsights';
-import { Product, Purchase, PurchaseItem } from '@/types/pos';
+import { Product, Purchase, PurchaseItem, PurchaseOrder } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { formatProductStockLabel, looseQtyInputTitle, usesLooseQtyColumn } from '@/lib/looseStock';
+import { applyQtyAdjustKey } from '@/lib/qtyKeyboard';
+import {
+  parseDecimalTyping,
+  roundDecimal,
+  sanitizeDecimalTyping,
+} from '@/lib/decimalTyping';
 import { LooseTableHead } from '@/components/UnitQtyColumnHeaders';
 import { getEditionShopFallback } from '@/lib/branding';
 
@@ -105,6 +112,20 @@ function lineBillAmount(
   let amt = recv * trade;
   if (pack > 1 && loose > 0) amt += loose * (trade / pack);
   return Math.round(amt * 1000) / 1000;
+}
+
+function withLineTax<T extends Pick<Line, 'taxRatePercent' | 'tax'> & { total: number }>(
+  line: T,
+  opts?: { keepExplicitTax?: boolean }
+): T {
+  const rate = Math.max(0, Math.min(100, Number(line.taxRatePercent) || 0));
+  const tax =
+    rate > 0
+      ? lineExclusiveTax(line.total, rate)
+      : opts?.keepExplicitTax
+        ? lineExclusiveTax(line.total, 0, line.tax)
+        : 0;
+  return { ...line, taxRatePercent: rate > 0 ? rate : undefined, tax };
 }
 
 function Field({
@@ -146,10 +167,16 @@ export default function Purchases() {
 
   const urlWantsReturn =
     searchParams.get('return') === '1' || searchParams.get('tab') === 'returns';
+  const urlWantsOrders =
+    searchParams.get('po') === '1' || searchParams.get('tab') === 'orders';
 
   const [returnMode, setReturnMode] = useState(
     () => (urlWantsReturn && showReturns) || (!showStockIn && showReturns)
   );
+  const [poMode, setPoMode] = useState(() => urlWantsOrders && showStockIn);
+  const [poCreateOpen, setPoCreateOpen] = useState(false);
+  const [poSeedSuggestions, setPoSeedSuggestions] = useState<PurchaseSuggestion[] | undefined>();
+  const [receivingPoId, setReceivingPoId] = useState<string | null>(null);
   const [returnPurchase, setReturnPurchase] = useState<Purchase | null>(null);
   const returnPurchaseIdRef = useRef<string | null>(null);
   const [createReturnOpen, setCreateReturnOpen] = useState(false);
@@ -182,8 +209,29 @@ export default function Purchases() {
     next.delete('return');
     next.delete('purchase');
     next.delete('tab');
+    next.delete('po');
     setSearchParams(next, { replace: true });
   }, [searchParams, setSearchParams]);
+
+  const setOrdersQuery = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', 'orders');
+    next.delete('return');
+    next.delete('purchase');
+    next.delete('po');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const startOrders = useCallback(() => {
+    setReturnMode(false);
+    setPoMode(true);
+    setOrdersQuery();
+  }, [setOrdersQuery]);
+
+  const backToPurchasesFromPo = useCallback(() => {
+    setPoMode(false);
+    clearReturnQuery();
+  }, [clearReturnQuery]);
 
   const setReturnQuery = useCallback(
     (purchaseId?: string | null) => {
@@ -218,8 +266,16 @@ export default function Purchases() {
     clearReturnQuery();
   }, [clearReturnQuery]);
 
-  // Sync return mode from URL / permission-only returns access
+  // Sync return / orders mode from URL / permission-only returns access
   useEffect(() => {
+    const wantOrders = searchParams.get('po') === '1' || searchParams.get('tab') === 'orders';
+    if (wantOrders && showStockIn) {
+      setPoMode(true);
+      setReturnMode(false);
+      return;
+    }
+    if (!wantOrders) setPoMode(false);
+
     if (!showReturns) {
       if (returnMode) {
         setReturnMode(false);
@@ -237,6 +293,7 @@ export default function Purchases() {
     if (!wantReturn) return;
 
     setReturnMode(true);
+    setPoMode(false);
 
     const purchaseId = searchParams.get('purchase');
     if (!purchaseId) {
@@ -269,6 +326,8 @@ export default function Purchases() {
   const [lines, setLines] = useState<Line[]>([]);
   const [discount, setDiscount] = useState('0');
   const [paidAmount, setPaidAmount] = useState('');
+  /** Draft strings for decimal inputs (trade / tax) so "9." typing works. */
+  const [lineDecDraft, setLineDecDraft] = useState<Record<string, string>>({});
   const [payMethod, setPayMethod] = useState<'cash' | 'card' | 'bank'>('cash');
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
@@ -313,10 +372,14 @@ export default function Purchases() {
 
   const subtotal = useMemo(() => lines.reduce((sum, l) => sum + lineBillAmount(l), 0), [lines]);
   const showLooseCol = usesLooseQtyColumn(lines);
-  const purchaseItemColSpan = (showBatchExpiry ? 11 : 9) - (showLooseCol ? 0 : 1);
+  const purchaseItemColSpan = (showBatchExpiry ? 12 : 10) - (showLooseCol ? 0 : 1);
   const discountInput = Math.max(0, parseFloat(discount) || 0);
   const discountNum = resolveDiscountAmount(subtotal, discountInput, discountMode);
-  const total = Math.max(0, subtotal - discountNum);
+  const taxAmount = useMemo(
+    () => Math.round(lines.reduce((sum, l) => sum + (Number(l.tax) || 0), 0) * 100) / 100,
+    [lines]
+  );
+  const total = Math.max(0, Math.round((subtotal - discountNum + taxAmount) * 100) / 100);
   const historyPageCount = Math.max(1, Math.ceil(historyTotal / HISTORY_PAGE_SIZE));
 
   const historyRange = useMemo(() => {
@@ -467,7 +530,7 @@ export default function Purchases() {
               quantity: l.quantity + qty,
               receivedQty: (l.receivedQty ?? l.quantity) + qty,
             };
-            return { ...next, total: lineBillAmount(next) };
+            return withLineTax({ ...next, total: lineBillAmount(next) });
           });
         }
         const draft: Line = {
@@ -480,6 +543,8 @@ export default function Purchases() {
           looseQty: 0,
           tradePrice,
           total: 0,
+          taxRatePercent: undefined,
+          tax: 0,
           batchNo,
           expiryDate,
           // Never auto-check Update TP when cost is redacted/unknown — that would wipe master TP to 0.
@@ -490,7 +555,7 @@ export default function Purchases() {
           currentLooseQty: product.looseQty ?? 0,
         };
         draft.total = lineBillAmount(draft);
-        return [...prev, draft];
+        return [...prev, withLineTax(draft)];
       });
       setSearchTerm('');
       setTimeout(() => searchRef.current?.focus(), 40);
@@ -579,7 +644,11 @@ export default function Purchases() {
           if (prevRecv === l.quantity) next.receivedQty = patch.quantity;
         }
         next.total = lineBillAmount(next);
-        return next;
+        // Qty/trade change → recompute from rate; explicit tax patch keeps amount.
+        if (patch.tax != null && patch.taxRatePercent === undefined) {
+          return withLineTax({ ...next, taxRatePercent: undefined }, { keepExplicitTax: true });
+        }
+        return withLineTax(next);
       })
     );
   };
@@ -599,6 +668,7 @@ export default function Purchases() {
     setNotes('');
     setSearchTerm('');
     setProductMatches([]);
+    setReceivingPoId(null);
     setTimeout(() => searchRef.current?.focus(), 40);
   };
 
@@ -606,6 +676,79 @@ export default function Purchases() {
     resetCreateForm();
     setCreateOpen(true);
   };
+
+  const receiveFromPo = useCallback(
+    async (po: PurchaseOrder) => {
+      if (!can('purchases.create')) {
+        toast({ title: 'Permission denied', variant: 'destructive' });
+        return;
+      }
+      try {
+        const rem = (await api.getPurchaseOrderRemaining(po.id)) as {
+          id: string;
+          supplierId: string;
+          supplierName: string;
+          items: PurchaseItem[];
+        };
+        if (!rem.items?.length) {
+          toast({ title: 'Nothing left to receive', variant: 'destructive' });
+          return;
+        }
+        setPoMode(false);
+        clearReturnQuery();
+        resetCreateForm();
+        setReceivingPoId(rem.id);
+        setSupplierId(rem.supplierId || '');
+        const nextLines: Line[] = [];
+        for (const it of rem.items) {
+          let product: Product | null = null;
+          try {
+            product = (await api.getProduct(it.productId)) as Product;
+            if (product) mergeProducts([product]);
+          } catch {
+            product = null;
+          }
+          const qty = Math.max(1, Number(it.quantity) || 1);
+          const tradePrice = Number(it.tradePrice) || 0;
+          const draft: Line = {
+            key: newKey(),
+            productId: it.productId,
+            productName: it.productName,
+            sku: it.sku,
+            quantity: qty,
+            receivedQty: qty,
+            looseQty: 0,
+            tradePrice,
+            total: 0,
+            taxRatePercent: it.taxRatePercent,
+            tax: 0,
+            batchNo: product?.batchNo || '',
+            expiryDate: product?.expiryDate || null,
+            updateTradePrice: false,
+            unit: product?.unit,
+            unitsPerPack: it.unitsPerPack || product?.unitsPerPack,
+            currentStock: product?.stock ?? 0,
+            currentLooseQty: product?.looseQty ?? 0,
+          };
+          draft.total = lineBillAmount(draft);
+          nextLines.push(withLineTax(draft));
+        }
+        setLines(nextLines);
+        setCreateOpen(true);
+        toast({
+          title: `Receiving ${po.poNumber}`,
+          description: `${nextLines.length} line(s) · edit qty/batch then save`,
+        });
+      } catch (err) {
+        toast({
+          title: 'Could not load PO remaining',
+          description: getErrorMessage(err),
+          variant: 'destructive',
+        });
+      }
+    },
+    [can, toast, mergeProducts, clearReturnQuery]
+  );
 
   const handleNew = () => {
     resetCreateForm();
@@ -706,6 +849,8 @@ export default function Purchases() {
           looseQty,
           tradePrice,
           total: lineTotal,
+          taxRatePercent: lineTaxRate,
+          tax: lineTax,
           batchNo,
           expiryDate,
           updateTradePrice,
@@ -718,6 +863,8 @@ export default function Purchases() {
           looseQty: Math.max(0, Number(looseQty) || 0) || undefined,
           tradePrice,
           total: lineTotal,
+          taxRatePercent: Number(lineTaxRate) > 0 ? Number(lineTaxRate) : undefined,
+          tax: Number(lineTax) || 0,
           batchNo: batchNo || undefined,
           expiryDate: expiryDate || null,
           updateTradePrice:
@@ -751,11 +898,13 @@ export default function Purchases() {
         items,
         subtotal,
         discount: discountNum,
+        tax: taxAmount,
         total,
         paidAmount: paid,
         payMethod: paid > 0.001 ? payMethod : undefined,
         dueDate: dueDate.trim() || undefined,
         notes: notes.trim() || undefined,
+        purchaseOrderId: receivingPoId || undefined,
       });
 
       resetCreateForm();
@@ -763,7 +912,9 @@ export default function Purchases() {
       void loadHistory();
       toast({
         title: `Saved ${result.purchaseNumber}`,
-        description: `Stock updated · ${formatMoney(total)}`,
+        description: receivingPoId
+          ? `Stock updated from PO · ${formatMoney(total)}`
+          : `Stock updated · ${formatMoney(total)}`,
       });
     } catch (error: unknown) {
       toast({
@@ -816,15 +967,17 @@ export default function Purchases() {
           { key: 'item', label: 'Item' },
           { key: 'qty', label: 'Received', align: 'center' },
           { key: 'trade', label: 'Trade', align: 'right' },
+          { key: 'tax', label: 'Tax', align: 'right' },
           { key: 'amt', label: 'Amount', align: 'right' },
         ],
         rows: p.items.map((item) => ({
           item: item.productName,
           qty:
             (Number(item.looseQty) || 0) > 0
-              ? `${item.receivedQty ?? item.quantity} Str + ${item.looseQty} Tab`
+              ? `${item.receivedQty ?? item.quantity} Pack + ${item.looseQty} Loose`
               : String(item.receivedQty ?? item.quantity),
           trade: formatMoney(item.tradePrice),
+          tax: (Number(item.tax) || 0) > 0 ? formatMoney(item.tax) : '—',
           amt: formatMoney(item.total),
         })),
         footerNote: `Subtotal ${formatMoney(p.subtotal)} · ${
@@ -834,6 +987,8 @@ export default function Purchases() {
                 discountPercentOfSubtotal(p.discount, p.subtotal)
               )} ${formatMoney(p.discount)} · `
             : ''
+        }${
+          (Number(p.tax) || 0) > 0 ? `Tax ${formatMoney(p.tax)} · ` : ''
         }Total ${formatMoney(p.total)} · Paid ${formatMoney(paid)} · Balance ${formatMoney(balance)}${p.dueDate ? ` · Due ${formatDate(p.dueDate, 'short')}` : ''}${p.notes ? ` · ${p.notes}` : ''}`,
       })
     );
@@ -876,6 +1031,50 @@ export default function Purchases() {
     dayClosed,
     showBatchExpiry,
   ]);
+
+  if (poMode && showStockIn) {
+    return (
+      <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
+        <PageTitleBar
+          title="Purchase Orders"
+          icon={ClipboardList}
+          subtitle="Order from supplier · Receive into stock when goods arrive"
+          actions={
+            <>
+              {can('purchaseOrders.create') && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8"
+                  onClick={() => setPoCreateOpen(true)}
+                >
+                  <ClipboardList className="h-3.5 w-3.5 mr-1" />
+                  New PO
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8"
+                onClick={backToPurchasesFromPo}
+              >
+                <ArrowLeft className="h-3.5 w-3.5 mr-1" />
+                Back to Purchases
+              </Button>
+            </>
+          }
+        />
+        <PurchaseOrdersPanel
+          createOpen={poCreateOpen}
+          onCreateOpenChange={setPoCreateOpen}
+          seedSuggestions={poSeedSuggestions}
+          onSeedConsumed={() => setPoSeedSuggestions(undefined)}
+          onReceive={(po) => void receiveFromPo(po)}
+        />
+      </PageShell>
+    );
+  }
 
   if (returnMode && showReturns) {
     return (
@@ -959,6 +1158,12 @@ export default function Purchases() {
               <Button type="button" size="sm" className="h-8 font-bold" onClick={openNewPurchase}>
                 <PackagePlus className="h-3.5 w-3.5 mr-1" />
                 New Purchase
+              </Button>
+            )}
+            {(can('purchaseOrders.create') || can('purchases.create')) && (
+              <Button type="button" size="sm" variant="outline" className="h-8" onClick={startOrders}>
+                <ClipboardList className="h-3.5 w-3.5 mr-1" />
+                Purchase Orders
               </Button>
             )}
             {showReturns && (
@@ -1245,6 +1450,7 @@ export default function Purchases() {
                       <TableHead className="h-7 text-xs">Item</TableHead>
                       <TableHead className="h-7 text-xs text-center">Qty</TableHead>
                       <TableHead className="h-7 text-xs text-right">Trade</TableHead>
+                      <TableHead className="h-7 text-xs text-right">Tax</TableHead>
                       <TableHead className="h-7 text-xs text-right">Amt</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -1254,11 +1460,18 @@ export default function Purchases() {
                         <TableCell className="py-1 text-xs">{item.productName}</TableCell>
                         <TableCell className="py-1 text-center tabular-nums">
                           {(Number(item.looseQty) || 0) > 0
-                            ? `${item.receivedQty ?? item.quantity} Str + ${item.looseQty} Tab`
+                            ? `${item.receivedQty ?? item.quantity} Pack + ${item.looseQty} Loose`
                             : item.receivedQty ?? item.quantity}
                         </TableCell>
                         <TableCell className="py-1 text-right tabular-nums">
                           {formatMoney(item.tradePrice)}
+                        </TableCell>
+                        <TableCell className="py-1 text-right tabular-nums text-muted-foreground">
+                          {(Number(item.tax) || 0) > 0
+                            ? `${formatMoney(item.tax)}${
+                                Number(item.taxRatePercent) > 0 ? ` (${item.taxRatePercent}%)` : ''
+                              }`
+                            : '—'}
                         </TableCell>
                         <TableCell className="py-1 text-right font-medium tabular-nums">
                           {formatMoney(item.total)}
@@ -1287,6 +1500,14 @@ export default function Purchases() {
                       </span>
                       <span className="font-semibold tabular-nums">
                         −{formatMoney(selectedPurchase.discount)}
+                      </span>
+                    </div>
+                  )}
+                  {(Number(selectedPurchase.tax) || 0) > 0 && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">GST / tax</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatMoney(selectedPurchase.tax)}
                       </span>
                     </div>
                   )}
@@ -1355,26 +1576,49 @@ export default function Purchases() {
           className="flex h-[min(92vh,920px)] w-[min(1100px,96vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:rounded-lg"
           onPointerDownOutside={dialogSelectOutsideGuard}
           onInteractOutside={dialogSelectOutsideGuard}
+          onFocusOutside={dialogSelectOutsideGuard}
         >
           <DialogHeader className="shrink-0 space-y-1 border-b px-4 py-3 text-left">
             <DialogTitle className="flex items-center gap-2 text-base">
               <PackagePlus className="h-4 w-4" />
-              New Purchase
+              {receivingPoId ? 'Receive against PO' : 'New Purchase'}
             </DialogTitle>
             <DialogDescription>
-              Buy stock · F2 item search · F8 clear · F9 save. Long lists scroll inside the dialog.
+              {receivingPoId
+                ? 'Qty / batch / expiry from supplier delivery · save to update stock and PO status.'
+                : 'Buy stock · F2 item search · F8 clear · F9 save. Long lists scroll inside the dialog.'}
             </DialogDescription>
           </DialogHeader>
           <DialogSelectPortal className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
-            {can('purchases.create') && (
-              <StockInsightsPanel
-                data={stockInsights}
-                loading={stockInsightsLoading}
-                mode="purchase"
-                layout="compact"
-                onAddSuggestion={(s) => void handleAddSuggestion(s)}
-                className="shrink-0"
-              />
+            {can('purchases.create') && !receivingPoId && (
+              <div className="flex flex-wrap items-start gap-2 shrink-0">
+                <StockInsightsPanel
+                  data={stockInsights}
+                  loading={stockInsightsLoading}
+                  mode="purchase"
+                  layout="compact"
+                  onAddSuggestion={(s) => void handleAddSuggestion(s)}
+                  className="min-w-0 flex-1"
+                />
+                {can('purchaseOrders.create') &&
+                  (stockInsights?.purchaseSuggestions?.length || 0) > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-8 shrink-0"
+                      onClick={() => {
+                        setCreateOpen(false);
+                        setPoSeedSuggestions(stockInsights?.purchaseSuggestions || []);
+                        setPoCreateOpen(true);
+                        startOrders();
+                      }}
+                    >
+                      <ClipboardList className="h-3.5 w-3.5 mr-1" />
+                      Create PO from suggestions
+                    </Button>
+                  )}
+              </div>
             )}
 
             <SectionPanel
@@ -1393,6 +1637,7 @@ export default function Purchases() {
                 <Field label="Supplier" className="col-span-2 md:col-span-1 relative z-[600]">
                   <Select
                     value={supplierId || '__walkin__'}
+                    disabled={!!receivingPoId}
                     onValueChange={(v) => {
                       if (v === '__walkin__') {
                         setSupplierId('');
@@ -1406,7 +1651,7 @@ export default function Purchases() {
                     <SelectTrigger className="h-9">
                       <SelectValue placeholder="Select supplier" />
                     </SelectTrigger>
-                    <SelectContent position="popper" className="z-[300] max-h-72">
+                    <SelectContent position="popper" className="max-h-72">
                       {supplierOptions.map((opt) => (
                         <SelectItem key={opt.value} value={opt.value}>
                           {opt.label}
@@ -1430,13 +1675,12 @@ export default function Purchases() {
                   className={`relative ${supplierId ? 'col-span-1' : 'col-span-1'}`}
                 >
                   <Input
-                    type="number"
-                    min={0}
-                    max={discountMode === 'percent' ? 100 : undefined}
-                    step="0.01"
+                    type="text"
+                    inputMode="decimal"
                     value={discount}
-                    onChange={(e) => setDiscount(e.target.value)}
-                    className="h-9"
+                    onChange={(e) => setDiscount(sanitizeDecimalTyping(e.target.value))}
+                    className="no-spinner h-9"
+                    placeholder="0.00"
                     disabled={!can('discount.apply')}
                   />
                   {can('discount.apply') && discountMode === 'percent' && discountNum > 0 ? (
@@ -1447,13 +1691,12 @@ export default function Purchases() {
                 </Field>
                 <Field label="Paid amount">
                   <Input
-                    type="number"
-                    min={0}
-                    step="0.01"
+                    type="text"
+                    inputMode="decimal"
                     value={paidAmount}
-                    onChange={(e) => setPaidAmount(e.target.value)}
-                    placeholder={supplierId ? '0 (credit / unpaid)' : String(total || 0)}
-                    className="h-9"
+                    onChange={(e) => setPaidAmount(sanitizeDecimalTyping(e.target.value))}
+                    placeholder={supplierId ? '0.00 (credit / unpaid)' : '0.00'}
+                    className="no-spinner h-9"
                   />
                 </Field>
                 <Field label="Pay method" className="relative z-[600]">
@@ -1468,7 +1711,7 @@ export default function Purchases() {
                     <SelectTrigger className="h-9">
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent position="popper" className="z-[300]">
+                    <SelectContent position="popper">
                       <SelectItem value="cash">Cash</SelectItem>
                       <SelectItem value="card">Card</SelectItem>
                       <SelectItem value="bank">Bank</SelectItem>
@@ -1550,7 +1793,8 @@ export default function Purchases() {
                           ? discountInput
                           : discountPercentOfSubtotal(discountNum, subtotal)
                       )} −${formatMoney(discountNum)}`
-                    : ''}{' '}
+                    : ''}
+                  {taxAmount > 0 ? ` · Tax ${formatMoney(taxAmount)}` : ''}{' '}
                   · Total {formatMoney(total)}
                 </span>
               </div>
@@ -1566,6 +1810,9 @@ export default function Purchases() {
                         <LooseTableHead className="w-20" />
                       )}
                       <TableHead className="h-8 text-xs text-right w-28">Trade</TableHead>
+                      <TableHead className="h-8 text-xs text-right w-20" title="GST % from supplier invoice">
+                        Tax%
+                      </TableHead>
                       {showBatchExpiry && (
                         <>
                           <TableHead className="h-8 text-xs w-28">Batch</TableHead>
@@ -1603,68 +1850,62 @@ export default function Purchases() {
                             </div>
                           </TableCell>
                           <TableCell className="py-1.5">
-                            <div className="flex items-center justify-center gap-0.5">
-                              <Button
-                                type="button"
-                                size="icon"
-                                variant="outline"
-                                className="h-7 w-7"
-                                onClick={() =>
-                                  updateLine(line.key, {
-                                    quantity: Math.max(1, line.quantity - 1),
-                                  })
-                                }
-                              >
-                                <Minus className="h-3 w-3" />
-                              </Button>
-                              <Input
-                                type="number"
-                                min={1}
-                                value={line.quantity}
-                                onChange={(e) =>
-                                  updateLine(line.key, {
-                                    quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
-                                  })
-                                }
-                                className="h-7 w-14 text-center px-1"
-                              />
-                              <Button
-                                type="button"
-                                size="icon"
-                                variant="outline"
-                                className="h-7 w-7"
-                                onClick={() => updateLine(line.key, { quantity: line.quantity + 1 })}
-                              >
-                                <Plus className="h-3 w-3" />
-                              </Button>
-                            </div>
+                            <Input
+                              type="text"
+                              inputMode="numeric"
+                              value={line.quantity}
+                              onChange={(e) =>
+                                updateLine(line.key, {
+                                  quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
+                                })
+                              }
+                              onKeyDown={(e) => {
+                                const next = applyQtyAdjustKey(e, line.quantity, { min: 1, step: 1 });
+                                if (next != null) updateLine(line.key, { quantity: next });
+                              }}
+                              className="no-spinner h-7 w-14 text-center px-1 tabular-nums"
+                              title="Qty — +/− to step"
+                            />
                           </TableCell>
                           <TableCell className="py-1.5">
                             <Input
-                              type="number"
-                              min={0}
+                              type="text"
+                              inputMode="numeric"
                               value={line.receivedQty ?? line.quantity}
                               onChange={(e) =>
                                 updateLine(line.key, {
                                   receivedQty: Math.max(0, parseInt(e.target.value, 10) || 0),
                                 })
                               }
-                              className="h-7 w-16 text-center px-1 mx-auto"
+                              onKeyDown={(e) => {
+                                const cur = line.receivedQty ?? line.quantity;
+                                const next = applyQtyAdjustKey(e, cur, { min: 0, step: 1 });
+                                if (next != null) updateLine(line.key, { receivedQty: next });
+                              }}
+                              className="no-spinner h-7 w-16 text-center px-1 mx-auto"
+                              title="Received — +/− to step"
                             />
                           </TableCell>
                           {showLooseCol && (
                           <TableCell className="py-1.5">
                             {(Number(line.unitsPerPack) || 0) > 1 ? (
                               <Input
-                                type="number"
-                                min={0}
+                                type="text"
+                                inputMode="numeric"
                                 value={line.looseQty ?? 0}
                                 onChange={(e) =>
                                   updateLine(line.key, {
                                     looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
                                   })
                                 }
-                                className="h-7 w-14 text-center px-1 mx-auto"
+                                onKeyDown={(e) => {
+                                  const next = applyQtyAdjustKey(e, line.looseQty ?? 0, {
+                                    min: 0,
+                                    step: 1,
+                                  });
+                                  if (next != null) updateLine(line.key, { looseQty: next });
+                                }}
+                                className="no-spinner h-7 w-14 text-center px-1 mx-auto"
                                 title={looseQtyInputTitle('receive')}
                               />
                             ) : (
@@ -1674,17 +1915,106 @@ export default function Purchases() {
                           )}
                           <TableCell className="py-1.5">
                             <Input
-                              type="number"
-                              min={0}
-                              step="0.01"
-                              value={line.tradePrice}
-                              onChange={(e) =>
-                                updateLine(line.key, {
-                                  tradePrice: Math.max(0, parseFloat(e.target.value) || 0),
+                              type="text"
+                              inputMode="decimal"
+                              value={
+                                lineDecDraft[`tp:${line.key}`] != null
+                                  ? lineDecDraft[`tp:${line.key}`]
+                                  : line.tradePrice
+                                    ? roundDecimal(line.tradePrice).toFixed(2)
+                                    : ''
+                              }
+                              onFocus={(e) => {
+                                setLineDecDraft((prev) => ({
+                                  ...prev,
+                                  [`tp:${line.key}`]: line.tradePrice
+                                    ? roundDecimal(line.tradePrice).toFixed(2)
+                                    : '',
+                                }));
+                                e.target.select();
+                              }}
+                              onBlur={() =>
+                                setLineDecDraft((prev) => {
+                                  const next = { ...prev };
+                                  delete next[`tp:${line.key}`];
+                                  return next;
                                 })
                               }
-                              className="h-7 text-right"
+                              onChange={(e) => {
+                                const raw = sanitizeDecimalTyping(e.target.value);
+                                setLineDecDraft((prev) => ({
+                                  ...prev,
+                                  [`tp:${line.key}`]: raw,
+                                }));
+                                const n = parseDecimalTyping(raw);
+                                if (n != null) {
+                                  updateLine(line.key, { tradePrice: Math.max(0, n) });
+                                } else if (raw === '') {
+                                  updateLine(line.key, { tradePrice: 0 });
+                                }
+                              }}
+                              className="no-spinner h-7 text-right"
+                              placeholder="0.00"
                             />
+                          </TableCell>
+                          <TableCell className="py-1.5">
+                            <Input
+                              type="text"
+                              inputMode="decimal"
+                              value={
+                                lineDecDraft[`tax:${line.key}`] != null
+                                  ? lineDecDraft[`tax:${line.key}`]
+                                  : line.taxRatePercent != null && Number(line.taxRatePercent) > 0
+                                    ? roundDecimal(Number(line.taxRatePercent)).toFixed(2)
+                                    : ''
+                              }
+                              onFocus={(e) => {
+                                setLineDecDraft((prev) => ({
+                                  ...prev,
+                                  [`tax:${line.key}`]:
+                                    line.taxRatePercent != null && Number(line.taxRatePercent) > 0
+                                      ? roundDecimal(Number(line.taxRatePercent)).toFixed(2)
+                                      : '',
+                                }));
+                                e.target.select();
+                              }}
+                              onBlur={() =>
+                                setLineDecDraft((prev) => {
+                                  const next = { ...prev };
+                                  delete next[`tax:${line.key}`];
+                                  return next;
+                                })
+                              }
+                              onChange={(e) => {
+                                const raw = sanitizeDecimalTyping(e.target.value);
+                                setLineDecDraft((prev) => ({
+                                  ...prev,
+                                  [`tax:${line.key}`]: raw,
+                                }));
+                                if (raw.trim() === '') {
+                                  updateLine(line.key, { taxRatePercent: undefined, tax: 0 });
+                                  return;
+                                }
+                                const n = parseDecimalTyping(raw);
+                                if (n != null) {
+                                  updateLine(line.key, {
+                                    taxRatePercent: Math.max(0, Math.min(100, n)),
+                                  });
+                                }
+                              }}
+                              className="no-spinner h-7 w-16 text-right px-1 mx-auto"
+                              placeholder="0.00"
+                              title={
+                                (Number(line.tax) || 0) > 0
+                                  ? `Tax ${formatMoney(line.tax)}`
+                                  : 'e.g. 1 medicine / 18 other'
+                              }
+                            />
+                            {(Number(line.tax) || 0) > 0 ? (
+                              <div className="text-[10px] text-muted-foreground text-right tabular-nums leading-tight">
+                                {formatMoney(line.tax)}
+                              </div>
+                            ) : null}
                           </TableCell>
                           {showBatchExpiry && (
                             <>

@@ -57,7 +57,7 @@ function formatItemQty(r: ItemRow): string {
   const abs = Math.abs(tablets);
   const strips = Math.floor(abs / r.pack);
   const loose = Math.round((abs - strips * r.pack) * 100) / 100;
-  const label = formatLooseStockDisplay(strips, loose, r.pack, r.unit || 'Tab');
+  const label = formatLooseStockDisplay(strips, loose, r.pack, r.unit || 'Pcs');
   return negative && abs > 0 ? `-${label}` : label;
 }
 

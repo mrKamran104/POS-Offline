@@ -113,6 +113,9 @@ export function getShopTypeDefaults(shopType = DEFAULT_SHOP_TYPE) {
       enableSuppliers: false,
       enablePurchases: false,
       enableCustomers: false,
+      /** Retail receipt tax off — GST usually on supplier purchase invoices */
+      taxEnabled: false,
+      taxLabel: 'Sales Tax',
     };
   }
   return {
@@ -123,6 +126,8 @@ export function getShopTypeDefaults(shopType = DEFAULT_SHOP_TYPE) {
     enableSuppliers: true,
     enablePurchases: true,
     enableCustomers: true,
+    taxEnabled: false,
+    taxLabel: 'VAT',
   };
 }
 
@@ -237,6 +242,12 @@ export function applyShopTypeDefaults(tpl) {
   }
   if (typeof tpl.enablePurchases !== 'boolean') {
     tpl.enablePurchases = defaults.enablePurchases;
+  }
+  if (typeof tpl.taxEnabled !== 'boolean') {
+    tpl.taxEnabled = defaults.taxEnabled === true;
+  }
+  if (typeof tpl.taxLabel !== 'string' || !String(tpl.taxLabel).trim()) {
+    tpl.taxLabel = defaults.taxLabel || 'VAT';
   }
   return tpl;
 }

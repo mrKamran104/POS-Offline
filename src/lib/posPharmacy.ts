@@ -6,19 +6,19 @@ import {
   type SaleUnit,
 } from '@/lib/looseStock';
 
-/** POS cart toggle — pharmacy strip / tablet mode. */
+/** POS cart toggle — Pack / Loose for all shop types. */
 export function posSaleUnitToggleLabel(saleUnit: SaleUnit): string {
-  return saleUnit === 'loose' ? 'Tab' : 'Strip';
+  return saleUnit === 'loose' ? 'Loose' : 'Pack';
 }
 
-/** POS toast / add-to-cart qty — Strip + Tab (not generic Units / Loose). */
+/** POS toast / add-to-cart qty — Pack + Loose. */
 export function formatPosSaleQtyLabel(qty: number, saleUnit: SaleUnit, pack: number): string {
   if (saleUnit === 'loose' && pack > 1) {
-    const tabs = Math.round(qty * 100) / 100;
-    return `${tabs} Tab`;
+    const pieces = Math.round(qty * 100) / 100;
+    return `${pieces} Loose`;
   }
   if (pack > 1 && saleUnit === 'strip') {
-    return `${qty} Strip`;
+    return `${qty} Pack`;
   }
   return `${qty}`;
 }
@@ -54,9 +54,28 @@ export function sortPosLookupStockLast(products: Product[]): Product[] {
 export type ExpiryChip = {
   status: ExpiryStatus;
   days: number | null;
+  /** Single-line for toasts / titles — e.g. `31-Aug-2026 (22d)`. */
   label: string;
+  /** Date line for cart — e.g. `31-Aug-2026`. */
+  dateLabel: string;
+  /** Days line for cart — e.g. `(22d)`, or null when missing. */
+  daysLabel: string | null;
   className: string;
 };
+
+/** Always `31-Aug-2026` (independent of Intl locale quirks). */
+export function formatExpiryDateHyphen(
+  expiryDate: string | null | undefined,
+  _formatDate?: (v: string, mode?: 'short' | 'long' | 'datetime' | 'date') => string
+): string {
+  const key = expiryDate ? String(expiryDate).slice(0, 10) : '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (!m) return key || '—';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const month = months[Number(m[2]) - 1];
+  if (!month) return key;
+  return `${m[3]}-${month}-${m[1]}`;
+}
 
 export function posExpiryChip(
   expiryDate: string | null | undefined,
@@ -69,31 +88,40 @@ export function posExpiryChip(
       status,
       days,
       label: 'No exp',
+      dateLabel: 'No exp',
+      daysLabel: null,
       className: 'text-amber-700 dark:text-amber-400',
     };
   }
-  const key = expiryDate ? String(expiryDate).slice(0, 10) : '';
-  const short = key ? formatDate(key, 'date') : '—';
+  const dateLabel = formatExpiryDateHyphen(expiryDate, formatDate);
   if (status === 'expired') {
     return {
       status,
       days,
-      label: short,
+      label: `${dateLabel} (exp)`,
+      dateLabel,
+      daysLabel: '(exp)',
       className: 'text-destructive font-semibold',
     };
   }
+  const daysLabel = days != null ? `(${days}d)` : null;
+  const label = daysLabel ? `${dateLabel} ${daysLabel}` : dateLabel;
   if (status === 'soon') {
     return {
       status,
       days,
-      label: `${short} (${days}d)`,
+      label,
+      dateLabel,
+      daysLabel,
       className: 'text-amber-700 dark:text-amber-300 font-medium',
     };
   }
   return {
     status,
     days,
-    label: short,
+    label,
+    dateLabel,
+    daysLabel,
     className: 'text-muted-foreground',
   };
 }

@@ -4,7 +4,6 @@ import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
-import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { printThermalReceipt, printA4Invoice } from '@/lib/print';
@@ -74,7 +73,7 @@ export default function Invoices() {
   const { deleteInvoice } = usePOS();
   const { can, canViewProfit, canAccessPage, isAdmin } = usePermissions();
   const { settings, logoUrl, settingsReady } = usePrintAssets();
-  const { formatMoney, formatDate, dateKey, todayKey, subDaysFromKey, nowParts, timezone, discountMode } =
+  const { formatMoney, formatAmount, formatDate, dateKey, todayKey, subDaysFromKey, nowParts, timezone } =
     useShopLocale();
   const { enableDayClose } = useDayClosedStatus();
   const { toast } = useToast();
@@ -880,72 +879,108 @@ export default function Invoices() {
                     <TableRow className="bg-muted/40 hover:bg-muted/40">
                       <TableHead className="h-8 w-8 text-xs">#</TableHead>
                       <TableHead className="h-8 text-xs">Item</TableHead>
-                      <TableHead className="h-8 text-center text-xs">Qty</TableHead>
-                      <TableHead className="h-8 text-right text-xs">Rate</TableHead>
-                      <TableHead className="h-8 text-right text-xs">Amount</TableHead>
+                      <TableHead className="h-8 w-14 text-center text-xs">Qty</TableHead>
+                      <TableHead className="h-8 w-[5.5rem] text-right text-xs">Rate</TableHead>
+                      <TableHead className="h-8 w-[5.5rem] text-right text-xs">Disc%</TableHead>
+                      <TableHead className="h-8 w-[5.5rem] text-right text-xs">Amount</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {selected.items.map((item, idx) => (
-                      <TableRow key={`${item.productId}-${idx}`} className="text-sm">
-                        <TableCell className="py-1 text-xs text-muted-foreground">
-                          {idx + 1}
-                        </TableCell>
-                        <TableCell className="py-1 font-medium">{item.productName}</TableCell>
-                        <TableCell className="py-1 text-center tabular-nums">
-                          {item.saleUnit && item.unitsPerPack
-                            ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
-                            : item.quantity}
-                        </TableCell>
-                        <TableCell className="py-1 text-right tabular-nums">
-                          {formatMoney(item.sellingPrice)}
-                        </TableCell>
-                        <TableCell className="py-1 text-right font-semibold tabular-nums">
-                          {formatMoney(item.total)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {selected.items.map((item, idx) => {
+                      const lineGross = Number(item.total) || 0;
+                      const lineDisc = Math.max(0, Number(item.discount) || 0);
+                      const lineNet = Math.max(
+                        0,
+                        Math.round((lineGross - lineDisc) * 100) / 100
+                      );
+                      const discPct =
+                        Number(item.discountPercent) > 0
+                          ? Number(item.discountPercent)
+                          : lineGross > 0 && lineDisc > 0.001
+                            ? Math.round((lineDisc / lineGross) * 10000) / 100
+                            : 0;
+                      return (
+                        <TableRow key={`${item.productId}-${idx}`} className="text-sm">
+                          <TableCell className="py-1 text-xs text-muted-foreground">
+                            {idx + 1}
+                          </TableCell>
+                          <TableCell className="py-1 font-medium">{item.productName}</TableCell>
+                          <TableCell className="py-1 text-center tabular-nums">
+                            {item.saleUnit && item.unitsPerPack
+                              ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
+                              : item.quantity}
+                          </TableCell>
+                          <TableCell className="py-1 text-right tabular-nums whitespace-nowrap">
+                            {formatAmount(item.sellingPrice)}
+                          </TableCell>
+                          <TableCell className="py-1 text-right tabular-nums text-xs whitespace-nowrap">
+                            {discPct > 0 ? (
+                              <span title={lineDisc > 0 ? `−${formatAmount(lineDisc)}` : undefined}>
+                                {discPct.toFixed(2)}%
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="py-1 text-right font-semibold tabular-nums whitespace-nowrap">
+                            {formatAmount(lineNet)}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </div>
 
-              <div className="border-t bg-muted/30 p-3 space-y-1.5 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Subtotal</span>
-                  <span className="tabular-nums font-medium">
-                    {formatMoney(selected.subtotal)}
-                  </span>
-                </div>
-                {selected.discount > 0 && (
-                  <div className="flex justify-between text-destructive">
-                    <span>
-                      {discountLabel(
-                        discountMode,
-                        discountPercentOfSubtotal(selected.discount, selected.subtotal)
-                      )}
-                    </span>
-                    <span className="tabular-nums">-{formatMoney(selected.discount)}</span>
-                  </div>
-                )}
+              <div className="shrink-0 border-t bg-muted/40">
+                <Table>
+                  <TableBody>
+                    <TableRow className="hover:bg-transparent border-0">
+                      <TableCell className="w-8 py-2" />
+                      <TableCell className="py-2" />
+                      <TableCell className="w-14 py-2" />
+                      <TableCell className="w-[5.5rem] py-2 text-right tabular-nums whitespace-nowrap font-medium">
+                        {formatAmount(selected.subtotal)}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          'w-[5.5rem] py-2 text-right tabular-nums whitespace-nowrap font-medium',
+                          selected.discount > 0 && 'text-destructive'
+                        )}
+                      >
+                        {selected.discount > 0
+                          ? `−${formatAmount(selected.discount)}`
+                          : formatAmount(0)}
+                      </TableCell>
+                      <TableCell
+                        className="w-[5.5rem] py-2 text-right tabular-nums whitespace-nowrap font-bold text-primary"
+                        title={
+                          (Number(selected.tax) || 0) > 0
+                            ? `Tax ${formatAmount(selected.tax || 0)}`
+                            : undefined
+                        }
+                      >
+                        {formatAmount(selected.total)}
+                      </TableCell>
+                    </TableRow>
+                  </TableBody>
+                </Table>
+              </div>
+
+              <div className="shrink-0 border-t bg-muted/30 p-3 space-y-1.5 text-sm">
                 {(Number(selected.tax) || 0) > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Tax / VAT</span>
-                    <span className="tabular-nums font-medium">
-                      {formatMoney(selected.tax || 0)}
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>Tax / VAT</span>
+                    <span className="tabular-nums font-medium text-foreground">
+                      {formatAmount(selected.tax || 0)}
                     </span>
                   </div>
                 )}
-                <div className="flex justify-between border-t pt-1.5 font-bold">
-                  <span>Net Total</span>
-                  <span className="text-primary tabular-nums">
-                    {formatMoney(selected.total)}
-                  </span>
-                </div>
                 {canViewProfit && (
                   <div className="flex justify-between text-xs text-muted-foreground">
                     <span>Gross Profit</span>
                     <span className="text-emerald-600 font-semibold tabular-nums">
-                      {formatMoney(selected.profit)}
+                      {formatAmount(selected.profit)}
                     </span>
                   </div>
                 )}

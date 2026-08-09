@@ -3,6 +3,7 @@ import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
+import { proportionalReturnTax, proportionalLineTax } from '@/lib/tax';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -40,13 +41,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Search, Save, Trash2, Loader2, RotateCcw, Minus, Plus, ChevronLeft, ChevronRight, Eraser } from 'lucide-react';
+import { Search, Save, Trash2, Loader2, RotateCcw, ChevronLeft, ChevronRight, Eraser } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import type { Product, Purchase, PurchaseItem, PurchaseReturn } from '@/types/pos';
 import { getErrorMessage } from '@/lib/errors';
+import { applyQtyAdjustKey } from '@/lib/qtyKeyboard';
 import { cn } from '@/lib/utils';
 import { formatProductStockLabel, looseQtyInputTitle, resolvePackQty, usesLooseQtyColumn } from '@/lib/looseStock';
 import { LooseTableHead, UnitsTableHead } from '@/components/UnitQtyColumnHeaders';
@@ -398,6 +400,27 @@ export function PurchaseReturnsPanel({
     'Supplier';
 
   const subtotal = useMemo(() => lines.reduce((s, l) => s + lineReturnAmount(l), 0), [lines]);
+  const returnTaxEstimate = useMemo(() => {
+    if (!selectedPurchase) return 0;
+    const hasLineTax = (selectedPurchase.items || []).some((it) => (Number(it.tax) || 0) > 0);
+    if (hasLineTax) {
+      return Math.round(
+        lines.reduce((sum, l) => {
+          if (!lineHasReturnQty(l)) return sum;
+          const match =
+            (selectedPurchase.items || []).find(
+              (it) =>
+                it.productId === l.productId &&
+                (l.batchId ? String(it.batchId || '') === String(l.batchId) : true)
+            ) || (selectedPurchase.items || []).find((it) => it.productId === l.productId);
+          return sum + proportionalLineTax(match, lineReturnAmount(l));
+        }, 0) * 100
+      ) / 100;
+    }
+    if (!(Number(selectedPurchase.tax) > 0)) return 0;
+    return proportionalReturnTax(selectedPurchase, subtotal);
+  }, [selectedPurchase, lines, subtotal]);
+  const returnTotalHint = Math.max(0, Math.round((subtotal + returnTaxEstimate) * 100) / 100);
 
   const hasReturnQty = useMemo(() => lines.some(lineHasReturnQty), [lines]);
   const showLooseCol = usesLooseQtyColumn(lines);
@@ -622,6 +645,7 @@ export function PurchaseReturnsPanel({
         className="flex h-[min(92vh,920px)] w-[min(1100px,96vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:rounded-lg"
         onPointerDownOutside={dialogSelectOutsideGuard}
         onInteractOutside={dialogSelectOutsideGuard}
+        onFocusOutside={dialogSelectOutsideGuard}
       >
         <DialogHeader className="shrink-0 space-y-1 border-b px-4 py-3 text-left">
           <DialogTitle className="flex items-center gap-2 text-base">
@@ -652,7 +676,7 @@ export function PurchaseReturnsPanel({
                 <SelectTrigger className="h-9">
                   <SelectValue placeholder="Select purchase bill" />
                 </SelectTrigger>
-                <SelectContent position="popper" className="z-[300] max-h-72">
+                <SelectContent position="popper" className="max-h-72">
                   {purchaseOptions.map((opt) => (
                     <SelectItem key={opt.value} value={opt.value}>
                       {opt.label}
@@ -713,7 +737,9 @@ export function PurchaseReturnsPanel({
             <div className="flex shrink-0 justify-between border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
               <span>Return Items</span>
               <span className="normal-case font-semibold tabular-nums">
-                Total {formatMoney(subtotal)}
+                {returnTaxEstimate > 0
+                  ? `Items ${formatMoney(subtotal)} · Tax ${formatMoney(returnTaxEstimate)} · Total ${formatMoney(returnTotalHint)}`
+                  : `Total ${formatMoney(subtotal)}`}
               </span>
             </div>
             <div className="app-h-scroll min-h-0 flex-1">
@@ -777,43 +803,28 @@ export function PurchaseReturnsPanel({
                           </TableCell>
                         )}
                         <TableCell className="py-1.5">
-                          <div className="flex items-center justify-center gap-0.5">
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="outline"
-                              className="h-7 w-7"
-                              disabled={rowLocked}
-                              onClick={() =>
-                                updateLine(line.key, { quantity: Math.max(0, line.quantity - 1) })
-                              }
-                            >
-                              <Minus className="h-3 w-3" />
-                            </Button>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={line.maxQuantity}
-                              value={line.quantity}
-                              disabled={rowLocked}
-                              onChange={(e) =>
-                                updateLine(line.key, {
-                                  quantity: Math.max(0, parseInt(e.target.value, 10) || 0),
-                                })
-                              }
-                              className="h-7 w-14 px-1 text-center"
-                            />
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="outline"
-                              className="h-7 w-7"
-                              disabled={rowLocked || line.quantity >= line.maxQuantity}
-                              onClick={() => updateLine(line.key, { quantity: line.quantity + 1 })}
-                            >
-                              <Plus className="h-3 w-3" />
-                            </Button>
-                          </div>
+                          <Input
+                            type="text"
+                            inputMode="numeric"
+                            value={line.quantity}
+                            disabled={rowLocked}
+                            onChange={(e) =>
+                              updateLine(line.key, {
+                                quantity: Math.max(0, parseInt(e.target.value, 10) || 0),
+                              })
+                            }
+                            onKeyDown={(e) => {
+                              if (rowLocked) return;
+                              const next = applyQtyAdjustKey(e, line.quantity, {
+                                min: 0,
+                                max: line.maxQuantity,
+                                step: 1,
+                              });
+                              if (next != null) updateLine(line.key, { quantity: next });
+                            }}
+                            className="no-spinner mx-auto h-7 w-14 px-1 text-center tabular-nums"
+                            title={`Qty — +/− · max ${line.maxQuantity}`}
+                          />
                           <p className="mt-0.5 text-center text-[10px] text-muted-foreground">
                             max {line.maxQuantity}
                           </p>
@@ -822,8 +833,8 @@ export function PurchaseReturnsPanel({
                         <TableCell className="py-1.5">
                           {(Number(line.unitsPerPack) || 0) > 1 ? (
                             <Input
-                              type="number"
-                              min={0}
+                              type="text"
+                              inputMode="numeric"
                               value={line.looseQty ?? 0}
                               disabled={rowLocked}
                               onChange={(e) =>
@@ -831,7 +842,15 @@ export function PurchaseReturnsPanel({
                                   looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
                                 })
                               }
-                              className="mx-auto h-7 w-14 px-1 text-center"
+                              onKeyDown={(e) => {
+                                if (rowLocked) return;
+                                const next = applyQtyAdjustKey(e, line.looseQty ?? 0, {
+                                  min: 0,
+                                  step: 1,
+                                });
+                                if (next != null) updateLine(line.key, { looseQty: next });
+                              }}
+                              className="no-spinner mx-auto h-7 w-14 px-1 text-center tabular-nums"
                               title={looseQtyInputTitle('return')}
                             />
                           ) : (

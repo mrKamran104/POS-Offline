@@ -1,4 +1,29 @@
-/** Bill tax helpers — exclusive VAT/GST on (subtotal − discount). */
+/** Exclusive tax on a purchase/sale line from rate or explicit amount. */
+export function lineExclusiveTax(
+  lineAmount: number,
+  taxRatePercent?: number | null,
+  taxAmount?: number | null
+): number {
+  const gross = Math.max(0, Number(lineAmount) || 0);
+  if (taxAmount != null && Number.isFinite(Number(taxAmount))) {
+    return Math.max(0, Math.round(Number(taxAmount) * 100) / 100);
+  }
+  const rate = Math.max(0, Math.min(100, Number(taxRatePercent) || 0));
+  if (!(rate > 0) || !(gross > 0)) return 0;
+  return Math.round(((gross * rate) / 100) * 100) / 100;
+}
+
+/** Credit GST for a return line from the original purchase line tax. */
+export function proportionalLineTax(
+  purchaseLine: { total?: number; tax?: number | null } | null | undefined,
+  returnLineTotal: number
+): number {
+  const pTax = Math.max(0, Number(purchaseLine?.tax) || 0);
+  const pTotal = Math.max(0, Number(purchaseLine?.total) || 0);
+  const refund = Math.max(0, Number(returnLineTotal) || 0);
+  if (pTax <= 0 || pTotal <= 0 || refund <= 0) return 0;
+  return Math.round((refund / pTotal) * pTax * 100) / 100;
+}
 
 export type BillTaxInput = {
   subtotal: number;
@@ -58,4 +83,16 @@ export function prorateBillDiscount(
   let share = Math.round(disc * (gross / sub) * 100) / 100;
   share = Math.min(share, Math.max(0, Math.round((disc - prior) * 100) / 100));
   return Math.min(share, gross);
+}
+
+/** Share of original line discount for a partial return qty. */
+export function proportionalLineDiscount(
+  soldLine: { quantity?: number; discount?: number | null } | null | undefined,
+  returnQty: number
+): number {
+  const soldDisc = Math.max(0, Number(soldLine?.discount) || 0);
+  const soldQty = Math.max(0, Number(soldLine?.quantity) || 0);
+  const qty = Math.max(0, Number(returnQty) || 0);
+  if (soldDisc <= 0 || soldQty <= 0 || qty <= 0) return 0;
+  return Math.round((qty / soldQty) * soldDisc * 100) / 100;
 }

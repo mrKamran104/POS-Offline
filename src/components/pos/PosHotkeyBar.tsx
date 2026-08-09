@@ -39,13 +39,18 @@ type Props = {
 /** POS footer: daily keys visible + info popover for the rest. */
 export function PosHotkeyBar({ pharmacyUx, canViewProfit }: Props) {
   const billItems: ShortcutRow[] = [
+    { keys: '+ / −', label: 'Qty step · Disc% ±0.1' },
+    { keys: '↑↓', label: 'Select medicine in lookup' },
+    { keys: 'Enter', label: 'Add item / Qty done → search' },
+    { keys: 'Tab / ←→', label: 'Qty → Disc%' },
+    { keys: '↓ (empty search)', label: 'Jump to cart Qty' },
+    { keys: 'Esc / F2', label: 'Back to search' },
     { keys: 'F3', label: 'New customer' },
     { keys: 'F6', label: 'Recall held bill' },
     { keys: 'F7', label: 'Customer picker' },
     { keys: 'F10', label: 'Reprint last bill' },
     { keys: 'Ctrl+D', label: 'Duplicate last bill' },
     { keys: 'Del', label: 'Remove selected line' },
-    { keys: 'Esc', label: 'Close customer list' },
   ];
 
   const pharmacyItems: ShortcutRow[] = pharmacyUx
@@ -94,7 +99,9 @@ export function PosHotkeyBar({ pharmacyUx, canViewProfit }: Props) {
         </Popover>
       }
     >
-      <Hotkey keys="Enter" label="Add / Save" />
+      <Hotkey keys="+/−" label="Qty" />
+      <Hotkey keys="↑↓" label="Pick" />
+      <Hotkey keys="Enter" label="Add / Next" />
       <Hotkey keys="F2" label="Search" />
       <Hotkey keys="F5" label="Hold" />
       <Hotkey keys="F8" label="Clear" />

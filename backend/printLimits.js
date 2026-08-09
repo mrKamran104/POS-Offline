@@ -90,6 +90,9 @@ export function sanitizeTemplateConfig(raw) {
   if (tpl.enableDayClose !== undefined) {
     tpl.enableDayClose = Boolean(tpl.enableDayClose);
   }
+  if (tpl.confirmCashierOnBill !== undefined) {
+    tpl.confirmCashierOnBill = Boolean(tpl.confirmCashierOnBill);
+  }
   if (tpl.discountMode !== undefined) {
     tpl.discountMode = tpl.discountMode === 'percent' ? 'percent' : 'amount';
   }

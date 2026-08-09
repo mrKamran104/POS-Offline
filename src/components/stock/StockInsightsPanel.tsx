@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 function stockLabel(stock: number, looseQty?: number, unitsPerPack?: number) {
   const loose = Number(looseQty) || 0;
   const pack = Number(unitsPerPack) || 0;
-  if (pack > 1) return formatLooseStockDisplay(stock, loose, pack, 'Tab');
+  if (pack > 1) return formatLooseStockDisplay(stock, loose, pack, 'Pcs');
   if (loose > 0) return `${stock} + ${loose}t`;
   return String(stock);
 }

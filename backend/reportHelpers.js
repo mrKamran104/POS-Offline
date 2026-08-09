@@ -28,6 +28,35 @@ export function prorateBillDiscount(billSubtotal, billDiscount, returnGross, pri
   return Math.min(share, gross);
 }
 
+/** Share of original sale-line discount for a partial return qty. */
+export function proportionalLineDiscount(soldLine, returnQty) {
+  const soldDisc = Math.max(0, Number(soldLine?.discount) || 0);
+  const soldQty = Math.max(0, Number(soldLine?.quantity) || 0);
+  const qty = Math.max(0, Number(returnQty) || 0);
+  if (soldDisc <= 0 || soldQty <= 0 || qty <= 0) return 0;
+  return Math.round((qty / soldQty) * soldDisc * 100) / 100;
+}
+
+/** Exclusive tax on a purchase line from rate or explicit amount. */
+export function lineExclusiveTax(lineAmount, taxRatePercent, taxAmount) {
+  const gross = Math.max(0, Number(lineAmount) || 0);
+  if (taxAmount != null && Number.isFinite(Number(taxAmount))) {
+    return Math.max(0, Math.round(Number(taxAmount) * 100) / 100);
+  }
+  const rate = Math.max(0, Math.min(100, Number(taxRatePercent) || 0));
+  if (!(rate > 0) || !(gross > 0)) return 0;
+  return Math.round(((gross * rate) / 100) * 100) / 100;
+}
+
+/** Credit GST for a return line from the original purchase line tax. */
+export function proportionalLineTax(purchaseLine, returnLineTotal) {
+  const pTax = Math.max(0, Number(purchaseLine?.tax) || 0);
+  const pTotal = Math.max(0, Number(purchaseLine?.total) || 0);
+  const refund = Math.max(0, Number(returnLineTotal) || 0);
+  if (pTax <= 0 || pTotal <= 0 || refund <= 0) return 0;
+  return Math.round((refund / pTotal) * pTax * 100) / 100;
+}
+
 /** Return items after discount, excluding tax (same basis as invoiceSalesExTax). */
 export function saleReturnNetItems(ret) {
   const subtotal = Math.max(0, Number(ret?.subtotal) || Number(ret?.total) || 0);
@@ -132,9 +161,13 @@ export function invoiceLineCogs(item) {
   return round2(cost * qty);
 }
 
-/** Net line revenue after allocating bill discount by line share of subtotal. */
+/** Net line revenue after line discount, or legacy bill-discount share. */
 export function invoiceLineNetRevenue(item, invoice) {
   const lineRev = Number(item.total) || 0;
+  const lineDisc = Number(item.discount);
+  if (Number.isFinite(lineDisc) && lineDisc >= 0) {
+    return Math.max(0, Math.round((lineRev - lineDisc) * 100) / 100);
+  }
   const invSub = Number(invoice?.subtotal) || 0;
   const invDisc = Math.max(0, Number(invoice?.discount) || 0);
   if (invSub <= 0 || invDisc <= 0) return lineRev;

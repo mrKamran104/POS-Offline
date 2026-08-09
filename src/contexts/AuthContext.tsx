@@ -10,6 +10,8 @@ interface User {
   avatarUrl: string | null;
   role: AppRole;
   permissions?: UserPermissions | null;
+  /** Short numeric bill User ID (1, 2, 3…). */
+  userCode?: string | null;
 }
 
 interface AuthContextType {
@@ -48,6 +50,7 @@ function normalizeStoredUser(raw: Record<string, unknown>): User {
     avatarUrl: (raw.avatarUrl as string | null) ?? null,
     role: raw.role as AppRole,
     permissions: parseUserPermissions(raw.permissions),
+    userCode: raw.userCode != null ? String(raw.userCode) : null,
   };
 }
 
@@ -60,6 +63,7 @@ function mapApiUser(data: Record<string, unknown>): User {
     avatarUrl: (data.avatarUrl as string | null) ?? null,
     role: roleRaw as AppRole,
     permissions: parseUserPermissions(data.permissions),
+    userCode: data.userCode != null ? String(data.userCode) : null,
   };
 }
 

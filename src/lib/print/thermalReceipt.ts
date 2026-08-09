@@ -104,6 +104,7 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       max-width: 100%;
     }
     .item-line { display: flex; justify-content: space-between; padding-left: 2px; font-size: ${small}px; }
+    .item-line.muted { color: #444; font-weight: normal; }
     .item-batch {
       font-size: ${Math.max(8, small - 1)}px;
       line-height: 1.25;
@@ -223,11 +224,24 @@ export function renderThermalReceiptHtml(
       item.saleUnit && item.unitsPerPack
         ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
         : String(item.quantity);
+    const lineDisc = Math.max(0, Number(item.discount) || 0);
+    const lineNet = Math.max(0, Math.round(((Number(item.total) || 0) - lineDisc) * 100) / 100);
     lines.push('<div class="item">');
     lines.push(`<div class="item-name">${escapeHtml(item.productName)}</div>`);
     lines.push(
-      `<div class="item-line"><span>${escapeHtml(qtyLabel)} x ${formatMoney(item.sellingPrice, sym)}</span><span>${formatMoney(item.total, sym)}</span></div>`
+      `<div class="item-line"><span>${escapeHtml(qtyLabel)} x ${formatMoney(item.sellingPrice, sym)}</span><span>${formatMoney(lineNet, sym)}</span></div>`
     );
+    if (lineDisc > 0.001) {
+      const pct =
+        Number(item.discountPercent) > 0
+          ? Number(item.discountPercent)
+          : item.total > 0
+            ? Math.round((lineDisc / item.total) * 10000) / 100
+            : 0;
+      lines.push(
+        `<div class="item-line muted"><span>Disc${pct > 0 ? ` ${pct}%` : ''}</span><span>-${formatMoney(lineDisc, sym)}</span></div>`
+      );
+    }
     if (tpl.thermal.showBatchExpiry) {
       const batchHtml = renderThermalItemBatchHtml(item, tpl.timezone);
       if (batchHtml) lines.push(batchHtml);
@@ -239,10 +253,15 @@ export function renderThermalReceiptHtml(
 
   lines.push(`<div class="row"><span>Subtotal</span><span>${formatMoney(invoice.subtotal, sym)}</span></div>`);
   if (invoice.discount > 0) {
-    const discLabel = discountLabel(
-      tpl.discountMode,
-      discountPercentOfSubtotal(invoice.discount, invoice.subtotal)
+    const hasLineDisc = invoice.items.some(
+      (i) => (Number(i.discount) || 0) > 0.001 || (Number(i.discountPercent) || 0) > 0.001
     );
+    const discLabel = hasLineDisc
+      ? 'Discount (lines)'
+      : discountLabel(
+          tpl.discountMode,
+          discountPercentOfSubtotal(invoice.discount, invoice.subtotal)
+        );
     lines.push(
       `<div class="row"><span>${escapeHtml(discLabel)}</span><span>-${formatMoney(invoice.discount, sym)}</span></div>`
     );

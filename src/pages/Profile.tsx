@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
+import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
@@ -13,6 +14,7 @@ import { PageTitleBar } from '@/components/PageTitleBar';
 import { useSessionClock } from '@/hooks/useSessionClock';
 import { BRAND } from '@/lib/branding';
 import { cn } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/errors';
 
 function Panel({
   title,
@@ -58,6 +60,7 @@ export default function Profile() {
 
   const [profileLoading, setProfileLoading] = useState(false);
   const [passwordLoading, setPasswordLoading] = useState(false);
+  const [billPinLoading, setBillPinLoading] = useState(false);
   const [profile, setProfile] = useState({
     fullName: '',
     email: '',
@@ -66,6 +69,11 @@ export default function Profile() {
     currentPassword: '',
     newPassword: '',
     confirmPassword: '',
+  });
+  const [billPinForm, setBillPinForm] = useState({
+    currentPassword: '',
+    pin: '',
+    confirmPin: '',
   });
 
   useEffect(() => {
@@ -122,6 +130,35 @@ export default function Profile() {
       setPasswords({ currentPassword: '', newPassword: '', confirmPassword: '' });
     }
     setPasswordLoading(false);
+  };
+
+  const handleBillPinChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    if (billPinForm.pin !== billPinForm.confirmPin) {
+      toast({ title: 'PINs do not match', variant: 'destructive' });
+      return;
+    }
+    if (!/^\d{4,6}$/.test(billPinForm.pin)) {
+      toast({ title: 'Bill PIN must be 4–6 digits', variant: 'destructive' });
+      return;
+    }
+    setBillPinLoading(true);
+    try {
+      await api.updateUser(user.id, {
+        billPin: billPinForm.pin,
+        currentPassword: billPinForm.currentPassword,
+      });
+      toast({ title: 'Bill PIN saved' });
+      setBillPinForm({ currentPassword: '', pin: '', confirmPin: '' });
+    } catch (error: unknown) {
+      toast({
+        title: getErrorMessage(error, 'Failed to save bill PIN'),
+        variant: 'destructive',
+      });
+    } finally {
+      setBillPinLoading(false);
+    }
   };
 
   const initials = profile.fullName
@@ -284,6 +321,74 @@ export default function Profile() {
                     <Key className="w-3.5 h-3.5 mr-1.5" />
                   )}
                   Change password
+                </Button>
+              </div>
+            </form>
+          </Panel>
+
+          <Panel title="Bill PIN" className="lg:col-span-2">
+            <form onSubmit={handleBillPinChange} className="space-y-3 max-w-md">
+              <p className="text-xs text-muted-foreground">
+                Used on POS to confirm each bill (User ID + this PIN). Not your login password.
+              </p>
+              <Field label="Current login password">
+                <PasswordInput
+                  value={billPinForm.currentPassword}
+                  onChange={(e) =>
+                    setBillPinForm((prev) => ({ ...prev, currentPassword: e.target.value }))
+                  }
+                  className="h-8 text-sm"
+                  autoComplete="current-password"
+                  required
+                />
+              </Field>
+              <Field label="New bill PIN" hint="4–6 digits">
+                <PasswordInput
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={billPinForm.pin}
+                  onChange={(e) =>
+                    setBillPinForm((prev) => ({
+                      ...prev,
+                      pin: e.target.value.replace(/\D/g, '').slice(0, 6),
+                    }))
+                  }
+                  className="h-8 text-sm font-mono tracking-widest"
+                  autoComplete="off"
+                  toggleLabel="Show PIN"
+                  required
+                />
+              </Field>
+              <Field label="Confirm bill PIN">
+                <PasswordInput
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={billPinForm.confirmPin}
+                  onChange={(e) =>
+                    setBillPinForm((prev) => ({
+                      ...prev,
+                      confirmPin: e.target.value.replace(/\D/g, '').slice(0, 6),
+                    }))
+                  }
+                  className="h-8 text-sm font-mono tracking-widest"
+                  autoComplete="off"
+                  toggleLabel="Show PIN"
+                  required
+                />
+              </Field>
+              <div className="flex justify-end pt-1">
+                <Button
+                  type="submit"
+                  size="sm"
+                  className="h-8"
+                  disabled={billPinLoading || billPinForm.pin.length < 4}
+                >
+                  {billPinLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                  ) : (
+                    <Key className="w-3.5 h-3.5 mr-1.5" />
+                  )}
+                  Save bill PIN
                 </Button>
               </div>
             </form>

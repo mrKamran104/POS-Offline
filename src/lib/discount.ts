@@ -101,3 +101,41 @@ export function discountDefaultFieldValue(
   if (mode === 'percent') return formatDiscountFieldNumber(Math.min(100, n));
   return formatDiscountFieldNumber(n);
 }
+
+/**
+ * Resolve a cart/invoice line discount from % or amount.
+ * Prefer discountPercent when > 0; else use discount amount capped at gross.
+ */
+export function resolveLineDiscount(
+  lineGross: number,
+  opts: { discountPercent?: number | null; discount?: number | null; mode?: DiscountInputMode } = {}
+): { discount: number; discountPercent?: number } {
+  const gross = Math.max(0, Math.round((Number(lineGross) || 0) * 100) / 100);
+  const mode = normalizeDiscountMode(opts.mode ?? 'percent');
+  const pctRaw = Number(opts.discountPercent);
+  if (Number.isFinite(pctRaw) && pctRaw > 0) {
+    const pct = Math.min(100, Math.max(0, pctRaw));
+    return {
+      discount: resolveDiscountAmount(gross, pct, 'percent'),
+      discountPercent: pct,
+    };
+  }
+  const amt = Math.max(0, Number(opts.discount) || 0);
+  if (amt <= 0 || gross <= 0) return { discount: 0 };
+  const discount = resolveDiscountAmount(gross, amt, mode === 'percent' ? 'amount' : mode);
+  return {
+    discount,
+    discountPercent:
+      mode === 'percent' && gross > 0
+        ? Math.round((discount / gross) * 10000) / 100
+        : undefined,
+  };
+}
+
+/** Sum of line discounts (bill discount when POS is line-based). */
+export function sumLineDiscounts(
+  items: Array<{ discount?: number | null }> | null | undefined
+): number {
+  if (!items?.length) return 0;
+  return Math.round(items.reduce((s, it) => s + (Math.max(0, Number(it.discount) || 0)), 0) * 100) / 100;
+}

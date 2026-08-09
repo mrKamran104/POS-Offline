@@ -27,6 +27,26 @@ async function getPurchases(params?: {
   return fetchAPI(`/purchases${suffix}`);
 }
 
+async function getPurchaseOrders(params?: {
+  q?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+  paged?: boolean;
+}): Promise<
+  | unknown[]
+  | { items: unknown[]; total: number; limit: number; offset: number }
+> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (params?.status) qs.set('status', params.status);
+  if (params?.limit != null) qs.set('limit', String(params.limit));
+  if (params?.offset != null) qs.set('offset', String(params.offset));
+  if (params?.paged !== false) qs.set('paged', '1');
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return fetchAPI(`/purchase-orders${suffix}`);
+}
+
 export const purchasesApi = {
   getPurchases,
 
@@ -66,11 +86,13 @@ export const purchasesApi = {
     items: PurchaseItem[];
     subtotal: number;
     discount: number;
+    tax?: number;
     total: number;
     notes?: string;
     paidAmount?: number;
     dueDate?: string;
     payMethod?: string;
+    purchaseOrderId?: string;
   }) {
     return fetchAPI('/purchases', {
       method: 'POST',
@@ -80,6 +102,54 @@ export const purchasesApi = {
 
   async deletePurchase(id: string) {
     return fetchAPI(`/purchases/${id}`, { method: 'DELETE' });
+  },
+
+  // Purchase orders
+  getPurchaseOrders,
+
+  async getPurchaseOrdersPage(params?: {
+    q?: string;
+    status?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: unknown[]; total: number }> {
+    const data = await getPurchaseOrders({
+      ...params,
+      limit: params?.limit ?? 50,
+      offset: params?.offset ?? 0,
+      paged: true,
+    });
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length };
+    }
+    return {
+      items: data?.items ?? [],
+      total: Number(data?.total) || 0,
+    };
+  },
+
+  async getPurchaseOrder(id: string) {
+    return fetchAPI(`/purchase-orders/${id}`);
+  },
+
+  async getPurchaseOrderRemaining(id: string) {
+    return fetchAPI(`/purchase-orders/${id}/remaining`);
+  },
+
+  async createPurchaseOrder(data: Record<string, unknown>) {
+    return fetchAPI('/purchase-orders', { method: 'POST', body: JSON.stringify(data) });
+  },
+
+  async updatePurchaseOrder(id: string, data: Record<string, unknown>) {
+    return fetchAPI(`/purchase-orders/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+  },
+
+  async cancelPurchaseOrder(id: string) {
+    return fetchAPI(`/purchase-orders/${id}/cancel`, { method: 'POST', body: '{}' });
+  },
+
+  async deletePurchaseOrder(id: string) {
+    return fetchAPI(`/purchase-orders/${id}`, { method: 'DELETE' });
   },
 
   // Purchase returns

@@ -10,6 +10,7 @@ import { linePurchaseAmount, purchasePayStatus } from '../services/supplierPayab
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
 import { shopTodayKey } from '../utils/dateKey.js';
+import { prorateBillDiscount, proportionalReturnTax, proportionalLineTax } from '../reportHelpers.js';
 
 export function registerPurchaseReturnRoutes(app, {
   attachUser,
@@ -59,6 +60,7 @@ export function registerPurchaseReturnRoutes(app, {
       items,
       subtotal: row.subtotal || 0,
       discount: row.discount || 0,
+      tax: Number(row.tax) || 0,
       total: row.total || 0,
       notes: row.notes || undefined,
       createdAt: row.created_at,
@@ -269,9 +271,9 @@ export function registerPurchaseReturnRoutes(app, {
         }
 
         // Never trust client tradePrice — resolve from matching purchase line (AP credit integrity).
-        let tradePrice = 0;
+        let matchLine = null;
         if (purchaseId && purchaseItems.length) {
-          const match =
+          matchLine =
             purchaseItems.find(
               (it) =>
                 it.productId === item.productId &&
@@ -279,10 +281,8 @@ export function registerPurchaseReturnRoutes(app, {
                   ? String(it.batchId || '') === String(effectiveBatchId)
                   : true)
             ) || purchaseItems.find((it) => it.productId === item.productId);
-          if (match) {
-            tradePrice = Number(match.tradePrice);
-          }
         }
+        let tradePrice = matchLine ? Number(matchLine.tradePrice) : 0;
         if (!Number.isFinite(tradePrice) || tradePrice < 0) {
           // Fallback only when purchase line missing TP — still reject client spoof by ignoring body
           tradePrice = Number(product.cost_price) || 0;
@@ -294,6 +294,7 @@ export function registerPurchaseReturnRoutes(app, {
           { receivedQty: qty, looseQty, tradePrice },
           pack
         );
+        const lineTax = matchLine ? proportionalLineTax(matchLine, lineTotal) : 0;
         subtotal += lineTotal;
         normalized.push({
           productId: product.id,
@@ -303,6 +304,11 @@ export function registerPurchaseReturnRoutes(app, {
           looseQty,
           tradePrice,
           total: lineTotal,
+          tax: lineTax,
+          taxRatePercent:
+            matchLine && Number(matchLine.taxRatePercent) > 0
+              ? Number(matchLine.taxRatePercent)
+              : undefined,
           batchId: effectiveBatchId || undefined,
           batchNo: effectiveBatchId ? item.batchNo || undefined : undefined,
           expiryDate: item.expiryDate || undefined,
@@ -318,8 +324,9 @@ export function registerPurchaseReturnRoutes(app, {
       }
       subtotal = Math.round(subtotal * 1000) / 1000;
 
-      // Prorate bill discount so return credit matches net paid/payable
+      // Prorate bill discount; GST from line taxes when present, else legacy bill tax share
       let discount = 0;
+      let taxAmt = 0;
       if (purchaseRow) {
         const priorDisc = priorReturns.reduce((sum, r) => sum + (Number(r.discount) || 0), 0);
         discount = prorateBillDiscount(
@@ -328,8 +335,18 @@ export function registerPurchaseReturnRoutes(app, {
           subtotal,
           priorDisc
         );
+        const priorTax = priorReturns.reduce((sum, r) => sum + (Number(r.tax) || 0), 0);
+        const lineTaxSum = normalized.reduce((s, it) => s + (Number(it.tax) || 0), 0);
+        const purchaseHasLineTax = purchaseItems.some((it) => (Number(it.tax) || 0) > 0);
+        if (purchaseHasLineTax) {
+          taxAmt = lineTaxSum;
+        } else {
+          taxAmt = proportionalReturnTax(purchaseRow, subtotal);
+        }
+        const purchaseTax = Math.max(0, Number(purchaseRow.tax) || 0);
+        taxAmt = Math.min(taxAmt, Math.max(0, Math.round((purchaseTax - priorTax) * 100) / 100));
       }
-      const total = Math.max(0, Math.round((subtotal - discount) * 1000) / 1000);
+      const total = Math.max(0, Math.round((subtotal - discount + taxAmt) * 1000) / 1000);
 
       const id = uuidv4();
       const batchMode = await stockService.isBatchInventoryEnabled();
@@ -414,6 +431,7 @@ export function registerPurchaseReturnRoutes(app, {
           items: JSON.stringify(normalized),
           subtotal,
           discount,
+          tax: taxAmt,
           total,
           notes: notes || null,
         });

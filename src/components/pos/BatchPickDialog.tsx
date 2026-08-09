@@ -67,7 +67,7 @@ export function BatchPickDialog({
                     Number(batch.quantity) || 0,
                     Number(batch.looseQty) || 0,
                     pack,
-                    'Tab'
+                    'Pcs'
                   )
                 : `Qty ${batch.quantity}`;
             return (

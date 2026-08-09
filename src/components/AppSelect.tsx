@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import Select from 'react-select';
-import type { CSSObjectWithLabel, GroupBase } from 'react-select';
+import type { GroupBase } from 'react-select';
 import {
   buildReactSelectStyles,
   reactSelectMenuProps,
@@ -15,10 +15,12 @@ const SelectMenuPortalContext = createContext<HTMLElement | null>(null);
 
 function isReactSelectNode(target: EventTarget | null) {
   if (!(target instanceof Element)) return false;
-  return Boolean(target.closest('[class*="payilo-select"]'));
+  return Boolean(
+    target.closest('[class*="payilo-select"]') || target.closest('#payilo-select-menu-portal')
+  );
 }
 
-/** Prevent Radix dialog from swallowing clicks on react-select menus portaled to body. */
+/** Prevent Radix dialog from swallowing clicks on react-select menus (body-portaled). */
 export function dialogSelectOutsideGuard(e: Event) {
   if (isReactSelectNode(e.target)) {
     e.preventDefault();
@@ -26,7 +28,8 @@ export function dialogSelectOutsideGuard(e: Event) {
 }
 
 /**
- * Marks dialog scroll areas — AppSelect renders an inline menu (no body portal) so mouse works.
+ * Marks dialog scroll areas. AppSelect always portals the menu to document.body
+ * (high z-index); this context still bumps stacking for the control itself.
  */
 export function DialogSelectPortal({
   className,
@@ -53,7 +56,7 @@ type Props = {
   isSearchable?: boolean;
   variant?: 'default' | 'filter';
   size?: 'default' | 'sm';
-  /** Override menu portal target (default: dialog context → inline, else document.body). */
+  /** Override menu portal target (default: document.body). */
   menuPortalTarget?: HTMLElement | null;
 };
 
@@ -89,32 +92,20 @@ export function AppSelect({
     return selectOptions.find((o) => o.value === trimmed) ?? { value: trimmed, label: trimmed };
   }, [trimmed, selectOptions]);
 
-  const baseStyles = useMemo(
+  const styles = useMemo(
     () => buildReactSelectStyles(hasValue, variant, size),
-    [hasValue, variant, size],
+    [hasValue, variant, size]
   );
 
-  const styles = useMemo(() => {
-    if (!inDialog) return baseStyles;
-    return {
-      ...baseStyles,
-      menu: (base: CSSObjectWithLabel, state) => {
-        const prev =
-          typeof baseStyles.menu === 'function' ? baseStyles.menu(base, state) : base;
-        return { ...prev, zIndex: 9999 };
-      },
-    };
-  }, [baseStyles, inDialog]);
-
+  // Always body-portal so overflow:hidden / scroll parents never clip the menu.
+  // Dialogs must wire dialogSelectOutsideGuard on pointer/interact/focus outside.
   const portalTarget =
     menuPortalTarget !== undefined
       ? menuPortalTarget
-      : inDialog
-        ? null
-        : reactSelectMenuProps.menuPortalTarget;
+      : reactSelectMenuProps.menuPortalTarget;
 
   return (
-    <div className={cn(className, inDialog && 'relative z-[500]')}>
+    <div className={cn(className, inDialog && 'relative z-[600]')}>
       <Select<StringOption, false, GroupBase<StringOption>>
         className="w-full"
         classNamePrefix="payilo-select"
@@ -128,8 +119,9 @@ export function AppSelect({
         components={reactSelectComponents}
         styles={styles}
         menuPortalTarget={portalTarget}
-        menuPosition={inDialog ? 'absolute' : reactSelectMenuProps.menuPosition}
+        menuPosition={reactSelectMenuProps.menuPosition}
         menuPlacement={reactSelectMenuProps.menuPlacement}
+        menuShouldBlockScroll={inDialog}
       />
     </div>
   );

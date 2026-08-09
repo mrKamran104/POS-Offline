@@ -50,7 +50,7 @@ function toEditRow(p: Product): EditRow {
   };
 }
 
-function isRowDirty(r: EditRow): boolean {
+function isRowDirty(r: EditRow, trackWholesale = true): boolean {
   const cost = parseFloat(r.costPrice);
   const sell = parseFloat(r.sellingPrice);
   const whole = parseFloat(r.wholesalePrice);
@@ -60,7 +60,7 @@ function isRowDirty(r: EditRow): boolean {
   return (
     Math.abs(c - r.origCost) > 0.0001 ||
     Math.abs(s - r.origSell) > 0.0001 ||
-    Math.abs(w - r.origWholesale) > 0.0001
+    (trackWholesale && Math.abs(w - r.origWholesale) > 0.0001)
   );
 }
 
@@ -81,7 +81,8 @@ function mergePending(base: EditRow, pend: EditRow | undefined): EditRow {
 export function PriceListPanel() {
   const { mergeProducts } = usePOS();
   const { can, canViewCostPrice } = usePermissions();
-  const { formatMoney } = useShopLocale();
+  const { formatMoney, shopType } = useShopLocale();
+  const isPharmacy = shopType === 'pharmacy';
   const { toast } = useToast();
   const [searchTerm, setSearchTerm] = useState('');
   const [rows, setRows] = useState<EditRow[]>([]);
@@ -137,7 +138,7 @@ export function PriceListPanel() {
     return () => window.clearTimeout(handle);
   }, [page, searchTerm, loadPage]);
 
-  const dirtyList = Object.values(pendingById).filter(isRowDirty);
+  const dirtyList = Object.values(pendingById).filter((r) => isRowDirty(r, !isPharmacy));
   const dirtyCount = dirtyList.length;
 
   const updateCell = (productId: string, field: keyof EditRow, value: string) => {
@@ -146,7 +147,7 @@ export function PriceListPanel() {
       const updated = next.find((r) => r.productId === productId);
       if (updated) {
         setPendingById((pend) => {
-          if (!isRowDirty(updated)) {
+          if (!isRowDirty(updated, !isPharmacy)) {
             if (!(productId in pend)) return pend;
             const { [productId]: _, ...rest } = pend;
             return rest;
@@ -162,7 +163,7 @@ export function PriceListPanel() {
 
   const handleSave = async () => {
     if (!can('priceList.update') || savingRef.current) return;
-    const toSave = Object.values(pendingRef.current).filter(isRowDirty);
+    const toSave = Object.values(pendingRef.current).filter((r) => isRowDirty(r, !isPharmacy));
     if (toSave.length === 0) {
       toast({ title: 'No price changes' });
       return;
@@ -191,7 +192,7 @@ export function PriceListPanel() {
         });
         return;
       }
-      if (r.wholesalePrice.trim() !== '' && !Number.isFinite(whole)) {
+      if (!isPharmacy && r.wholesalePrice.trim() !== '' && !Number.isFinite(whole)) {
         toast({
           title: 'Invalid wholesale price',
           description: `${r.name} (${r.sku})`,
@@ -202,7 +203,7 @@ export function PriceListPanel() {
       if (
         (canViewCostPrice && Number.isFinite(cost) && cost < 0) ||
         (Number.isFinite(sell) && sell < 0) ||
-        (Number.isFinite(whole) && whole < 0)
+        (!isPharmacy && Number.isFinite(whole) && whole < 0)
       ) {
         toast({
           title: 'Prices cannot be negative',
@@ -226,7 +227,7 @@ export function PriceListPanel() {
             ? { costPrice: cost }
             : {}),
           sellingPrice: sell,
-          ...(r.wholesalePrice.trim() !== '' && Number.isFinite(whole)
+          ...(!isPharmacy && r.wholesalePrice.trim() !== '' && Number.isFinite(whole)
             ? { wholesalePrice: whole }
             : {}),
         };
@@ -337,19 +338,23 @@ export function PriceListPanel() {
                 {canViewCostPrice && (
                   <TableHead className="h-8 text-xs text-right w-28">Cost</TableHead>
                 )}
-                <TableHead className="h-8 text-xs text-right w-28">Selling</TableHead>
-                <TableHead className="h-8 text-xs text-right w-28">Wholesale</TableHead>
+                <TableHead className="h-8 text-xs text-right w-28">
+                  {isPharmacy ? 'MRP' : 'Selling'}
+                </TableHead>
+                {!isPharmacy && (
+                  <TableHead className="h-8 text-xs text-right w-28">Wholesale</TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.length === 0 && !listLoading ? (
                 <ListEmptyRow
-                  colSpan={canViewCostPrice ? 4 : 3}
+                  colSpan={(canViewCostPrice ? 3 : 2) + (!isPharmacy ? 1 : 0)}
                   message={listError ? 'Could not load items.' : 'No products.'}
                 />
               ) : (
                 rows.map((r) => {
-                  const isDirty = isRowDirty(r);
+                  const isDirty = isRowDirty(r, !isPharmacy);
                   return (
                     <TableRow
                       key={r.productId}
@@ -383,20 +388,22 @@ export function PriceListPanel() {
                           disabled={!can('priceList.update')}
                         />
                       </TableCell>
-                      <TableCell className="py-1.5">
-                        <Input
-                          type="number"
-                          min={0}
-                          step="0.01"
-                          value={r.wholesalePrice}
-                          onChange={(e) =>
-                            updateCell(r.productId, 'wholesalePrice', e.target.value)
-                          }
-                          className="h-7 text-right"
-                          disabled={!can('priceList.update')}
-                          title={`Was ${formatMoney(r.origWholesale)}`}
-                        />
-                      </TableCell>
+                      {!isPharmacy && (
+                        <TableCell className="py-1.5">
+                          <Input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={r.wholesalePrice}
+                            onChange={(e) =>
+                              updateCell(r.productId, 'wholesalePrice', e.target.value)
+                            }
+                            className="h-7 text-right"
+                            disabled={!can('priceList.update')}
+                            title={`Was ${formatMoney(r.origWholesale)}`}
+                          />
+                        </TableCell>
+                      )}
                     </TableRow>
                   );
                 })

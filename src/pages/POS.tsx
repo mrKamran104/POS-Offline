@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
@@ -6,7 +6,7 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { printThermalReceipt } from '@/lib/print';
 import { computeBillTax } from '@/lib/tax';
-import { resolveDiscountAmount, discountAmountToInput, discountLabel, discountPercentOfSubtotal, discountDefaultFieldValue, formatDiscountFieldNumber } from '@/lib/discount';
+import { discountLabel, discountPercentOfSubtotal, discountDefaultFieldValue, resolveLineDiscount, sumLineDiscounts } from '@/lib/discount';
 import { checkPosExpirySaleForDate, findBlockedCartLines, isExpiredProduct, posExpiryBlockMessage, posExpiryBlockTitle } from '@/lib/expiry';
 import { mergePrintTemplate } from '@/lib/print/types';
 import { HeldBillsDialog } from '@/components/pos/HeldBillsDialog';
@@ -15,6 +15,7 @@ import { VirtualProductLookup } from '@/components/pos/VirtualProductLookup';
 import { InventoryAlertMenu } from '@/components/pos/InventoryAlertMenu';
 import { BatchPickDialog } from '@/components/pos/BatchPickDialog';
 import { ManagerOverrideDialog } from '@/components/pos/ManagerOverrideDialog';
+import { CashierConfirmDialog } from '@/components/pos/CashierConfirmDialog';
 import { SyncStatusBadge } from '@/components/SyncStatusBadge';
 import {
   peekLegacyLocalHeldBills,
@@ -92,8 +93,6 @@ import {
 } from '@/components/ui/dialog';
 import { usePermissions } from '@/hooks/usePermissions';
 import {
-  Minus,
-  Plus,
   Trash2,
   Search,
   ShoppingCart,
@@ -112,6 +111,9 @@ import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { PosHotkeyBar } from '@/components/pos/PosHotkeyBar';
+import { sanitizeDecimalTyping, parseDecimalTyping } from '@/lib/decimalTyping';
+import { focusPosCartCell, handlePosCartCellKeyDown, scheduleFocusPosCartCell, type PosCartField } from '@/lib/posCartKeyboard';
+import { applyQtyAdjustKey, qtyAdjustDirection } from '@/lib/qtyKeyboard';
 import { api } from '@/lib/api';
 import { Customer, Invoice, Product, type PaymentMethod, type ProductBatch } from '@/types/pos';
 import { buildSingleTenderAmounts, PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
@@ -140,6 +142,74 @@ function getUnitPrice(product: Product, mode: PriceMode) {
 
 function newCartLineId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+/** Bill-detail line amounts — number only (no RS / currency symbol). */
+function formatBillAmount(amount: number): string {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return '—';
+  return n.toFixed(2);
+}
+
+function isExactProductCode(product: Product, term: string): boolean {
+  const q = term.trim().toLowerCase();
+  if (!q) return false;
+  return (
+    (product.barcode || '').toLowerCase() === q ||
+    (product.barcodeAlt || '').toLowerCase() === q ||
+    product.sku.toLowerCase() === q
+  );
+}
+
+function applyCartLineMoney(
+  line: CartLine,
+  discountMode: 'amount' | 'percent'
+): CartLine {
+  const price = Number.isFinite(line.sellingPrice) ? Math.max(0, line.sellingPrice) : 0;
+  const qty = Math.max(0, Number(line.quantity) || 0);
+  const total = Math.round(qty * price * 100) / 100;
+  const resolved = resolveLineDiscount(total, {
+    discountPercent: line.discountPercent,
+    discount: line.discount,
+    mode: discountMode,
+  });
+  return {
+    ...line,
+    total,
+    discount: resolved.discount,
+    discountPercent: resolved.discountPercent,
+  };
+}
+
+/** Map legacy bill-only discount onto lines as a shared % when lines have no discounts. */
+function hydrateLineDiscounts(
+  lines: CartLine[],
+  billDiscount: number,
+  discountMode: 'amount' | 'percent',
+  canApply: boolean
+): CartLine[] {
+  if (!canApply) {
+    return lines.map((l) =>
+      applyCartLineMoney({ ...l, discount: 0, discountPercent: undefined }, discountMode)
+    );
+  }
+  const hasLineDisc = lines.some(
+    (l) => (Number(l.discount) || 0) > 0.001 || (Number(l.discountPercent) || 0) > 0.001
+  );
+  if (hasLineDisc || billDiscount <= 0.001) {
+    return lines.map((l) => applyCartLineMoney(l, discountMode));
+  }
+  const sub = lines.reduce((s, l) => {
+    const gross =
+      Number(l.total) ||
+      Math.round((Number(l.quantity) || 0) * (Number(l.sellingPrice) || 0) * 100) / 100;
+    return s + gross;
+  }, 0);
+  if (sub <= 0.001) return lines.map((l) => applyCartLineMoney(l, discountMode));
+  const pct = Math.min(100, Math.round((billDiscount / sub) * 10000) / 100);
+  return lines.map((l) =>
+    applyCartLineMoney({ ...l, discountPercent: pct, discount: 0 }, 'percent')
+  );
 }
 
 function sortFefoBatches(batches: ProductBatch[]) {
@@ -171,7 +241,7 @@ export default function POS() {
     mergeProducts,
     clearSyncStatus,
   } = usePOS();
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, acceptSession } = useAuth();
   /** Stamped on invoice from signed-in user (not shown on POS — sidebar already shows who is logged in). */
   const salesmanName = (user?.fullName || user?.email || '').trim();
   const { settings, logoUrl, settingsReady } = usePrintAssets();
@@ -188,14 +258,13 @@ export default function POS() {
     formatDate,
     discountMode,
     discountDefault,
+    confirmCashierOnBill,
     loading: localeLoading,
   } = useShopLocale();
   const pharmacyUx = isPharmacyPos(shopType);
   const { toast } = useToast();
   const { can, canViewProfit } = usePermissions();
   const canApplyDiscount = can('discount.apply');
-  /** Line selling-price edits are treated as a discount/override privilege. */
-  const canEditLineRate = canApplyDiscount || isAdmin;
   const canWholesale = can('pos.wholesale') || isAdmin;
   const canCreateCustomer = can('customers.create');
   const canEditCustomer = can('customers.edit');
@@ -215,9 +284,18 @@ export default function POS() {
     name: '',
     phone: '',
   });
-  const [discount, setDiscount] = useState('');
-  const discountPrefillApplied = useRef(false);
+  /** Settings default applied to each new cart line (not a bill-level discount). */
+  const lineDiscountDefault = useMemo(() => {
+    if (!canApplyDiscount) return { discountPercent: undefined as number | undefined, discount: 0 };
+    const prefill = discountDefaultFieldValue(discountDefault, discountMode);
+    const n = Math.max(0, parseFloat(prefill) || 0);
+    if (n <= 0) return { discountPercent: undefined, discount: 0 };
+    if (discountMode === 'percent') return { discountPercent: Math.min(100, n), discount: 0 };
+    return { discountPercent: undefined, discount: n };
+  }, [canApplyDiscount, discountDefault, discountMode]);
   const [searchTerm, setSearchTerm] = useState('');
+  /** Keyboard cursor in medicine lookup (−1 = none). */
+  const [lookupCursor, setLookupCursor] = useState(-1);
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [priceMode, setPriceMode] = useState<PriceMode>('retail');
   const [holdLabel, setHoldLabel] = useState('');
@@ -243,9 +321,16 @@ export default function POS() {
   /** Abuzar-style: Shift+V temporary invoice margin (not always on screen) */
   const [marginOpen, setMarginOpen] = useState(false);
   const [confirmPayOpen, setConfirmPayOpen] = useState(false);
+  const [cashierConfirmOpen, setCashierConfirmOpen] = useState(false);
+  /** Salesman from bill-time cashier confirm (session may not have re-rendered yet). */
+  const confirmedSalesmanRef = useRef<string | undefined>(undefined);
   const [lastInvoice, setLastInvoice] = useState<Invoice | null>(() => loadLastInvoice());
   /** Skip first priceMode effect so cart is not rewritten on mount */
   const priceModeReady = useRef(false);
+
+  useEffect(() => {
+    if (pharmacyUx && priceMode !== 'retail') setPriceMode('retail');
+  }, [pharmacyUx, priceMode]);
   const [categories, setCategories] = useState<string[]>(['all']);
   const [lookupProducts, setLookupProducts] = useState<Product[]>([]);
   const [lookupLoading, setLookupLoading] = useState(true);
@@ -288,15 +373,6 @@ export default function POS() {
     const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
-
-  /** Once settings load: prefill discount only when cashier can apply discount. */
-  useEffect(() => {
-    if (localeLoading || discountPrefillApplied.current) return;
-    discountPrefillApplied.current = true;
-    if (!canApplyDiscount) return;
-    const prefill = discountDefaultFieldValue(discountDefault, discountMode);
-    if (prefill) setDiscount(prefill);
-  }, [localeLoading, discountDefault, discountMode, canApplyDiscount]);
 
   /** Load held bills from DB; migrate legacy localStorage once */
   useEffect(() => {
@@ -354,13 +430,13 @@ export default function POS() {
         // otherwise switching retail/wholesale re-prices a loose line at the full
         // strip price (e.g. 1 tablet billed at the 10-tablet strip price).
         const pack = getPack(product);
-        const unitPrice = unitPriceForSale(stripCatalog, item.saleUnit || 'strip', pack);
+        const unitPrice = unitPriceForSale(
+          stripCatalog,
+          item.saleUnit || defaultSaleUnit(product),
+          pack
+        );
         if (Math.abs(item.sellingPrice - unitPrice) < 0.001) return item;
-        return {
-          ...item,
-          sellingPrice: unitPrice,
-          total: Math.round(item.quantity * unitPrice * 100) / 100,
-        };
+        return applyCartLineMoney({ ...item, sellingPrice: unitPrice }, discountMode);
       })
     );
     // only when priceMode changes
@@ -400,6 +476,10 @@ export default function POS() {
     }
     return sortPosLookupStockLast(list);
   }, [filteredProducts, cart, pharmacyUx, searchTerm, genericOnly]);
+
+  useEffect(() => {
+    setLookupCursor(displayProducts.length > 0 && searchTerm.trim() ? 0 : -1);
+  }, [searchTerm, displayProducts.length]);
 
   useEffect(() => {
     void api
@@ -568,6 +648,7 @@ export default function POS() {
           ? `Available: ${maxQtyForSaleUnit(tabs, saleUnit, pack)} ${posSaleUnitToggleLabel(saleUnit).toLowerCase()}`
           : `Available: ${tabs}`;
 
+      let focusQtyLineId = '';
       setCart((prev) => {
         const existing = prev.find(
           (item) =>
@@ -596,15 +677,19 @@ export default function POS() {
             return prev;
           }
           const price = existing.rateLocked ? existing.sellingPrice : unitPrice;
-          setActiveLineId(existing.lineId || existing.productId);
+          const focusId = existing.lineId || existing.productId;
+          setActiveLineId(focusId);
+          focusQtyLineId = focusId;
           return prev.map((item) =>
             item.lineId === existing.lineId
-              ? {
-                  ...item,
-                  quantity: nextQty,
-                  sellingPrice: price,
-                  total: Math.round(nextQty * price * 100) / 100,
-                }
+              ? applyCartLineMoney(
+                  {
+                    ...item,
+                    quantity: nextQty,
+                    sellingPrice: price,
+                  },
+                  discountMode
+                )
               : item
           );
         }
@@ -622,31 +707,39 @@ export default function POS() {
         }
         const lineId = newCartLineId();
         setActiveLineId(lineId);
+        focusQtyLineId = lineId;
         return [
           ...prev,
-          {
-            lineId,
-            productId: product.id,
-            productName: product.name,
-            sku: product.sku,
-            quantity: addQty,
-            costPrice:
-              pack && pack > 1 && saleUnit === 'loose'
-                ? (product.costPrice ?? 0) / pack
-                : (product.costPrice ?? 0),
-            sellingPrice: unitPrice,
-            total: Math.round(addQty * unitPrice * 100) / 100,
-            rateLocked: false,
-            selectedBatchId: batchId,
-            selectedBatchNo: batchNo,
-            lineExpiryDate,
-            expiryOverride: expiryOverride || undefined,
-            batchFefoBypass: batchFefoBypass || undefined,
-            saleUnit,
-            unitsPerPack: pack && pack > 1 ? pack : undefined,
-          },
+          applyCartLineMoney(
+            {
+              lineId,
+              productId: product.id,
+              productName: product.name,
+              sku: product.sku,
+              quantity: addQty,
+              costPrice:
+                pack && pack > 1 && saleUnit === 'loose'
+                  ? (product.costPrice ?? 0) / pack
+                  : (product.costPrice ?? 0),
+              sellingPrice: unitPrice,
+              total: 0,
+              discountPercent: lineDiscountDefault.discountPercent,
+              discount: lineDiscountDefault.discount,
+              rateLocked: false,
+              selectedBatchId: batchId,
+              selectedBatchNo: batchNo,
+              lineExpiryDate,
+              expiryOverride: expiryOverride || undefined,
+              batchFefoBypass: batchFefoBypass || undefined,
+              saleUnit,
+              unitsPerPack: pack && pack > 1 ? pack : undefined,
+            },
+            discountMode
+          ),
         ];
       });
+
+      if (focusQtyLineId) scheduleFocusPosCartCell(focusQtyLineId, 'qty');
 
       if (!products.some((p) => p.id === product.id)) {
         mergeProducts([product]);
@@ -658,6 +751,8 @@ export default function POS() {
         const tpl = mergePrintTemplate(settings?.templateConfig);
         const chip = posExpiryChip(lineExpiryDate, formatDate, tpl.expiryWarnDays);
         const detail: string[] = [];
+        const loc = String(product.location || '').trim();
+        if (loc) detail.push(loc);
         if (batch?.batchNo) detail.push(`Batch ${batch.batchNo}`);
         if (chip) detail.push(`Exp ${chip.label}`);
         const added =
@@ -672,7 +767,18 @@ export default function POS() {
         });
       }
     },
-    [products, priceMode, toast, mergeProducts, showBatchExpiry, settings, formatDate, formatMoney]
+    [
+      products,
+      priceMode,
+      toast,
+      mergeProducts,
+      showBatchExpiry,
+      settings,
+      formatDate,
+      formatMoney,
+      discountMode,
+      lineDiscountDefault,
+    ]
   );
 
   const addToCart = useCallback(
@@ -783,15 +889,57 @@ export default function POS() {
       if (scanBusyRef.current) return;
       scanBusyRef.current = true;
       try {
+        // Exact barcode/SKU → add immediately (scanner path)
+        const exactLocal =
+          displayProducts.find((p) => isExactProductCode(p, term)) ||
+          products.find((p) => isExactProductCode(p, term)) ||
+          lookupProducts.find((p) => isExactProductCode(p, term));
+        if (exactLocal) {
+          await addToCart(exactLocal.id, 1, exactLocal);
+          setSearchTerm('');
+          setLookupCursor(-1);
+          return;
+        }
+
+        // Keyboard-highlighted lookup row
+        if (lookupCursor >= 0 && lookupCursor < displayProducts.length) {
+          const picked = displayProducts[lookupCursor];
+          await addToCart(picked.id, 1, picked);
+          setSearchTerm('');
+          setLookupCursor(-1);
+          return;
+        }
+
+        // Single visible match
+        if (displayProducts.length === 1) {
+          await addToCart(displayProducts[0].id, 1, displayProducts[0]);
+          setSearchTerm('');
+          setLookupCursor(-1);
+          return;
+        }
+
+        // Fallback resolve (API) — still used when list not loaded yet
         const product = await resolveProduct(term);
         if (!product) {
           toast({ title: 'Item not found', description: term, variant: 'destructive' });
           return;
         }
-        const qty = 1;
-        await addToCart(product.id, qty, product);
+        // Ambiguous name match: prefer selecting from list when multiple hits
+        if (
+          !isExactProductCode(product, term) &&
+          displayProducts.length > 1 &&
+          !displayProducts.some((p) => p.id === product.id && isExactProductCode(p, term))
+        ) {
+          setLookupCursor(0);
+          toast({
+            title: 'Select medicine',
+            description: 'Use ↑↓ then Enter — or scan barcode / type exact code',
+          });
+          return;
+        }
+        await addToCart(product.id, 1, product);
         setSearchTerm('');
-        searchRef.current?.focus();
+        setLookupCursor(-1);
       } finally {
         scanBusyRef.current = false;
       }
@@ -826,7 +974,7 @@ export default function POS() {
       const qty = Math.max(minQ, rawQty);
       return prev.map((item) =>
         (item.lineId || item.productId) === lineId
-          ? { ...item, quantity: qty, total: Math.round(qty * item.sellingPrice * 100) / 100 }
+          ? applyCartLineMoney({ ...item, quantity: qty }, discountMode)
           : item
       );
     });
@@ -863,40 +1011,32 @@ export default function POS() {
     );
     setCart((prev) =>
       prev.map((item) =>
-        (item.lineId || item.productId) === lineId ? { ...item, ...converted } : item
+        (item.lineId || item.productId) === lineId
+          ? applyCartLineMoney({ ...item, ...converted }, discountMode)
+          : item
       )
     );
   };
 
-  const updateLineRate = (lineId: string, rate: number) => {
-    if (!canEditLineRate) return;
-    if (rate < 0) return;
+  const updateLineDiscountPercent = (lineId: string, pctRaw: number) => {
+    if (!canApplyDiscount) return;
+    const pct = Math.min(
+      100,
+      Math.max(0, Math.round((Number.isFinite(pctRaw) ? pctRaw : 0) * 100) / 100)
+    );
     setCart((prev) =>
-      prev.map((item) => {
-        if ((item.lineId || item.productId) !== lineId) return item;
-        if (!Number.isFinite(rate)) {
-          return {
-            ...item,
-            sellingPrice: NaN,
-            total: 0,
-            rateLocked: true,
-          };
-        }
-        const product = products.find((p) => p.id === item.productId);
-        const pack = getPack(product);
-        const stripCatalog = product ? getUnitPrice(product, priceMode) : rate;
-        const catalog =
-          pack && pack > 1 && item.saleUnit === 'loose'
-            ? stripCatalog / pack
-            : stripCatalog;
-        const locked = Math.abs(rate - catalog) > 0.001;
-        return {
-          ...item,
-          sellingPrice: rate,
-          total: item.quantity * rate,
-          rateLocked: locked,
-        };
-      })
+      prev.map((item) =>
+        (item.lineId || item.productId) === lineId
+          ? applyCartLineMoney(
+              {
+                ...item,
+                discountPercent: pct > 0 ? pct : undefined,
+                discount: 0,
+              },
+              'percent'
+            )
+          : item
+      )
     );
   };
 
@@ -943,9 +1083,6 @@ export default function POS() {
     toast({ title: 'Line duplicated' });
   };
 
-  const posDiscountPrefill = () =>
-    canApplyDiscount ? discountDefaultFieldValue(discountDefault, discountMode) : '';
-
   const clearBill = () => {
     setCart([]);
     setSelectedCustomer('walk-in');
@@ -953,7 +1090,6 @@ export default function POS() {
     setGuestName('');
     setGuestPhone('');
     setCustomerQuery('');
-    setDiscount(posDiscountPrefill());
     setSearchTerm('');
     setActiveLineId(null);
     setPriceMode('retail');
@@ -1050,8 +1186,74 @@ export default function POS() {
   };
 
   const subtotal = cart.reduce((sum, item) => sum + item.total, 0);
-  const discountInput = canApplyDiscount ? Math.max(0, parseFloat(discount) || 0) : 0;
-  const discountValue = resolveDiscountAmount(subtotal, discountInput, discountMode);
+  const discountValue = canApplyDiscount ? sumLineDiscounts(cart) : 0;
+  const cartLineKeys = useMemo(
+    () => cart.map((item) => item.lineId || item.productId),
+    [cart]
+  );
+  const cartEditFields = useMemo((): PosCartField[] => {
+    const fields: PosCartField[] = ['qty'];
+    if (canApplyDiscount) fields.push('disc');
+    return fields;
+  }, [canApplyDiscount]);
+
+  /** While focused, keep raw Disc% text so "9.08" can be typed. */
+  const [discDraftByLine, setDiscDraftByLine] = useState<Record<string, string>>({});
+  const discDraftRef = useRef(discDraftByLine);
+  discDraftRef.current = discDraftByLine;
+
+  const discPercentDisplay = (item: CartLine) => {
+    let n = 0;
+    if (Number(item.discountPercent) > 0) n = Number(item.discountPercent);
+    else if (item.discount && item.total > 0) n = ((item.discount || 0) / item.total) * 100;
+    else return '';
+    return (Math.round(n * 100) / 100).toFixed(2);
+  };
+
+  const commitDiscDraft = useCallback(
+    (lineKey: string) => {
+      const raw = discDraftRef.current[lineKey];
+      if (raw === undefined) return;
+      const n = parseDecimalTyping(raw);
+      if (n != null) {
+        updateLineDiscountPercent(lineKey, Math.min(100, Math.max(0, n)));
+      } else if (raw.trim() === '' || raw.trim() === '.') {
+        updateLineDiscountPercent(lineKey, 0);
+      } else if (/^\d+\.$/.test(raw.trim())) {
+        // Trailing dot on blur → treat as integer (9. → 9)
+        updateLineDiscountPercent(
+          lineKey,
+          Math.min(100, Math.max(0, parseFloat(raw) || 0))
+        );
+      }
+      setDiscDraftByLine((prev) => {
+        if (!(lineKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[lineKey];
+        return next;
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [canApplyDiscount, discountMode]
+  );
+  const focusSearchHome = useCallback(() => {
+    searchRef.current?.focus();
+    searchRef.current?.select();
+  }, []);
+
+  const onCartCellKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLInputElement>, lineKey: string, field: PosCartField) => {
+      handlePosCartCellKeyDown(e, {
+        lineKey,
+        field,
+        lineKeys: cartLineKeys,
+        fields: cartEditFields,
+        setActiveLineId,
+        onLeaveGrid: focusSearchHome,
+      });
+    },
+    [cartLineKeys, cartEditFields, focusSearchHome]
+  );
   const taxTpl = mergePrintTemplate(settings?.templateConfig);
   const billTax = computeBillTax({
     subtotal,
@@ -1093,13 +1295,13 @@ export default function POS() {
   // wipe it back down (and zero out the Change Due they already showed the customer).
   useEffect(() => {
     if (receivedDirtyRef.current) return;
-    setAmountReceived(total > 0 ? String(total) : '');
+    setAmountReceived(total > 0 ? total.toFixed(2) : '');
   }, [total]);
 
   useEffect(() => {
     if (paymentMethod !== 'cash' && total > 0) {
       receivedDirtyRef.current = false;
-      setAmountReceived(String(total));
+      setAmountReceived(total.toFixed(2));
     }
   }, [paymentMethod, total]);
 
@@ -1119,11 +1321,7 @@ export default function POS() {
       });
       return;
     }
-    if (discountMode === 'percent' && discountInput > 100) {
-      toast({ title: 'Discount cannot exceed 100%', variant: 'destructive' });
-      return;
-    }
-    if (discountValue > subtotal) {
+    if (discountValue > subtotal + 0.001) {
       toast({ title: 'Discount cannot exceed subtotal', variant: 'destructive' });
       return;
     }
@@ -1204,7 +1402,7 @@ export default function POS() {
         remarks.trim() || null,
       ].filter(Boolean);
 
-      const invoiceSalesman = salesmanName || undefined;
+      const invoiceSalesman = confirmedSalesmanRef.current || salesmanName || undefined;
       const invoiceItems = toInvoiceItems(cart);
       const notes = noteParts.join(' · ');
       const tender = buildSingleTenderAmounts(paymentMethod, netTotal, receivedValue);
@@ -1225,6 +1423,7 @@ export default function POS() {
       });
 
       checkoutPinRef.current = undefined;
+      confirmedSalesmanRef.current = undefined;
 
       const invoiceForPrint: Invoice = {
         id,
@@ -1292,6 +1491,15 @@ export default function POS() {
     }
   };
 
+  const proceedToSave = () => {
+    if (confirmCashierOnBill) {
+      setCashierConfirmOpen(true);
+      return;
+    }
+    confirmedSalesmanRef.current = undefined;
+    void saveBill();
+  };
+
   const requestSaveBill = () => {
     if (checkingOutRef.current) return;
     if (cart.length === 0) {
@@ -1302,7 +1510,7 @@ export default function POS() {
       setConfirmPayOpen(true);
       return;
     }
-    void saveBill();
+    proceedToSave();
   };
 
   const handleReprintLast = async () => {
@@ -1367,7 +1575,7 @@ export default function POS() {
       });
       return;
     }
-    setCart(safeLines);
+    setCart(hydrateLineDiscounts(safeLines, inv.discount || 0, discountMode, canApplyDiscount));
     if (inv.customerId) {
       setSelectedCustomer(inv.customerId);
       const found = customers.find((c) => c.id === inv.customerId) || null;
@@ -1383,10 +1591,6 @@ export default function POS() {
         setGuestName('');
       }
       setGuestPhone('');
-    }
-    {
-      const recallSub = safeLines.reduce((s, l) => s + (Number(l.total) || 0), 0);
-      setDiscount(discountAmountToInput(inv.discount || 0, recallSub, discountMode));
     }
     setRemarks('');
     setPaymentMethod('cash');
@@ -1417,8 +1621,6 @@ export default function POS() {
         customerName,
         items: cart,
         discount: discountValue,
-        discountInput: canApplyDiscount ? discountInput : 0,
-        discountMode,
         priceMode,
         subtotal,
         label: label || undefined,
@@ -1453,7 +1655,7 @@ export default function POS() {
             lookupProducts.find((p) => p.id === item.productId);
           const pack = product ? getPack(product) : null;
           const saleUnit =
-            item.saleUnit || (product && pack && pack > 1 ? defaultSaleUnit(product) : 'strip');
+            item.saleUnit || (product && pack && pack > 1 ? defaultSaleUnit(product) : 'loose');
           const rateLocked = Boolean(item.rateLocked);
           let sellingPrice = Number(item.sellingPrice) || 0;
           if (product && !rateLocked) {
@@ -1506,7 +1708,9 @@ export default function POS() {
       }
       // Delete hold only after we can apply the cart (avoid data loss on blocked recall).
       await api.deleteHeldBill(bill.id);
-      setCart(safeLines);
+      setCart(
+        hydrateLineDiscounts(safeLines, bill.discount || 0, discountMode, canApplyDiscount)
+      );
       const cid = bill.customerId || 'walk-in';
       setSelectedCustomer(cid);
       if (cid !== 'walk-in') {
@@ -1530,24 +1734,6 @@ export default function POS() {
           setGuestName('');
         }
         setGuestPhone('');
-      }
-      {
-        if (!canApplyDiscount) {
-          setDiscount('');
-        } else {
-          const recallSub = safeLines.reduce((s, l) => s + (Number(l.total) || 0), 0);
-          const savedInput = bill.discountInput;
-          const savedMode = bill.discountMode;
-          if (
-            savedInput != null &&
-            savedInput > 0 &&
-            (!savedMode || savedMode === discountMode)
-          ) {
-            setDiscount(formatDiscountFieldNumber(savedInput));
-          } else {
-            setDiscount(discountAmountToInput(bill.discount || 0, recallSub, discountMode));
-          }
-        }
       }
       setPriceMode(bill.priceMode);
       setHoldLabel(bill.label || '');
@@ -1624,18 +1810,36 @@ export default function POS() {
         }
       }
 
-      if (heldOpen || customerDialog || marginOpen || customerOpen) {
+      if (heldOpen || customerDialog || marginOpen || customerOpen || cashierConfirmOpen) {
         return;
       }
 
       const tag = (e.target as HTMLElement)?.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const target = e.target as HTMLElement | null;
+      const inSearch = target === searchRef.current;
+
+      // From empty search: ↓ opens last cart line. (Typed search uses lookup ↑↓ on the input.)
+      if (
+        (inSearch || !inInput) &&
+        e.key === 'ArrowDown' &&
+        cartLineKeys.length > 0 &&
+        !(inSearch && searchTerm.trim()) &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey
+      ) {
+        e.preventDefault();
+        const lastKey = cartLineKeys[cartLineKeys.length - 1];
+        setActiveLineId(lastKey);
+        focusPosCartCell(lastKey, 'qty');
+        return;
+      }
 
       // F2 always returns to item search (cashier home key)
       if (e.key === 'F2') {
         e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        focusSearchHome();
         return;
       }
       if (e.key === 'F3') {
@@ -1706,8 +1910,12 @@ export default function POS() {
     customerOpen,
     marginOpen,
     confirmPayOpen,
+    cashierConfirmOpen,
     activeLineId,
     cart,
+    cartLineKeys,
+    focusSearchHome,
+    searchTerm,
     discountValue,
     subtotal,
     selectedCustomer,
@@ -1768,29 +1976,31 @@ export default function POS() {
             trackExpiry={showBatchExpiry}
             shopTodayKey={todayKey()}
           />
-          <div className="mr-0 flex items-center gap-0.5 rounded border p-0.5 sm:mr-1">
-            <Button
-              type="button"
-              size="sm"
-              variant={priceMode === 'retail' ? 'default' : 'ghost'}
-              className="h-7 px-2 text-xs sm:px-2.5"
-              onClick={() => setPriceMode('retail')}
-            >
-              Retail
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={priceMode === 'wholesale' ? 'default' : 'ghost'}
-              className="h-7 px-2 text-xs sm:px-2.5"
-              disabled={!canWholesale}
-              title={!canWholesale ? 'Wholesale requires permission' : undefined}
-              onClick={() => canWholesale && setPriceMode('wholesale')}
-            >
-              <span className="sm:hidden">WS</span>
-              <span className="hidden sm:inline">Wholesale</span>
-            </Button>
-          </div>
+          {!pharmacyUx && (
+            <div className="mr-0 flex items-center gap-0.5 rounded border p-0.5 sm:mr-1">
+              <Button
+                type="button"
+                size="sm"
+                variant={priceMode === 'retail' ? 'default' : 'ghost'}
+                className="h-7 px-2 text-xs sm:px-2.5"
+                onClick={() => setPriceMode('retail')}
+              >
+                Retail
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={priceMode === 'wholesale' ? 'default' : 'ghost'}
+                className="h-7 px-2 text-xs sm:px-2.5"
+                disabled={!canWholesale}
+                title={!canWholesale ? 'Wholesale requires permission' : undefined}
+                onClick={() => canWholesale && setPriceMode('wholesale')}
+              >
+                <span className="sm:hidden">WS</span>
+                <span className="hidden sm:inline">Wholesale</span>
+              </Button>
+            </div>
+          )}
           <Button type="button" size="sm" variant="outline" className="h-8 px-2 sm:px-3" onClick={clearBill}>
             <Eraser className="h-3.5 w-3.5 sm:mr-1" />
             <span className="hidden sm:inline">Clear Bill</span>
@@ -1848,6 +2058,29 @@ export default function POS() {
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  if (searchTerm.trim() && displayProducts.length > 0) {
+                    setLookupCursor((i) => {
+                      if (i < 0) return 0;
+                      return Math.min(displayProducts.length - 1, i + 1);
+                    });
+                    return;
+                  }
+                  if (cartLineKeys.length > 0) {
+                    const lastKey = cartLineKeys[cartLineKeys.length - 1];
+                    setActiveLineId(lastKey);
+                    focusPosCartCell(lastKey, 'qty');
+                  }
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  if (searchTerm.trim() && displayProducts.length > 0) {
+                    e.preventDefault();
+                    setLookupCursor((i) => Math.max(0, (i < 0 ? 0 : i) - 1));
+                  }
+                  return;
+                }
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   handleScanAdd();
@@ -2118,7 +2351,7 @@ export default function POS() {
       </div>
 
       {/* Bill + items */}
-      <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[1.35fr_1fr]">
+      <div className="grid min-h-0 flex-1 gap-2 lg:grid-cols-[1.65fr_minmax(0,0.8fr)]">
         <div className="flex min-h-0 flex-col overflow-hidden rounded-md border bg-card">
           <div className="flex items-center justify-between border-b bg-muted/50 px-3 py-1.5 gap-2">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
@@ -2132,27 +2365,39 @@ export default function POS() {
           </div>
 
           <div className="app-h-scroll min-h-0 flex-1">
-            <Table className={cn('min-w-[480px]', showBatchExpiry && 'min-w-[560px]')}>
+            <Table
+              className={cn(
+                'min-w-[520px]',
+                showBatchExpiry && 'min-w-[700px]',
+                canApplyDiscount && 'min-w-[760px]'
+              )}
+            >
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="h-8 w-10 text-xs">#</TableHead>
                   <TableHead className="h-8 text-xs">{pharmacyUx ? 'Medicine' : 'Item Name'}</TableHead>
+                  <TableHead className="h-8 w-[72px] text-xs">Location</TableHead>
                   {showBatchExpiry && (
-                    <TableHead className="h-8 w-[72px] text-xs">Exp</TableHead>
+                    <TableHead className="h-8 w-[6.75rem] text-xs">Exp</TableHead>
                   )}
-                  <TableHead className="h-8 w-[88px] text-center text-xs">Qty</TableHead>
-                  <TableHead className="h-8 w-[100px] text-right text-xs">
+                  <TableHead className="h-8 w-[72px] text-center text-xs">Qty</TableHead>
+                  <TableHead className="h-8 w-[88px] text-right text-xs">
                     {pharmacyUx ? 'MRP' : 'Rate'}
                   </TableHead>
-                  <TableHead className="h-8 w-[100px] text-right text-xs">Amount</TableHead>
-                  <TableHead className="h-8 w-10" />
+                  {canApplyDiscount && (
+                    <TableHead className="h-8 w-[64px] text-right text-xs">Disc%</TableHead>
+                  )}
+                  <TableHead className="h-8 w-[88px] text-right text-xs">Amount</TableHead>
+                  <TableHead className="h-8 w-8" />
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {cart.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={showBatchExpiry ? 7 : 6}
+                      colSpan={
+                        (showBatchExpiry ? 8 : 7) + (canApplyDiscount ? 1 : 0)
+                      }
                       className="h-28 text-center text-sm text-muted-foreground"
                     >
                       {pharmacyUx ? 'Scan medicine or search by generic name' : 'Scan item to start sale'}
@@ -2170,6 +2415,7 @@ export default function POS() {
                     const expiryChip = showBatchExpiry
                       ? posExpiryChip(item.lineExpiryDate, formatDate, taxTpl.expiryWarnDays)
                       : null;
+                    const location = String(lineProduct?.location || '').trim();
                     return (
                     <TableRow
                       key={lineKey}
@@ -2208,6 +2454,7 @@ export default function POS() {
                             <Badge
                               variant={saleUnit === 'loose' ? 'default' : 'secondary'}
                               className="shrink-0 text-[9px] h-4 px-1 cursor-pointer"
+                              tabIndex={-1}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 toggleLineSaleUnit(lineKey);
@@ -2226,95 +2473,149 @@ export default function POS() {
                           )}
                         </div>
                       </TableCell>
+                      <TableCell
+                        className="py-1 text-[10px] text-muted-foreground truncate"
+                        title={location || undefined}
+                      >
+                        {location || '—'}
+                      </TableCell>
                       {showBatchExpiry && (
-                        <TableCell className="py-1 text-[10px] tabular-nums">
+                        <TableCell className="py-1 text-[10px] tabular-nums whitespace-nowrap">
                           <span className={cn('block leading-tight', expiryChip?.className)}>
-                            {expiryChip?.label ?? '—'}
+                            <span className="block">{expiryChip?.dateLabel ?? '—'}</span>
+                            {expiryChip?.daysLabel ? (
+                              <span className="block">{expiryChip.daysLabel}</span>
+                            ) : null}
                           </span>
                         </TableCell>
                       )}
                       <TableCell className="py-1">
-                        <div className="inline-flex w-full items-center justify-center gap-0.5 rounded border p-0.5">
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-6 w-6"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              updateQuantity(lineKey, item.quantity - step);
-                            }}
-                          >
-                            <Minus className="h-3 w-3" />
-                          </Button>
-                          <Input
-                            type="number"
-                            min={packQty ? (saleUnit === 'loose' ? 1 : 1) : 1}
-                            step={step}
-                            value={item.quantity}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) =>
-                              updateQuantity(lineKey, parseFloat(e.target.value) || 0)
+                        <Input
+                          type="text"
+                          inputMode="decimal"
+                          data-pos-cart={lineKey}
+                          data-pos-field="qty"
+                          value={item.quantity}
+                          onClick={(e) => e.stopPropagation()}
+                          onFocus={(e) => {
+                            setActiveLineId(lineKey);
+                            e.target.select();
+                          }}
+                          onChange={(e) =>
+                            updateQuantity(lineKey, parseFloat(e.target.value) || 0)
+                          }
+                          onKeyDown={(e) => {
+                            const next = applyQtyAdjustKey(e, item.quantity, { step });
+                            if (next != null) {
+                              updateQuantity(lineKey, next);
+                              return;
                             }
-                            className="h-6 w-12 border-0 p-0 text-center text-sm font-semibold shadow-none focus-visible:ring-0"
-                          />
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-6 w-6"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              updateQuantity(lineKey, item.quantity + step);
-                            }}
-                          >
-                            <Plus className="h-3 w-3" />
-                          </Button>
-                        </div>
+                            onCartCellKeyDown(e, lineKey, 'qty');
+                          }}
+                          className="no-spinner mx-auto h-7 w-14 border text-center text-sm font-semibold tabular-nums"
+                          title="Qty — +/− keys step · type number · Enter → search"
+                        />
                         {packQty ? (
                           <p className="text-[9px] text-muted-foreground text-center mt-0.5 leading-tight tabular-nums">
                             {formatStripQtyHint(item.quantity, packQty, saleUnit)}
                           </p>
                         ) : null}
                       </TableCell>
-                      <TableCell className="py-1 text-right">
-                        <Input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={Number.isFinite(item.sellingPrice) ? item.sellingPrice : ''}
-                          disabled={!canEditLineRate}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => {
-                            const raw = e.target.value.trim();
-                            updateLineRate(
-                              lineKey,
-                              raw === '' ? NaN : parseFloat(raw)
-                            );
-                          }}
-                          title={
-                            !canEditLineRate
-                              ? 'Rate editing requires discount permission (or admin)'
-                              : item.rateLocked
-                                ? 'Custom rate (locked) — retail/wholesale toggle will not change this'
-                                : 'Edit rate to lock a custom price'
-                          }
-                          className={cn(
-                            'ml-auto h-7 w-[88px] text-right text-sm tabular-nums',
-                            !canEditLineRate && 'cursor-not-allowed opacity-70',
-                            item.rateLocked && canEditLineRate && 'border-amber-500/60 bg-amber-50 dark:bg-amber-950/30'
-                          )}
-                        />
+                      <TableCell className="py-1 text-right tabular-nums">
+                        <p className="text-sm font-semibold leading-tight">
+                          {Number.isFinite(item.sellingPrice)
+                            ? formatBillAmount(item.sellingPrice)
+                            : '—'}
+                        </p>
                         {packQty && packQty > 1 && item.sellingPrice > 0 && (
                           <p className="text-[9px] text-muted-foreground text-right mt-0.5 tabular-nums leading-tight">
                             {saleUnit === 'loose'
-                              ? `${formatMoney(item.sellingPrice)}/tab`
-                              : `${formatMoney(stripPriceToTabletPrice(item.sellingPrice, packQty))}/tab`}
+                              ? `${formatBillAmount(item.sellingPrice)}/tab`
+                              : `${formatBillAmount(stripPriceToTabletPrice(item.sellingPrice, packQty))}/tab`}
                           </p>
                         )}
                       </TableCell>
+                      {canApplyDiscount && (
+                        <TableCell className="py-1 text-right">
+                          <Input
+                            type="text"
+                            inputMode="decimal"
+                            data-pos-cart={lineKey}
+                            data-pos-field="disc"
+                            value={
+                              discDraftByLine[lineKey] != null
+                                ? discDraftByLine[lineKey]
+                                : discPercentDisplay(item)
+                            }
+                            onClick={(e) => e.stopPropagation()}
+                            onFocus={(e) => {
+                              setActiveLineId(lineKey);
+                              setDiscDraftByLine((prev) => ({
+                                ...prev,
+                                [lineKey]: discPercentDisplay(item),
+                              }));
+                              e.target.select();
+                            }}
+                            onBlur={() => commitDiscDraft(lineKey)}
+                            onChange={(e) => {
+                              const raw = sanitizeDecimalTyping(e.target.value);
+                              setDiscDraftByLine((prev) => ({ ...prev, [lineKey]: raw }));
+                              const n = parseDecimalTyping(raw);
+                              if (n != null) {
+                                updateLineDiscountPercent(
+                                  lineKey,
+                                  Math.min(100, Math.max(0, n))
+                                );
+                              } else if (raw === '') {
+                                updateLineDiscountPercent(lineKey, 0);
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              const dir = qtyAdjustDirection(e);
+                              if (dir !== 0) {
+                                e.preventDefault();
+                                const base =
+                                  parseDecimalTyping(
+                                    discDraftByLine[lineKey] ?? discPercentDisplay(item)
+                                  ) ?? 0;
+                                const next =
+                                  Math.round((base + dir * 0.1) * 100) / 100;
+                                const clamped = Math.min(100, Math.max(0, next));
+                                updateLineDiscountPercent(lineKey, clamped);
+                                setDiscDraftByLine((prev) => ({
+                                  ...prev,
+                                  [lineKey]: clamped > 0 ? clamped.toFixed(2) : '',
+                                }));
+                                return;
+                              }
+                              if (
+                                e.key === 'Enter' ||
+                                e.key === 'Tab' ||
+                                e.key === 'ArrowLeft' ||
+                                e.key === 'ArrowRight' ||
+                                e.key === 'ArrowUp' ||
+                                e.key === 'ArrowDown' ||
+                                e.key === 'Escape'
+                              ) {
+                                commitDiscDraft(lineKey);
+                              }
+                              onCartCellKeyDown(e, lineKey, 'disc');
+                            }}
+                            title="Disc% — type 9.08 · +/− steps 0.1%"
+                            className="no-spinner ml-auto h-7 w-[64px] text-right text-sm tabular-nums"
+                            placeholder="0.00"
+                          />
+                          {(Number(item.discount) || 0) > 0.001 ? (
+                            <p className="text-[9px] text-muted-foreground text-right mt-0.5 tabular-nums leading-tight">
+                              −{formatBillAmount(item.discount || 0)}
+                            </p>
+                          ) : null}
+                        </TableCell>
+                      )}
                       <TableCell className="py-1 text-right font-semibold tabular-nums">
-                        {formatMoney(item.total)}
+                        {formatBillAmount(
+                          Math.max(0, (Number(item.total) || 0) - (Number(item.discount) || 0))
+                        )}
                       </TableCell>
                       <TableCell className="py-1">
                         <Button
@@ -2326,6 +2627,7 @@ export default function POS() {
                             e.stopPropagation();
                             removeFromCart(lineKey);
                           }}
+                          tabIndex={-1}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
@@ -2364,31 +2666,9 @@ export default function POS() {
                 <p className="text-[10px] uppercase text-muted-foreground">Subtotal</p>
                 <p className="text-sm font-semibold tabular-nums">{formatMoney(subtotal)}</p>
               </div>
-              <div className="relative">
-                <div className="rounded border bg-background px-2 py-1.5">
-                  <p className="text-[10px] uppercase text-muted-foreground">
-                    Discount ({discountMode === 'percent' ? '%' : currency})
-                  </p>
-                  {canApplyDiscount ? (
-                    <Input
-                      type="number"
-                      min="0"
-                      max={discountMode === 'percent' ? 100 : undefined}
-                      step="0.01"
-                      value={discount}
-                      onChange={(e) => setDiscount(e.target.value)}
-                      className="h-7 border-0 p-0 text-sm font-semibold shadow-none focus-visible:ring-0 tabular-nums"
-                      placeholder="0"
-                    />
-                  ) : (
-                    <p className="text-sm font-semibold tabular-nums">{formatMoney(discountValue)}</p>
-                  )}
-                </div>
-                {canApplyDiscount && discountMode === 'percent' && discountValue > 0 ? (
-                  <p className="pointer-events-none absolute left-0 top-full z-10 mt-0.5 whitespace-nowrap px-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">
-                    = {formatMoney(discountValue)}
-                  </p>
-                ) : null}
+              <div className="rounded border bg-background px-2 py-1.5">
+                <p className="text-[10px] uppercase text-muted-foreground">Discount (lines)</p>
+                <p className="text-sm font-semibold tabular-nums">{formatMoney(discountValue)}</p>
               </div>
               {taxAmount > 0 && (
                 <div className="rounded border bg-background px-2 py-1.5">
@@ -2404,16 +2684,15 @@ export default function POS() {
                     <p className="text-[10px] uppercase text-muted-foreground">Received ({currency})</p>
                     <Input
                       ref={receivedRef}
-                      type="number"
-                      min="0"
-                      step="0.01"
+                      type="text"
+                      inputMode="decimal"
                       value={amountReceived}
                       onChange={(e) => {
                         receivedDirtyRef.current = true;
-                        setAmountReceived(e.target.value);
+                        setAmountReceived(sanitizeDecimalTyping(e.target.value));
                       }}
-                      className="h-7 border-0 p-0 text-sm font-semibold shadow-none focus-visible:ring-0 tabular-nums"
-                      placeholder="0"
+                      className="no-spinner h-7 border-0 p-0 text-sm font-semibold shadow-none focus-visible:ring-0 tabular-nums"
+                      placeholder="0.00"
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault();
@@ -2521,6 +2800,7 @@ export default function POS() {
             products={displayProducts}
             priceMode={priceMode}
             highlightProductId={highlightProductId}
+            keyboardActiveIndex={lookupCursor}
             formatMoney={formatMoney}
             getUnitPrice={getUnitPrice}
             enforceExpiry={showBatchExpiry}
@@ -2540,7 +2820,8 @@ export default function POS() {
             onPick={(productId) => {
               const p = displayProducts.find((x) => x.id === productId);
               addToCart(productId, 1, p);
-              searchRef.current?.focus();
+              setSearchTerm('');
+              setLookupCursor(-1);
             }}
           />
         </div>
@@ -2561,12 +2842,7 @@ export default function POS() {
             </div>
             <div className="flex justify-between gap-4">
               <span className="text-muted-foreground">
-                {discountLabel(
-                  discountMode,
-                  discountMode === 'percent'
-                    ? discountInput
-                    : discountPercentOfSubtotal(discountValue, subtotal)
-                )}
+                {discountLabel(discountMode, discountPercentOfSubtotal(discountValue, subtotal))}
               </span>
               <span className="font-semibold tabular-nums">{formatMoney(discountValue)}</span>
             </div>
@@ -2660,7 +2936,7 @@ export default function POS() {
               disabled={checkingOut}
               onClick={() => {
                 setConfirmPayOpen(false);
-                void saveBill();
+                proceedToSave();
               }}
             >
               {checkingOut ? 'Saving…' : 'Confirm & save'}
@@ -2668,6 +2944,27 @@ export default function POS() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <CashierConfirmDialog
+        open={cashierConfirmOpen}
+        onOpenChange={setCashierConfirmOpen}
+        defaultUserId={user?.userCode || ''}
+        onConfirmed={(session) => {
+          const result = acceptSession(session);
+          if (result.error) {
+            toast({
+              title: 'Could not switch cashier',
+              description: result.error.message,
+              variant: 'destructive',
+            });
+            return;
+          }
+          const u = session.user;
+          confirmedSalesmanRef.current =
+            String(u.fullName || u.email || '').trim() || undefined;
+          void saveBill();
+        }}
+      />
 
       <BatchPickDialog
         open={!!batchPick}

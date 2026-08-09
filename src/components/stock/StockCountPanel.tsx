@@ -216,7 +216,7 @@ export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner =
   const formatSystemStock = (p: Product) => {
     const pack = resolvePackQty(p);
     if (pack && pack > 1) {
-      return formatStripTabStockDisplay(p.stock, p.looseQty ?? 0, pack, p.unit || 'Strip');
+      return formatStripTabStockDisplay(p.stock, p.looseQty ?? 0, pack, p.unit || 'Pcs');
     }
     return String(p.stock ?? 0);
   };

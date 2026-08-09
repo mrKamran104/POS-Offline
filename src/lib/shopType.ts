@@ -61,6 +61,8 @@ export function getShopTypeDefaults(shopType: ShopType = DEFAULT_SHOP_TYPE): Pic
   | 'enableCustomers'
   | 'enableSuppliers'
   | 'enablePurchases'
+  | 'taxEnabled'
+  | 'taxLabel'
 > {
   const type = normalizeShopType(shopType);
   if (type === 'pharmacy') {
@@ -72,6 +74,8 @@ export function getShopTypeDefaults(shopType: ShopType = DEFAULT_SHOP_TYPE): Pic
       enableSuppliers: false,
       enablePurchases: false,
       enableCustomers: false,
+      taxEnabled: false,
+      taxLabel: 'Sales Tax',
     };
   }
   return {
@@ -82,6 +86,8 @@ export function getShopTypeDefaults(shopType: ShopType = DEFAULT_SHOP_TYPE): Pic
     enableSuppliers: true,
     enablePurchases: true,
     enableCustomers: true,
+    taxEnabled: false,
+    taxLabel: 'VAT',
   };
 }
 

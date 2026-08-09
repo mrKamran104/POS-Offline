@@ -11,7 +11,7 @@ export interface Product {
   genericName?: string;
   /** Pack e.g. 10's, 100ml */
   packSize?: string;
-  /** Tablets per strip (persisted) */
+  /** Pieces per pack (persisted) — enables Pack / Loose sale when > 1 */
   unitsPerPack?: number;
   /** Open / loose tablets on hand */
   looseQty?: number;
@@ -85,6 +85,10 @@ export interface PurchaseItem {
   unitsPerPack?: number;
   tradePrice: number;
   total: number;
+  /** GST / sales tax % on this line (supplier invoice) */
+  taxRatePercent?: number;
+  /** Exclusive tax amount for this line */
+  tax?: number;
   batchNo?: string;
   expiryDate?: string | null;
   updateTradePrice?: boolean;
@@ -121,6 +125,8 @@ export interface Purchase {
   items: PurchaseItem[];
   subtotal: number;
   discount: number;
+  /** Exclusive GST / sales tax from supplier invoice */
+  tax?: number;
   total: number;
   paidAmount?: number;
   balanceDue?: number;
@@ -134,6 +140,47 @@ export interface Purchase {
   payMethod?: 'cash' | 'card' | 'bank' | string;
   notes?: string;
   createdAt: string;
+  /** When this stock-in fulfilled (part of) a PO */
+  purchaseOrderId?: string;
+}
+
+export interface PurchaseOrderItem {
+  productId: string;
+  productName: string;
+  sku?: string;
+  /** Ordered qty */
+  quantity: number;
+  /** Cumulative received into stock */
+  receivedQty?: number;
+  remainingQty?: number;
+  tradePrice: number;
+  total: number;
+  taxRatePercent?: number;
+  tax?: number;
+  unitsPerPack?: number;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  poNumber: string;
+  supplierId: string;
+  supplierName: string;
+  items: PurchaseOrderItem[];
+  subtotal: number;
+  discount: number;
+  tax?: number;
+  total: number;
+  status: 'open' | 'partial' | 'closed' | 'cancelled' | string;
+  notes?: string;
+  expectedDate?: string;
+  createdAt: string;
+  updatedAt?: string;
+  receipts?: Array<{
+    id: string;
+    purchaseNumber: string;
+    total: number;
+    createdAt: string;
+  }>;
 }
 
 export interface InvoiceItem {
@@ -149,7 +196,12 @@ export interface InvoiceItem {
   quantity: number;
   costPrice: number;
   sellingPrice: number;
+  /** Gross line amount (qty × sellingPrice) before line discount */
   total: number;
+  /** Exclusive discount on this line (currency) */
+  discount?: number;
+  /** Discount % used to compute line discount (when set) */
+  discountPercent?: number;
   batchId?: string;
   batchAllocations?: BatchAllocation[];
   expiryOverride?: boolean;
@@ -349,6 +401,8 @@ export interface PurchaseReturn {
   items: PurchaseItem[];
   subtotal: number;
   discount: number;
+  /** Exclusive GST / sales tax credited with this return */
+  tax?: number;
   total: number;
   notes?: string;
   createdAt: string;

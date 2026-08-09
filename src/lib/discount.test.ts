@@ -7,6 +7,8 @@ import {
   formatDiscountFieldNumber,
   normalizeDiscountMode,
   resolveDiscountAmount,
+  resolveLineDiscount,
+  sumLineDiscounts,
 } from '@/lib/discount';
 
 describe('discount — resolveDiscountAmount', () => {
@@ -51,5 +53,24 @@ describe('discount — field helpers', () => {
   it('percent of subtotal matches field conversion', () => {
     expect(discountPercentOfSubtotal(20, 200)).toBe(10);
     expect(discountPercentOfSubtotal(0, 200)).toBe(0);
+  });
+});
+
+describe('discount — line discounts', () => {
+  it('resolves percent on line gross', () => {
+    expect(resolveLineDiscount(200, { discountPercent: 10 })).toEqual({
+      discount: 20,
+      discountPercent: 10,
+    });
+  });
+
+  it('resolves amount on line gross', () => {
+    expect(resolveLineDiscount(100, { discount: 15, mode: 'amount' })).toEqual({
+      discount: 15,
+    });
+  });
+
+  it('sums line discounts', () => {
+    expect(sumLineDiscounts([{ discount: 10 }, { discount: 5.5 }, {}])).toBe(15.5);
   });
 });

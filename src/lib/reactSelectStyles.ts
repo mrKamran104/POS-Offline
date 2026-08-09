@@ -99,9 +99,10 @@ export function buildReactSelectStyles(
       padding: '0 2px',
       color: 'hsl(var(--muted-foreground))',
     }),
-    menuPortal: (base) => ({ ...base, zIndex: 200 }),
+    menuPortal: (base) => ({ ...base, zIndex: 10050 }),
     menu: (base) => ({
       ...base,
+      zIndex: 10050,
       borderRadius: 'calc(var(--radius) - 2px)',
       border: '1px solid hsl(var(--border))',
       backgroundColor: 'hsl(var(--popover))',

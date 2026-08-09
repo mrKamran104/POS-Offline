@@ -6,6 +6,7 @@ import {
   DEFAULT_CURRENCY,
   DEFAULT_TIMEZONE,
   formatMoney as fmtMoney,
+  formatAmount as fmtAmount,
   formatShopDate,
   getShopNowParts,
   getShopNowPreview,
@@ -35,6 +36,7 @@ export function useShopLocale() {
   const enablePurchases = tpl.enablePurchases;
   const enableCustomers = tpl.enableCustomers;
   const enableQuotations = tpl.enableQuotations;
+  const confirmCashierOnBill = tpl.confirmCashierOnBill;
   const taxEnabled = tpl.taxEnabled;
 
   return useMemo(
@@ -62,6 +64,8 @@ export function useShopLocale() {
       enableCustomers,
       /** When false, Quotations page hidden. */
       enableQuotations,
+      /** When true, POS asks User ID + bill PIN before each bill save. */
+      confirmCashierOnBill,
       /** When false, tax collected / ex-tax labels stay hidden on reports. */
       taxEnabled,
       /** Shop default for discount field: amount (Rs) or percent (%). */
@@ -73,6 +77,7 @@ export function useShopLocale() {
       isProductLowStock: (product: { stock?: number; reorderLevel?: number | null }) =>
         isProductLowStock(product, defaultReorderLevel),
       formatMoney: (amount: number) => fmtMoney(amount, currency),
+      formatAmount: (amount: number) => fmtAmount(amount),
       formatDate: (date: Date | string, style: ShopDateStyle = 'medium') =>
         formatShopDate(date, timezone, style),
       nowPreview: () => getShopNowPreview(timezone),
@@ -93,6 +98,6 @@ export function useShopLocale() {
       subDaysFromKey: (key: string, days: number) => subShopDateKey(key, days),
       nowParts: () => getShopNowParts(timezone),
     }),
-    [settings, loading, updateSettings, refetch, currency, timezone, shopType, showBatchExpiry, expiryWarnDays, defaultReorderLevel, enableDayClose, enableSuppliers, enablePurchases, enableCustomers, enableQuotations, taxEnabled, tpl.discountMode, tpl.discountDefault]
+    [settings, loading, updateSettings, refetch, currency, timezone, shopType, showBatchExpiry, expiryWarnDays, defaultReorderLevel, enableDayClose, enableSuppliers, enablePurchases, enableCustomers, enableQuotations, confirmCashierOnBill, taxEnabled, tpl.discountMode, tpl.discountDefault]
   );
 }

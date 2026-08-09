@@ -90,4 +90,89 @@ describe('API purchases & suppliers', () => {
     expect(items.length).toBeGreaterThanOrEqual(1);
     expect(items.some((p) => Number(p.total) === 200)).toBe(true);
   });
+
+  it('stores exclusive GST on purchase total', async () => {
+    const lineTotal = 400;
+    const tax = 4;
+    const res = await t
+      .request()
+      .post('/api/purchases')
+      .set(authHeaders(token))
+      .send({
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        items: [
+          {
+            productId: product.id,
+            productName: product.name,
+            quantity: 10,
+            receivedQty: 10,
+            tradePrice: 40,
+            total: lineTotal,
+            taxRatePercent: 1,
+            batchNo: 'TAX1',
+            expiryDate: '2031-06-30',
+          },
+        ],
+        discount: 0,
+        paidAmount: lineTotal + tax,
+        payMethod: 'cash',
+      });
+    expect(res.status).toBe(201);
+    expect(Number(res.body.tax)).toBe(4);
+    expect(Number(res.body.total)).toBe(404);
+    const line = (res.body.items || [])[0];
+    expect(Number(line?.tax)).toBe(4);
+    expect(Number(line?.taxRatePercent)).toBe(1);
+  });
+
+  it('sums different per-line GST rates', async () => {
+    const p2 = await createProduct(t.request(), token, {
+      name: 'Herbal Item',
+      sku: 'HERB1',
+      sellingPrice: 100,
+      costPrice: 50,
+      stock: 0,
+    });
+    expect(p2.status).toBe(201);
+    const res = await t
+      .request()
+      .post('/api/purchases')
+      .set(authHeaders(token))
+      .send({
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        items: [
+          {
+            productId: product.id,
+            productName: product.name,
+            quantity: 10,
+            receivedQty: 10,
+            tradePrice: 40,
+            total: 400,
+            taxRatePercent: 1,
+            batchNo: 'MIX1',
+            expiryDate: '2031-06-30',
+          },
+          {
+            productId: p2.body.id,
+            productName: p2.body.name,
+            quantity: 2,
+            receivedQty: 2,
+            tradePrice: 50,
+            total: 100,
+            taxRatePercent: 18,
+            batchNo: 'MIX2',
+            expiryDate: '2031-06-30',
+          },
+        ],
+        discount: 0,
+        paidAmount: 522,
+        payMethod: 'cash',
+      });
+    expect(res.status).toBe(201);
+    // 400*1% = 4; 100*18% = 18 → tax 22, total 522
+    expect(Number(res.body.tax)).toBe(22);
+    expect(Number(res.body.total)).toBe(522);
+  });
 });

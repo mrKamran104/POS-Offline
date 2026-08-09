@@ -73,7 +73,9 @@ export interface PrintTemplateConfig {
   enableCustomers: boolean;
   /** When false, Quotations is hidden from nav and the route redirects away. */
   enableQuotations: boolean;
-  /** Add exclusive tax/VAT on (subtotal − discount). */
+  /** When true, POS asks for cashier email + password before each bill save (shared PC). */
+  confirmCashierOnBill: boolean;
+  /** Add exclusive tax on (subtotal − discount). Usually off for pharmacy retail receipts. */
   taxEnabled: boolean;
   /**
    * Default discount field on POS / Quotes / Purchases.
@@ -81,8 +83,8 @@ export interface PrintTemplateConfig {
    */
   discountMode: DiscountInputMode;
   /**
-   * Prefill on new POS bills (0 = off). Units follow discountMode (% or currency).
-   * Cashier can still clear or change per bill.
+   * Prefill on each new POS line (0 = off). Percent of line gross.
+   * Cashier can still clear or change per item. Purchases keep bill-level discount.
    */
   discountDefault: number;
   /** e.g. 5, 15, 18 */
@@ -108,6 +110,8 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   enablePurchases: true,
   enableCustomers: true,
   enableQuotations: true,
+  /** Shared counter — confirm cashier identity on every POS bill (Abuzar-style). */
+  confirmCashierOnBill: true,
   taxEnabled: false,
   /** Default discount input mode; shops can switch to amount in Settings. */
   discountMode: 'percent',
@@ -230,6 +234,10 @@ export function mergePrintTemplate(
       typeof partial.enableQuotations === 'boolean'
         ? partial.enableQuotations
         : DEFAULT_PRINT_TEMPLATE.enableQuotations,
+    confirmCashierOnBill:
+      typeof partial.confirmCashierOnBill === 'boolean'
+        ? partial.confirmCashierOnBill
+        : DEFAULT_PRINT_TEMPLATE.confirmCashierOnBill,
     taxEnabled:
       typeof partial.taxEnabled === 'boolean'
         ? partial.taxEnabled

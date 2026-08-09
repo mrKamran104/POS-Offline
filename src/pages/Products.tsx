@@ -13,8 +13,10 @@ import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { isExpiredProduct, parseExpiryLocal } from '@/lib/expiry';
 import { shopTypeLabel } from '@/lib/shopType';
+import { defaultProductUnit, productUnitOptions } from '@/lib/productUnits';
 import {
   formatProductStockLabel,
+  isPackSaleUnit,
   isProductOutOfStock,
   resolvePackQty,
   usesStripLooseStock,
@@ -69,8 +71,6 @@ import { getLowStockCounterProps } from '@/lib/fieldLimits';
 
 const PAGE_SIZE = 50;
 
-const UNITS = ['Pcs', 'Box', 'Pack', 'Dozen', 'Kg', 'Gram', 'Liter', 'Bottle', 'Strip', 'Tablet', 'Loose', 'Carton'] as const;
-
 type FormState = {
   name: string;
   sku: string;
@@ -119,7 +119,7 @@ const EMPTY_FORM: FormState = {
   description: '',
 };
 
-/** Products page — pharmacy-style Strip / Tab stock labels. */
+/** Products page — Pack / Loose stock labels for pack-capable items. */
 function productStockForProductsPage(
   product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>
 ): string {
@@ -129,27 +129,22 @@ function productStockForProductsPage(
     const loose = Number(product.looseQty) || 0;
     const s = Math.max(0, Math.floor(strips));
     const lo = Math.max(0, Math.round(loose * 100) / 100);
-    if (s > 0 && lo > 0) return `${s} Strip + ${lo} Tab`;
-    if (s > 0) return `${s} Strip`;
-    if (lo > 0) return `${lo} Tab`;
+    if (s > 0 && lo > 0) return `${s} Pack + ${lo} Loose`;
+    if (s > 0) return `${s} Pack`;
+    if (lo > 0) return `${lo} Loose`;
     return '0';
   }
   return formatProductStockLabel(product);
 }
 
-function formatProductsPageStock(strips: number, loose: number, pack: number, unit = 'Strip'): string {
+function formatProductsPageStock(strips: number, loose: number, pack: number, unit = 'Pack'): string {
   if (pack <= 1) return `${Math.max(0, Math.floor(strips))} ${unit}`;
   const s = Math.max(0, Math.floor(strips));
   const lo = Math.max(0, Math.round(loose * 100) / 100);
-  if (s > 0 && lo > 0) return `${s} Strip + ${lo} Tab`;
-  if (s > 0) return `${s} Strip`;
-  if (lo > 0) return `${lo} Tab`;
+  if (s > 0 && lo > 0) return `${s} Pack + ${lo} Loose`;
+  if (s > 0) return `${s} Pack`;
+  if (lo > 0) return `${lo} Loose`;
   return '0';
-}
-
-function isStripSaleUnit(unit: string): boolean {
-  const u = unit.toLowerCase();
-  return u === 'strip' || u === 'tablet' || u === 'loose';
 }
 
 /** List cell: shelf pack label + tabs/strip when known. */
@@ -368,9 +363,15 @@ export default function Products() {
     if (defaultReorderAppliedRef.current) return;
     defaultReorderAppliedRef.current = true;
     setForm((prev) =>
-      selectedId ? prev : { ...prev, reorderLevel: String(defaultReorderLevel) }
+      selectedId
+        ? prev
+        : {
+            ...prev,
+            reorderLevel: String(defaultReorderLevel),
+            unit: defaultProductUnit(shopType),
+          }
     );
-  }, [defaultReorderLevel, selectedId]);
+  }, [defaultReorderLevel, selectedId, shopType]);
 
   useEffect(() => {
     if (!selectedId || !showBatchExpiry) {
@@ -468,9 +469,13 @@ export default function Products() {
     setSelectedProduct(null);
     setBatches([]);
     setBatchesLoadFailed(false);
-    setForm({ ...EMPTY_FORM, reorderLevel: String(defaultReorderLevel) });
+    setForm({
+      ...EMPTY_FORM,
+      unit: defaultProductUnit(shopType),
+      reorderLevel: String(defaultReorderLevel),
+    });
     setTimeout(() => nameRef.current?.focus(), 50);
-  }, [defaultReorderLevel]);
+  }, [defaultReorderLevel, shopType]);
 
   const loadItem = async (product: Product) => {
     setSelectedId(product.id);
@@ -505,12 +510,15 @@ export default function Products() {
     const stock = parseInt(form.stock, 10);
     const reorder = parseInt(form.reorderLevel, 10);
     const maxStock = parseInt(form.maxStock, 10);
-    if ((canViewCostPrice && (trade < 0 || wholesale < 0)) || retail < 0) {
+    if (
+      (canViewCostPrice && (trade < 0 || (!isPharmacy && wholesale < 0))) ||
+      retail < 0
+    ) {
       toast({ title: 'Prices cannot be negative', variant: 'destructive' });
       return null;
     }
 
-    const stripMode = isStripSaleUnit(form.unit || 'Pcs');
+    const stripMode = isPackSaleUnit(form.unit || 'Pcs');
     let unitsPerPack: number | undefined;
     let looseQty = 0;
     let packSize = form.packSize.trim() || undefined;
@@ -538,8 +546,8 @@ export default function Products() {
 
       if (!unitsPerPack || unitsPerPack < 2) {
         toast({
-          title: 'Tablets per strip required',
-          description: 'Enter tablets per strip (e.g. 10) for Strip / Tablet items.',
+          title: 'Pieces per pack required',
+          description: 'Enter pieces per pack (e.g. 10 tablets or 40 diapers) for Pack items.',
           variant: 'destructive',
         });
         return null;
@@ -548,13 +556,13 @@ export default function Products() {
       looseQty = Math.round((parseFloat(form.looseQty) || 0) * 100) / 100;
       if (!batchStockLocked) {
         if (looseQty < 0) {
-          toast({ title: 'Loose tablets cannot be negative', variant: 'destructive' });
+          toast({ title: 'Loose pieces cannot be negative', variant: 'destructive' });
           return null;
         }
         if (looseQty >= unitsPerPack) {
           toast({
             title: 'Loose qty too high',
-            description: `Open tablets must be less than ${unitsPerPack}. Add full strips in Strips on hand.`,
+            description: `Open pieces must be less than ${unitsPerPack}. Add full packs in Packs on hand.`,
             variant: 'destructive',
           });
           return null;
@@ -616,7 +624,13 @@ export default function Products() {
           }
         : { unitsPerPack: 0, ...(batchStockLocked ? {} : { looseQty: 0 }) }),
       // Without view.costPrice, omit cost/wholesale so we never wipe DB with 0.
-      ...(canViewCostPrice ? { costPrice: trade, wholesalePrice: wholesale } : {}),
+      // Pharmacy has no wholesale UI — omit so we don't overwrite stored wholesale.
+      ...(canViewCostPrice
+        ? {
+            costPrice: trade,
+            ...(!isPharmacy ? { wholesalePrice: wholesale } : {}),
+          }
+        : {}),
       sellingPrice: retail,
       reorderLevel: Number.isNaN(reorder) ? defaultReorderLevel : Math.max(0, reorder),
       maxStock: Number.isNaN(maxStock) ? 0 : Math.max(0, maxStock),
@@ -643,6 +657,7 @@ export default function Products() {
     showBatchExpiry,
     defaultReorderLevel,
     toast,
+    isPharmacy,
   ]);
 
   const handleSave = useCallback(async () => {
@@ -734,7 +749,7 @@ export default function Products() {
   const trade = parseFloat(form.costPrice) || 0;
   const retail = parseFloat(form.sellingPrice) || 0;
   const gp = retail > 0 ? ((retail - trade) / retail) * 100 : 0;
-  const stripMode = isStripSaleUnit(form.unit);
+  const stripMode = isPackSaleUnit(form.unit);
   const stripPackPreview = useMemo(() => {
     const parsed = parseInt(form.unitsPerPack, 10);
     if (Number.isFinite(parsed) && parsed > 1) return parsed;
@@ -744,7 +759,7 @@ export default function Products() {
     if (!stripMode || stripPackPreview <= 1) return null;
     const strips = parseInt(form.stock, 10) || 0;
     const loose = parseFloat(form.looseQty) || 0;
-    return formatProductsPageStock(strips, loose, stripPackPreview, form.unit || 'Strip');
+    return formatProductsPageStock(strips, loose, stripPackPreview, form.unit || 'Pack');
   }, [stripMode, stripPackPreview, form.stock, form.looseQty, form.unit]);
 
   const expiryRequired = useMemo(() => {
@@ -781,7 +796,9 @@ export default function Products() {
   const tabMeta =
     activeTab === 'rates'
       ? {
-          subtitle: 'Bulk update cost · Retail · Wholesale',
+          subtitle: isPharmacy
+            ? 'Bulk update cost · MRP / Retail'
+            : 'Bulk update cost · Retail · Wholesale',
           icon: ListOrdered,
         }
       : activeTab === 'labels'
@@ -803,11 +820,18 @@ export default function Products() {
           : {
             subtitle: showBatchExpiry
               ? `${shopTypeLabel(shopType)} · Stock, batch & expiry`
-              : `${shopTypeLabel(shopType)} · Trade / Retail / Wholesale`,
+              : isPharmacy
+                ? `${shopTypeLabel(shopType)} · Trade / MRP`
+                : `${shopTypeLabel(shopType)} · Trade / Retail / Wholesale`,
             icon: Package,
           };
 
-  const tableColSpan = 10 + (canViewCostPrice ? 1 : 0) + (showBatchExpiry ? 1 : 0) + (isPharmacy ? 1 : 0);
+  const tableColSpan =
+    9 +
+    (canViewCostPrice ? 1 : 0) +
+    (showBatchExpiry ? 1 : 0) +
+    (isPharmacy ? 1 : 0) +
+    (!isPharmacy ? 1 : 0);
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
@@ -943,8 +967,8 @@ export default function Products() {
                 <Field
                   label="Pack size"
                   tip={
-                    isStripSaleUnit(form.unit)
-                      ? 'Shelf label only (e.g. 10\'s). Tablets per strip is set in the field below.'
+                    isPackSaleUnit(form.unit)
+                      ? 'Shelf label only (e.g. 10\'s). Pieces per pack is set in the field below.'
                       : 'Pack or bottle size for shelf labels and reports.'
                   }
                 >
@@ -1023,21 +1047,21 @@ export default function Products() {
             </Field>
             <Field label="Unit" tip={batchStockLocked ? 'Locked while batch stock exists.' : undefined}>
               <AppSelect
-                value={form.unit || 'Pcs'}
+                value={form.unit || defaultProductUnit(shopType)}
                 onChange={(v) => setField('unit', v)}
-                options={[...UNITS]}
+                options={productUnitOptions(shopType, form.unit)}
                 disabled={batchStockLocked || batchesLoading}
               />
             </Field>
 
             {stripMode && (
               <Field
-                label="Tablets per strip"
+                label="Pieces per pack"
                 required
                 tip={
                   batchStockLocked
                     ? 'Locked while batch stock exists.'
-                    : 'Used for POS loose (tablet) sales. Retail price is entered per full strip.'
+                    : 'Used for Pack / Loose sales. Retail price is for one full pack.'
                 }
               >
                 <Input
@@ -1067,7 +1091,7 @@ export default function Products() {
                 />
               </Field>
             )}
-            <Field label={`Retail Price (${currency})`}>
+            <Field label={`${isPharmacy ? 'MRP / Retail' : 'Retail Price'} (${currency})`}>
               <Input
                 type="number"
                 step="0.01"
@@ -1078,30 +1102,26 @@ export default function Products() {
                 className="h-9"
               />
             </Field>
-            <Field label={`Wholesale (${currency})`}>
-              <Input
-                type="number"
-                step="0.01"
-                min="0"
-                value={form.wholesalePrice}
-                onChange={(e) => setField('wholesalePrice', e.target.value)}
-                placeholder="0.00"
-                className="h-9"
-              />
-            </Field>
+            {!isPharmacy && (
+              <Field label={`Wholesale (${currency})`}>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.wholesalePrice}
+                  onChange={(e) => setField('wholesalePrice', e.target.value)}
+                  placeholder="0.00"
+                  className="h-9"
+                />
+              </Field>
+            )}
             <Field
-              label={
-                String(form.unit || '').toLowerCase() === 'strip'
-                  ? 'Strips on hand'
-                  : stripMode
-                    ? 'Packs on hand'
-                    : 'Qty on Hand'
-              }
+              label={stripMode ? 'Packs on hand' : 'Qty on Hand'}
               tip={
                 batchStockLocked
                   ? 'Read-only — stock changes via Purchases or Stock Adjust.'
                   : stripMode
-                    ? 'Full sealed packs/strips only. Open tablets go in Loose tablets.'
+                    ? 'Full sealed packs only. Open pieces go in Loose.'
                     : undefined
               }
             >
@@ -1116,13 +1136,13 @@ export default function Products() {
             </Field>
             {stripMode && (
               <Field
-                label="Loose tablets"
+                label="Loose"
                 tip={
                   batchStockLocked
                     ? 'Read-only — tracked per batch. Use Purchases or Stock Adjust.'
                     : stripPackPreview > 1
-                      ? `Open tablets only — less than ${stripPackPreview} per strip.`
-                      : 'Open tablets on the counter (not full strips).'
+                      ? `Open pieces only — less than ${stripPackPreview} per pack.`
+                      : 'Open pieces on the counter (not full packs).'
                 }
                 trailing={
                   stripStockPreview ? (
@@ -1377,8 +1397,14 @@ export default function Products() {
                 {canViewCostPrice && (
                   <TableHead className="h-9 text-xs font-bold text-right hidden sm:table-cell">Trade</TableHead>
                 )}
-                <TableHead className="h-9 text-xs font-bold text-right">Retail</TableHead>
-                <TableHead className="h-9 text-xs font-bold text-right hidden xl:table-cell">Wholesale</TableHead>
+                <TableHead className="h-9 text-xs font-bold text-right">
+                  {isPharmacy ? 'MRP' : 'Retail'}
+                </TableHead>
+                {!isPharmacy && (
+                  <TableHead className="h-9 text-xs font-bold text-right hidden xl:table-cell">
+                    Wholesale
+                  </TableHead>
+                )}
                 {showBatchExpiry && (
                   <TableHead className="h-9 text-xs font-bold hidden md:table-cell">Expiry</TableHead>
                 )}
@@ -1449,7 +1475,7 @@ export default function Products() {
                       <TableCell className="py-1.5 text-center text-xs">{product.unit || 'Pcs'}</TableCell>
                       <TableCell
                         className="py-1.5 text-center text-[11px] tabular-nums text-muted-foreground hidden sm:table-cell"
-                        title={packQty && packQty > 1 ? `${packQty} tablets per strip` : undefined}
+                        title={packQty && packQty > 1 ? `${packQty} pieces per pack` : undefined}
                       >
                         {formatPackListLabel(product)}
                       </TableCell>
@@ -1469,9 +1495,11 @@ export default function Products() {
                       <TableCell className="py-1.5 text-right tabular-nums font-medium">
                         {formatMoney(product.sellingPrice)}
                       </TableCell>
-                      <TableCell className="py-1.5 text-right tabular-nums text-muted-foreground hidden xl:table-cell">
-                        {formatMoney(product.wholesalePrice ?? 0)}
-                      </TableCell>
+                      {!isPharmacy && (
+                        <TableCell className="py-1.5 text-right tabular-nums text-muted-foreground hidden xl:table-cell">
+                          {formatMoney(product.wholesalePrice ?? 0)}
+                        </TableCell>
+                      )}
                       {showBatchExpiry && (
                         <TableCell
                           className={cn(

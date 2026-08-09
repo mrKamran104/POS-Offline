@@ -70,7 +70,7 @@ function formatExpiryLossQty(r: ExpiryLossRow): string {
   const loose = Number(r.looseQty) || 0;
   if (strips > 0 || loose > 0) {
     // pack only gates Str+Tab formatting; strip/loose already broken out
-    return formatLooseStockDisplay(strips, loose, 2, 'Tab');
+    return formatLooseStockDisplay(strips, loose, 2, 'Pcs');
   }
   return String(r.qty ?? 0);
 }

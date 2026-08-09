@@ -70,31 +70,41 @@ export function isManagerPinConfigured(tpl) {
 }
 
 export function hashManagerPin(pin) {
+  return hashDigitsPin(pin, 'Manager PIN');
+}
+
+/** 4–6 digit PIN hash for manager override or per-user bill confirm. */
+export function hashDigitsPin(pin, label = 'PIN') {
   const normalized = String(pin || '').trim();
   if (!normalized || normalized.length < 4 || normalized.length > 6) {
-    throw new Error('Manager PIN must be 4–6 digits');
+    throw new Error(`${label} must be 4–6 digits`);
   }
   if (!/^\d+$/.test(normalized)) {
-    throw new Error('Manager PIN must contain digits only');
+    throw new Error(`${label} must contain digits only`);
   }
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(normalized, salt, SCRYPT_KEYLEN).toString('hex');
   return { hash, salt };
 }
 
-export function verifyManagerPin(tpl, pin) {
-  const secrets = readPinSecrets(tpl);
-  if (!secrets) return false;
+export function verifyDigitsPin(storedHash, storedSalt, pin) {
+  if (!storedHash || !storedSalt) return false;
   const candidate = String(pin || '').trim();
   if (!candidate) return false;
   try {
-    const derived = crypto.scryptSync(candidate, secrets.salt, SCRYPT_KEYLEN);
-    const stored = Buffer.from(secrets.hash, 'hex');
+    const derived = crypto.scryptSync(candidate, String(storedSalt), SCRYPT_KEYLEN);
+    const stored = Buffer.from(String(storedHash), 'hex');
     if (stored.length !== derived.length) return false;
     return crypto.timingSafeEqual(stored, derived);
   } catch {
     return false;
   }
+}
+
+export function verifyManagerPin(tpl, pin) {
+  const secrets = readPinSecrets(tpl);
+  if (!secrets) return false;
+  return verifyDigitsPin(secrets.hash, secrets.salt, pin);
 }
 
 /**

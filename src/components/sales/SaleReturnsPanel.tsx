@@ -27,14 +27,12 @@ import { Invoice, InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
-import { proportionalReturnTax, prorateBillDiscount } from '@/lib/tax';
-import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
+import { proportionalReturnTax, prorateBillDiscount, proportionalLineDiscount } from '@/lib/tax';
 import { formatSaleQtyLabel } from '@/lib/looseStock';
+import { applyQtyAdjustKey } from '@/lib/qtyKeyboard';
 import {
   RotateCcw,
   Search,
-  Plus,
-  Minus,
   Trash2,
   Eraser,
   Loader2,
@@ -51,11 +49,13 @@ import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/
 
 const PAGE_SIZE = 50;
 
-interface ReturnCartItem extends ReturnItem {
+type ReturnLine = ReturnItem & {
   maxQuantity: number;
   lineKey: string;
   lineIndex: number;
-}
+  soldQuantity: number;
+  soldDiscount: number;
+};
 
 function invoiceLineKey(item: InvoiceItem, index: number): string {
   return item.lineId || `legacy:${index}:${item.productId || 'x'}`;
@@ -87,20 +87,30 @@ export function SaleReturnsPanel({
   onCreateOpenChange,
   onSaved,
 }: SaleReturnsPanelProps) {
-  useEnsurePOSData('returns');
-  const { returns, addReturn, deleteReturn } = usePOS();
+  useEnsurePOSData('returns', 'products');
+  const { returns, addReturn, deleteReturn, products } = usePOS();
   const { can, isAdmin } = usePermissions();
   const canCreate = can('returns.create');
   const canDeleteReturns = can('returns.delete');
-  const { formatMoney, formatDate, showBatchExpiry, discountMode, dateKey } = useShopLocale();
+  const { formatMoney, formatAmount, formatDate, showBatchExpiry, dateKey } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { toast } = useToast();
+
+  const productLocationById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of products || []) {
+      const loc = String(p.location || '').trim();
+      if (p.id && loc) map.set(p.id, loc);
+    }
+    return map;
+  }, [products]);
 
   const [searchInvoice, setSearchInvoice] = useState('');
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [returnedQty, setReturnedQty] = useState<Record<string, number>>({});
   const [invoiceReturnDiscount, setInvoiceReturnDiscount] = useState(0);
-  const [returnCart, setReturnCart] = useState<ReturnCartItem[]>([]);
+  /** Per invoice-line return qty (Abuzar-style: edit on the bill grid). */
+  const [returnQtyByLine, setReturnQtyByLine] = useState<Record<string, number>>({});
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSearchingInvoice, setIsSearchingInvoice] = useState(false);
@@ -142,7 +152,7 @@ export function SaleReturnsPanel({
     seededInitialIdRef.current = initialInvoice.id;
     setSelectedInvoice(initialInvoice);
     setSearchInvoice(initialInvoice.invoiceNumber);
-    setReturnCart([]);
+    setReturnQtyByLine({});
     setNotes('');
     setLookupInvoices([]);
     if (focusHistory) {
@@ -177,7 +187,7 @@ export function SaleReturnsPanel({
     if (!selectedInvoice) {
       setReturnedQty({});
       setInvoiceReturnDiscount(0);
-      setReturnCart([]);
+      setReturnQtyByLine({});
       return;
     }
     let cancelled = false;
@@ -185,12 +195,37 @@ export function SaleReturnsPanel({
       .getReturnedQuantities(selectedInvoice.id)
       .then((data) => {
         if (cancelled) return;
-        setReturnedQty(data.returned || {});
+        const returned = data.returned || {};
+        setReturnedQty(returned);
         const prior = (data.returns || []).reduce(
           (s, r) => s + (Number(r.discount) || 0),
           0
         );
         setInvoiceReturnDiscount(prior);
+        // Clamp any typed return qtys against fresh remaining caps.
+        setReturnQtyByLine((prev) => {
+          const next: Record<string, number> = {};
+          let changed = false;
+          for (const [key, qty] of Object.entries(prev)) {
+            const itemIndex = selectedInvoice.items.findIndex(
+              (it, idx) => invoiceLineKey(it, idx) === key
+            );
+            if (itemIndex < 0) {
+              changed = true;
+              continue;
+            }
+            const item = selectedInvoice.items[itemIndex];
+            const already =
+              returned[key] ?? (item.lineId ? 0 : returned[item.productId]) ?? 0;
+            const max = Math.max(0, item.quantity - already);
+            const clamped = Math.max(0, Math.min(max, Math.floor(Number(qty) || 0)));
+            if (clamped > 0) next[key] = clamped;
+            if (clamped !== qty) changed = true;
+          }
+          return changed || Object.keys(next).length !== Object.keys(prev).length
+            ? next
+            : prev;
+        });
       })
       .catch(() => {
         // Fail closed: keep previous caps rather than treating as "nothing returned".
@@ -213,87 +248,85 @@ export function SaleReturnsPanel({
     return Math.max(0, item.quantity - already);
   };
 
-  const addToReturnCart = (item: InvoiceItem, index: number, qty = 1) => {
-    const maxQty = getMaxReturnable(item, index);
-    if (maxQty < 1) {
-      toast({ title: 'Nothing left to return', variant: 'destructive' });
-      return;
-    }
-    const addQty = Math.max(1, Math.min(qty, maxQty));
-    const lineKey = invoiceLineKey(item, index);
-
-    setReturnCart((prev) => {
-      const existing = prev.find((c) => c.lineKey === lineKey);
-      if (existing) {
-        const next = Math.min(maxQty, existing.quantity + addQty);
-        if (next === existing.quantity) {
-          toast({
-            title: `Max returnable: ${
-              item.saleUnit && item.unitsPerPack
-                ? formatSaleQtyLabel(maxQty, item.saleUnit, item.unitsPerPack)
-                : maxQty
-            }`,
-            variant: 'destructive',
-          });
-          return prev;
-        }
-        return prev.map((c) =>
-          c.lineKey === lineKey
-            ? {
-                ...c,
-                quantity: next,
-                total: Math.round(next * c.sellingPrice * 100) / 100,
-                maxQuantity: maxQty,
-              }
-            : c
-        );
+  const setReturnQty = (lineKey: string, qty: number, max: number) => {
+    const next = Math.max(0, Math.min(max, Math.floor(Number(qty) || 0)));
+    setReturnQtyByLine((prev) => {
+      if (next <= 0) {
+        if (!(lineKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[lineKey];
+        return copy;
       }
-      return [
-        ...prev,
-        {
-          productId: item.productId,
-          productName: item.productName,
-          lineId: item.lineId || lineKey,
-          lineKey,
-          lineIndex: index,
-          quantity: addQty,
-          costPrice: item.costPrice,
-          sellingPrice: item.sellingPrice,
-          total: Math.round(addQty * item.sellingPrice * 100) / 100,
-          maxQuantity: maxQty,
-          saleUnit: item.saleUnit,
-          unitsPerPack: item.unitsPerPack,
-        },
-      ];
+      if (prev[lineKey] === next) return prev;
+      return { ...prev, [lineKey]: next };
     });
   };
 
-  const setCartQty = (lineKey: string, qty: number) => {
-    setReturnCart((prev) =>
-      prev
-        .map((c) => {
-          if (c.lineKey !== lineKey) return c;
-          const next = Math.max(0, Math.min(c.maxQuantity, Math.floor(qty)));
-          return { ...c, quantity: next, total: Math.round(next * c.sellingPrice * 100) / 100 };
-        })
-        .filter((c) => c.quantity > 0)
-    );
+  const returnAllRemaining = () => {
+    if (!selectedInvoice) return;
+    const next: Record<string, number> = {};
+    selectedInvoice.items.forEach((item, index) => {
+      const max = getMaxReturnable(item, index);
+      if (max > 0) next[invoiceLineKey(item, index)] = max;
+    });
+    setReturnQtyByLine(next);
   };
 
-  const removeFromCart = (lineKey: string) => {
-    setReturnCart((prev) => prev.filter((c) => c.lineKey !== lineKey));
-  };
+  const returnLines: ReturnLine[] = useMemo(() => {
+    if (!selectedInvoice) return [];
+    const out: ReturnLine[] = [];
+    selectedInvoice.items.forEach((item, index) => {
+      const lineKey = invoiceLineKey(item, index);
+      const qty = Math.max(0, Math.floor(Number(returnQtyByLine[lineKey]) || 0));
+      if (!(qty > 0)) return;
+      const maxQty = getMaxReturnable(item, index);
+      const useQty = Math.min(qty, maxQty);
+      if (!(useQty > 0)) return;
+      out.push({
+        productId: item.productId,
+        productName: item.productName,
+        lineId: item.lineId || lineKey,
+        lineKey,
+        lineIndex: index,
+        quantity: useQty,
+        costPrice: item.costPrice,
+        sellingPrice: item.sellingPrice,
+        total: Math.round(useQty * item.sellingPrice * 100) / 100,
+        discount: proportionalLineDiscount(item, useQty),
+        maxQuantity: maxQty,
+        soldQuantity: item.quantity,
+        soldDiscount: Number(item.discount) || 0,
+        saleUnit: item.saleUnit,
+        unitsPerPack: item.unitsPerPack,
+      });
+    });
+    return out;
+    // getMaxReturnable closes over returnedQty — include it
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedInvoice, returnQtyByLine, returnedQty]);
 
-  const refundItemsGross = returnCart.reduce((sum, c) => sum + c.total, 0);
-  const itemsCount = returnCart.reduce((sum, c) => sum + c.quantity, 0);
+  const refundItemsGross = returnLines.reduce((sum, c) => sum + c.total, 0);
+  const itemsCount = returnLines.reduce((sum, c) => sum + c.quantity, 0);
   const priorReturnDiscount = invoiceReturnDiscount;
+  const invoiceHasLineDisc = Boolean(
+    selectedInvoice?.items?.some((i) => (Number(i.discount) || 0) > 0.001)
+  );
   const refundDiscount = selectedInvoice
-    ? prorateBillDiscount(
-        selectedInvoice.subtotal,
-        selectedInvoice.discount,
-        refundItemsGross,
-        priorReturnDiscount
-      )
+    ? invoiceHasLineDisc
+      ? Math.min(
+          Math.round(returnLines.reduce((s, c) => s + (Number(c.discount) || 0), 0) * 100) / 100,
+          Math.max(
+            0,
+            Math.round(((Number(selectedInvoice.discount) || 0) - priorReturnDiscount) * 100) / 100
+          ),
+          refundItemsGross
+        )
+      : prorateBillDiscount(
+          selectedInvoice.subtotal,
+          selectedInvoice.discount,
+          refundItemsGross,
+          priorReturnDiscount
+        )
     : 0;
   const returnTaxEstimate = selectedInvoice
     ? proportionalReturnTax(selectedInvoice, refundItemsGross)
@@ -306,7 +339,7 @@ export function SaleReturnsPanel({
     setSelectedInvoice(null);
     setSearchInvoice('');
     setLookupInvoices([]);
-    setReturnCart([]);
+    setReturnQtyByLine({});
     setNotes('');
     setReturnedQty({});
     setInvoiceReturnDiscount(0);
@@ -324,8 +357,8 @@ export function SaleReturnsPanel({
       toast({ title: 'Select invoice first', variant: 'destructive' });
       return;
     }
-    if (returnCart.length === 0) {
-      toast({ title: 'Add items to return bill', variant: 'destructive' });
+    if (returnLines.length === 0) {
+      toast({ title: 'Enter return qty on at least one line', variant: 'destructive' });
       return;
     }
     if (dayClosed) {
@@ -349,7 +382,7 @@ export function SaleReturnsPanel({
     try {
       const { returnNumber } = await addReturn({
         invoiceId: selectedInvoice.id,
-        items: returnCart.map((c) => ({
+        items: returnLines.map((c) => ({
           productId: c.productId,
           productName: c.productName,
           quantity: c.quantity,
@@ -527,7 +560,7 @@ export function SaleReturnsPanel({
       }
       setSelectedInvoice(exact);
       setSearchInvoice(exact.invoiceNumber);
-      setReturnCart([]);
+      setReturnQtyByLine({});
     } catch {
       toast({ title: 'Failed to search invoices', variant: 'destructive' });
     } finally {
@@ -557,7 +590,7 @@ export function SaleReturnsPanel({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [createOpen, deleteTarget, selectedInvoice, returnCart, isSubmitting, canCreate, dayClosed, refundWithTaxHint, notes]);
+  }, [createOpen, deleteTarget, selectedInvoice, returnLines, isSubmitting, canCreate, dayClosed, refundWithTaxHint, notes]);
 
   const createDialog = (
     <Dialog
@@ -579,7 +612,7 @@ export function SaleReturnsPanel({
             New Sale Return
           </DialogTitle>
           <DialogDescription>
-            Load an invoice, pick items, Process (F9). Long bills scroll inside each panel.
+            Load invoice · type Return qty on each line · Process (F9).
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-3">
@@ -662,7 +695,7 @@ export function SaleReturnsPanel({
                     onClick={() => {
                       setSelectedInvoice(inv);
                       setSearchInvoice(inv.invoiceNumber);
-                      setReturnCart([]);
+                      setReturnQtyByLine({});
                     }}
                   >
                     <TableCell className="py-1.5 font-mono text-xs font-semibold">
@@ -683,291 +716,256 @@ export function SaleReturnsPanel({
         )}
       </div>
 
-      {/* Return entry workspace */}
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-2">
-        {/* Original invoice items */}
-        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
-          <div className="border-b bg-muted/50 px-3 py-1.5">
-            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-              Invoice Items
+      {/* Single bill grid — return qty on each line */}
+      <div
+        className={cn(
+          'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+          sectionPanelClass('return')
+        )}
+      >
+        <div
+          className={cn(
+            'flex shrink-0 items-center justify-between gap-2',
+            sectionHeaderClass('return')
+          )}
+        >
+          <span className="flex items-center gap-2">
+            <RotateCcw className={cn('h-3.5 w-3.5 shrink-0', sectionIconClass('return'))} aria-hidden />
+            Bill lines · enter Return qty
+          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground normal-case font-normal">
+              Lines <b className="text-foreground">{returnLines.length}</b> · Qty{' '}
+              <b className="text-foreground">{itemsCount}</b>
             </span>
-          </div>
-          <div className="app-h-scroll min-h-0 flex-1">
-            {!selectedInvoice ? (
-              <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
-                Load an invoice to start return
-              </div>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="h-8 text-xs">Item</TableHead>
-                    {showBatchExpiry && (
-                      <TableHead className="h-8 text-xs hidden lg:table-cell">Batch / Expiry</TableHead>
-                    )}
-                    <TableHead className="h-8 text-center text-xs">Sold</TableHead>
-                    <TableHead className="h-8 text-center text-xs">Returned</TableHead>
-                    <TableHead className="h-8 text-center text-xs">Max</TableHead>
-                    <TableHead className="h-8 text-right text-xs">Rate</TableHead>
-                    <TableHead className="h-8 w-12" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {selectedInvoice.items.map((item, index) => {
-                    const lineKey = invoiceLineKey(item, index);
-                    const max = getMaxReturnable(item, index);
-                    const already =
-                      returnedQty[lineKey] ??
-                      (item.lineId ? 0 : returnedQty[item.productId]) ??
-                      0;
-                    return (
-                      <TableRow
-                        key={lineKey}
-                        className={cn(
-                          'text-sm',
-                          max < 1 ? 'opacity-50' : 'cursor-pointer hover:bg-accent/60'
-                        )}
-                        onClick={() => max >= 1 && addToReturnCart(item, index, 1)}
-                      >
-                        <TableCell className="py-1.5">
-                          <p className="font-medium leading-tight">{item.productName}</p>
-                        </TableCell>
-                        {showBatchExpiry && (
-                          <TableCell className="py-1.5 hidden lg:table-cell align-middle">
-                            <BatchDetailLines
-                              allocations={item.batchAllocations}
-                              formatDate={formatDate}
-                            />
-                          </TableCell>
-                        )}
-                        <TableCell className="py-1.5 text-center tabular-nums">
-                          {item.saleUnit && item.unitsPerPack
-                            ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
-                            : item.quantity}
-                        </TableCell>
-                        <TableCell className="py-1.5 text-center tabular-nums">
-                          {item.saleUnit && item.unitsPerPack
-                            ? formatSaleQtyLabel(already, item.saleUnit, item.unitsPerPack)
-                            : already}
-                        </TableCell>
-                        <TableCell
-                          className={cn(
-                            'py-1.5 text-center tabular-nums font-semibold',
-                            max < 1 && 'text-destructive'
-                          )}
-                        >
-                          {item.saleUnit && item.unitsPerPack
-                            ? formatSaleQtyLabel(max, item.saleUnit, item.unitsPerPack)
-                            : max}
-                        </TableCell>
-                        <TableCell className="py-1.5 text-right tabular-nums">
-                          {formatMoney(item.sellingPrice)}
-                        </TableCell>
-                        <TableCell className="py-1.5">
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="outline"
-                            className="h-7 w-7"
-                            disabled={max < 1}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              addToReturnCart(item, index, 1);
-                            }}
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+            {selectedInvoice && canCreate && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={returnAllRemaining}
+              >
+                Return all remaining
+              </Button>
             )}
           </div>
         </div>
-
-        {/* Return bill */}
-        <div
-          className={cn(
-            'flex min-h-0 min-w-0 flex-col overflow-hidden',
-            sectionPanelClass('return')
-          )}
-        >
-          <div
-            className={cn(
-              'flex shrink-0 items-center justify-between gap-2',
-              sectionHeaderClass('return')
-            )}
-          >
-            <span className="flex items-center gap-2">
-              <RotateCcw className={cn('h-3.5 w-3.5 shrink-0', sectionIconClass('return'))} aria-hidden />
-              Return Bill
-            </span>
-            <span className="text-xs text-muted-foreground normal-case font-normal">
-              Lines <b className="text-foreground">{returnCart.length}</b> · Qty{' '}
-              <b className="text-foreground">{itemsCount}</b>
-            </span>
-          </div>
-          <div className="app-h-scroll min-h-0 flex-1">
+        <div className="app-h-scroll min-h-0 flex-1">
+          {!selectedInvoice ? (
+            <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
+              Load an invoice to start return
+            </div>
+          ) : (
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="h-8 w-8 text-xs">#</TableHead>
                   <TableHead className="h-8 text-xs">Item</TableHead>
-                  <TableHead className="h-8 w-[90px] text-center text-xs">Qty</TableHead>
-                  <TableHead className="h-8 text-right text-xs">Amount</TableHead>
-                  <TableHead className="h-8 w-10" />
+                  <TableHead className="h-8 text-xs">Location</TableHead>
+                  {showBatchExpiry && (
+                    <TableHead className="h-8 text-xs hidden lg:table-cell">Batch / Expiry</TableHead>
+                  )}
+                  <TableHead className="h-8 text-center text-xs">Sold</TableHead>
+                  <TableHead className="h-8 text-center text-xs">Already</TableHead>
+                  <TableHead className="h-8 text-center text-xs">Left</TableHead>
+                  <TableHead className="h-8 w-[5.5rem] text-right text-xs">Rate</TableHead>
+                  <TableHead className="h-8 w-14 text-right text-xs">Disc%</TableHead>
+                  <TableHead className="h-8 w-[88px] text-center text-xs">Return</TableHead>
+                  <TableHead className="h-8 w-[5.5rem] text-right text-xs">Amount</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {returnCart.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className="h-24 text-center text-sm text-muted-foreground">
-                      Click invoice items to add to return
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  returnCart.map((item, idx) => (
-                    <TableRow key={item.lineKey} className="text-sm">
-                      <TableCell className="py-1 text-xs text-muted-foreground">{idx + 1}</TableCell>
-                      <TableCell className="py-1">
+                {selectedInvoice.items.map((item, index) => {
+                  const lineKey = invoiceLineKey(item, index);
+                  const max = getMaxReturnable(item, index);
+                  const already =
+                    returnedQty[lineKey] ??
+                    (item.lineId ? 0 : returnedQty[item.productId]) ??
+                    0;
+                  const retQty = Math.max(0, Math.floor(Number(returnQtyByLine[lineKey]) || 0));
+                  const useQty = Math.min(retQty, max);
+                  const lineGross = Math.round(useQty * item.sellingPrice * 100) / 100;
+                  const lineDisc = invoiceHasLineDisc
+                    ? proportionalLineDiscount(item, useQty)
+                    : 0;
+                  const lineAmt = Math.max(
+                    0,
+                    Math.round((lineGross - lineDisc) * 100) / 100
+                  );
+                  const soldGross = Math.round(item.quantity * item.sellingPrice * 100) / 100;
+                  const soldDisc = Math.max(0, Number(item.discount) || 0);
+                  const discPct =
+                    Number(item.discountPercent) > 0
+                      ? Number(item.discountPercent)
+                      : soldGross > 0 && soldDisc > 0.001
+                        ? Math.round((soldDisc / soldGross) * 10000) / 100
+                        : 0;
+                  /** Show restore batches in Batch column only (not under item name). */
+                  const batchLines =
+                    showBatchExpiry && useQty > 0
+                      ? sliceBatchAllocationsForReturn(item.batchAllocations, useQty, already, {
+                          saleUnit: item.saleUnit,
+                          unitsPerPack: item.unitsPerPack,
+                        })
+                      : item.batchAllocations;
+                  return (
+                    <TableRow
+                      key={lineKey}
+                      className={cn('text-sm', max < 1 && 'opacity-50')}
+                    >
+                      <TableCell className="py-1.5">
                         <p className="font-medium leading-tight">{item.productName}</p>
-                        {showBatchExpiry && selectedInvoice && (() => {
-                          const sold =
-                            selectedInvoice.items.find((s) => s.lineId && s.lineId === item.lineId) ||
-                            selectedInvoice.items[item.lineIndex];
-                          const already =
-                            returnedQty[item.lineKey] ??
-                            (item.lineId ? 0 : returnedQty[item.productId]) ??
-                            0;
-                          const slices = sliceBatchAllocationsForReturn(
-                            sold?.batchAllocations,
-                            item.quantity,
-                            already,
-                            { saleUnit: sold?.saleUnit, unitsPerPack: sold?.unitsPerPack }
-                          );
-                          if (!slices.length) return null;
-                          return (
-                            <BatchDetailLines
-                              allocations={slices}
-                              formatDate={formatDate}
-                              className="mt-0.5"
-                            />
-                          );
-                        })()}
                       </TableCell>
-                      <TableCell className="py-1">
-                        <div className="inline-flex w-full items-center justify-center gap-0.5 rounded border p-0.5">
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-6 w-6"
-                            onClick={() => setCartQty(item.lineKey, item.quantity - 1)}
-                          >
-                            <Minus className="h-3 w-3" />
-                          </Button>
-                          <Input
-                            type="number"
-                            min="1"
-                            max={item.maxQuantity}
-                            value={item.quantity}
-                            onChange={(e) =>
-                              setCartQty(item.lineKey, parseInt(e.target.value, 10) || 0)
-                            }
-                            className="h-6 w-10 border-0 p-0 text-center text-sm font-semibold shadow-none focus-visible:ring-0"
+                      <TableCell className="py-1.5 text-xs text-muted-foreground">
+                        {productLocationById.get(item.productId) || '—'}
+                      </TableCell>
+                      {showBatchExpiry && (
+                        <TableCell className="py-1.5 hidden lg:table-cell align-middle">
+                          <BatchDetailLines
+                            allocations={batchLines}
+                            formatDate={formatDate}
                           />
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-6 w-6"
-                            disabled={item.quantity >= item.maxQuantity}
-                            onClick={() => setCartQty(item.lineKey, item.quantity + 1)}
-                          >
-                            <Plus className="h-3 w-3" />
-                          </Button>
-                        </div>
+                        </TableCell>
+                      )}
+                      <TableCell className="py-1.5 text-center tabular-nums">
+                        {item.saleUnit && item.unitsPerPack
+                          ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
+                          : item.quantity}
                       </TableCell>
-                      <TableCell className="py-1 text-right font-semibold tabular-nums text-orange-600">
-                        {formatMoney(item.total)}
+                      <TableCell className="py-1.5 text-center tabular-nums">
+                        {item.saleUnit && item.unitsPerPack
+                          ? formatSaleQtyLabel(already, item.saleUnit, item.unitsPerPack)
+                          : already}
                       </TableCell>
-                      <TableCell className="py-1">
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                          onClick={() => removeFromCart(item.lineKey)}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                      <TableCell
+                        className={cn(
+                          'py-1.5 text-center tabular-nums font-semibold',
+                          max < 1 && 'text-destructive'
+                        )}
+                      >
+                        {item.saleUnit && item.unitsPerPack
+                          ? formatSaleQtyLabel(max, item.saleUnit, item.unitsPerPack)
+                          : max}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-right tabular-nums whitespace-nowrap">
+                        {formatAmount(item.sellingPrice)}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-right tabular-nums text-xs whitespace-nowrap">
+                        {discPct > 0 ? (
+                          <span title={soldDisc > 0 ? `−${formatAmount(soldDisc)} on sale` : undefined}>
+                            {discPct.toFixed(2)}%
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="py-1.5">
+                        <Input
+                          type="text"
+                          inputMode="numeric"
+                          disabled={max < 1 || !canCreate}
+                          value={retQty > 0 ? String(retQty) : ''}
+                          placeholder="0"
+                          onChange={(e) => {
+                            const raw = e.target.value.replace(/[^\d]/g, '');
+                            setReturnQty(lineKey, raw === '' ? 0 : parseInt(raw, 10) || 0, max);
+                          }}
+                          onFocus={(e) => e.target.select()}
+                          onKeyDown={(e) => {
+                            const next = applyQtyAdjustKey(e, retQty || 0, {
+                              min: 0,
+                              max,
+                              step: 1,
+                            });
+                            if (next != null) setReturnQty(lineKey, next, max);
+                          }}
+                          className="no-spinner mx-auto h-7 w-16 border text-center text-sm font-semibold tabular-nums"
+                          title={max < 1 ? 'Nothing left to return' : `Return qty · max ${max} · +/−`}
+                        />
+                      </TableCell>
+                      <TableCell className="py-1.5 text-right font-semibold tabular-nums text-orange-600 whitespace-nowrap">
+                        {useQty > 0 ? formatAmount(lineAmt) : '—'}
                       </TableCell>
                     </TableRow>
-                  ))
-                )}
+                  );
+                })}
               </TableBody>
             </Table>
-          </div>
+          )}
+        </div>
 
-          <div className="border-t bg-muted/30 p-3 space-y-2">
-            <div className="space-y-1">
-              <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
-                Remarks
-              </Label>
-              <Input
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Return reason (optional)"
-                className="h-9 text-sm"
-              />
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-[10px] uppercase text-muted-foreground">Refund Amount</p>
-                <p className="text-2xl font-black tabular-nums text-orange-600 leading-none">
-                  {formatMoney(refundWithTaxHint)}
-                </p>
-                <div className="mt-1 space-y-0.5 text-[10px] text-muted-foreground tabular-nums">
-                  <p>Items {formatMoney(refundItemsGross)}</p>
-                  {refundDiscount > 0 && (
-                    <p>
-                      {discountLabel(
-                        discountMode,
-                        discountPercentOfSubtotal(
-                          refundDiscount,
-                          refundItemsGross || selectedInvoice?.subtotal || 0
-                        )
-                      )}{' '}
-                      −{formatMoney(refundDiscount)}
-                    </p>
+        <div className="shrink-0 border-t bg-muted/40">
+          <Table>
+            <TableBody>
+              <TableRow className="hover:bg-transparent border-0">
+                <TableCell className="py-2" />
+                <TableCell className="py-2" />
+                {showBatchExpiry && <TableCell className="py-2 hidden lg:table-cell" />}
+                <TableCell className="py-2" />
+                <TableCell className="py-2" />
+                <TableCell className="py-2" />
+                <TableCell className="w-[5.5rem] py-2 text-right tabular-nums whitespace-nowrap font-medium">
+                  {formatAmount(refundItemsGross)}
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    'w-14 py-2 text-right tabular-nums whitespace-nowrap font-medium',
+                    refundDiscount > 0 && 'text-destructive'
                   )}
-                  {returnTaxEstimate > 0 && (
-                    <p>
-                      Tax share +{formatMoney(returnTaxEstimate)} · net ≈{' '}
-                      {formatMoney(refundWithTaxHint)}
-                    </p>
-                  )}
-                </div>
-              </div>
-              {canCreate && (
-                <Button
-                  type="button"
-                  size="lg"
-                  className="h-11 min-w-[160px] font-bold bg-orange-600 hover:bg-orange-700"
-                  disabled={!selectedInvoice || returnCart.length === 0 || isSubmitting}
-                  onClick={() => void handleSubmitReturn()}
                 >
-                  {isSubmitting ? (
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  ) : (
-                    <RotateCcw className="h-4 w-4 mr-2" />
-                  )}
-                  {isSubmitting ? 'Saving…' : 'Process (F9)'}
-                </Button>
+                  {refundDiscount > 0
+                    ? `−${formatAmount(refundDiscount)}`
+                    : formatAmount(0)}
+                </TableCell>
+                <TableCell className="w-[88px] py-2" />
+                <TableCell className="w-[5.5rem] py-2 text-right tabular-nums whitespace-nowrap font-bold text-orange-600">
+                  {formatAmount(refundWithTaxHint)}
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </div>
+
+        <div className="border-t bg-muted/30 p-3 space-y-2 shrink-0">
+          <div className="space-y-1">
+            <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+              Remarks
+            </Label>
+            <Input
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Return reason (optional)"
+              className="h-9 text-sm"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[10px] uppercase text-muted-foreground">Refund Amount</p>
+              <p className="text-2xl font-black tabular-nums text-orange-600 leading-none">
+                {formatAmount(refundWithTaxHint)}
+              </p>
+              {returnTaxEstimate > 0 && (
+                <p className="mt-1 text-[10px] text-muted-foreground tabular-nums">
+                  Includes tax share +{formatAmount(returnTaxEstimate)}
+                </p>
               )}
             </div>
+            {canCreate && (
+              <Button
+                type="button"
+                size="lg"
+                className="h-11 min-w-[160px] font-bold bg-orange-600 hover:bg-orange-700"
+                disabled={!selectedInvoice || returnLines.length === 0 || isSubmitting}
+                onClick={() => void handleSubmitReturn()}
+              >
+                {isSubmitting ? (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-4 w-4 mr-2" />
+                )}
+                {isSubmitting ? 'Saving…' : 'Process (F9)'}
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -1175,23 +1173,16 @@ export function SaleReturnsPanel({
                 <div className="text-right">
                   <p className="text-[10px] uppercase text-muted-foreground">Refund</p>
                   <p className="text-lg font-black text-orange-600 tabular-nums">
-                    {formatMoney(selectedReturn.total)}
+                    {formatAmount(selectedReturn.total)}
                   </p>
-                  <div className="mt-0.5 space-y-0.5 text-[10px] text-muted-foreground tabular-nums">
+                  <div className="mt-0.5 flex justify-end gap-3 text-[10px] text-muted-foreground tabular-nums">
                     {(Number(selectedReturn.discount) || 0) > 0 && (
-                      <p>
-                        {discountLabel(
-                          discountMode,
-                          discountPercentOfSubtotal(
-                            selectedReturn.discount || 0,
-                            selectedReturn.subtotal
-                          )
-                        )}{' '}
-                        −{formatMoney(selectedReturn.discount || 0)}
-                      </p>
+                      <span className="text-destructive">
+                        Disc −{formatAmount(selectedReturn.discount || 0)}
+                      </span>
                     )}
                     {(Number(selectedReturn.tax) || 0) > 0 && (
-                      <p>Tax +{formatMoney(selectedReturn.tax || 0)}</p>
+                      <span>Tax +{formatAmount(selectedReturn.tax || 0)}</span>
                     )}
                   </div>
                 </div>

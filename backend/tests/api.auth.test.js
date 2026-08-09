@@ -72,4 +72,60 @@ describe('API auth & setup', () => {
     expect(me.status).toBe(200);
     expect(me.body.user?.email).toBe('admin@test.local');
   });
+
+  it('confirm-cashier requires session and issues a new token', async () => {
+    const login = await t.request().post('/api/auth/login').send({
+      email: 'admin@test.local',
+      password: 'testpass123',
+    });
+    expect(login.status).toBe(200);
+    expect(login.body.user?.userCode).toBe('1');
+
+    const setPin = await t
+      .request()
+      .put(`/api/users/${login.body.user.id}`)
+      .set(authHeaders(login.body.token))
+      .send({ billPin: '1234', currentPassword: 'testpass123' });
+    expect(setPin.status).toBe(200);
+    expect(setPin.body.billPinConfigured).toBe(true);
+
+    const denied = await t.request().post('/api/auth/confirm-cashier').send({
+      userId: '1',
+      pin: '1234',
+    });
+    expect(denied.status).toBe(401);
+
+    const lookup = await t
+      .request()
+      .post('/api/auth/cashier-lookup')
+      .set(authHeaders(login.body.token))
+      .send({ userId: '1' });
+    expect(lookup.status).toBe(200);
+    expect(lookup.body.userId).toBe('1');
+    expect(lookup.body.fullName).toBeTruthy();
+    expect(lookup.body.billPinConfigured).toBe(true);
+
+    const ok = await t
+      .request()
+      .post('/api/auth/confirm-cashier')
+      .set(authHeaders(login.body.token))
+      .send({
+        userId: '1',
+        pin: '1234',
+      });
+    expect(ok.status).toBe(200);
+    expect(ok.body.token).toBeTruthy();
+    expect(ok.body.user?.email).toBe('admin@test.local');
+    expect(ok.body.user?.userCode).toBe('1');
+
+    const bad = await t
+      .request()
+      .post('/api/auth/confirm-cashier')
+      .set(authHeaders(login.body.token))
+      .send({
+        userId: '1',
+        pin: '9999',
+      });
+    expect(bad.status).toBe(401);
+  });
 });

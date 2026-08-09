@@ -247,5 +247,86 @@ export function createCommercialRepository(prisma) {
     updatePurchaseStatus(id, status) {
       return prisma.purchases.update({ where: { id }, data: { status } });
     },
+
+    // ---------- Purchase orders ----------
+    async listPurchaseOrdersSearch({
+      q = '',
+      status = '',
+      limit = 50,
+      offset = 0,
+      paged = false,
+      cap = 2000,
+    } = {}) {
+      const where = [];
+      const params = [];
+      if (q) {
+        where.push(
+          `(LOWER(COALESCE(po_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(supplier_name,'')) LIKE LOWER(?) OR LOWER(COALESCE(notes,'')) LIKE LOWER(?) OR LOWER(COALESCE(items,'')) LIKE LOWER(?))`
+        );
+        const like = `%${q}%`;
+        params.push(like, like, like, like);
+      }
+      if (status) {
+        where.push(`LOWER(COALESCE(status,'')) = LOWER(?)`);
+        params.push(status);
+      }
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const orderSql = 'ORDER BY created_at DESC';
+      if (!paged) {
+        const rows = await queryRaw(
+          prisma,
+          `SELECT * FROM purchase_orders ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
+          ...params,
+          cap,
+          offset
+        );
+        return { rows, total: rows.length };
+      }
+      const countRows = await queryRaw(
+        prisma,
+        `SELECT COUNT(*) AS c FROM purchase_orders ${whereSql}`,
+        ...params
+      );
+      const total = Number(countRows[0]?.c) || 0;
+      const rows = await queryRaw(
+        prisma,
+        `SELECT * FROM purchase_orders ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
+        ...params,
+        limit,
+        offset
+      );
+      return { rows, total };
+    },
+
+    getPurchaseOrder(id) {
+      return prisma.purchase_orders.findUnique({ where: { id } });
+    },
+
+    createPurchaseOrder(data) {
+      return prisma.purchase_orders.create({ data });
+    },
+
+    updatePurchaseOrder(id, data) {
+      return prisma.purchase_orders.update({
+        where: { id },
+        data: { ...data, updated_at: nowSqlText() },
+      });
+    },
+
+    deletePurchaseOrder(id) {
+      return prisma.purchase_orders.delete({ where: { id } });
+    },
+
+    async nextPurchaseOrderNumber(prefix = 'PO') {
+      return nextPrefixed(prisma, 'purchase_orders', 'po_number', prefix);
+    },
+
+    listPurchasesForOrder(purchaseOrderId) {
+      if (!purchaseOrderId) return Promise.resolve([]);
+      return prisma.purchases.findMany({
+        where: { purchase_order_id: purchaseOrderId },
+        orderBy: { created_at: 'desc' },
+      });
+    },
   };
 }

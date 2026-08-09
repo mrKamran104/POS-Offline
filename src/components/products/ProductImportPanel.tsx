@@ -24,7 +24,7 @@ const TEMPLATE_COLUMNS_BASE = [
   { key: 'genericName', label: 'Generic Name' },
   { key: 'company', label: 'Company' },
   { key: 'packSize', label: 'Pack Size' },
-  { key: 'unitsPerPack', label: 'Tablets per Strip' },
+  { key: 'unitsPerPack', label: 'Pieces per Pack' },
   { key: 'unit', label: 'Unit' },
   { key: 'sku', label: 'SKU' },
   { key: 'barcode', label: 'Barcode' },
@@ -63,7 +63,7 @@ const PHARMACY_STARTER_ROWS = [
     company: 'GSK',
     packSize: "10's",
     unitsPerPack: 10,
-    unit: 'Strip',
+    unit: 'Pack',
     sku: '',
     barcode: '',
     barcodeAlt: '',
@@ -83,7 +83,7 @@ const PHARMACY_STARTER_ROWS = [
     company: 'Abbott',
     packSize: "10's",
     unitsPerPack: 10,
-    unit: 'Strip',
+    unit: 'Pack',
     sku: '',
     barcode: '',
     barcodeAlt: '',
@@ -103,7 +103,7 @@ const PHARMACY_STARTER_ROWS = [
     company: 'Merck',
     packSize: "10's",
     unitsPerPack: 10,
-    unit: 'Strip',
+    unit: 'Pack',
     sku: '',
     barcode: '',
     barcodeAlt: '',
@@ -123,7 +123,7 @@ const PHARMACY_STARTER_ROWS = [
     company: 'Hilton',
     packSize: "10's",
     unitsPerPack: 10,
-    unit: 'Strip',
+    unit: 'Pack',
     sku: '',
     barcode: '',
     barcodeAlt: '',
@@ -143,7 +143,7 @@ const PHARMACY_STARTER_ROWS = [
     company: 'Abbott',
     packSize: "10's",
     unitsPerPack: 10,
-    unit: 'Strip',
+    unit: 'Pack',
     sku: '',
     barcode: '',
     barcodeAlt: '',
@@ -163,7 +163,7 @@ const PHARMACY_STARTER_ROWS = [
     company: 'Reckitt',
     packSize: "10's",
     unitsPerPack: 10,
-    unit: 'Strip',
+    unit: 'Pack',
     sku: '',
     barcode: '',
     barcodeAlt: '',
@@ -183,7 +183,7 @@ const PHARMACY_STARTER_ROWS = [
     company: 'Getz Pharma',
     packSize: "14's",
     unitsPerPack: 14,
-    unit: 'Strip',
+    unit: 'Pack',
     sku: '',
     barcode: '',
     barcodeAlt: '',
@@ -326,7 +326,7 @@ const GENERAL_STARTER_ROWS = [
     company: '',
     packSize: '900g',
     unitsPerPack: '',
-    unit: 'Pack',
+    unit: 'Box',
     sku: '',
     barcode: '',
     barcodeAlt: '',
@@ -516,7 +516,7 @@ export function ProductImportPanel() {
         </div>
         <p className="text-[11px] text-muted-foreground leading-snug">
           {isPharmacy
-            ? 'Columns: Name, Generic, Manufacturer, Pack Size, Tablets per Strip, Unit, SKU, Barcode, Trade, Retail/MRP, Stock, Loose Qty, Batch, Expiry (YYYY-MM-DD). Strip items need Tablets per Strip. SKU auto-generated if empty.'
+            ? 'Columns: Name, Generic, Manufacturer, Pack Size, Pieces per Pack, Unit, SKU, Barcode, Trade, Retail/MRP, Stock, Loose Qty, Batch, Expiry (YYYY-MM-DD). Pack items need Pieces per Pack. SKU auto-generated if empty.'
             : 'Columns: Name, Alt Name, Company, Pack Size, Unit, SKU, Barcode, Trade, Retail, Stock, Batch, Expiry (optional). SKU auto-generated if empty.'}
         </p>
         <div className="flex flex-wrap items-center gap-2">

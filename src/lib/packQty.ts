@@ -12,12 +12,12 @@ export function formatStripQtyHint(
   packQty: number,
   saleUnit: 'strip' | 'loose' = 'loose'
 ): string {
-  if (saleUnit === 'strip') return `${qty} str · ${tabletsFromStripQty(qty, packQty)} tab`;
+  if (saleUnit === 'strip') return `${qty} pack · ${tabletsFromStripQty(qty, packQty)} loose`;
   const tabs = Math.round(qty * 100) / 100;
   const strEq = stripQtyFromTablets(tabs, packQty);
-  if (strEq > 0 && strEq < 1) return `${tabs} tab · ≈${strEq} str`;
-  if (strEq >= 1) return `${tabs} tab · ${strEq} str`;
-  return `${tabs} tab`;
+  if (strEq > 0 && strEq < 1) return `${tabs} loose · ≈${strEq} pack`;
+  if (strEq >= 1) return `${tabs} loose · ${strEq} pack`;
+  return `${tabs} loose`;
 }
 
 export function normalizePosQty(

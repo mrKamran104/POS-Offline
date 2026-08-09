@@ -132,4 +132,15 @@ All colors MUST be HSL.
   .app-h-scroll {
     @apply min-h-0 w-full max-w-full overflow-auto overscroll-contain;
   }
+
+  /** Hide native number-input spinners (keyboard entry only). */
+  .no-spinner {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  .no-spinner::-webkit-outer-spin-button,
+  .no-spinner::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
 }

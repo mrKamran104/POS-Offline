@@ -17,7 +17,7 @@ import {
   resolveSetupShopType,
   getEditionProductName,
 } from '../shopType.js';
-import { attemptManagerPin } from '../managerPin.js';
+import { attemptManagerPin, hashDigitsPin, verifyDigitsPin } from '../managerPin.js';
 
 export function registerAuthRoutes(app, {
   attachUser,
@@ -51,6 +51,8 @@ function formatUser(row) {
     role: row.role,
     createdAt: row.created_at,
     permissions: resolvePermissions(row.role, row.permissions),
+    billPinConfigured: Boolean(row.bill_pin_hash && row.bill_pin_salt),
+    userCode: row.user_code ? String(row.user_code) : null,
   };
 }
 
@@ -76,11 +78,15 @@ function hashPassword(password, salt) {
 
 // Verify a password against a stored scrypt hash + salt using a timing-safe comparison
 function verifyPassword(password, storedHash, salt) {
-  if (!storedHash || !salt) return false;
-  const candidate = crypto.scryptSync(password, salt, SCRYPT_KEYLEN);
-  const stored = Buffer.from(storedHash, 'hex');
-  if (candidate.length !== stored.length) return false;
-  return crypto.timingSafeEqual(candidate, stored);
+  if (typeof password !== 'string' || !password || !storedHash || !salt) return false;
+  try {
+    const candidate = crypto.scryptSync(password, salt, SCRYPT_KEYLEN);
+    const stored = Buffer.from(storedHash, 'hex');
+    if (candidate.length !== stored.length) return false;
+    return crypto.timingSafeEqual(stored, candidate);
+  } catch {
+    return false;
+  }
 }
 
 /** Session lifetime for offline shop PCs (days). */
@@ -92,6 +98,100 @@ async function purgeExpiredSessions() {
   } catch {
     /* table may not exist yet during early boot */
   }
+}
+
+function verifyStoredPassword(password, user) {
+  if (!user || typeof password !== 'string' || !password) return false;
+  if (user.password_salt) {
+    return verifyPassword(password, user.password_hash, user.password_salt);
+  }
+  return legacyVerify(password) === user.password_hash;
+}
+
+async function authenticateWithPassword(email, password) {
+  const user = await authRepository.findUserByEmailInsensitive(email);
+  if (!user || !verifyStoredPassword(password, user)) {
+    return { ok: false, error: 'Invalid email or password' };
+  }
+
+  // Legacy account: upgrade hash after successful verify
+  if (!user.password_salt) {
+    const { hash, salt } = hashPassword(password);
+    await authRepository.updateUser(user.id, {
+      password_hash: hash,
+      password_salt: salt,
+    });
+    user.password_hash = hash;
+    user.password_salt = salt;
+  }
+
+  return { ok: true, user };
+}
+
+async function findUserByBillId(userId) {
+  const raw = String(userId || '').trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) {
+    const byCode = await authRepository.findUserByUserCode(raw);
+    if (byCode) return byCode;
+    const normalized = String(Number.parseInt(raw, 10));
+    if (normalized !== raw) {
+      const byNorm = await authRepository.findUserByUserCode(normalized);
+      if (byNorm) return byNorm;
+    }
+  }
+  return authRepository.findUserByEmailInsensitive(raw);
+}
+
+async function authenticateWithBillPin(userId, pin) {
+  const user = await findUserByBillId(userId);
+  if (!user) {
+    return { ok: false, error: 'Invalid User ID or PIN' };
+  }
+  if (!user.user_code) {
+    return {
+      ok: false,
+      error: 'User ID not assigned — admin must set it on Users page',
+      status: 400,
+    };
+  }
+  if (!user.bill_pin_hash || !user.bill_pin_salt) {
+    return {
+      ok: false,
+      error: 'Bill PIN not set — set it under Profile or Users',
+      status: 400,
+    };
+  }
+  if (!verifyDigitsPin(user.bill_pin_hash, user.bill_pin_salt, pin)) {
+    return { ok: false, error: 'Invalid User ID or PIN' };
+  }
+  return { ok: true, user };
+}
+
+function parseBillPinOrError(raw, { required = false } = {}) {
+  const value = String(raw ?? '').trim();
+  if (!value) {
+    if (required) return { error: 'Bill PIN is required (4–6 digits)' };
+    return { pin: null };
+  }
+  try {
+    return { pin: value, secrets: hashDigitsPin(value, 'Bill PIN') };
+  } catch (err) {
+    return { error: err.message || 'Invalid Bill PIN' };
+  }
+}
+
+/** Short numeric User ID: 1–9999 (no leading zeros). */
+function parseUserCodeOrError(raw, { required = false } = {}) {
+  const value = String(raw ?? '').trim();
+  if (!value) {
+    if (required) return { error: 'User ID is required (e.g. 1, 2, 3)' };
+    return { code: null };
+  }
+  if (!/^[1-9]\d{0,3}$/.test(value)) {
+    return { error: 'User ID must be a number from 1 to 9999' };
+  }
+  return { code: value };
 }
 
 async function createSession(userId) {
@@ -131,30 +231,11 @@ app.get('/api/auth/admin-exists', async (req, res) => {
 app.post('/api/auth/login', async (req, res) => {
   try {
     const { email, password } = req.body;
-
-    const user = await authRepository.findUserByEmailInsensitive(email);
-    if (!user) {
-      return res.status(401).json({ error: 'Invalid email or password' });
+    const auth = await authenticateWithPassword(email, password);
+    if (!auth.ok) {
+      return res.status(401).json({ error: auth.error });
     }
-
-    if (user.password_salt) {
-      // Already migrated: verify with scrypt
-      if (!verifyPassword(password, user.password_hash, user.password_salt)) {
-        return res.status(401).json({ error: 'Invalid email or password' });
-      }
-    } else {
-      // Legacy account: verify with the old simple hash, then upgrade to scrypt+salt
-      if (legacyVerify(password) !== user.password_hash) {
-        return res.status(401).json({ error: 'Invalid email or password' });
-      }
-      const { hash, salt } = hashPassword(password);
-      await authRepository.updateUser(user.id, {
-        password_hash: hash,
-        password_salt: salt,
-      });
-      user.password_hash = hash;
-      user.password_salt = salt;
-    }
+    const user = auth.user;
 
     const session = await createSession(user.id);
     await writeAudit({ user }, {
@@ -175,6 +256,78 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
+/**
+ * Resolve User ID → display name for bill confirm dialog (no secrets).
+ */
+app.post('/api/auth/cashier-lookup', attachUser, async (req, res) => {
+  try {
+    const userId = String(req.body?.userId || req.body?.email || '').trim();
+    if (!userId) {
+      return res.status(400).json({ error: 'User ID is required' });
+    }
+    const user = await findUserByBillId(userId);
+    if (!user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    if (!user.user_code) {
+      return res.status(400).json({
+        error: 'User ID not assigned — admin must set it on Users page',
+      });
+    }
+    res.json({
+      userId: String(user.user_code),
+      email: user.email,
+      fullName: user.full_name || user.email,
+      billPinConfigured: Boolean(user.bill_pin_hash && user.bill_pin_salt),
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * Shared-counter Abuzar-style confirm: short User ID + bill PIN on each save.
+ * Issues a fresh session for that cashier so created_by / permissions match.
+ */
+app.post('/api/auth/confirm-cashier', attachUser, async (req, res) => {
+  try {
+    const userId = String(req.body?.userId || req.body?.email || '').trim();
+    const pin = req.body?.pin ?? req.body?.password;
+    const auth = await authenticateWithBillPin(userId, pin);
+    if (!auth.ok) {
+      await writeAudit(req, {
+        action: 'auth.confirm_cashier_fail',
+        entity: 'auth',
+        entityId: req.user?.id || 'anon',
+        summary: 'Failed bill cashier confirmation',
+        meta: { userId: userId || null },
+      });
+      return res.status(auth.status || 401).json({ error: auth.error });
+    }
+    const user = auth.user;
+    const session = await createSession(user.id);
+    await writeAudit(req, {
+      action: 'auth.confirm_cashier',
+      entity: 'session',
+      entityId: user.id,
+      summary: `Bill confirm ${user.user_code || user.email}`,
+      meta: {
+        ...userAuditMeta(user),
+        userCode: user.user_code || null,
+        previousUserId: req.user?.id || null,
+      },
+    });
+    res.json({
+      user: formatUser(user),
+      token: session.token,
+      expiresAt: session.expiresAt,
+      loginAt: session.createdAt,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 function normalizeRole(role) {
   if (role === 'admin') return 'admin';
   return 'cashier';
@@ -183,7 +336,7 @@ function normalizeRole(role) {
 // Create user (register)
 app.post('/api/auth/register', async (req, res) => {
   try {
-    const { email, password, fullName, role: rawRole = 'cashier' } = req.body;
+    const { email, password, fullName, role: rawRole = 'cashier', billPin, userCode } = req.body;
     const role = normalizeRole(rawRole);
 
     const userCount = await authRepository.countUsers();
@@ -236,6 +389,19 @@ app.post('/api/auth/register', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 6 characters' });
     }
 
+    const pinParsed = parseBillPinOrError(billPin, { required: true });
+    if (pinParsed.error) {
+      return res.status(400).json({ error: pinParsed.error });
+    }
+    const codeParsed = parseUserCodeOrError(userCode, { required: true });
+    if (codeParsed.error) {
+      return res.status(400).json({ error: codeParsed.error });
+    }
+    const codeTaken = await authRepository.findUserByUserCode(codeParsed.code);
+    if (codeTaken) {
+      return res.status(400).json({ error: `User ID ${codeParsed.code} is already assigned` });
+    }
+
     const id = uuidv4();
     const { hash: passwordHash, salt: passwordSalt } = hashPassword(password);
 
@@ -246,6 +412,9 @@ app.post('/api/auth/register', async (req, res) => {
       password_salt: passwordSalt,
       full_name: name,
       role,
+      bill_pin_hash: pinParsed.secrets.hash,
+      bill_pin_salt: pinParsed.secrets.salt,
+      user_code: codeParsed.code,
     });
     // Only issue a session when bootstrapping the first account (caller signs in as that user).
     // Admin-created cashiers must not get an unused live session token.
@@ -342,6 +511,7 @@ app.post('/api/auth/setup', async (req, res) => {
         password_salt: passwordSalt,
         full_name: name,
         role: 'admin',
+        user_code: '1',
       });
 
       const settings = await txSettingsRepository.getInvoiceSettings();
@@ -528,7 +698,7 @@ app.get('/api/users/:id', attachUser, requireSelfOrAdmin(), async (req, res) => 
 app.put('/api/users/:id', attachUser, requireSelfOrAdmin(), async (req, res) => {
   try {
     const { id } = req.params;
-    const { fullName, avatarUrl, role: rawRole } = req.body;
+    const { fullName, avatarUrl, role: rawRole, billPin, currentPassword, userCode } = req.body;
     const existingUser = await authRepository.getUserById(id);
     if (!existingUser) {
       return res.status(404).json({ error: 'User not found' });
@@ -566,6 +736,40 @@ app.put('/api/users/:id', attachUser, requireSelfOrAdmin(), async (req, res) => 
       updateData.role = role;
     }
 
+    if (userCode !== undefined) {
+      if (req.user.role !== 'admin') {
+        return res.status(403).json({ error: 'Only admin can assign User ID' });
+      }
+      const codeParsed = parseUserCodeOrError(userCode, { required: true });
+      if (codeParsed.error) {
+        return res.status(400).json({ error: codeParsed.error });
+      }
+      const codeTaken = await authRepository.findUserByUserCode(codeParsed.code);
+      if (codeTaken && codeTaken.id !== id) {
+        return res.status(400).json({ error: `User ID ${codeParsed.code} is already assigned` });
+      }
+      updateData.user_code = codeParsed.code;
+    }
+
+    if (billPin !== undefined && String(billPin).trim() !== '') {
+      const pinParsed = parseBillPinOrError(billPin, { required: true });
+      if (pinParsed.error) {
+        return res.status(400).json({ error: pinParsed.error });
+      }
+      // Profile self-service (cashier) must confirm with login password.
+      // Admin on Users page can set any account's Bill PIN without re-entering password.
+      if (req.user.role !== 'admin') {
+        if (typeof currentPassword !== 'string' || !currentPassword.trim()) {
+          return res.status(400).json({ error: 'Current password is required' });
+        }
+        if (!verifyStoredPassword(currentPassword, existingUser)) {
+          return res.status(403).json({ error: 'Current password is incorrect' });
+        }
+      }
+      updateData.bill_pin_hash = pinParsed.secrets.hash;
+      updateData.bill_pin_salt = pinParsed.secrets.salt;
+    }
+
     const user =
       Object.keys(updateData).length > 0
         ? await authRepository.updateUser(id, updateData)
@@ -575,11 +779,15 @@ app.put('/api/users/:id', attachUser, requireSelfOrAdmin(), async (req, res) => 
         fullName: existingUser.full_name,
         avatarUrl: existingUser.avatar_url,
         role: existingUser.role,
+        userCode: existingUser.user_code || null,
+        billPinConfigured: Boolean(existingUser.bill_pin_hash && existingUser.bill_pin_salt),
       },
       {
         fullName: user.full_name,
         avatarUrl: user.avatar_url,
         role: user.role,
+        userCode: user.user_code || null,
+        billPinConfigured: Boolean(user.bill_pin_hash && user.bill_pin_salt),
       }
     );
     await writeAudit(req, {

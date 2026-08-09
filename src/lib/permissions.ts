@@ -43,6 +43,9 @@ export type ActionId =
   | 'suppliers.delete'
   | 'purchases.create'
   | 'purchases.delete'
+  | 'purchaseOrders.create'
+  | 'purchaseOrders.edit'
+  | 'purchaseOrders.delete'
   | 'purchaseReturns.create'
   | 'purchaseReturns.delete'
   | 'payables.pay'
@@ -117,6 +120,9 @@ export const ALL_ACTIONS: ActionId[] = [
   'suppliers.delete',
   'purchases.create',
   'purchases.delete',
+  'purchaseOrders.create',
+  'purchaseOrders.edit',
+  'purchaseOrders.delete',
   'purchaseReturns.create',
   'purchaseReturns.delete',
   'payables.pay',
@@ -214,6 +220,9 @@ export const PERMISSION_SECTIONS: {
       { id: 'suppliers.delete', label: 'Delete suppliers' },
       { id: 'purchases.create', label: 'Create purchases' },
       { id: 'purchases.delete', label: 'Delete purchases' },
+      { id: 'purchaseOrders.create', label: 'Create purchase orders' },
+      { id: 'purchaseOrders.edit', label: 'Edit / cancel purchase orders' },
+      { id: 'purchaseOrders.delete', label: 'Delete purchase orders' },
       { id: 'purchaseReturns.create', label: 'Create purchase returns' },
       { id: 'purchaseReturns.delete', label: 'Delete purchase returns' },
       { id: 'payables.pay', label: 'Pay suppliers' },

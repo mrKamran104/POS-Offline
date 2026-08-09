@@ -21,8 +21,10 @@ export function getPack(product: Product | undefined): number | null {
   return resolvePackQty(product);
 }
 
+/** Default POS / quote sale mode — loose (piece) for multi-piece packs. */
 export function defaultSaleUnit(product: Product): SaleUnit {
-  return isLooseCapableProduct(product) ? 'loose' : 'strip';
+  const pack = resolvePackQty(product);
+  return pack && pack > 1 ? 'loose' : 'strip';
 }
 
 /** Tablet (or plain unit) stock available for a line — full on-hand, not cart-adjusted. */

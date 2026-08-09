@@ -31,6 +31,10 @@ const cashierSchema = z.object({
   email: z.string().email('Please enter a valid email'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
   fullName: z.string().min(1, 'Name is required').max(100),
+  userCode: z.string().regex(/^[1-9]\d{0,3}$/, 'User ID must be 1–9999'),
+  billPin: z
+    .string()
+    .regex(/^\d{4,6}$/, 'Bill PIN must be 4–6 digits'),
 });
 
 const ADMIN_ONLY_PAGES: PageId[] = ['users', 'templates', 'settings'];
@@ -42,6 +46,8 @@ interface AppUser {
   role: 'admin' | 'cashier';
   createdAt: string;
   permissions?: UserPermissions;
+  billPinConfigured?: boolean;
+  userCode?: string | null;
 }
 
 const EDITABLE_SECTIONS = PERMISSION_SECTIONS.map((section) => ({
@@ -82,6 +88,13 @@ export default function Users() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
+  const [userCode, setUserCode] = useState('');
+  const [billPin, setBillPin] = useState('');
+
+  const [pinUser, setPinUser] = useState<AppUser | null>(null);
+  const [pinUserCode, setPinUserCode] = useState('');
+  const [pinValue, setPinValue] = useState('');
+  const [savingPin, setSavingPin] = useState(false);
 
   const [accessUser, setAccessUser] = useState<AppUser | null>(null);
   const [draftPages, setDraftPages] = useState<PageId[]>([]);
@@ -115,6 +128,15 @@ export default function Users() {
     }
   }, [isAdmin, fetchUsers]);
 
+  const nextUserCode = useMemo(() => {
+    let max = 0;
+    for (const u of users) {
+      const n = Number.parseInt(String(u.userCode || ''), 10);
+      if (Number.isFinite(n) && n > max) max = n;
+    }
+    return String(max + 1);
+  }, [users]);
+
   const accessSummary = useMemo(() => {
     return users.map((user) => {
       if (user.role === 'admin') return { id: user.id, count: 'Full access' };
@@ -140,6 +162,8 @@ export default function Users() {
     setEmail('');
     setPassword('');
     setFullName('');
+    setUserCode('');
+    setBillPin('');
   };
 
   const openAccessEditor = (user: AppUser) => {
@@ -210,7 +234,7 @@ export default function Users() {
   const handleAddCashier = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const validation = cashierSchema.safeParse({ email, password, fullName });
+    const validation = cashierSchema.safeParse({ email, password, fullName, userCode, billPin });
     if (!validation.success) {
       toast({
         variant: 'destructive',
@@ -223,7 +247,7 @@ export default function Users() {
     setIsSubmitting(true);
 
     try {
-      await api.register(email, password, fullName, 'cashier');
+      await api.register(email, password, fullName, 'cashier', billPin, userCode);
       setDialogOpen(false);
       resetForm();
       toast({
@@ -240,6 +264,60 @@ export default function Users() {
       });
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleSaveBillPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinUser) return;
+    if (!/^[1-9]\d{0,3}$/.test(pinUserCode)) {
+      toast({
+        variant: 'destructive',
+        title: 'Invalid User ID',
+        description: 'User ID must be a number from 1 to 9999',
+      });
+      return;
+    }
+    if (pinValue && !/^\d{4,6}$/.test(pinValue)) {
+      toast({
+        variant: 'destructive',
+        title: 'Invalid PIN',
+        description: 'Bill PIN must be 4–6 digits',
+      });
+      return;
+    }
+    if (!pinValue && pinUserCode === String(pinUser.userCode || '')) {
+      toast({
+        variant: 'destructive',
+        title: 'Nothing to save',
+        description: 'Change User ID and/or enter a new Bill PIN.',
+      });
+      return;
+    }
+    setSavingPin(true);
+    try {
+      await api.updateUser(pinUser.id, {
+        userCode: pinUserCode,
+        ...(pinValue ? { billPin: pinValue } : {}),
+      });
+      toast({
+        title: 'Saved',
+        description: `${pinUser.fullName || pinUser.email}: User ID ${pinUserCode}${
+          pinValue ? ' · Bill PIN updated' : ''
+        }`,
+      });
+      setPinUser(null);
+      setPinUserCode('');
+      setPinValue('');
+      fetchUsers();
+    } catch (error: unknown) {
+      toast({
+        variant: 'destructive',
+        title: 'Failed to save',
+        description: getErrorMessage(error),
+      });
+    } finally {
+      setSavingPin(false);
     }
   };
 
@@ -275,10 +353,16 @@ export default function Users() {
       <PageTitleBar
         title="Users"
         icon={Shield}
-        subtitle="Admin setup · cashiers & page / action access"
+        subtitle="Assign short User ID (1, 2, 3…) + Bill PIN for shared-counter sales"
         actions={
           canAddCashier ? (
-            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+            <Dialog
+              open={dialogOpen}
+              onOpenChange={(open) => {
+                setDialogOpen(open);
+                if (open && !userCode) setUserCode(nextUserCode);
+              }}
+            >
               <DialogTrigger asChild>
                 <Button size="sm" className="h-8">
                   <Plus className="h-3.5 w-3.5 mr-1" />
@@ -299,13 +383,26 @@ export default function Users() {
                       required
                     />
                   </Field>
-                  <Field label="Email">
+                  <Field label="User ID">
+                    <Input
+                      id="newUserCode"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={userCode}
+                      onChange={(e) => setUserCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      className="h-9 font-mono tracking-widest"
+                      placeholder={nextUserCode}
+                      required
+                    />
+                  </Field>
+                  <Field label="Login email">
                     <Input
                       id="newEmail"
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       className="h-9"
+                      placeholder="cashier@shop.com"
                       required
                     />
                   </Field>
@@ -316,6 +413,20 @@ export default function Users() {
                       onChange={(e) => setPassword(e.target.value)}
                       className="h-9"
                       autoComplete="new-password"
+                      required
+                    />
+                  </Field>
+                  <Field label="Bill PIN">
+                    <PasswordInput
+                      id="newBillPin"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={billPin}
+                      onChange={(e) => setBillPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      className="h-9 font-mono tracking-widest"
+                      autoComplete="off"
+                      placeholder="4–6 digits for bill confirm"
+                      toggleLabel="Show PIN"
                       required
                     />
                   </Field>
@@ -370,7 +481,7 @@ export default function Users() {
             User accounts
           </span>
           <span className="text-[11px] text-muted-foreground">
-            Admin = full access · Manage access on cashier
+            POS confirm uses User ID + Bill PIN · login still uses email + password
           </span>
         </div>
 
@@ -384,8 +495,10 @@ export default function Users() {
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="h-8 text-xs">Name</TableHead>
-                  <TableHead className="h-8 text-xs">Email</TableHead>
+                  <TableHead className="h-8 text-xs">User ID</TableHead>
+                  <TableHead className="h-8 text-xs">Login email</TableHead>
                   <TableHead className="h-8 text-xs">Role</TableHead>
+                  <TableHead className="h-8 text-xs">Bill PIN</TableHead>
                   <TableHead className="h-8 text-xs">Access</TableHead>
                   <TableHead className="h-8 text-xs">Joined</TableHead>
                   <TableHead className="h-8 text-xs text-right">Actions</TableHead>
@@ -397,7 +510,10 @@ export default function Users() {
                   return (
                     <TableRow key={user.id} className="text-sm">
                       <TableCell className="py-2 font-medium">{user.fullName || '—'}</TableCell>
-                      <TableCell className="py-2">{user.email}</TableCell>
+                      <TableCell className="py-2 font-mono text-sm font-semibold tabular-nums">
+                        {user.userCode || '—'}
+                      </TableCell>
+                      <TableCell className="py-2 text-xs text-muted-foreground">{user.email}</TableCell>
                       <TableCell className="py-2">
                         <Badge
                           variant={user.role === 'admin' ? 'default' : 'secondary'}
@@ -411,6 +527,14 @@ export default function Users() {
                           {user.role}
                         </Badge>
                       </TableCell>
+                      <TableCell className="py-2">
+                        <Badge
+                          variant={user.billPinConfigured ? 'secondary' : 'destructive'}
+                          className="font-normal text-[11px]"
+                        >
+                          {user.billPinConfigured ? 'Set' : 'Not set'}
+                        </Badge>
+                      </TableCell>
                       <TableCell className="py-2 text-xs text-muted-foreground">
                         {summaryRow?.count}
                       </TableCell>
@@ -419,6 +543,19 @@ export default function Users() {
                       </TableCell>
                       <TableCell className="py-2 text-right">
                         <div className="flex justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs"
+                            onClick={() => {
+                              setPinUser(user);
+                              setPinUserCode(String(user.userCode || nextUserCode));
+                              setPinValue('');
+                            }}
+                          >
+                            <KeyRound className="w-3.5 h-3.5 mr-1" />
+                            ID / PIN
+                          </Button>
                           {user.role === 'cashier' && (
                             <>
                               <Button
@@ -427,7 +564,6 @@ export default function Users() {
                                 className="h-7 text-xs"
                                 onClick={() => openAccessEditor(user)}
                               >
-                                <KeyRound className="w-3.5 h-3.5 mr-1" />
                                 Access
                               </Button>
                               <Button
@@ -440,11 +576,11 @@ export default function Users() {
                               </Button>
                             </>
                           )}
-                          {user.role === 'admin' && (
+                          {user.role === 'admin' && user.id === currentUser?.id ? (
                             <Badge variant="outline" className="font-normal text-[11px]">
-                              All permissions
+                              You
                             </Badge>
-                          )}
+                          ) : null}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -452,7 +588,7 @@ export default function Users() {
                 })}
                 {users.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={6} className="text-center text-muted-foreground py-10 text-sm">
+                    <TableCell colSpan={8} className="text-center text-muted-foreground py-10 text-sm">
                       No users found. Complete admin setup on the login page.
                     </TableCell>
                   </TableRow>
@@ -535,6 +671,68 @@ export default function Users() {
           </div>
         </SheetContent>
       </Sheet>
+
+      <Dialog
+        open={!!pinUser}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPinUser(null);
+            setPinUserCode('');
+            setPinValue('');
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-base">
+              User ID & PIN — {pinUser?.fullName || pinUser?.email}
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSaveBillPin} className="space-y-3">
+            <Field label="User ID (short number)">
+              <Input
+                inputMode="numeric"
+                maxLength={4}
+                value={pinUserCode}
+                onChange={(e) => setPinUserCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                className="h-9 font-mono tracking-widest"
+                placeholder="1"
+                required
+              />
+            </Field>
+            <Field label="Bill PIN (leave blank to keep current)">
+              <PasswordInput
+                inputMode="numeric"
+                maxLength={6}
+                value={pinValue}
+                onChange={(e) => setPinValue(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="h-9 font-mono tracking-widest"
+                autoComplete="off"
+                placeholder={pinUser?.billPinConfigured ? '••••' : '4–6 digits'}
+                toggleLabel="Show PIN"
+              />
+            </Field>
+            <Button
+              type="submit"
+              className="w-full h-9"
+              disabled={
+                savingPin ||
+                !/^[1-9]\d{0,3}$/.test(pinUserCode) ||
+                (!pinValue && pinUserCode === String(pinUser?.userCode || ''))
+              }
+            >
+              {savingPin ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Saving…
+                </>
+              ) : (
+                'Save'
+              )}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
     </PageShell>
   );
 }

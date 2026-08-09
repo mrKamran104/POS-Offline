@@ -1,5 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { computeBillTax, isTaxInvoice, proportionalReturnTax, prorateBillDiscount } from '@/lib/tax';
+import {
+  computeBillTax,
+  isTaxInvoice,
+  lineExclusiveTax,
+  proportionalLineDiscount,
+  proportionalLineTax,
+  proportionalReturnTax,
+  prorateBillDiscount,
+} from '@/lib/tax';
+
+describe('tax — lineExclusiveTax', () => {
+  it('uses rate on line amount', () => {
+    expect(lineExclusiveTax(400, 1)).toBe(4);
+    expect(lineExclusiveTax(100, 18)).toBe(18);
+  });
+
+  it('prefers explicit amount when rate omitted', () => {
+    expect(lineExclusiveTax(400, 0, 5.5)).toBe(5.5);
+  });
+});
+
+describe('tax — proportionalLineTax', () => {
+  it('shares purchase line tax by returned amount', () => {
+    expect(proportionalLineTax({ total: 400, tax: 4 }, 200)).toBe(2);
+  });
+});
 
 describe('tax — computeBillTax', () => {
   it('returns taxable = subtotal − discount when tax off', () => {
@@ -45,6 +70,12 @@ describe('tax — returns', () => {
     // Prior already took 80 of 100 → only 20 left
     expect(prorateBillDiscount(1000, 100, 250, 80)).toBe(20);
     expect(prorateBillDiscount(1000, 0, 250)).toBe(0);
+  });
+
+  it('proportionalLineDiscount shares sold line discount by return qty', () => {
+    expect(proportionalLineDiscount({ quantity: 10, discount: 20 }, 5)).toBe(10);
+    expect(proportionalLineDiscount({ quantity: 4, discount: 10 }, 1)).toBe(2.5);
+    expect(proportionalLineDiscount({ quantity: 4, discount: 0 }, 2)).toBe(0);
   });
 });
 

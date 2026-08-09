@@ -91,6 +91,11 @@ export function formatMoney(amount: number, symbol: string = DEFAULT_CURRENCY): 
   return `${symbol} ${amount.toFixed(2)}`;
 }
 
+/** Amount without currency — for dense tables where the symbol is shown once. */
+export function formatAmount(amount: number): string {
+  return (Number(amount) || 0).toFixed(2);
+}
+
 /** Parse API/DB timestamps (SQLite UTC strings, ISO) into a Date for shop-timezone display */
 export function parseStoredTimestamp(date: Date | string): Date {
   if (date instanceof Date) return date;

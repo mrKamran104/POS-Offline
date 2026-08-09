@@ -46,7 +46,10 @@ export function handleAuthLicenseStatus(response: Response, endpoint: string) {
       endpoint.startsWith('/auth/setup');
     // Wrong current-password on profile must not kill the session (server now 403;
     // keep this exclude as defense-in-depth).
-    const isPasswordCheck = endpoint.startsWith('/auth/password');
+    const isPasswordCheck =
+      endpoint.startsWith('/auth/password') ||
+      endpoint.startsWith('/auth/confirm-cashier') ||
+      endpoint.startsWith('/auth/cashier-lookup');
     if (!isAuthAttempt && !isPasswordCheck && getSessionToken()) {
       clearAuthStorage();
     }

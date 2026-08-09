@@ -41,9 +41,9 @@ function formatStockReportQty(strips: number, loose: number, pack: number, unit 
   const s = Math.max(0, Math.floor(strips));
   const lo = Math.max(0, Math.round(loose * 100) / 100);
   if (pack <= 1) return `${s} ${unit}`;
-  if (s > 0 && lo > 0) return `${s} Strip + ${lo} Tab`;
-  if (s > 0) return `${s} Strip`;
-  if (lo > 0) return `${lo} Tab`;
+  if (s > 0 && lo > 0) return `${s} Pack + ${lo} Loose`;
+  if (s > 0) return `${s} Pack`;
+  if (lo > 0) return `${lo} Loose`;
   return '0';
 }
 
@@ -132,11 +132,11 @@ function formatStockQty(r: StockRow): string {
   const loose = Number(r.looseQty) || 0;
   const pack = Number(r.unitsPerPack) || 0;
   if (pack > 1) {
-    return formatStockReportQty(strips, loose, pack, r.unit || 'Tab');
+    return formatStockReportQty(strips, loose, pack, r.unit || 'Pcs');
   }
   if (loose > 0) {
-    if (strips > 0) return `${strips} + ${loose} Tab`;
-    return `${loose} Tab`;
+    if (strips > 0) return `${strips} Pack + ${loose} Loose`;
+    return `${loose} Loose`;
   }
   return String(strips);
 }
@@ -420,7 +420,7 @@ export default function StockReport() {
             status: stockStatus(r, filter),
           })),
           footerNote: hasLoose
-            ? `Qty shown as Strip + Tab · ${filteredInventory.length} line(s)${
+            ? `Qty shown as Pack + Loose · ${filteredInventory.length} line(s)${
                 canViewCostPrice ? ` · Stock value ${formatMoney(filteredTotals.stockValue)}` : ''
               } · Retail ${formatMoney(filteredTotals.retailValue)}`
             : `Total qty ${Math.round(filteredTotals.qty * 1000) / 1000}${
@@ -458,7 +458,7 @@ export default function StockReport() {
         })),
         footerNote: `Closing balance ${round3(ledger.closingBalance)} · On hand ${
           Number(ledger.product.looseQty) > 0
-            ? `${ledger.product.stock} Strip + ${ledger.product.looseQty} Tab`
+            ? `${ledger.product.stock} Pack + ${ledger.product.looseQty} Loose`
             : ledger.product.stock
         }`,
       })

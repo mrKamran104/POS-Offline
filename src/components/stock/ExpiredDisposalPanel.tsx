@@ -80,7 +80,7 @@ export function ExpiredDisposalPanel({ onDisposed, hideDayBanner = false }: Prop
     const pack = Number(row.unitsPerPack) || 0;
     const loose = Number(row.looseQty) || 0;
     if (pack > 1) {
-      return formatLooseStockDisplay(row.stock, loose, pack, 'Tab');
+      return formatLooseStockDisplay(row.stock, loose, pack, 'Pcs');
     }
     return String(row.stock);
   };

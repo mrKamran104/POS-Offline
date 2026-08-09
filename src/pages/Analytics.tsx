@@ -88,7 +88,7 @@ function formatTopProductQty(p: AnalyticsTopProduct): string {
   }
   const strips = Math.floor(tablets / p.pack);
   const loose = Math.round((tablets - strips * p.pack) * 100) / 100;
-  return formatLooseStockDisplay(strips, loose, p.pack, p.unit || 'Tab');
+  return formatLooseStockDisplay(strips, loose, p.pack, p.unit || 'Pcs');
 }
 
 interface AnalyticsBillItem {
@@ -809,7 +809,7 @@ export default function Analytics() {
                           Number(p.stock) || 0,
                           Number(p.looseQty) || 0,
                           pack,
-                          'Strip'
+                          'Pack'
                         )
                       : String(Number(p.stock) || 0);
                   return (

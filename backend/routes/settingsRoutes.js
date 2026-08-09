@@ -128,6 +128,7 @@ export function registerSettingsRoutes(app, {
     'showBatchExpiry',
     'lowStockThreshold',
     'enableDayClose',
+    'confirmCashierOnBill',
     'enableCustomers',
     'enableQuotations',
     'enableSuppliers',

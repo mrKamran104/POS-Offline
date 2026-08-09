@@ -145,6 +145,7 @@ const MIGRATION_V1_STATEMENTS = [
       items TEXT NOT NULL DEFAULT '[]',
       subtotal REAL DEFAULT 0,
       discount REAL DEFAULT 0,
+      tax REAL DEFAULT 0,
       total REAL DEFAULT 0,
       notes TEXT,
       created_at TEXT DEFAULT (datetime('now')),
@@ -185,6 +186,7 @@ const MIGRATION_V1_STATEMENTS = [
       items TEXT NOT NULL DEFAULT '[]',
       subtotal REAL DEFAULT 0,
       discount REAL DEFAULT 0,
+      tax REAL DEFAULT 0,
       total REAL DEFAULT 0,
       notes TEXT,
       created_at TEXT DEFAULT (datetime('now')),
@@ -371,7 +373,117 @@ async function migrationV2(prisma) {
   console.log('Migration v2: dropped product_units and leftover IMEI product columns');
 }
 
-const MIGRATIONS = { 1: migrationV1, 2: migrationV2 };
+/** Purchase / purchase-return GST (supplier invoice tax). */
+async function migrationV3(prisma) {
+  for (const table of ['purchases', 'purchase_returns']) {
+    const cols = await queryRaw(prisma, `PRAGMA table_info(${table})`);
+    const names = new Set((cols || []).map((c) => String(c.name || '')));
+    if (names.has('tax')) continue;
+    await executeRaw(prisma, `ALTER TABLE ${table} ADD COLUMN tax REAL DEFAULT 0`);
+  }
+  console.log('Migration v3: purchases.tax + purchase_returns.tax');
+}
+
+/** Purchase orders + link from purchases. */
+async function migrationV4(prisma) {
+  await executeRaw(
+    prisma,
+    `CREATE TABLE IF NOT EXISTS purchase_orders (
+      id TEXT PRIMARY KEY,
+      po_number TEXT UNIQUE NOT NULL,
+      supplier_id TEXT NOT NULL,
+      supplier_name TEXT NOT NULL,
+      items TEXT NOT NULL DEFAULT '[]',
+      subtotal REAL DEFAULT 0,
+      discount REAL DEFAULT 0,
+      tax REAL DEFAULT 0,
+      total REAL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'open',
+      notes TEXT,
+      expected_date TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
+    )`
+  );
+  await executeRaw(
+    prisma,
+    `CREATE INDEX IF NOT EXISTS idx_purchase_orders_created_at ON purchase_orders(created_at DESC)`
+  );
+  await executeRaw(
+    prisma,
+    `CREATE INDEX IF NOT EXISTS idx_purchase_orders_supplier_id ON purchase_orders(supplier_id)`
+  );
+  await executeRaw(
+    prisma,
+    `CREATE INDEX IF NOT EXISTS idx_purchase_orders_status ON purchase_orders(status)`
+  );
+
+  const cols = await queryRaw(prisma, `PRAGMA table_info(purchases)`);
+  const names = new Set((cols || []).map((c) => String(c.name || '')));
+  if (!names.has('purchase_order_id')) {
+    await executeRaw(prisma, `ALTER TABLE purchases ADD COLUMN purchase_order_id TEXT`);
+  }
+  await executeRaw(
+    prisma,
+    `CREATE INDEX IF NOT EXISTS idx_purchases_purchase_order_id ON purchases(purchase_order_id)`
+  );
+  console.log('Migration v4: purchase_orders + purchases.purchase_order_id');
+}
+
+/** Per-user bill confirm PIN (Abuzar-style shared counter). */
+async function migrationV5(prisma) {
+  const cols = await queryRaw(prisma, `PRAGMA table_info(users)`);
+  const names = new Set((cols || []).map((c) => String(c.name || '')));
+  if (!names.has('bill_pin_hash')) {
+    await executeRaw(prisma, `ALTER TABLE users ADD COLUMN bill_pin_hash TEXT`);
+  }
+  if (!names.has('bill_pin_salt')) {
+    await executeRaw(prisma, `ALTER TABLE users ADD COLUMN bill_pin_salt TEXT`);
+  }
+  console.log('Migration v5: users.bill_pin_hash + users.bill_pin_salt');
+}
+
+/** Admin-assigned short numeric User ID for bill confirm (1, 2, 3…). */
+async function migrationV6(prisma) {
+  const cols = await queryRaw(prisma, `PRAGMA table_info(users)`);
+  const names = new Set((cols || []).map((c) => String(c.name || '')));
+  if (!names.has('user_code')) {
+    await executeRaw(prisma, `ALTER TABLE users ADD COLUMN user_code TEXT`);
+  }
+  await executeRaw(
+    prisma,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_user_code ON users(user_code)`
+  );
+
+  const rows = await queryRaw(
+    prisma,
+    `SELECT id FROM users WHERE user_code IS NULL OR TRIM(user_code) = '' ORDER BY created_at ASC, id ASC`
+  );
+  let next = 1;
+  const used = await queryRaw(
+    prisma,
+    `SELECT user_code FROM users WHERE user_code IS NOT NULL AND TRIM(user_code) != ''`
+  );
+  const taken = new Set((used || []).map((r) => String(r.user_code)));
+  for (const row of rows || []) {
+    while (taken.has(String(next))) next += 1;
+    const code = String(next);
+    await executeRaw(prisma, `UPDATE users SET user_code = ? WHERE id = ?`, code, row.id);
+    taken.add(code);
+    next += 1;
+  }
+  console.log('Migration v6: users.user_code (+ backfill 1, 2, 3…)');
+}
+
+const MIGRATIONS = {
+  1: migrationV1,
+  2: migrationV2,
+  3: migrationV3,
+  4: migrationV4,
+  5: migrationV5,
+  6: migrationV6,
+};
 
 async function configureSqlitePragmas(prisma) {
   await executeRaw(prisma, 'PRAGMA foreign_keys = ON');

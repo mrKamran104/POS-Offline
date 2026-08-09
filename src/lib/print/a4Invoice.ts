@@ -144,6 +144,9 @@ export function renderA4InvoiceHtml(
       tableRows.push({ index: itemIndex + 1, row });
     });
   });
+  const showLineDisc = invoice.items.some(
+    (i) => (Number(i.discount) || 0) > 0.001 || (Number(i.discountPercent) || 0) > 0.001
+  );
 
   const body = `
     <div class="page">
@@ -191,6 +194,7 @@ export function renderA4InvoiceHtml(
             ${showBatch ? '<th style="width:88px">Batch</th><th style="width:88px">Expiry</th>' : ''}
             <th class="center" style="width:48px">Qty</th>
             <th class="num" style="width:90px">Price</th>
+            ${showLineDisc ? '<th class="num" style="width:64px">Disc%</th>' : ''}
             <th class="num" style="width:90px">Amount</th>
           </tr>
         </thead>
@@ -208,6 +212,19 @@ export function renderA4InvoiceHtml(
               ${showBatch ? `<td class="batch">${escapeHtml(row.batch)}</td><td class="expiry">${escapeHtml(row.expiry)}</td>` : ''}
               <td class="center">${row.qty}</td>
               <td class="num">${formatMoney(row.price, sym)}</td>
+              ${
+                showLineDisc
+                  ? `<td class="num">${
+                      row.discPercent != null && row.discPercent > 0
+                        ? `${Number(row.discPercent).toFixed(2)}${
+                            row.discAmount != null && row.discAmount > 0
+                              ? `<div style="font-size:11px;color:#888">-${formatMoney(row.discAmount, sym)}</div>`
+                              : ''
+                          }`
+                        : '—'
+                    }</td>`
+                  : ''
+              }
               <td class="num">${formatMoney(row.amount, sym)}</td>
             </tr>`
             )
@@ -226,10 +243,12 @@ export function renderA4InvoiceHtml(
           ${
             invoice.discount > 0
               ? `<div class="totals-row"><span>${escapeHtml(
-                  discountLabel(
-                    tpl.discountMode,
-                    discountPercentOfSubtotal(invoice.discount, invoice.subtotal)
-                  )
+                  showLineDisc
+                    ? 'Discount (lines)'
+                    : discountLabel(
+                        tpl.discountMode,
+                        discountPercentOfSubtotal(invoice.discount, invoice.subtotal)
+                      )
                 )}</span><span>-${formatMoney(invoice.discount, sym)}</span></div>`
               : ''
           }

@@ -14,6 +14,7 @@ import {
 } from '../services/customerCredit.js';
 import { shopRangeUtcSql } from '../utils/dateKey.js';
 import { invoiceLineCogs, invoiceLineNetRevenue, prorateBillDiscount } from '../reportHelpers.js';
+import { resolveLineDiscount, sumLineDiscounts } from '../lineDiscount.js';
 import {
   resolveUnitsPerPack,
   isLooseCapableProduct,
@@ -303,10 +304,6 @@ export function registerInvoiceRoutes(app, {
         });
       }
 
-      if (discount > 0 && !req.perms.actions.includes('discount.apply') && req.user.role !== 'admin') {
-        return res.status(403).json({ error: 'Discount not allowed for this account' });
-      }
-
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'At least one item is required' });
       }
@@ -321,6 +318,7 @@ export function registerInvoiceRoutes(app, {
       // overrides — then verify subtotal/total are internally consistent with the lines.
       const canOverridePrice = req.user.role === 'admin' || req.perms.actions.includes('discount.apply');
       let expectedSubtotal = 0;
+      const normalizedItems = [];
       for (const item of items) {
         const qty = Number(item.quantity) || 0;
         if (qty <= 0 || !item.productId) continue;
@@ -342,7 +340,22 @@ export function registerInvoiceRoutes(app, {
             error: `Price override not allowed for "${productRow.name || item.productName || 'item'}" on this account`,
           });
         }
-        expectedSubtotal += Math.round(qty * sentPrice * 100) / 100;
+        const lineGross = Math.round(qty * sentPrice * 100) / 100;
+        const { discount: lineDisc, discountPercent } = resolveLineDiscount(lineGross, {
+          discountPercent: item.discountPercent,
+          discount: item.discount,
+        });
+        if (lineDisc > 0.001 && !canOverridePrice) {
+          return res.status(403).json({ error: 'Discount not allowed for this account' });
+        }
+        expectedSubtotal += lineGross;
+        normalizedItems.push({
+          ...item,
+          sellingPrice: sentPrice,
+          total: lineGross,
+          discount: lineDisc,
+          ...(discountPercent != null && discountPercent > 0 ? { discountPercent } : {}),
+        });
       }
       const clientSubtotal = Number(subtotal) || 0;
       if (Math.abs(expectedSubtotal - clientSubtotal) > Math.max(0.05, expectedSubtotal * 0.01)) {
@@ -350,10 +363,28 @@ export function registerInvoiceRoutes(app, {
           error: `Bill subtotal (${clientSubtotal.toFixed(2)}) does not match item lines (${expectedSubtotal.toFixed(2)})`,
         });
       }
-      const discountNum = Math.max(0, Number(discount) || 0);
+      expectedSubtotal = Math.round(expectedSubtotal * 100) / 100;
+      const clientDiscount = Math.max(0, Number(discount) || 0);
+      // Prefer sum of line discounts; allow legacy bill-only discount when lines have none.
+      const lineDiscSum = sumLineDiscounts(normalizedItems);
+      const discountNum =
+        lineDiscSum > 0.001
+          ? lineDiscSum
+          : Math.min(clientDiscount, Math.max(0, clientSubtotal));
+      if (lineDiscSum > 0.001 && Math.abs(clientDiscount - lineDiscSum) > 0.05) {
+        return res.status(400).json({
+          error: `Bill discount (${clientDiscount.toFixed(2)}) does not match line discounts (${lineDiscSum.toFixed(2)})`,
+        });
+      }
       if (discountNum > clientSubtotal + 0.02) {
         return res.status(400).json({ error: 'Discount cannot exceed bill subtotal' });
       }
+      if (discountNum > 0.001 && !canOverridePrice) {
+        return res.status(403).json({ error: 'Discount not allowed for this account' });
+      }
+
+      // Use normalized lines (with server-resolved discounts) for stock + persistence
+      items.splice(0, items.length, ...normalizedItems);
 
       const tplForTax = await getTemplateConfig();
       const taxEnabled = Boolean(tplForTax.taxEnabled);

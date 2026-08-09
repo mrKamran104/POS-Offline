@@ -6,17 +6,41 @@ export const authApi = {
     return fetchAPI('/auth/admin-exists');
   },
 
-  async login(email: string, password: string) {
-    return fetchAPI('/auth/login', {
+  async confirmCashier(userId: string, pin: string) {
+    return fetchAPI('/auth/confirm-cashier', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
-    });
+      body: JSON.stringify({ userId, pin }),
+    }) as Promise<{
+      user: Record<string, unknown>;
+      token: string;
+      expiresAt?: string;
+      loginAt?: string | null;
+    }>;
   },
 
-  async register(email: string, password: string, fullName: string, role: string = 'cashier') {
+  async lookupCashier(userId: string) {
+    return fetchAPI('/auth/cashier-lookup', {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    }) as Promise<{
+      userId: string;
+      email: string;
+      fullName: string;
+      billPinConfigured: boolean;
+    }>;
+  },
+
+  async register(
+    email: string,
+    password: string,
+    fullName: string,
+    role: string = 'cashier',
+    billPin?: string,
+    userCode?: string
+  ) {
     return fetchAPI('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ email, password, fullName, role }),
+      body: JSON.stringify({ email, password, fullName, role, billPin, userCode }),
     });
   },
 
@@ -71,7 +95,17 @@ export const authApi = {
     return fetchAPI(`/users/${id}`);
   },
 
-  async updateUser(id: string, updates: { fullName?: string; avatarUrl?: string; role?: string }) {
+  async updateUser(
+    id: string,
+    updates: {
+      fullName?: string;
+      avatarUrl?: string;
+      role?: string;
+      billPin?: string;
+      userCode?: string;
+      currentPassword?: string;
+    }
+  ) {
     return fetchAPI(`/users/${id}`, {
       method: 'PUT',
       body: JSON.stringify(updates),

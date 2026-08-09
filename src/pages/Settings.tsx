@@ -50,6 +50,7 @@ export default function SettingsPage() {
   const [enablePurchases, setEnablePurchases] = useState(true);
   const [enableCustomers, setEnableCustomers] = useState(true);
   const [enableQuotations, setEnableQuotations] = useState(true);
+  const [confirmCashierOnBill, setConfirmCashierOnBill] = useState(true);
   const [taxEnabled, setTaxEnabled] = useState(false);
   const [discountDefault, setDiscountDefault] = useState('');
   const [taxRatePercent, setTaxRatePercent] = useState('0');
@@ -95,6 +96,7 @@ export default function SettingsPage() {
       enablePurchases: tpl.enablePurchases,
       enableCustomers: tpl.enableCustomers,
       enableQuotations: tpl.enableQuotations,
+      confirmCashierOnBill: tpl.confirmCashierOnBill,
       taxEnabled: tpl.taxEnabled,
       discountDefault: (tpl.discountDefault ?? 0) > 0 ? String(tpl.discountDefault) : '',
       taxRatePercent: String(tpl.taxRatePercent),
@@ -116,6 +118,7 @@ export default function SettingsPage() {
       enablePurchases !== savedSnapshot.enablePurchases ||
       enableCustomers !== savedSnapshot.enableCustomers ||
       enableQuotations !== savedSnapshot.enableQuotations ||
+      confirmCashierOnBill !== savedSnapshot.confirmCashierOnBill ||
       taxEnabled !== savedSnapshot.taxEnabled ||
       (discountDefault.trim() || '') !== (savedSnapshot.discountDefault || '') ||
       taxRateDirty ||
@@ -133,6 +136,7 @@ export default function SettingsPage() {
     enablePurchases,
     enableCustomers,
     enableQuotations,
+    confirmCashierOnBill,
     taxEnabled,
     discountDefault,
     taxRatePercent,
@@ -154,6 +158,7 @@ export default function SettingsPage() {
     setEnablePurchases(tpl.enablePurchases);
     setEnableCustomers(tpl.enableCustomers);
     setEnableQuotations(tpl.enableQuotations);
+    setConfirmCashierOnBill(tpl.confirmCashierOnBill);
     setTaxEnabled(tpl.taxEnabled);
     // Settings only configures a default % — amount mode is not offered here.
     setDiscountDefault(
@@ -266,6 +271,7 @@ export default function SettingsPage() {
           enablePurchases,
           enableCustomers,
           enableQuotations,
+          confirmCashierOnBill,
           taxEnabled,
           discountMode: 'percent',
           discountDefault: parsedDiscountDefault,
@@ -431,9 +437,20 @@ export default function SettingsPage() {
                   onCheckedChange={setEnableQuotations}
                 />
                 <SetupToggleRow
+                  id="confirmCashierOnBill"
+                  label="Confirm cashier on bill"
+                  hint="Ask short User ID + PIN before each save (shared PC)"
+                  checked={confirmCashierOnBill}
+                  onCheckedChange={setConfirmCashierOnBill}
+                />
+                <SetupToggleRow
                   id="taxEnabled"
-                  label="Tax on bills"
-                  hint="Tax line on bills after discount"
+                  label="Tax on sale bills"
+                  hint={
+                    shopEdition === 'pharmacy'
+                      ? 'Usually leave off — pharmacy receipts rarely show tax. Enter GST on Purchases instead.'
+                      : 'Optional tax line on sale bills after discount'
+                  }
                   checked={taxEnabled}
                   onCheckedChange={setTaxEnabled}
                 />
@@ -456,7 +473,11 @@ export default function SettingsPage() {
                   <SetupField
                     label="Rate (%)"
                     htmlFor="taxRatePercent"
-                    hint="Pakistan GST is often 18% — enter your rate"
+                    hint={
+                      shopEdition === 'pharmacy'
+                        ? 'Only if you turn sale tax on — medicines often use supplier-side GST, not this'
+                        : 'Enter your shop GST / VAT rate (e.g. 18)'
+                    }
                     error={fieldErrors.taxRate}
                     {...getTaxRateCounterProps(taxRatePercent)}
                   >
@@ -503,9 +524,9 @@ export default function SettingsPage() {
 
               <div className="mt-2.5 flex flex-wrap items-end gap-3 border-t border-border/60 pt-2.5">
                 <SetupField
-                  label="Default discount (%)"
+                  label="Default line discount (%)"
                   htmlFor="discountDefault"
-                  hint="Optional prefill on new POS bills. Leave blank for no automatic discount."
+                  hint="Optional prefill on each new POS line. Leave blank for no automatic discount. Purchases still use bill-level discount."
                   error={fieldErrors.discountDefault}
                   className="w-full max-w-[160px]"
                 >
@@ -528,8 +549,8 @@ export default function SettingsPage() {
                 </SetupField>
                 <p className="pb-2 text-[10px] leading-snug text-muted-foreground">
                   {discountDefault.trim() && Number(discountDefault) > 0
-                    ? `New POS bills start with ${discountDefault.trim()}% — editable per sale.`
-                    : 'No automatic discount — cashier enters it when needed.'}
+                    ? `New POS lines start with ${discountDefault.trim()}% — editable per item.`
+                    : 'No automatic line discount — cashier enters Disc% per item when needed.'}
                 </p>
               </div>
             </SetupPanel>

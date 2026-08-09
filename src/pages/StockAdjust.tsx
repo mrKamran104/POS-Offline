@@ -268,7 +268,7 @@ export default function StockAdjust() {
       ...productBatches.map((b) => {
         const qtyLabel =
           pack > 1
-            ? formatStripTabStockDisplay(b.quantity, Number(b.looseQty) || 0, pack, 'Tab')
+            ? formatStripTabStockDisplay(b.quantity, Number(b.looseQty) || 0, pack, 'Pcs')
             : String(b.quantity);
         const exp = b.expiryDate
           ? formatDate(String(b.expiryDate).slice(0, 10), 'date')
@@ -540,7 +540,7 @@ export default function StockAdjust() {
         </div>
         <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold inline-flex items-center gap-1">
-            {stripMode ? 'Strip (+/−)' : 'Qty delta (+/−)'}
+            {stripMode ? 'Pack (+/−)' : 'Qty delta (+/−)'}
             {stripMode ? <UnitQtyHelpIcon kind="units" className="h-3 w-3" /> : null}
           </Label>
           <Input

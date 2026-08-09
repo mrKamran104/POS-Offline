@@ -2,28 +2,34 @@ import type { Product, ProductBatch } from '@/types/pos';
 
 export type SaleUnit = 'strip' | 'loose';
 
-/** Table column / form labels — generic (Pcs, Strip, Box, etc.). */
-export const UNITS_COLUMN_LABEL = 'Units';
-export const LOOSE_COLUMN_LABEL = 'Loose (tabs)';
+/** Table column / form labels — full sealed packs vs open pieces. */
+export const UNITS_COLUMN_LABEL = 'Pack';
+export const LOOSE_COLUMN_LABEL = 'Loose';
 
 export const UNITS_COLUMN_HELP =
-  'full pack count on the bill — pcs, strip, box, etc.';
+  'full sealed pack count on the bill — medicine strip, diaper pack, box, etc.';
 
 export const LOOSE_COLUMN_HELP =
-  'open tablets inside a pack — less than pack size. only when pack size is greater than 1.';
+  'open pieces inside a pack — less than pack size. only when pieces per pack is greater than 1.';
 
-/** True when any line needs a separate loose-qty column (pharmacy pack > 1). */
+/** True when any line needs a separate loose-qty column (pack size > 1). */
 export function usesLooseQtyColumn(lines: { unitsPerPack?: number }[]): boolean {
   return lines.some((l) => (Number(l.unitsPerPack) || 0) > 1);
 }
 
 export function looseQtyInputTitle(action = 'enter'): string {
-  return `Loose (tabs) to ${action} — less than pack size`;
+  return `Loose pieces to ${action} — less than pack size`;
 }
 
-/** POS / quotation toggle — compact unit mode label. */
+/** POS / quotation toggle — Pack vs open piece. */
 export function saleUnitToggleLabel(saleUnit: SaleUnit): string {
   return saleUnit === 'loose' ? 'Loose' : UNITS_COLUMN_LABEL;
+}
+
+/** Unit values that enable pack + loose stock / Pack↔Loose sale. */
+export function isPackSaleUnit(unit: string | null | undefined): boolean {
+  const u = String(unit || '').toLowerCase();
+  return u === 'pack' || u === 'strip' || u === 'tablet' || u === 'loose';
 }
 
 export function resolvePackQty(
@@ -35,21 +41,19 @@ export function resolvePackQty(
 
   const parsePackSize = (): number | null => {
     const s = String(product.packSize || '').trim();
-    // Only tablet packs like 10's / 10s / 10 — never 100ml
+    // Only numeric packs like 10's / 10s / 10 — never 100ml
     const m = s.match(/^(\d+)\s*'?s?\s*$/i);
     if (!m) return null;
     const n = Number(m[1]);
     return Number.isFinite(n) && n > 1 ? n : null;
   };
 
-  const u = String(product.unit || '').toLowerCase();
-  const stripLike = u === 'strip' || u === 'tablet' || u === 'loose';
-  if (stripLike) return parsePackSize();
+  if (isPackSaleUnit(product.unit)) return parsePackSize();
 
   return null;
 }
 
-/** True when product should show strips + loose tablets (not plain integer stock). */
+/** True when product should show packs + loose pieces (not plain integer stock). */
 export function usesStripLooseStock(
   product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>
 ): boolean {
@@ -57,11 +61,10 @@ export function usesStripLooseStock(
   if (!pack || pack <= 1) return false;
   const loose = Number(product.looseQty) || 0;
   if (loose > 0) return true;
-  const u = String(product.unit || '').toLowerCase();
-  return u === 'strip' || u === 'tablet' || u === 'loose' || (Number(product.unitsPerPack) || 0) > 1;
+  return isPackSaleUnit(product.unit) || (Number(product.unitsPerPack) || 0) > 1;
 }
 
-/** Stock label for lists / lookup — e.g. `3 Str + 5 Tab`. */
+/** Stock label for lists / lookup — e.g. `3 Pack + 5 Loose`. */
 export function formatProductStockLabel(
   product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>
 ): string {
@@ -71,7 +74,7 @@ export function formatProductStockLabel(
       Number(product.stock) || 0,
       Number(product.looseQty) || 0,
       pack,
-      product.unit || 'Tab'
+      product.unit || 'Pcs'
     );
   }
   return String(Number(product.stock) || 0);
@@ -108,20 +111,14 @@ export function formatLooseStockDisplay(
   return '0';
 }
 
-/** Pharmacy screens — Strip / Tab (Products, Stock Report, Stock Adjust). */
+/** Pack + Loose stock display (alias kept for older call sites). */
 export function formatStripTabStockDisplay(
   strips: number,
   looseQty: number,
   pack: number,
   unit = 'Pcs'
 ): string {
-  const s = Math.max(0, Math.floor(strips));
-  const lo = Math.max(0, Math.round(looseQty * 100) / 100);
-  if (pack <= 1) return `${s} ${unit}`;
-  if (s > 0 && lo > 0) return `${s} Strip + ${lo} Tab`;
-  if (s > 0) return `${s} Strip`;
-  if (lo > 0) return `${lo} Tab`;
-  return '0';
+  return formatLooseStockDisplay(strips, looseQty, pack, unit);
 }
 
 export function formatProductStripTabStockLabel(
@@ -133,7 +130,7 @@ export function formatProductStripTabStockLabel(
       Number(product.stock) || 0,
       Number(product.looseQty) || 0,
       pack,
-      product.unit || 'Tab'
+      product.unit || 'Pcs'
     );
   }
   return String(Number(product.stock) || 0);

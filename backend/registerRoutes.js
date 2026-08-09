@@ -7,6 +7,7 @@ import { registerHealthRoutes } from './routes/healthRoutes.js';
 import { registerProductRoutes } from './routes/productRoutes.js';
 import { registerSupplierRoutes } from './routes/supplierRoutes.js';
 import { registerPurchaseRoutes } from './routes/purchaseRoutes.js';
+import { registerPurchaseOrderRoutes } from './routes/purchaseOrderRoutes.js';
 import { registerCustomerRoutes } from './routes/customerRoutes.js';
 import { registerInvoiceRoutes } from './routes/invoiceRoutes.js';
 import { registerReturnRoutes } from './routes/returnRoutes.js';
@@ -224,6 +225,7 @@ export function registerRoutes(app, ctx, meta) {
   };
 
   registerPurchaseReturnRoutes(app, sharedCommercial);
+  registerPurchaseOrderRoutes(app, sharedCommercial);
   registerPayableRoutes(app, sharedCommercial);
   registerStockAdjustRoutes(app, sharedCommercial);
   registerExpenseRoutes(app, sharedCommercial);

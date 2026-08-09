@@ -98,6 +98,45 @@ describe('API sales (invoice + return)', () => {
     expect(res.status).toBe(400);
   });
 
+  it('accepts per-line discounts and stores bill discount as their sum', async () => {
+    const price = Number(product.sellingPrice) || 100;
+    const qty = 2;
+    const gross = Math.round(qty * price * 100) / 100;
+    const lineDisc = Math.round(gross * 0.1 * 100) / 100;
+    const net = Math.round((gross - lineDisc) * 100) / 100;
+    const res = await t
+      .request()
+      .post('/api/invoices')
+      .set(authHeaders(token))
+      .send({
+        customerName: 'Walk-in',
+        items: [
+          {
+            productId: product.id,
+            productName: product.name,
+            quantity: qty,
+            sellingPrice: price,
+            costPrice: Number(product.costPrice) || 0,
+            total: gross,
+            discountPercent: 10,
+            discount: lineDisc,
+          },
+        ],
+        subtotal: gross,
+        discount: lineDisc,
+        tax: 0,
+        total: net,
+        paymentMethod: 'cash',
+        cashAmount: net,
+      });
+    expect(res.status).toBe(201);
+    expect(Number(res.body.discount)).toBe(lineDisc);
+    expect(Number(res.body.total)).toBe(net);
+    const savedLine = (res.body.items || [])[0];
+    expect(Number(savedLine?.discount)).toBe(lineDisc);
+    expect(Number(savedLine?.discountPercent)).toBe(10);
+  });
+
   it('rejects return qty above remaining', async () => {
     const line = (invoice.items || [])[0];
     const res = await t

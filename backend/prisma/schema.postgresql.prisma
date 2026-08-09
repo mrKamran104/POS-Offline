@@ -210,6 +210,8 @@ model purchase_returns {
   items           String     @default("[]")
   subtotal        Float?     @default(0)
   discount        Float?     @default(0)
+  /** Proportional share of purchase GST / sales tax credited back */
+  tax             Float?     @default(0)
   total           Float?     @default(0)
   notes           String?
   created_at      String?    @default(dbgenerated("to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')"))
@@ -218,25 +220,56 @@ model purchase_returns {
 }
 
 model purchases {
-  id               String             @id
-  purchase_number  String             @unique
-  supplier_id      String?
-  supplier_name    String
-  items            String             @default("[]")
-  subtotal         Float?             @default(0)
-  discount         Float?             @default(0)
-  total            Float?             @default(0)
-  notes            String?
-  created_at       String?            @default(dbgenerated("to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')"))
-  paid_amount      Float?             @default(0)
-  due_date         String?
-  status           String?            @default("unpaid")
-  pay_method       String?            @default("cash")
-  purchase_returns purchase_returns[]
-  suppliers        suppliers?         @relation(fields: [supplier_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id                String             @id
+  purchase_number   String             @unique
+  supplier_id       String?
+  supplier_name     String
+  items             String             @default("[]")
+  subtotal          Float?             @default(0)
+  discount          Float?             @default(0)
+  /** Exclusive GST / sales tax from supplier invoice (0 when none) */
+  tax               Float?             @default(0)
+  total             Float?             @default(0)
+  notes             String?
+  created_at        String?            @default(dbgenerated("to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  paid_amount       Float?             @default(0)
+  due_date          String?
+  status            String?            @default("unpaid")
+  pay_method        String?            @default("cash")
+  /** Optional link when this stock-in fulfills (part of) a purchase order */
+  purchase_order_id String?
+  purchase_returns  purchase_returns[]
+  suppliers         suppliers?         @relation(fields: [supplier_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  purchase_orders   purchase_orders?   @relation(fields: [purchase_order_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([created_at(sort: Desc)], map: "idx_purchases_created_at")
   @@index([supplier_id], map: "idx_purchases_supplier_id")
+  @@index([purchase_order_id], map: "idx_purchases_purchase_order_id")
+}
+
+/** Open purchase order (no stock until received as a purchase invoice). */
+model purchase_orders {
+  id             String      @id
+  po_number      String      @unique
+  supplier_id    String
+  supplier_name  String
+  items          String      @default("[]")
+  subtotal       Float?      @default(0)
+  discount       Float?      @default(0)
+  tax            Float?      @default(0)
+  total          Float?      @default(0)
+  /** open | partial | closed | cancelled */
+  status         String      @default("open")
+  notes          String?
+  expected_date  String?
+  created_at     String?     @default(dbgenerated("to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  updated_at     String?     @default(dbgenerated("to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')"))
+  suppliers      suppliers   @relation(fields: [supplier_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  purchases      purchases[]
+
+  @@index([created_at(sort: Desc)], map: "idx_purchase_orders_created_at")
+  @@index([supplier_id], map: "idx_purchase_orders_supplier_id")
+  @@index([status], map: "idx_purchase_orders_status")
 }
 
 model quotations {
@@ -336,6 +369,7 @@ model suppliers {
   opening_balance   Float?              @default(0)
   purchase_returns  purchase_returns[]
   purchases         purchases[]
+  purchase_orders   purchase_orders[]
   supplier_payments supplier_payments[]
 }
 
@@ -350,5 +384,9 @@ model users {
   updated_at    String?    @default(dbgenerated("to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')"))
   permissions   String?
   password_salt String?
+  bill_pin_hash String?
+  bill_pin_salt String?
+  /** Short numeric ID for bill confirm (admin-assigned: 1, 2, 3…). */
+  user_code     String?    @unique
   sessions      sessions[]
 }

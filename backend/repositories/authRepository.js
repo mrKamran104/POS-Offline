@@ -23,6 +23,17 @@ export function createAuthRepository(prisma) {
       return rows[0] || null;
     },
 
+    async findUserByUserCode(code) {
+      const normalized = String(code || '').trim();
+      if (!normalized) return null;
+      const rows = await prisma.$queryRaw`
+        SELECT * FROM users
+        WHERE user_code = ${normalized}
+        LIMIT 1
+      `;
+      return rows[0] || null;
+    },
+
     getUserById(id) {
       return prisma.users.findUnique({ where: { id } });
     },

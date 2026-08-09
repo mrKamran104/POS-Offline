@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Product } from '@/types/pos';
 import { isExpiredProduct, isMissingExpiry } from '@/lib/expiry';
@@ -10,6 +10,8 @@ type Props = {
   products: Product[];
   priceMode: 'retail' | 'wholesale';
   highlightProductId: string | null;
+  /** Keyboard ↑↓ selection index into `products` (−1 = none). */
+  keyboardActiveIndex?: number;
   formatMoney: (n: number) => string;
   getUnitPrice: (product: Product, mode: 'retail' | 'wholesale') => number;
   onPick: (productId: string) => void;
@@ -36,6 +38,7 @@ export function VirtualProductLookup({
   products,
   priceMode,
   highlightProductId,
+  keyboardActiveIndex = -1,
   formatMoney,
   getUnitPrice,
   onPick,
@@ -59,6 +62,11 @@ export function VirtualProductLookup({
     overscan: 12,
   });
 
+  useEffect(() => {
+    if (keyboardActiveIndex < 0 || keyboardActiveIndex >= products.length) return;
+    virtualizer.scrollToIndex(keyboardActiveIndex, { align: 'auto' });
+  }, [keyboardActiveIndex, products.length, virtualizer]);
+
   if (products.length === 0) {
     return (
       <div className="min-h-0 flex-1 flex items-center justify-center text-sm text-muted-foreground px-3">
@@ -68,7 +76,7 @@ export function VirtualProductLookup({
   }
 
   const gridCols = showExpiry
-    ? 'grid-cols-[72px_minmax(0,1fr)_64px_56px_68px]'
+    ? 'grid-cols-[64px_minmax(0,1fr)_52px_6.75rem_64px]'
     : 'grid-cols-[88px_1fr_56px_72px]';
 
   return (
@@ -109,6 +117,7 @@ export function VirtualProductLookup({
             showExpiry && formatDate
               ? posExpiryChip(product.expiryDate, formatDate, expiryWarnDays)
               : null;
+          const kbActive = row.index === keyboardActiveIndex;
 
           return (
             <button
@@ -125,7 +134,8 @@ export function VirtualProductLookup({
                 expired && !out && 'bg-destructive/5',
                 missingExpiry && !out && !expired && 'bg-amber-500/5',
                 expiryChip?.status === 'soon' && !blocked && 'bg-amber-500/[0.04]',
-                highlightProductId === product.id && 'bg-primary/15'
+                highlightProductId === product.id && 'bg-primary/15',
+                kbActive && !blocked && 'bg-primary/20 ring-1 ring-inset ring-primary/40'
               )}
               style={{
                 height: `${row.size}px`,
@@ -172,19 +182,22 @@ export function VirtualProductLookup({
               {showExpiry && (
                 <span
                   className={cn(
-                    'text-right tabular-nums text-[10px] leading-tight truncate',
+                    'text-right tabular-nums text-[10px] leading-tight whitespace-nowrap',
                     expiryChip?.className
                   )}
                   title={expiryChip?.label}
                 >
-                  {expiryChip?.label ?? '—'}
+                  <span className="block">{expiryChip?.dateLabel ?? '—'}</span>
+                  {expiryChip?.daysLabel ? (
+                    <span className="block">{expiryChip.daysLabel}</span>
+                  ) : null}
                 </span>
               )}
               <span className="text-right leading-tight">
                 <span className="block font-semibold tabular-nums text-xs">{formatMoney(price)}</span>
                 {pack && pack > 1 && (
                   <span className="block text-[9px] text-muted-foreground tabular-nums">
-                    {formatMoney(stripPriceToTabletPrice(price, pack))}/tab
+                    {formatMoney(stripPriceToTabletPrice(price, pack))}/pc
                   </span>
                 )}
               </span>

@@ -90,8 +90,8 @@ function lineItemQty(item: LineItem) {
   const received = Number(item.receivedQty ?? item.quantity) || 0;
   const loose = Math.max(0, Number(item.looseQty) || 0);
   const pack = Number(item.unitsPerPack) || 0;
-  if (pack > 1) return formatLooseStockDisplay(received, loose, pack, 'Tab');
-  if (loose > 0) return received > 0 ? `${received} + ${loose} Tab` : `${loose} Tab`;
+  if (pack > 1) return formatLooseStockDisplay(received, loose, pack, 'Pcs');
+  if (loose > 0) return received > 0 ? `${received} Pack + ${loose} Loose` : `${loose} Loose`;
   return String(received);
 }
 
@@ -102,10 +102,10 @@ function suggestionStockLabel(s: {
 }) {
   const pack = Number(s.unitsPerPack) || 0;
   const loose = Number(s.looseQty) || 0;
-  if (pack > 1) return formatLooseStockDisplay(Number(s.stock) || 0, loose, pack, 'Tab');
+  if (pack > 1) return formatLooseStockDisplay(Number(s.stock) || 0, loose, pack, 'Pcs');
   if (loose > 0) {
     const strips = Number(s.stock) || 0;
-    return strips > 0 ? `${strips} + ${loose} Tab` : `${loose} Tab`;
+    return strips > 0 ? `${strips} Pack + ${loose} Loose` : `${loose} Loose`;
   }
   return String(Number(s.stock) || 0);
 }

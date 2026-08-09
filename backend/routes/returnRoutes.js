@@ -11,6 +11,7 @@ import {
   invoiceLineCogs,
   invoiceLineNetRevenue,
   prorateBillDiscount,
+  proportionalLineDiscount,
   saleReturnGross,
 } from '../reportHelpers.js';
 import { returnAuditMeta, linesAuditMeta } from '../auditMeta.js';
@@ -328,6 +329,7 @@ export function registerReturnRoutes(app, {
           }
 
           const lineTotal = Math.round(sold.sellingPrice * qty * 100) / 100;
+          const lineDisc = proportionalLineDiscount(sold, qty);
           returnItems.push({
             productId: sold.productId,
             productName: sold.productName,
@@ -336,6 +338,7 @@ export function registerReturnRoutes(app, {
             costPrice: sold.costPrice,
             sellingPrice: sold.sellingPrice,
             total: lineTotal,
+            discount: lineDisc,
             saleUnit: sold.saleUnit,
             unitsPerPack: sold.unitsPerPack,
             // Exact restore slices filled below after restoreSaleReturn.
@@ -347,12 +350,18 @@ export function registerReturnRoutes(app, {
 
         const subtotal = returnItems.reduce((sum, i) => sum + i.total, 0);
         const priorDisc = priorReturnRows.reduce((sum, r) => sum + (Number(r.discount) || 0), 0);
-        const discount = prorateBillDiscount(
-          invoice.subtotal,
-          invoice.discount,
-          subtotal,
-          priorDisc
+        const invItems = Array.isArray(invoice.items) ? invoice.items : [];
+        const hasLineDisc = invItems.some((i) => (Number(i.discount) || 0) > 0.001);
+        const lineDiscSum = Math.round(
+          returnItems.reduce((sum, i) => sum + (Number(i.discount) || 0), 0) * 100
+        ) / 100;
+        const remainingBillDisc = Math.max(
+          0,
+          Math.round(((Number(invoice.discount) || 0) - priorDisc) * 100) / 100
         );
+        const discount = hasLineDisc
+          ? Math.min(lineDiscSum, remainingBillDisc, subtotal)
+          : prorateBillDiscount(invoice.subtotal, invoice.discount, subtotal, priorDisc);
         const tax = proportionalReturnTax(invoice, subtotal);
         const total = Math.round((subtotal - discount + tax) * 100) / 100;
         // Per-line profit reversal (matches item-profit report), not a whole-invoice

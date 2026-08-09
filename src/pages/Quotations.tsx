@@ -1,4 +1,10 @@
 import { getErrorMessage } from '@/lib/errors';
+import { applyQtyAdjustKey } from '@/lib/qtyKeyboard';
+import {
+  parseDecimalTyping,
+  roundDecimal,
+  sanitizeDecimalTyping,
+} from '@/lib/decimalTyping';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
@@ -17,7 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { AppSelect } from '@/components/AppSelect';
+import { AppSelect, dialogSelectOutsideGuard } from '@/components/AppSelect';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,8 +41,6 @@ import {
   Loader2,
   FileText,
   ArrowRightLeft,
-  Minus,
-  Plus,
   FilePenLine,
   Eye,
   Pencil,
@@ -66,6 +70,7 @@ import {
   type SaleUnit,
 } from '@/lib/looseStock';
 import { posSaleUnitToggleLabel, formatPosSaleQtyLabel, isPharmacyPos } from '@/lib/posPharmacy';
+import { defaultSaleUnit } from '@/lib/posLooseCart';
 import type { Product, Quotation, QuotationItem, PaymentMethod } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
@@ -94,9 +99,9 @@ export default function Quotations() {
   const canOverrideRate = can('discount.apply');
   const { formatMoney, formatDate, currency, discountMode, enableCustomers, timezone, shopType } = useShopLocale();
   const pharmacyUx = isPharmacyPos(shopType);
-  const unitToggleLabel = pharmacyUx ? posSaleUnitToggleLabel : (u: SaleUnit) => (u === 'loose' ? 'Loose' : 'Units');
-  const stripUnitWord = pharmacyUx ? 'Strip' : 'Units';
-  const looseUnitWord = pharmacyUx ? 'Tab' : 'Loose';
+  const unitToggleLabel = posSaleUnitToggleLabel;
+  const stripUnitWord = 'Pack';
+  const looseUnitWord = 'Loose';
   const { dayClosed } = useDayClosedStatus();
   const { settings } = usePrintAssets();
   const { toast } = useToast();
@@ -113,6 +118,7 @@ export default function Quotations() {
   const [walkInName, setWalkInName] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
   const [discount, setDiscount] = useState('0');
+  const [lineDecDraft, setLineDecDraft] = useState<Record<string, string>>({});
   const [searchTerm, setSearchTerm] = useState('');
   const [productMatches, setProductMatches] = useState<Product[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(false);
@@ -227,17 +233,17 @@ export default function Quotations() {
   }, [searchTerm, mergeProducts]);
 
   const addProduct = (product: Product, qty = 1) => {
-    // New lines always start at strip level; user can switch a line to loose afterward
-    // via toggleLineUnit, which recomputes price/cost for that unit itself.
+    // Pack items default to loose (piece) sale — same as POS.
     const pack = resolvePackQty(product);
-    const saleUnit: SaleUnit = 'strip';
+    const saleUnit: SaleUnit = defaultSaleUnit(product);
     const stripCatalog = product.sellingPrice;
     const price = unitPrice(stripCatalog, saleUnit, pack);
-    const cost = product.costPrice || 0;
+    const costBase = product.costPrice || 0;
+    const cost = pack && pack > 1 && saleUnit === 'loose' ? costBase / pack : costBase;
 
     setLines((prev) => {
       const existing = prev.find(
-        (l) => l.productId === product.id && (l.saleUnit || 'strip') === saleUnit
+        (l) => l.productId === product.id && (l.saleUnit || defaultSaleUnit(product)) === saleUnit
       );
       if (existing) {
         return prev.map((l) =>
@@ -287,7 +293,7 @@ export default function Quotations() {
   const toggleSaleUnit = (line: Line) => {
     const pack = line.pack || line.unitsPerPack || null;
     if (!pack || pack <= 1) return;
-    const from = (line.saleUnit || 'strip') as SaleUnit;
+    const from = (line.saleUnit || 'loose') as SaleUnit;
     const to: SaleUnit = from === 'strip' ? 'loose' : 'strip';
     const stripPrice = from === 'loose' ? line.sellingPrice * pack : line.sellingPrice;
     const newPrice = unitPrice(stripPrice, to, pack);
@@ -373,7 +379,7 @@ export default function Quotations() {
       q.items.map((item) => ({
         key: newKey(),
         ...item,
-        saleUnit: item.saleUnit || 'strip',
+        saleUnit: item.saleUnit || (Number(item.unitsPerPack) > 1 ? 'loose' : 'strip'),
         pack: item.unitsPerPack || null,
       }))
     );
@@ -399,7 +405,7 @@ export default function Quotations() {
         sellingPrice,
         costPrice,
         total: lineTotal,
-        saleUnit: saleUnit || 'strip',
+        saleUnit: saleUnit || (Number(unitsPerPack) > 1 ? 'loose' : 'strip'),
         unitsPerPack,
       })
     );
@@ -720,13 +726,12 @@ export default function Quotations() {
               Discount ({discountMode === 'percent' ? '%' : currency})
             </Label>
             <Input
-              type="number"
-              min={0}
-              max={discountMode === 'percent' ? 100 : undefined}
-              step="0.01"
+              type="text"
+              inputMode="decimal"
               value={discount}
-              onChange={(e) => setDiscount(e.target.value)}
-              className="h-9"
+              onChange={(e) => setDiscount(sanitizeDecimalTyping(e.target.value))}
+              className="no-spinner h-9"
+              placeholder="0.00"
               disabled={!can('discount.apply')}
             />
             {can('discount.apply') && discountMode === 'percent' && discountNum > 0 ? (
@@ -795,7 +800,7 @@ export default function Quotations() {
                 {lines.map((line) => {
                   const pack = line.pack || line.unitsPerPack || 0;
                   const looseOk = pack > 1;
-                  const saleUnit = line.saleUnit || 'strip';
+                  const saleUnit = line.saleUnit || (looseOk ? 'loose' : 'strip');
                   return (
                     <TableRow key={line.key} className="text-sm">
                       <TableCell className="py-1 font-medium">{line.productName}</TableCell>
@@ -816,60 +821,75 @@ export default function Quotations() {
                         )}
                       </TableCell>
                       <TableCell className="py-1 w-28">
-                        <div className="flex items-center gap-0.5 justify-center">
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="outline"
-                            className="h-6 w-6"
-                            onClick={() =>
-                              updateLine(line.key, { quantity: Math.max(1, line.quantity - 1) })
-                            }
-                          >
-                            <Minus className="h-3 w-3" />
-                          </Button>
-                          <Input
-                            type="number"
-                            min={1}
-                            value={line.quantity}
-                            onChange={(e) =>
-                              updateLine(line.key, {
-                                quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
-                              })
-                            }
-                            className="h-6 w-12 text-center px-0.5 text-xs"
-                          />
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="outline"
-                            className="h-6 w-6"
-                            onClick={() => updateLine(line.key, { quantity: line.quantity + 1 })}
-                          >
-                            <Plus className="h-3 w-3" />
-                          </Button>
-                        </div>
+                        <Input
+                          type="text"
+                          inputMode="numeric"
+                          value={line.quantity}
+                          onChange={(e) =>
+                            updateLine(line.key, {
+                              quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
+                            })
+                          }
+                          onKeyDown={(e) => {
+                            const next = applyQtyAdjustKey(e, line.quantity, { min: 1, step: 1 });
+                            if (next != null) updateLine(line.key, { quantity: next });
+                          }}
+                          className="no-spinner mx-auto h-6 w-14 text-center px-0.5 text-xs tabular-nums"
+                          title="Qty — +/− to step"
+                        />
                       </TableCell>
                       <TableCell className="py-1">
                         <Input
-                          type="number"
-                          min={0}
-                          step="0.01"
-                          value={Number.isFinite(line.sellingPrice) ? line.sellingPrice : ''}
+                          type="text"
+                          inputMode="decimal"
+                          value={
+                            lineDecDraft[`rate:${line.key}`] != null
+                              ? lineDecDraft[`rate:${line.key}`]
+                              : Number.isFinite(line.sellingPrice)
+                                ? roundDecimal(line.sellingPrice).toFixed(2)
+                                : ''
+                          }
                           disabled={!canOverrideRate}
                           title={
                             canOverrideRate
                               ? 'Edit rate (requires discount.apply)'
                               : 'Catalog price only — discount.apply required to override'
                           }
+                          onFocus={(e) => {
+                            if (!canOverrideRate) return;
+                            setLineDecDraft((prev) => ({
+                              ...prev,
+                              [`rate:${line.key}`]: Number.isFinite(line.sellingPrice)
+                                ? roundDecimal(line.sellingPrice).toFixed(2)
+                                : '',
+                            }));
+                            e.target.select();
+                          }}
+                          onBlur={() =>
+                            setLineDecDraft((prev) => {
+                              const next = { ...prev };
+                              delete next[`rate:${line.key}`];
+                              return next;
+                            })
+                          }
                           onChange={(e) => {
                             if (!canOverrideRate) return;
-                            const raw = e.target.value.trim();
-                            updateLine(line.key, {
-                              sellingPrice: raw === '' ? NaN : Math.max(0, parseFloat(raw)),
-                            });
+                            const raw = sanitizeDecimalTyping(e.target.value);
+                            setLineDecDraft((prev) => ({
+                              ...prev,
+                              [`rate:${line.key}`]: raw,
+                            }));
+                            if (raw.trim() === '') {
+                              updateLine(line.key, { sellingPrice: NaN });
+                              return;
+                            }
+                            const n = parseDecimalTyping(raw);
+                            if (n != null) {
+                              updateLine(line.key, { sellingPrice: Math.max(0, n) });
+                            }
                           }}
-                          className="h-6 text-right text-xs"
+                          className="no-spinner h-6 text-right text-xs"
+                          placeholder="0.00"
                         />
                       </TableCell>
                       <TableCell className="py-1 text-right tabular-nums font-semibold">
@@ -1249,7 +1269,11 @@ export default function Quotations() {
       </AlertDialog>
 
       <AlertDialog open={!!convertTarget} onOpenChange={(o) => !o && setConvertTarget(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onPointerDownOutside={dialogSelectOutsideGuard}
+          onInteractOutside={dialogSelectOutsideGuard}
+          onFocusOutside={dialogSelectOutsideGuard}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Convert to sale?</AlertDialogTitle>
             <AlertDialogDescription asChild>

@@ -124,7 +124,7 @@ export const AUDIT_FIELD_LABELS: Record<string, string> = {
   billTotal: 'Bill total',
   productName: 'Product',
   quantity: 'Qty',
-  stripDelta: 'Strip Δ',
+  stripDelta: 'Pack Δ',
   looseDelta: 'Loose Δ',
 };
 

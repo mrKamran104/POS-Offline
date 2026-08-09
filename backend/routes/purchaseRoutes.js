@@ -9,6 +9,7 @@ import {
   stripBatch,
 } from '../permissions.js';
 import { purchasePayStatus, linePurchaseAmount, normalizePurchasePayMethod } from '../services/supplierPayables.js';
+import { lineExclusiveTax } from '../reportHelpers.js';
 import { purchaseAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix, collectNestedChanges } from '../auditDiff.js';
 import { linesAuditMeta } from '../auditMeta.js';
@@ -16,6 +17,11 @@ import { isMissingExpiry } from '../expiry.js';
 import { resolveUnitsPerPack } from '../looseStock.js';
 import { resolveReportTz, shopRangeUtcSql } from '../utils/dateKey.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
+import {
+  parsePoItems,
+  applyReceiveToPoItems,
+  purchaseOrderStatusFromItems,
+} from '../purchaseOrderHelpers.js';
 
 export function registerPurchaseRoutes(app, {
   attachUser,
@@ -59,6 +65,7 @@ export function registerPurchaseRoutes(app, {
       items,
       subtotal: row.subtotal,
       discount: row.discount,
+      tax: Number(row.tax) || 0,
       total,
       paidAmount,
       balanceDue: netDue,
@@ -69,6 +76,7 @@ export function registerPurchaseRoutes(app, {
       payMethod: normalizePurchasePayMethod(row.pay_method),
       notes: row.notes || undefined,
       createdAt: row.created_at,
+      purchaseOrderId: row.purchase_order_id || undefined,
     };
   }
 
@@ -137,7 +145,7 @@ export function registerPurchaseRoutes(app, {
 
   app.post('/api/purchases', attachUser, requireAction('purchases.create'), async (req, res) => {
     try {
-      const { supplierId, supplierName, items, discount, notes, paidAmount, dueDate, payMethod } =
+      const { supplierId, supplierName, items, discount, notes, paidAmount, dueDate, payMethod, purchaseOrderId } =
         req.body;
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'Add at least one item' });
@@ -165,9 +173,34 @@ export function registerPurchaseRoutes(app, {
         resolvedSupplierName = supplier.name;
       }
 
+      let linkedPo = null;
+      let linkedPoId =
+        typeof purchaseOrderId === 'string' && purchaseOrderId.trim()
+          ? purchaseOrderId.trim()
+          : null;
+      if (linkedPoId) {
+        linkedPo = await commercialRepository.getPurchaseOrder(linkedPoId);
+        if (!linkedPo) {
+          return res.status(400).json({ error: 'Purchase order not found' });
+        }
+        if (linkedPo.status === 'cancelled' || linkedPo.status === 'closed') {
+          return res.status(400).json({ error: `Cannot receive against ${linkedPo.status} PO` });
+        }
+        if (linkedPo.supplier_id && resolvedSupplierId && linkedPo.supplier_id !== resolvedSupplierId) {
+          return res.status(400).json({ error: 'Supplier must match the purchase order' });
+        }
+        if (!resolvedSupplierId) {
+          resolvedSupplierId = linkedPo.supplier_id;
+          resolvedSupplierName = linkedPo.supplier_name;
+        }
+        // Pre-validate remaining qtys (apply again inside tx with same items).
+        applyReceiveToPoItems(parsePoItems(linkedPo.items), items);
+      }
+
       const batchMode = await stockService.isBatchInventoryEnabled();
       const normalizedItems = [];
       let subtotal = 0;
+      let taxAmt = 0;
 
       for (const item of items) {
         if (!item?.productId) throw new Error('Each line needs a product');
@@ -224,7 +257,14 @@ export function registerPurchaseRoutes(app, {
           { receivedQty: received, looseQty, tradePrice },
           pack
         );
+        const taxRatePercent = Math.max(0, Math.min(100, Number(item.taxRatePercent) || 0));
+        // Prefer rate when set (recompute); else accept explicit line tax from supplier bill.
+        const lineTax =
+          taxRatePercent > 0
+            ? lineExclusiveTax(lineTotal, taxRatePercent)
+            : lineExclusiveTax(lineTotal, 0, item.tax);
         subtotal += lineTotal;
+        taxAmt += lineTax;
         normalizedItems.push({
           ...item,
           productId: product.id,
@@ -235,6 +275,8 @@ export function registerPurchaseRoutes(app, {
           looseQty,
           tradePrice,
           total: lineTotal,
+          taxRatePercent: taxRatePercent > 0 ? taxRatePercent : undefined,
+          tax: lineTax,
           batchNo: batchNo || '',
           expiryDate: expiryDate || null,
           updateTradePrice: !!item.updateTradePrice,
@@ -258,7 +300,9 @@ export function registerPurchaseRoutes(app, {
       // Cap the stored discount at the subtotal so it can never read as a
       // "free bill plus extra" and pollute purchase/payables reports.
       const discountAmt = Math.min(rawDiscountAmt, Math.max(0, Number(subtotal) || 0));
-      const billTotal = Math.max(0, Math.round((subtotal - discountAmt) * 100) / 100);
+      const taxable = Math.max(0, Math.round((subtotal - discountAmt) * 100) / 100);
+      taxAmt = Math.max(0, Math.round(taxAmt * 100) / 100);
+      const billTotal = Math.max(0, Math.round((taxable + taxAmt) * 100) / 100);
       const paid = Math.min(Math.max(0, Number(paidAmount) || 0), billTotal);
       const status = purchasePayStatus(paid, billTotal);
       const billPayMethod = paid > 0.001 ? normalizePurchasePayMethod(payMethod) : 'cash';
@@ -354,13 +398,25 @@ export function registerPurchaseRoutes(app, {
           items: JSON.stringify(storedItems),
           subtotal,
           discount: discountAmt,
+          tax: taxAmt,
           total: billTotal,
           notes: notes || null,
           paid_amount: paid,
           due_date: due,
           status,
           pay_method: billPayMethod,
+          purchase_order_id: linkedPoId,
         });
+
+        if (linkedPoId && linkedPo) {
+          const nextPoItems = applyReceiveToPoItems(parsePoItems(linkedPo.items), storedItems);
+          const nextStatus = purchaseOrderStatusFromItems(nextPoItems, linkedPo.status);
+          await txCommercialRepository.updatePurchaseOrder(linkedPoId, {
+            items: JSON.stringify(nextPoItems),
+            status: nextStatus,
+          });
+        }
+
         return { purchase: created, purchaseNumber };
       });
 
@@ -401,15 +457,18 @@ export function registerPurchaseRoutes(app, {
     } catch (error) {
       const msg = String(error.message || '');
       const status =
-        msg.includes('required') ||
+        error.statusCode ||
+        (msg.includes('required') ||
         msg.includes('not found') ||
         msg.includes('Invalid') ||
         msg.includes('must be') ||
         msg.includes('whole number') ||
         msg.includes('Expiry') ||
-        msg.includes('cannot exceed')
+        msg.includes('cannot exceed') ||
+        msg.includes('exceeds remaining') ||
+        msg.includes('not on this purchase order')
           ? 400
-          : 500;
+          : 500);
       res.status(status).json({ error: error.message });
     }
   });
