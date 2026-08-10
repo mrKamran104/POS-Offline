@@ -4,18 +4,25 @@ import { isTaxInvoice } from '@/lib/tax';
 import { getEditionReceiptLine } from '@/lib/branding';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
-import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
+import { escapeHtml, formatPlainAmount, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 import { formatSaleQtyLabel } from '@/lib/looseStock';
-import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { renderThermalItemBatchHtml } from './invoiceBatchPrint';
-import { productLineLabel } from '@/lib/shopType';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
+
+function compactQty(item: Invoice['items'][number]): string {
+  if (item.saleUnit && item.unitsPerPack && item.unitsPerPack > 1) {
+    return formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack);
+  }
+  const q = Math.round(item.quantity * 100) / 100;
+  return Number.isInteger(q) ? String(q) : q.toFixed(2);
+}
 
 function thermalCss(paperWidth: '58mm' | '80mm') {
   const is58 = paperWidth === '58mm';
   const base = is58 ? 10 : 11;
   const shop = is58 ? 13 : 14;
   const small = is58 ? 9 : 10;
+  const table = is58 ? 8 : 9;
   const total = is58 ? 12 : 14;
 
   return `
@@ -87,39 +94,69 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       overflow-wrap: anywhere;
       word-break: break-word;
     }
-    .items-head {
-      display: flex;
-      justify-content: space-between;
+    .items-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-size: ${table}px;
+      margin-bottom: 2px;
+    }
+    .items-table th {
       font-weight: bold;
-      font-size: ${small}px;
-      margin-bottom: 4px;
+      text-align: left;
       border-bottom: 1px solid #000;
-      padding-bottom: 2px;
+      padding: 2px 1px;
+      vertical-align: bottom;
+      line-height: 1.2;
     }
-    .item { margin-bottom: 4px; }
-    .item-name {
-      font-weight: bold;
-      overflow-wrap: anywhere;
-      word-break: break-word;
-      max-width: 100%;
-    }
-    .item-line { display: flex; justify-content: space-between; padding-left: 2px; font-size: ${small}px; }
-    .item-line.muted { color: #444; font-weight: normal; }
-    .item-batch {
-      font-size: ${Math.max(8, small - 1)}px;
+    .items-table td {
+      padding: 2px 1px;
+      vertical-align: top;
       line-height: 1.25;
-      padding-left: 2px;
-      margin-top: 1px;
-      color: #222;
+    }
+    .items-table .col-name {
+      width: ${is58 ? '36%' : '38%'};
       overflow-wrap: anywhere;
       word-break: break-word;
     }
-    .total-row {
+    .items-table th.col-qty,
+    .items-table th.col-rate,
+    .items-table th.col-disc,
+    .items-table th.col-amt { text-align: right; }
+    .items-table .col-qty { width: ${is58 ? '11%' : '10%'}; text-align: right; }
+    .items-table .col-rate { width: ${is58 ? '18%' : '17%'}; text-align: right; }
+    .items-table .col-disc { width: ${is58 ? '15%' : '14%'}; text-align: right; }
+    .items-table .col-amt { width: ${is58 ? '20%' : '21%'}; text-align: right; font-weight: bold; }
+    .items-table .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .item-batch-row td {
+      font-size: ${Math.max(7, table - 1)}px;
+      color: #333;
+      padding-top: 0;
+      padding-bottom: 3px;
+      border-bottom: 1px dotted #ccc;
+    }
+    .totals {
+      margin-top: 4px;
+      font-size: ${small}px;
+    }
+    .totals-line {
       display: flex;
-      justify-content: space-between;
+      justify-content: flex-end;
+      gap: 8px;
+      margin: 2px 0;
+    }
+    .totals-line span:first-child { min-width: ${is58 ? '72px' : '80px'}; text-align: right; }
+    .totals-line span:last-child {
+      min-width: ${is58 ? '64px' : '72px'};
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .grand-total {
       font-size: ${total}px;
       font-weight: bold;
-      margin-top: 4px;
+      margin-top: 2px;
+      padding-top: 2px;
+      border-top: 2px solid #000;
     }
     .thank {
       text-align: center;
@@ -215,66 +252,60 @@ export function renderThermalReceiptHtml(
   }
 
   lines.push('<div class="divider"></div>');
-  lines.push(
-    `<div class="items-head"><span>${productLineLabel(tpl.shopType)}</span><span>Amount</span></div>`
-  );
+  lines.push('<table class="items-table"><thead><tr>');
+  lines.push('<th class="col-name">Name</th>');
+  lines.push('<th class="col-qty num">Qty</th>');
+  lines.push('<th class="col-rate num">Rate</th>');
+  lines.push('<th class="col-disc num">Disc</th>');
+  lines.push('<th class="col-amt num">Total</th>');
+  lines.push('</tr></thead><tbody>');
 
   invoice.items.forEach((item) => {
-    const qtyLabel =
-      item.saleUnit && item.unitsPerPack
-        ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
-        : String(item.quantity);
     const lineDisc = Math.max(0, Number(item.discount) || 0);
     const lineNet = Math.max(0, Math.round(((Number(item.total) || 0) - lineDisc) * 100) / 100);
-    lines.push('<div class="item">');
-    lines.push(`<div class="item-name">${escapeHtml(item.productName)}</div>`);
-    lines.push(
-      `<div class="item-line"><span>${escapeHtml(qtyLabel)} x ${formatMoney(item.sellingPrice, sym)}</span><span>${formatMoney(lineNet, sym)}</span></div>`
-    );
-    if (lineDisc > 0.001) {
-      const pct =
-        Number(item.discountPercent) > 0
-          ? Number(item.discountPercent)
-          : item.total > 0
-            ? Math.round((lineDisc / item.total) * 10000) / 100
-            : 0;
-      lines.push(
-        `<div class="item-line muted"><span>Disc${pct > 0 ? ` ${pct}%` : ''}</span><span>-${formatMoney(lineDisc, sym)}</span></div>`
-      );
-    }
+    const discCell = lineDisc > 0.001 ? formatPlainAmount(lineDisc) : '—';
+    lines.push('<tr>');
+    lines.push(`<td class="col-name">${escapeHtml(item.productName)}</td>`);
+    lines.push(`<td class="col-qty num">${escapeHtml(compactQty(item))}</td>`);
+    lines.push(`<td class="col-rate num">${formatPlainAmount(item.sellingPrice)}</td>`);
+    lines.push(`<td class="col-disc num">${discCell}</td>`);
+    lines.push(`<td class="col-amt num">${formatPlainAmount(lineNet)}</td>`);
+    lines.push('</tr>');
     if (tpl.thermal.showBatchExpiry) {
       const batchHtml = renderThermalItemBatchHtml(item, tpl.timezone);
-      if (batchHtml) lines.push(batchHtml);
+      if (batchHtml) {
+        const batchText = batchHtml
+          .replace(/<div class="item-batch">/g, '')
+          .replace(/<\/div>/g, ' · ')
+          .replace(/ · $/, '')
+          .trim();
+        lines.push(`<tr class="item-batch-row"><td colspan="5">${batchText}</td></tr>`);
+      }
     }
-    lines.push('</div>');
   });
 
+  lines.push('</tbody></table>');
   lines.push('<div class="divider"></div>');
 
-  lines.push(`<div class="row"><span>Subtotal</span><span>${formatMoney(invoice.subtotal, sym)}</span></div>`);
-  if (invoice.discount > 0) {
-    const hasLineDisc = invoice.items.some(
-      (i) => (Number(i.discount) || 0) > 0.001 || (Number(i.discountPercent) || 0) > 0.001
-    );
-    const discLabel = hasLineDisc
-      ? 'Discount (lines)'
-      : discountLabel(
-          tpl.discountMode,
-          discountPercentOfSubtotal(invoice.discount, invoice.subtotal)
-        );
+  lines.push('<div class="totals">');
+  lines.push(
+    `<div class="totals-line"><span>Sub Total:</span><span>${formatPlainAmount(invoice.subtotal)}</span></div>`
+  );
+  if (invoice.discount > 0.001) {
     lines.push(
-      `<div class="row"><span>${escapeHtml(discLabel)}</span><span>-${formatMoney(invoice.discount, sym)}</span></div>`
+      `<div class="totals-line"><span>Discount:</span><span>-${formatPlainAmount(invoice.discount)}</span></div>`
     );
   }
   if (taxAmt > 0) {
     const rateHint = tpl.taxRatePercent > 0 ? ` (${tpl.taxRatePercent}%)` : '';
     lines.push(
-      `<div class="row"><span>${escapeHtml(taxLabel)}${rateHint}</span><span>${formatMoney(taxAmt, sym)}</span></div>`
+      `<div class="totals-line"><span>${escapeHtml(taxLabel)}${rateHint}:</span><span>${formatPlainAmount(taxAmt)}</span></div>`
     );
   }
-
-  lines.push('<div class="divider-bold"></div>');
-  lines.push(`<div class="total-row"><span>TOTAL</span><span>${formatMoney(invoice.total, sym)}</span></div>`);
+  lines.push(
+    `<div class="totals-line grand-total"><span>Grand Total:</span><span>${formatPlainAmount(invoice.total)}</span></div>`
+  );
+  lines.push('</div>');
   lines.push('<div class="divider-bold"></div>');
 
   if (tpl.thermal.showPayment) {

@@ -62,9 +62,9 @@ const SAMPLE_INVOICE_GENERAL: Invoice = {
   invoiceNumber: 'INV-000042',
   customerName: 'Walk-in Customer',
   items: [
-    { productId: '1', productName: 'Premium Basmati Rice 5kg', quantity: 2, costPrice: 800, sellingPrice: 950, total: 1900 },
-    { productId: '2', productName: 'Cooking Oil 1L', quantity: 1, costPrice: 420, sellingPrice: 480, total: 480 },
-    { productId: '3', productName: 'Tea Pack', quantity: 3, costPrice: 120, sellingPrice: 150, total: 450 },
+    { productId: '1', productName: 'Premium Basmati Rice 5kg', quantity: 2, costPrice: 800, sellingPrice: 950, total: 1900, discountPercent: 3, discount: 57 },
+    { productId: '2', productName: 'Cooking Oil 1L', quantity: 1, costPrice: 420, sellingPrice: 480, total: 480, discountPercent: 5, discount: 24 },
+    { productId: '3', productName: 'Tea Pack', quantity: 3, costPrice: 120, sellingPrice: 150, total: 450, discountPercent: 11, discount: 49 },
   ],
   subtotal: 2830,
   discount: 130,
@@ -83,19 +83,27 @@ const SAMPLE_INVOICE_PHARMACY: Invoice = {
   items: [
     {
       productId: '1',
-      productName: 'Panadol 500mg (Strip)',
+      productName: 'Panadol 500mg',
       quantity: 2,
       costPrice: 28,
       sellingPrice: 40,
       total: 80,
+      saleUnit: 'strip',
+      unitsPerPack: 10,
+      discountPercent: 5,
+      discount: 4,
     },
     {
       productId: '2',
       productName: 'Augmentin 625mg Tab',
-      quantity: 1,
-      costPrice: 220,
-      sellingPrice: 280,
-      total: 280,
+      quantity: 5,
+      costPrice: 22,
+      sellingPrice: 28,
+      total: 140,
+      saleUnit: 'loose',
+      unitsPerPack: 10,
+      discountPercent: 10,
+      discount: 14,
     },
     {
       productId: '3',
@@ -104,14 +112,16 @@ const SAMPLE_INVOICE_PHARMACY: Invoice = {
       costPrice: 85,
       sellingPrice: 115,
       total: 115,
+      discountPercent: 6,
+      discount: 7,
     },
   ],
-  subtotal: 475,
+  subtotal: 335,
   discount: 25,
-  total: 450,
+  total: 310,
   profit: 117,
   paymentMethod: 'cash',
-  cashAmount: 500,
+  cashAmount: 350,
   salesman: 'Cashier 1',
   createdAt: new Date().toISOString(),
 };
@@ -123,7 +133,7 @@ function sampleInvoiceFor(shopType: ShopType): Invoice {
 function sampleTopProducts(shopType: ShopType) {
   if (shopType === 'pharmacy') {
     return [
-      { name: 'Panadol 500mg (Strip)', quantity: 120, revenue: 4800 },
+      { name: 'Panadol 500mg', quantity: 120, revenue: 4800 },
       { name: 'Augmentin 625mg Tab', quantity: 48, revenue: 13440 },
     ];
   }
@@ -478,7 +488,7 @@ export default function TemplatesPage() {
   if (loadError || !settings.id) {
     return (
       <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
-        <PageTitleBar title="Invoice Setup" icon={LayoutTemplate} subtitle="Could not load setup" />
+        <PageTitleBar title="Invoice template" icon={LayoutTemplate} subtitle="Could not load setup" />
         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
           Settings failed to load. Try again.
         </div>
@@ -619,7 +629,7 @@ export default function TemplatesPage() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Invoice Setup"
+        title="Invoice template"
         icon={LayoutTemplate}
         subtitle="Shop details & how bills print"
         notice={
@@ -784,7 +794,10 @@ export default function TemplatesPage() {
             </div>
 
             {activeTab === 'thermal' && (
-              <SetupPanel title="Thermal receipt" description="Small printer at the counter — 58mm or 80mm paper.">
+              <SetupPanel
+                title="Thermal receipt"
+                description="Compact table — one row per item. Amounts only (no Rs symbol)."
+              >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3">
                   <SetupField label="Paper width">
                     <Select

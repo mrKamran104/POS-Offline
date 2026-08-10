@@ -1,19 +1,23 @@
 import { Invoice } from '@/types/pos';
 import { paymentMethodLabel } from '@/lib/paymentSplit';
-import { escapeHtml, formatMoney } from './utils';
+import { escapeHtml, formatMoney, formatPlainAmount } from './utils';
 
 /** Rows for thermal / A4 payment section. */
 export function buildPaymentDetailRows(
   invoice: Invoice,
-  currencySymbol: string
+  currencySymbol: string,
+  plainAmount = false
 ): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = [];
   const method = invoice.paymentMethod || 'cash';
   rows.push({ label: 'Payment', value: paymentMethodLabel(method) });
 
+  const fmt = (amount: number) =>
+    plainAmount ? formatPlainAmount(amount) : formatMoney(amount, currencySymbol);
+
   const pushIf = (label: string, amount?: number) => {
     if ((amount ?? 0) > 0) {
-      rows.push({ label, value: formatMoney(amount!, currencySymbol) });
+      rows.push({ label, value: fmt(amount!) });
     }
   };
 
@@ -26,10 +30,10 @@ export function buildPaymentDetailRows(
     pushIf('EasyPaisa', invoice.easypaisaAmount);
     pushIf('Credit', invoice.creditAmount);
   } else if (method === 'cash' && (invoice.cashAmount ?? 0) > invoice.total) {
-    rows.push({ label: 'Cash tendered', value: formatMoney(invoice.cashAmount!, currencySymbol) });
+    rows.push({ label: 'Cash tendered', value: fmt(invoice.cashAmount!) });
     const change = (invoice.cashAmount ?? 0) - invoice.total;
     if (change > 0.001) {
-      rows.push({ label: 'Change', value: formatMoney(change, currencySymbol) });
+      rows.push({ label: 'Change', value: fmt(change) });
     }
   } else if (method === 'credit') {
     pushIf('On credit', invoice.creditAmount ?? invoice.total);
@@ -53,7 +57,7 @@ export function paymentRowsHtml(
   currencySymbol: string,
   mode: 'thermal' | 'a4'
 ): string {
-  const rows = buildPaymentDetailRows(invoice, currencySymbol);
+  const rows = buildPaymentDetailRows(invoice, currencySymbol, mode === 'thermal');
   if (mode === 'thermal') {
     return rows
       .map(

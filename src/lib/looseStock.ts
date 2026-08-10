@@ -150,14 +150,10 @@ export function batchTabletsAvailable(batch: Pick<ProductBatch, 'quantity' | 'lo
 }
 
 export function formatSaleQtyLabel(qty: number, saleUnit: SaleUnit, pack: number): string {
-  if (saleUnit === 'loose' && pack > 1) {
-    const tabs = Math.round(qty * 100) / 100;
-    return `${tabs} Loose`;
-  }
-  if (pack > 1 && saleUnit === 'strip') {
-    return `${qty} ${UNITS_COLUMN_LABEL}`;
-  }
-  return `${qty}`;
+  const q = Math.round(qty * 100) / 100;
+  const num = Number.isInteger(q) ? String(q) : q.toFixed(2);
+  if (pack > 1 && saleUnit === 'strip') return `${num}P`;
+  return num;
 }
 
 export function stripPriceToTabletPrice(stripPrice: number, pack: number): number {

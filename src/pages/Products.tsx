@@ -80,7 +80,6 @@ type FormState = {
   location: string;
   company: string;
   genericName: string;
-  packSize: string;
   unitsPerPack: string;
   unit: string;
   costPrice: string;
@@ -104,7 +103,6 @@ const EMPTY_FORM: FormState = {
   location: '',
   company: '',
   genericName: '',
-  packSize: '',
   unitsPerPack: '',
   unit: 'Pcs',
   costPrice: '',
@@ -147,17 +145,11 @@ function formatProductsPageStock(strips: number, loose: number, pack: number, un
   return '0';
 }
 
-/** List cell: shelf pack label + tabs/strip when known. */
+/** List cell: pieces-per-pack label (e.g. 10's). */
 function formatPackListLabel(product: Product): string {
   const pack = resolvePackQty(product);
-  const shelf = String(product.packSize || '').trim();
-  if (pack && pack > 1) {
-    if (shelf && shelf.toLowerCase() !== `${pack}'s`.toLowerCase()) {
-      return `${shelf} · ${pack}`;
-    }
-    return `${pack}'s`;
-  }
-  return shelf || '—';
+  if (pack && pack > 1) return `${pack}'s`;
+  return '—';
 }
 
 function productToForm(p: Product, defaultReorder: number): FormState {
@@ -171,7 +163,6 @@ function productToForm(p: Product, defaultReorder: number): FormState {
     location: p.location || '',
     company: p.company || '',
     genericName: p.genericName || '',
-    packSize: p.packSize || '',
     unitsPerPack: pack && pack > 1 ? String(pack) : '',
     unit: p.unit || 'Pcs',
     costPrice: String(p.costPrice ?? ''),
@@ -521,7 +512,6 @@ export default function Products() {
     const stripMode = isPackSaleUnit(form.unit || 'Pcs');
     let unitsPerPack: number | undefined;
     let looseQty = 0;
-    let packSize = form.packSize.trim() || undefined;
 
     if (!batchStockLocked) {
       if (Number.isNaN(stock) || stock < 0) {
@@ -532,17 +522,8 @@ export default function Products() {
 
     if (stripMode) {
       const parsedPack = parseInt(form.unitsPerPack, 10);
-      const fromLabel = resolvePackQty({
-        unit: form.unit,
-        packSize: form.packSize,
-        unitsPerPack: 0,
-      });
       unitsPerPack =
-        Number.isFinite(parsedPack) && parsedPack > 1
-          ? parsedPack
-          : fromLabel && fromLabel > 1
-            ? fromLabel
-            : 0;
+        Number.isFinite(parsedPack) && parsedPack > 1 ? parsedPack : 0;
 
       if (!unitsPerPack || unitsPerPack < 2) {
         toast({
@@ -567,10 +548,6 @@ export default function Products() {
           });
           return null;
         }
-      }
-
-      if (!packSize) {
-        packSize = `${unitsPerPack}'s`;
       }
     }
 
@@ -614,7 +591,7 @@ export default function Products() {
       unit: form.unit || 'Pcs',
       company: form.company.trim(),
       genericName: form.genericName.trim(),
-      packSize,
+      packSize: stripMode && unitsPerPack ? `${unitsPerPack}'s` : '',
       ...(stripMode && unitsPerPack
         ? {
             unitsPerPack: batchStockLocked
@@ -752,9 +729,8 @@ export default function Products() {
   const stripMode = isPackSaleUnit(form.unit);
   const stripPackPreview = useMemo(() => {
     const parsed = parseInt(form.unitsPerPack, 10);
-    if (Number.isFinite(parsed) && parsed > 1) return parsed;
-    return resolvePackQty({ unit: form.unit, packSize: form.packSize, unitsPerPack: 0 }) ?? 0;
-  }, [form.unitsPerPack, form.unit, form.packSize]);
+    return Number.isFinite(parsed) && parsed > 1 ? parsed : 0;
+  }, [form.unitsPerPack]);
   const stripStockPreview = useMemo(() => {
     if (!stripMode || stripPackPreview <= 1) return null;
     const strips = parseInt(form.stock, 10) || 0;
@@ -951,36 +927,16 @@ export default function Products() {
                 className="h-9"
               />
             </Field>
-            {(isPharmacy || stripMode) && (
-              <>
-                {isPharmacy && (
-                  <Field label="Generic / salt name" className="col-span-2">
-                    <Input
-                      value={form.genericName}
-                      onChange={(e) => setField('genericName', e.target.value)}
-                      placeholder="e.g. Paracetamol"
-                      className="h-9"
-                      maxLength={80}
-                    />
-                  </Field>
-                )}
-                <Field
-                  label="Pack size"
-                  tip={
-                    isPackSaleUnit(form.unit)
-                      ? 'Shelf label only (e.g. 10\'s). Pieces per pack is set in the field below.'
-                      : 'Pack or bottle size for shelf labels and reports.'
-                  }
-                >
-                  <Input
-                    value={form.packSize}
-                    onChange={(e) => setField('packSize', e.target.value)}
-                    placeholder="e.g. 10's, 100ml"
-                    className="h-9"
-                    maxLength={40}
-                  />
-                </Field>
-              </>
+            {isPharmacy && (
+              <Field label="Generic / salt name" className="col-span-2">
+                <Input
+                  value={form.genericName}
+                  onChange={(e) => setField('genericName', e.target.value)}
+                  placeholder="e.g. Paracetamol"
+                  className="h-9"
+                  maxLength={80}
+                />
+              </Field>
             )}
             <Field label="Item Code" required>
               <Input
@@ -1272,7 +1228,6 @@ export default function Products() {
                             looseQty: b.looseQty ?? 0,
                             unitsPerPack: stripPackPreview > 1 ? stripPackPreview : selected?.unitsPerPack,
                             unit: form.unit,
-                            packSize: form.packSize,
                           })}
                         </td>
                         {canViewCostPrice && (

@@ -194,7 +194,7 @@ export function renderA4InvoiceHtml(
             ${showBatch ? '<th style="width:88px">Batch</th><th style="width:88px">Expiry</th>' : ''}
             <th class="center" style="width:48px">Qty</th>
             <th class="num" style="width:90px">Price</th>
-            ${showLineDisc ? '<th class="num" style="width:64px">Disc%</th>' : ''}
+            ${showLineDisc ? '<th class="num" style="width:72px">Disc</th>' : ''}
             <th class="num" style="width:90px">Amount</th>
           </tr>
         </thead>
@@ -215,12 +215,8 @@ export function renderA4InvoiceHtml(
               ${
                 showLineDisc
                   ? `<td class="num">${
-                      row.discPercent != null && row.discPercent > 0
-                        ? `${Number(row.discPercent).toFixed(2)}${
-                            row.discAmount != null && row.discAmount > 0
-                              ? `<div style="font-size:11px;color:#888">-${formatMoney(row.discAmount, sym)}</div>`
-                              : ''
-                          }`
+                      row.discAmount != null && row.discAmount > 0
+                        ? `-${formatMoney(row.discAmount, sym)}`
                         : '—'
                     }</td>`
                   : ''

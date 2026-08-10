@@ -8,6 +8,7 @@ import { shopTypeLabel } from '@/lib/shopType';
 import { useEditionBrand } from '@/hooks/useEditionBrand';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
 import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -367,7 +368,7 @@ export default function SettingsPage() {
             <Button type="button" variant="outline" size="sm" className="h-8" asChild>
               <Link to="/templates" onClick={confirmLeaveIfDirty}>
                 <LayoutTemplate className="mr-1.5 h-3.5 w-3.5" />
-                Invoice Setup
+                Invoice template
               </Link>
             </Button>
             <Button
@@ -522,36 +523,42 @@ export default function SettingsPage() {
                 </div>
               )}
 
-              <div className="mt-2.5 flex flex-wrap items-end gap-3 border-t border-border/60 pt-2.5">
-                <SetupField
-                  label="Default line discount (%)"
-                  htmlFor="discountDefault"
-                  hint="Optional prefill on each new POS line. Leave blank for no automatic discount. Purchases still use bill-level discount."
-                  error={fieldErrors.discountDefault}
-                  className="w-full max-w-[160px]"
-                >
-                  <div className="relative">
-                    <Input
-                      id="discountDefault"
-                      type="number"
-                      min={0}
-                      max={100}
-                      step="0.01"
-                      value={discountDefault}
-                      onChange={(e) => setDiscountDefault(e.target.value)}
-                      className="h-9 pr-10 text-sm"
-                      placeholder="None"
-                    />
-                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
-                      %
-                    </span>
-                  </div>
-                </SetupField>
-                <p className="pb-2 text-[10px] leading-snug text-muted-foreground">
-                  {discountDefault.trim() && Number(discountDefault) > 0
-                    ? `New POS lines start with ${discountDefault.trim()}% — editable per item.`
-                    : 'No automatic line discount — cashier enters Disc% per item when needed.'}
-                </p>
+              <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-border/60 pt-2.5">
+                <div className="min-w-0">
+                  <Label
+                    htmlFor="discountDefault"
+                    className="text-xs font-semibold text-foreground cursor-pointer"
+                  >
+                    Default line discount (%)
+                  </Label>
+                  <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground line-clamp-1">
+                    {discountDefault.trim() && Number(discountDefault) > 0
+                      ? `New POS lines start with ${discountDefault.trim()}% — editable per item.`
+                      : 'Optional — leave blank for no automatic discount.'}
+                  </p>
+                  {fieldErrors.discountDefault ? (
+                    <p className="mt-0.5 text-[10px] leading-snug text-destructive">
+                      {fieldErrors.discountDefault}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="relative w-[88px] shrink-0">
+                  <Input
+                    id="discountDefault"
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.01"
+                    value={discountDefault}
+                    onChange={(e) => setDiscountDefault(e.target.value)}
+                    className="h-8 pr-7 text-sm tabular-nums"
+                    placeholder="None"
+                    title="Optional prefill on each new POS line. Leave blank for no automatic discount. Purchases still use bill-level discount."
+                  />
+                  <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                    %
+                  </span>
+                </div>
               </div>
             </SetupPanel>
 

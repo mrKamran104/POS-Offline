@@ -22,6 +22,16 @@ export function formatMoney(amount: number, symbol: string): string {
   return `${prefix}${symbol} ${formatted}`;
 }
 
+/** Amount only — no currency symbol (thermal receipts). */
+export function formatPlainAmount(amount: number): string {
+  const formatted = Math.abs(amount).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const prefix = amount < 0 ? '-' : '';
+  return `${prefix}${formatted}`;
+}
+
 export function sumItemsQty(items: { quantity: number }[]): number {
   return items.reduce((sum, item) => sum + item.quantity, 0);
 }

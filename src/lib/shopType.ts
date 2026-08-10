@@ -92,8 +92,8 @@ export function getShopTypeDefaults(shopType: ShopType = DEFAULT_SHOP_TYPE): Pic
 }
 
 /** Column / form label for catalog lines (POS, Products, receipts). */
-export function productLineLabel(shopType: ShopType | string): string {
-  return normalizeShopType(shopType) === 'pharmacy' ? 'Medicine' : 'Item';
+export function productLineLabel(_shopType: ShopType | string): string {
+  return 'Item Name';
 }
 
 /** Product brand name for the edition (Payilo Pharmacy / Payilo Retail). */
