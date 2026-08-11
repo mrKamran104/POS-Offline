@@ -178,6 +178,7 @@ export function registerReportSalesRoutes(app, {
           itemCount: items.length,
           items,
           subtotal,
+          discount,
           tax,
           total: gross,
           notes: r.notes || '',
@@ -403,24 +404,33 @@ export function registerReportSalesRoutes(app, {
             : 0;
       }
 
+      const emptyTrend = () => ({
+        key: '',
+        gross: 0,
+        returnAmount: 0,
+        revenue: 0,
+        profit: 0,
+        transactions: 0,
+        returns: 0,
+      });
       const trendMap = {};
       for (const inv of invoices) {
         const key = toDateKeyInTz(inv.created_at, tz);
         if (!key) continue;
-        if (!trendMap[key]) {
-          trendMap[key] = { key, revenue: 0, profit: 0, transactions: 0, returns: 0 };
-        }
-        trendMap[key].revenue += Number(inv.total) || 0;
+        if (!trendMap[key]) trendMap[key] = { ...emptyTrend(), key };
+        const total = Number(inv.total) || 0;
+        trendMap[key].gross += total;
+        trendMap[key].revenue += total;
         trendMap[key].profit += showProfit ? Number(inv.profit) || 0 : 0;
         trendMap[key].transactions += 1;
       }
       for (const ret of returns) {
         const key = toDateKeyInTz(ret.created_at, tz);
         if (!key) continue;
-        if (!trendMap[key]) {
-          trendMap[key] = { key, revenue: 0, profit: 0, transactions: 0, returns: 0 };
-        }
-        trendMap[key].revenue -= saleReturnGross(null, ret);
+        if (!trendMap[key]) trendMap[key] = { ...emptyTrend(), key };
+        const refund = saleReturnGross(null, ret);
+        trendMap[key].returnAmount += refund;
+        trendMap[key].revenue -= refund;
         trendMap[key].profit -= showProfit ? Number(ret.profit_reversed) || 0 : 0;
         trendMap[key].returns += 1;
       }
@@ -505,8 +515,20 @@ export function registerReportSalesRoutes(app, {
           createdAt: inv.created_at,
           customerName: inv.customer_name,
           salesman: inv.salesman || undefined,
+          subtotal: Number(inv.subtotal) || 0,
+          discount: Number(inv.discount) || 0,
+          tax: Number(inv.tax) || 0,
           total: Number(inv.total) || 0,
           profit: showProfit ? Number(inv.profit) || 0 : undefined,
+          paymentMethod: inv.payment_method || 'cash',
+          cashAmount: Number(inv.cash_amount) || 0,
+          cardAmount: Number(inv.card_amount) || 0,
+          creditAmount: Number(inv.credit_amount) || 0,
+          bankAmount: Number(inv.bank_amount) || 0,
+          chequeAmount: Number(inv.cheque_amount) || 0,
+          jazzcashAmount: Number(inv.jazzcash_amount) || 0,
+          easypaisaAmount: Number(inv.easypaisa_amount) || 0,
+          notes: inv.notes || undefined,
           itemCount: items.length,
           items: items.map((it) => ({
             productId: it.productId,

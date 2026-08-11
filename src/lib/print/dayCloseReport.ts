@@ -1,6 +1,6 @@
 import { openPrintDocument, wrapPrintDocument, escapeHtml, formatMoney as fmt, multilineHtml } from './utils';
 import { A4_BASE_CSS } from './styles';
-import { dualPrintFooterHtml } from './brandingFooter';
+import { a4FooterPromoMetaHtml } from './brandingFooter';
 import type { DayCloseSummary } from '@/types/pos';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
 import { DEFAULT_TIMEZONE } from '@/lib/shopLocale';
@@ -388,7 +388,7 @@ export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
         }.
         Mixed bill gross is info only. Printed ${escapeHtml(new Date().toLocaleString())}.
       </p>
-      ${dualPrintFooterHtml()}
+      ${a4FooterPromoMetaHtml()}
     </div>
   `;
 

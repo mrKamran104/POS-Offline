@@ -11,7 +11,10 @@ export {
   type SimpleA4TableOpts,
   type SimpleReportColumn,
   type SimpleReportSection,
+  type ReportKpi,
+  type PrintPageOrientation,
 } from './tableReport';
+export { buildA4BaseCss, a4PageSizePx, A4_SHORT_PX, A4_LONG_PX } from './styles';
 export { printDayCloseReport, buildDayCloseReportHtml } from './dayCloseReport';
 export {
   DEFAULT_PRINT_TEMPLATE,

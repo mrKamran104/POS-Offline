@@ -1,4 +1,5 @@
 import { titleFromPrintHtml } from './printFileTitle';
+import { detectPrintOrientation, injectA4PrintFoot } from './pageFeet';
 
 export function escapeHtml(text: string | null | undefined): string {
   if (!text) return '';
@@ -91,10 +92,20 @@ export function openPrintDocument(html: string, title: string): boolean {
     }
   };
 
+  const isA4TableReport =
+    html.includes('a4-footer-meta') ||
+    html.includes('rpt-doc');
+  const orientation = detectPrintOrientation(html);
+  const refreshPageFeet = () => {
+    if (!isA4TableReport) return;
+    injectA4PrintFoot(doc, orientation);
+  };
+
   let cleaned = false;
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
+    win.removeEventListener('beforeprint', refreshPageFeet);
     restoreTitle();
     setTimeout(() => {
       try {
@@ -111,6 +122,8 @@ export function openPrintDocument(html: string, title: string): boolean {
       cleanup();
     };
     try {
+      win.addEventListener('beforeprint', refreshPageFeet);
+      refreshPageFeet();
       win.addEventListener('afterprint', onAfterPrint);
       win.focus();
       win.print();

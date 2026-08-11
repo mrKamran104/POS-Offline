@@ -26,6 +26,7 @@ function mapProductRow(p, { defaultReorder, filter, soldRecently, todayKey, soon
     barcode: p.barcode || '',
     category: p.category || '',
     unit: p.unit || '',
+    location: p.location || '',
     stock: strips,
     looseQty: loose,
     unitsPerPack: pack > 1 ? pack : 0,
@@ -69,6 +70,7 @@ function mapBatchRow(r, { defaultReorder, filter, soldRecently, todayKey, soonKe
     barcode: r.barcode || '',
     category: r.category || '',
     unit: r.unit || '',
+    location: r.location || '',
     stock: strips,
     looseQty: loose,
     unitsPerPack: pack > 1 ? pack : 0,
@@ -123,7 +125,7 @@ export async function buildStockReport(
     const batchRows = await queryRaw(
       prisma,
       `SELECT b.id AS batch_id, b.batch_no, b.expiry_date, b.quantity, b.loose_qty, b.cost_price,
-              p.id, p.name, p.sku, p.barcode, p.category, p.unit, p.selling_price, p.reorder_level,
+              p.id, p.name, p.sku, p.barcode, p.category, p.unit, p.location, p.selling_price, p.reorder_level,
               p.stock AS product_stock, p.loose_qty AS product_loose, p.units_per_pack, p.pack_size
        FROM product_batches b
        JOIN products p ON p.id = b.product_id

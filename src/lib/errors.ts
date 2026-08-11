@@ -16,15 +16,18 @@ const NETWORK_HINT =
   'Cannot reach the server. Make sure the backend is running and try again.';
 
 export function isNetworkError(error: unknown): boolean {
-  if (error instanceof ApiError) return error.status === 0;
+  if (error instanceof ApiError) return error.status === 0 || error.code === 'NETWORK';
   if (!(error instanceof Error)) return false;
   const msg = error.message.toLowerCase();
+  // Browsers surface failed fetch as TypeError("Failed to fetch") / similar —
+  // do NOT treat every TypeError (e.g. "x is not a function") as offline.
   return (
-    error.name === 'TypeError' ||
     msg.includes('failed to fetch') ||
     msg.includes('networkerror') ||
     msg.includes('load failed') ||
-    msg.includes('network request failed')
+    msg.includes('network request failed') ||
+    (error.name === 'TypeError' &&
+      (msg.includes('fetch') || msg.includes('network') || msg.includes('load failed')))
   );
 }
 

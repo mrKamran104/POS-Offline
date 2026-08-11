@@ -1,6 +1,6 @@
 import { openPrintDocument, wrapPrintDocument, escapeHtml } from './utils';
-import { A4_BASE_CSS } from './styles';
-import { dualPrintFooterHtml, DEFAULT_COMPUTER_GENERATED } from './brandingFooter';
+import { buildA4BaseCss, type PrintPageOrientation } from './styles';
+import { a4FooterPromoMetaHtml } from './brandingFooter';
 import { renderBarcodeSvgMarkup } from './barcode';
 import {
   buildPrintFileTitle,
@@ -10,6 +10,8 @@ import {
 } from './printFileTitle';
 import { getEditionShopFallback } from '@/lib/branding';
 import { DEFAULT_TIMEZONE } from '@/lib/shopLocale';
+
+export type { PrintPageOrientation };
 
 export type SimpleReportColumn = {
   key: string;
@@ -21,16 +23,43 @@ export type SimpleReportSection = {
   title: string;
   columns: SimpleReportColumn[];
   rows: Record<string, string | number>[];
+  totalsRow?: Record<string, string | number>;
+};
+
+export type ReportKpi = {
+  label: string;
+  value: string;
+  /** Optional secondary line (e.g. vs prior period). */
+  hint?: string;
 };
 
 export type SimpleA4TableOpts = {
   title: string;
+  /** Compact period line shown in the header (preferred over stuffing dates into subtitle). */
+  period?: string;
   subtitle?: string;
   shopName?: string;
+  shopAddress?: string | null;
+  shopPhone?: string | null;
+  /** Optional shop logo (data URL or http). */
+  logoUrl?: string | null;
+  /** Small document class label, e.g. Management report. */
+  documentLabel?: string;
+  /** KPI strip under the header (professional summary). */
+  kpis?: ReportKpi[];
+  /** Optional heading above the primary table. */
+  tableTitle?: string;
   columns: SimpleReportColumn[];
   rows: Record<string, string | number>[];
+  /** Bold summary row keyed by column key (empty string for blank cells). */
+  totalsRow?: Record<string, string | number>;
   sections?: SimpleReportSection[];
   footerNote?: string;
+  /**
+   * Bottom “Printed …” line.
+   * Omit for default locale timestamp; pass `false` to hide (e.g. when subtitle already has As of).
+   */
+  printedAt?: string | false;
   /** Override Pascal file stem (defaults from title). */
   fileStem?: string;
   /** Optional id segment (invoice #, customer name, …). */
@@ -38,14 +67,17 @@ export type SimpleA4TableOpts = {
   timezone?: string;
   /** Pharmacy / general — fallback shop title + receipt promo. */
   edition?: string;
+  /** A4 page orientation (default portrait). */
+  orientation?: PrintPageOrientation;
 };
 
-function renderTable(columns: SimpleReportColumn[], rows: Record<string, string | number>[]): string {
+function renderTable(
+  columns: SimpleReportColumn[],
+  rows: Record<string, string | number>[],
+  totalsRow?: Record<string, string | number>
+): string {
   const head = columns
-    .map(
-      (c) =>
-        `<th style="text-align:${c.align || 'left'};padding:6px 8px;border-bottom:1px solid #ccc;font-size:11px;text-transform:uppercase">${escapeHtml(c.label)}</th>`
-    )
+    .map((c) => `<th class="c-${c.align || 'left'}">${escapeHtml(c.label)}</th>`)
     .join('');
 
   const body = rows
@@ -53,28 +85,208 @@ function renderTable(columns: SimpleReportColumn[], rows: Record<string, string 
       const cells = columns
         .map((c) => {
           const v = row[c.key];
-          return `<td style="text-align:${c.align || 'left'};padding:5px 8px;border-bottom:1px solid #eee;font-size:12px">${escapeHtml(String(v ?? ''))}</td>`;
+          return `<td class="c-${c.align || 'left'}">${escapeHtml(String(v ?? ''))}</td>`;
         })
         .join('');
       return `<tr>${cells}</tr>`;
     })
     .join('');
 
+  const totals =
+    totalsRow && columns.length
+      ? `<tr class="totals">${columns
+          .map((c) => {
+            const v = totalsRow[c.key];
+            return `<td class="c-${c.align || 'left'}">${escapeHtml(
+              v == null || v === '' ? '' : String(v)
+            )}</td>`;
+          })
+          .join('')}</tr>`
+      : '';
+
   return `
-    <table style="width:100%;border-collapse:collapse">
+    <table class="rpt">
       <thead><tr>${head}</tr></thead>
-      <tbody>${body || `<tr><td colspan="${columns.length}" style="padding:12px;text-align:center;color:#888">No rows</td></tr>`}</tbody>
+      <tbody>${body || `<tr><td colspan="${columns.length}" class="empty">No rows</td></tr>`}${totals}</tbody>
     </table>`;
+}
+
+const REPORT_TABLE_CSS = `
+  .rpt-doc {
+    color: #111;
+  }
+  .rpt-head {
+    border-bottom: 2px solid #111;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+  }
+  .rpt-head-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .rpt-brand {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+  .rpt-logo {
+    max-height: 48px;
+    max-width: 112px;
+    object-fit: contain;
+    flex-shrink: 0;
+  }
+  .rpt-shop {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    line-height: 1.2;
+  }
+  .rpt-shop-meta {
+    margin-top: 3px;
+    font-size: 9.5px;
+    line-height: 1.4;
+    color: #444;
+    white-space: pre-line;
+  }
+  .rpt-head-right {
+    text-align: right;
+    flex-shrink: 0;
+    max-width: 46%;
+  }
+  .rpt-doc-label {
+    font-size: 8.5px;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #666;
+  }
+  .rpt-title {
+    margin-top: 2px;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #111;
+    line-height: 1.2;
+  }
+  .rpt-period {
+    margin-top: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #222;
+  }
+  .rpt-meta {
+    margin-top: 3px;
+    font-size: 9.5px;
+    color: #555;
+    line-height: 1.35;
+  }
+  .rpt-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 6px;
+    margin: 0 0 14px;
+  }
+  .rpt-kpi {
+    border: 1px solid #d8d8d8;
+    padding: 7px 8px 6px;
+  }
+  .rpt-kpi-label {
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #666;
+  }
+  .rpt-kpi-value {
+    margin-top: 3px;
+    font-size: 12.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.15;
+  }
+  .rpt-kpi-hint {
+    margin-top: 2px;
+    font-size: 8.5px;
+    color: #666;
+    line-height: 1.25;
+  }
+  .rpt-section-title {
+    margin: 14px 0 5px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid #bbb;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #333;
+  }
+  .rpt-section-title:first-of-type { margin-top: 2px; }
+  .rpt { width: 100%; border-collapse: collapse; margin-top: 2px; }
+  .rpt th {
+    text-align: left;
+    padding: 5px 5px 6px;
+    border-bottom: 1.5px solid #111;
+    font-size: 8.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #333;
+    background: transparent;
+  }
+  .rpt td {
+    padding: 4.5px 5px;
+    border-bottom: 1px solid #e8e8e8;
+    font-size: 10.5px;
+    vertical-align: top;
+  }
+  .rpt tr.totals td {
+    border-top: 1.5px solid #111;
+    border-bottom: 1.5px solid #111;
+    font-weight: 700;
+    background: transparent;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .rpt .c-right { text-align: right; font-variant-numeric: tabular-nums; }
+  .rpt .c-center { text-align: center; }
+  .rpt .c-left { text-align: left; }
+  .rpt .empty { text-align: center; color: #888; padding: 18px 8px; }
+  .rpt-foot {
+    margin-top: 12px;
+    padding-top: 6px;
+    border-top: 1px solid #ccc;
+    font-size: 9.5px;
+    color: #444;
+    line-height: 1.4;
+  }
+  .rpt-printed { margin-top: 8px; font-size: 8.5px; color: #999; }
+`;
+
+function renderKpis(kpis: ReportKpi[]): string {
+  if (!kpis.length) return '';
+  const cells = kpis
+    .map(
+      (k) => `
+    <div class="rpt-kpi">
+      <div class="rpt-kpi-label">${escapeHtml(k.label)}</div>
+      <div class="rpt-kpi-value">${escapeHtml(k.value)}</div>
+      ${k.hint ? `<div class="rpt-kpi-hint">${escapeHtml(k.hint)}</div>` : ''}
+    </div>`
+    )
+    .join('');
+  return `<div class="rpt-kpis">${cells}</div>`;
 }
 
 export function buildSimpleA4TableHtml(opts: SimpleA4TableOpts): string {
   const extraSections = (opts.sections || [])
     .map(
       (sec) => `
-    <div style="margin-top:18px">
-      <div style="font-size:12px;font-weight:700;margin-bottom:6px">${escapeHtml(sec.title)}</div>
-      ${renderTable(sec.columns, sec.rows)}
-    </div>`
+    <div class="rpt-section-title">${escapeHtml(sec.title)}</div>
+    ${renderTable(sec.columns, sec.rows, sec.totalsRow)}`
     )
     .join('');
 
@@ -83,21 +295,62 @@ export function buildSimpleA4TableHtml(opts: SimpleA4TableOpts): string {
     timezone: opts.timezone || DEFAULT_TIMEZONE,
   });
 
+  const logo = opts.logoUrl
+    ? `<img class="rpt-logo" src="${escapeHtml(opts.logoUrl)}" alt="" />`
+    : '';
+
+  const addressParts = [opts.shopAddress, opts.shopPhone].filter(
+    (x) => x != null && String(x).trim() !== ''
+  );
+  const shopMeta = addressParts.length
+    ? `<div class="rpt-shop-meta">${escapeHtml(addressParts.map((x) => String(x).trim()).join('\n'))}</div>`
+    : '';
+
+  const periodLine = opts.period
+    ? `<div class="rpt-period">${escapeHtml(opts.period)}</div>`
+    : '';
+
+  const tableHeading = opts.tableTitle
+    ? `<div class="rpt-section-title">${escapeHtml(opts.tableTitle)}</div>`
+    : '';
+
   return wrapPrintDocument(
     fileTitle,
     `
-    <div style="margin-bottom:12px">
-      <div style="font-size:18px;font-weight:700">${escapeHtml(opts.shopName || getEditionShopFallback(opts.edition))}</div>
-      <div style="font-size:14px;font-weight:600;margin-top:4px">${escapeHtml(opts.title)}</div>
-      ${opts.subtitle ? `<div style="font-size:11px;color:#555;margin-top:2px">${escapeHtml(opts.subtitle)}</div>` : ''}
+    <div class="rpt-doc">
+      <div class="rpt-head">
+        <div class="rpt-head-row">
+          <div class="rpt-brand">
+            ${logo}
+            <div>
+              <div class="rpt-shop">${escapeHtml(opts.shopName || getEditionShopFallback(opts.edition))}</div>
+              ${shopMeta}
+            </div>
+          </div>
+          <div class="rpt-head-right">
+            ${opts.documentLabel ? `<div class="rpt-doc-label">${escapeHtml(opts.documentLabel)}</div>` : ''}
+            <div class="rpt-title">${escapeHtml(opts.title)}</div>
+            ${periodLine}
+            ${opts.subtitle ? `<div class="rpt-meta">${escapeHtml(opts.subtitle)}</div>` : ''}
+          </div>
+        </div>
+      </div>
+      ${renderKpis(opts.kpis || [])}
+      ${tableHeading}
+      ${renderTable(opts.columns, opts.rows, opts.totalsRow)}
+      ${extraSections}
+      ${opts.footerNote ? `<div class="rpt-foot">${escapeHtml(opts.footerNote)}</div>` : ''}
+      ${a4FooterPromoMetaHtml(opts.edition)}
+      ${
+        opts.printedAt === false
+          ? ''
+          : `<p class="rpt-printed">${escapeHtml(
+              opts.printedAt || `Printed ${new Date().toLocaleString()}`
+            )}</p>`
+      }
     </div>
-    ${renderTable(opts.columns, opts.rows)}
-    ${extraSections}
-    ${opts.footerNote ? `<p style="margin-top:12px;font-size:10px;color:#666">${escapeHtml(opts.footerNote)}</p>` : ''}
-    ${dualPrintFooterHtml(DEFAULT_COMPUTER_GENERATED, opts.edition)}
-    <p style="margin-top:6px;font-size:10px;color:#999">Printed ${new Date().toLocaleString()}</p>
   `,
-    A4_BASE_CSS
+    `${buildA4BaseCss(opts.orientation || 'portrait')}\n${REPORT_TABLE_CSS}`
   );
 }
 

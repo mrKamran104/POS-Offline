@@ -123,6 +123,31 @@ function processCommandLine(pid) {
   }
 }
 
+function processParentPid(pid) {
+  try {
+    if (process.platform === 'win32') {
+      const out = execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").ParentProcessId`,
+        ],
+        { encoding: 'utf8' }
+      );
+      const n = Number(out.trim());
+      return Number.isInteger(n) && n > 0 ? n : null;
+    }
+    const out = execFileSync('ps', ['-p', String(pid), '-o', 'ppid='], {
+      encoding: 'utf8',
+    });
+    const n = Number(out.trim());
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
 function processOpenFilesHint(pid) {
   if (process.platform === 'win32') return '';
   try {
@@ -150,6 +175,35 @@ export function looksLikePosBackend(commandLine, pid) {
   const files = processOpenFilesHint(pid);
   if (!files) return false;
   return POS_OPEN_FILE_HINTS.some((hint) => files.includes(hint));
+}
+
+/**
+ * Electron's API listens inside a utilityProcess (Electron Helper / NodeService).
+ * Killing only that helper leaves the GUI alive with a dead backend — which surfaces
+ * as "Cannot reach the server". Prefer killing the parent Electron.app instead.
+ */
+function resolveKillTargetPid(pid, commandLine) {
+  const cmd = String(commandLine || '');
+  const isElectronUtility =
+    /Electron Helper/i.test(cmd) ||
+    /utility-sub-type=node\.mojom\.NodeService/i.test(cmd) ||
+    /NodeService/i.test(cmd);
+  if (!isElectronUtility) return pid;
+
+  let cur = pid;
+  for (let i = 0; i < 10; i += 1) {
+    const parent = processParentPid(cur);
+    if (!parent || parent <= 1) break;
+    const parentCmd = processCommandLine(parent);
+    if (/Electron\.app\/Contents\/MacOS\/Electron(?:\.exe)?(?:\s|$)/i.test(parentCmd)) {
+      return parent;
+    }
+    if (/[/\\]electron(?:\.exe)?(?:\s|$)/i.test(parentCmd) && !/Helper/i.test(parentCmd)) {
+      return parent;
+    }
+    cur = parent;
+  }
+  return pid;
 }
 
 function sleepMs(ms) {
@@ -216,13 +270,23 @@ export function freePort(port = BACKEND_PORT, opts = {}) {
       if (cmd) log(`  ${cmd.slice(0, 200)}`);
       continue;
     }
-    log(
-      `Port ${n}: stopping PID ${pid}${isOurs ? ' (Payilo)' : ' (--force)'}…`
-    );
+    const targetPid = resolveKillTargetPid(pid, cmd);
+    if (targetPid !== pid) {
+      log(
+        `Port ${n}: stopping Electron app PID ${targetPid} (owns helper PID ${pid})…`
+      );
+    } else {
+      log(
+        `Port ${n}: stopping PID ${pid}${isOurs ? ' (Payilo)' : ' (--force)'}…`
+      );
+    }
     if (cmd && !quiet) log(`  ${cmd.slice(0, 200)}`);
-    if (killPid(pid)) freed.push(pid);
+    if (killPid(targetPid)) freed.push(targetPid);
+    if (targetPid !== pid) killPid(pid);
   }
 
+  // Electron main exit can take a moment to release the utility listener.
+  sleepMs(400);
   const stillBusy = listListeningPids(n).filter((pid) => pid !== process.pid);
   if (stillBusy.length === 0) {
     if (freed.length) log(`Port ${n} is free.`);

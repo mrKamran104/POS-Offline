@@ -55,7 +55,7 @@ const license = require('./license/index.cjs');
 license.config.setPackaged(app.isPackaged);
 
 // Dev must match vite.config.ts proxy (3001). Ignore stray PORT=4000 from the shell —
-// that breaks login when Electron loads http://localhost:8080 and /api is proxied.
+// that breaks login when Electron loads the Vite URL and /api is proxied.
 const BACKEND_PORT =
   process.env.POS_BACKEND_PORT || (IS_DEV ? '3001' : process.env.PORT || '3001');
 const APP_VERSION = app.getVersion();
@@ -63,6 +63,52 @@ const APP_VERSION = app.getVersion();
 let mainWindow = null;
 let backendProcess = null;
 let autoUpdater = null;
+let isQuitting = false;
+let backendRestartTimer = null;
+
+/** Prefer 127.0.0.1 — Chromium can resolve localhost to ::1 while Vite listens on IPv4. */
+function getDevFrontendUrl() {
+  const raw = String(process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:8080').trim();
+  try {
+    const u = new URL(raw);
+    if (u.hostname === 'localhost' || u.hostname === '::1') {
+      u.hostname = '127.0.0.1';
+    }
+    return u.toString().replace(/\/$/, '');
+  } catch {
+    return 'http://127.0.0.1:8080';
+  }
+}
+
+/** Wait until an HTTP server accepts connections (any status counts). */
+function waitForHttpUrl(url, maxAttempts = 80, delayMs = 250) {
+  return new Promise((resolve, reject) => {
+    let attempts = 0;
+
+    const check = () => {
+      const req = http.get(url, (res) => {
+        res.resume();
+        resolve();
+      });
+      req.on('error', retry);
+      req.setTimeout(2000, () => {
+        req.destroy();
+        retry();
+      });
+    };
+
+    const retry = () => {
+      attempts += 1;
+      if (attempts >= maxAttempts) {
+        reject(new Error(`Timed out waiting for ${url}`));
+        return;
+      }
+      setTimeout(check, delayMs);
+    };
+
+    check();
+  });
+}
 
 function getUserDataDir() {
   return app.getPath('userData');
@@ -130,6 +176,25 @@ function startBackend() {
     const userData = getUserDataDir();
     const { backendDir, serverEntry, distDir } = getBackendPaths();
     const port = Number(BACKEND_PORT) || 3001;
+
+    // electron:dev starts Express itself so Vite never proxies to a dead port
+    // while the utilityProcess is still booting.
+    if (IS_DEV && String(process.env.POS_EXTERNAL_BACKEND || '') === '1') {
+      waitForHealth(port, 100, 500)
+        .then(() => {
+          console.log(`[backend] Using external backend on 127.0.0.1:${port}`);
+          resolve();
+        })
+        .catch((err) => {
+          reject(
+            new Error(
+              `${err.message}\n\nPOS_EXTERNAL_BACKEND=1 but nothing is listening on port ${port}.\n` +
+                `Start via npm run electron:dev (backend is launched before Electron).`
+            )
+          );
+        });
+      return;
+    }
 
     if (!fs.existsSync(serverEntry)) {
       reject(
@@ -218,15 +283,23 @@ function startBackend() {
         );
         return;
       }
-      if (code !== null && code !== 0) {
-        console.error(`Backend exited (code=${code})`);
-        if (mainWindow) {
-          dialog.showErrorBox(
-            `${PRODUCT_NAME} — Server stopped`,
-            `The database server exited unexpectedly (code ${code}).\n\nYour data is saved in:\n${userData}`
-          );
-        }
-      }
+      backendProcess = null;
+      if (isQuitting) return;
+      console.error(`Backend exited unexpectedly (code=${code}); restarting…`);
+      if (backendRestartTimer) clearTimeout(backendRestartTimer);
+      backendRestartTimer = setTimeout(() => {
+        backendRestartTimer = null;
+        if (isQuitting || backendProcess) return;
+        startBackend().catch((err) => {
+          console.error('Backend restart failed:', err);
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            dialog.showErrorBox(
+              `${PRODUCT_NAME} — Server stopped`,
+              `The database server exited unexpectedly (code ${code}).\n\n${err.message || err}\n\nYour data is saved in:\n${userData}`
+            );
+          }
+        });
+      }, 400);
     });
 
     waitForHealth(port, 100, 500)
@@ -317,9 +390,16 @@ function getAppIconPath() {
   return candidates.find((p) => fs.existsSync(p));
 }
 
-function createWindow() {
+async function createWindow() {
   const preloadPath = path.join(__dirname, 'preload.cjs');
   const iconPath = getAppIconPath();
+  const url = IS_DEV ? getDevFrontendUrl() : `http://127.0.0.1:${BACKEND_PORT}`;
+
+  if (IS_DEV) {
+    console.log(`[dev] Waiting for frontend at ${url}…`);
+    await waitForHttpUrl(url);
+    console.log(`[dev] Frontend ready — loading ${url}`);
+  }
 
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -341,10 +421,6 @@ function createWindow() {
       devTools: IS_DEV,
     },
   });
-
-  const url = IS_DEV
-    ? 'http://localhost:8080'
-    : `http://127.0.0.1:${BACKEND_PORT}`;
 
   mainWindow.loadURL(url);
 
@@ -612,7 +688,7 @@ if (!gotLock) {
       // Publish HMAC gate file before backend accepts /api traffic
       await license.getLicenseStatus(getUserDataDir());
       await startBackend();
-      createWindow();
+      await createWindow();
       setupAutoUpdater();
       license.startOpportunisticValidation(getUserDataDir, broadcastLicenseStatus);
 
@@ -634,6 +710,7 @@ if (!gotLock) {
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {
+      isQuitting = true;
       void stopBackend().finally(() => app.quit());
     }
   });
@@ -644,7 +721,7 @@ if (!gotLock) {
         if (!backendProcess) {
           await startBackend();
         }
-        createWindow();
+        await createWindow();
       } catch (err) {
         dialog.showErrorBox(`${PRODUCT_NAME} could not start`, err.message || String(err));
       }
@@ -652,6 +729,11 @@ if (!gotLock) {
   });
 
   app.on('before-quit', () => {
+    isQuitting = true;
+    if (backendRestartTimer) {
+      clearTimeout(backendRestartTimer);
+      backendRestartTimer = null;
+    }
     license.stopOpportunisticValidation();
     void stopBackend();
   });

@@ -6,6 +6,18 @@ export const authApi = {
     return fetchAPI('/auth/admin-exists');
   },
 
+  async login(email: string, password: string) {
+    return fetchAPI('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }) as Promise<{
+      user: Record<string, unknown>;
+      token: string;
+      expiresAt?: string;
+      loginAt?: string | null;
+    }>;
+  },
+
   async confirmCashier(userId: string, pin: string) {
     return fetchAPI('/auth/confirm-cashier', {
       method: 'POST',

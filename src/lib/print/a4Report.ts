@@ -1,7 +1,7 @@
 import { InvoiceSettings } from '@/types/pos';
 import { mergePrintTemplate, SalesReportData } from './types';
 import { A4_BASE_CSS } from './styles';
-import { dualPrintFooterHtml } from './brandingFooter';
+import { a4FooterPromoMetaHtml } from './brandingFooter';
 import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
 
@@ -178,7 +178,7 @@ export function renderA4ReportHtml(
         }
       </table>
 
-      ${dualPrintFooterHtml(tpl.a4.reportFooter, tpl.shopType)}
+      ${a4FooterPromoMetaHtml(tpl.shopType)}
     </div>
   `;
 
