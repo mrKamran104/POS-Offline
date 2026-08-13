@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { Button } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -10,20 +10,35 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Button } from '@/components/ui/button';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePermissions } from '@/hooks/usePermissions';
-import { buildSimpleA4TableHtml, titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { simpleA4ToJsreport, type JsreportTablePayload } from '@/lib/reportJsreport';
+import { useJsreportHtml } from '@/hooks/useJsreportHtml';
 import { openPrintDocument } from '@/lib/print/utils';
 import {
   PrintPreviewFrame,
+  htmlFromPreview,
   type PrintPreviewHandle,
   type PrintPreviewPageInfo,
   type PrintPreviewFindResult,
 } from '@/components/PrintPreviewFrame';
 import { ReportOrientationToggle } from '@/components/ReportOrientationToggle';
 import { ReportPreviewPageNav } from '@/components/ReportPreviewPageNav';
+import { ReportStudioAsideHeader } from '@/components/ReportStudioAsideHeader';
+import {
+  ReportStudioAsideScroll,
+  ReportStudioFilterSection,
+  ReportFilterField,
+  reportFilterSearchInputClass,
+  reportFilterInputClass,
+  reportFilterSelectContentClass,
+} from '@/components/ReportStudioAsideLayout';
+import { ReportPeriodSelect } from '@/components/ReportPeriodSelect';
+import { ReportMultiFilter } from '@/components/ReportMultiFilter';
+import { ReportColumnsCollapsible } from '@/components/ReportColumnsCollapsible';
+import { useReportPeriodRange } from '@/hooks/useReportPeriodRange';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -35,9 +50,6 @@ import {
   Printer,
   ZoomIn,
   ZoomOut,
-  Maximize2,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   ChevronDown,
   Search,
@@ -50,12 +62,24 @@ import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import {
   formatLooseStockDisplay,
   formatSaleQtyLabel,
-  formatStripTabStockDisplay,
   type SaleUnit,
 } from '@/lib/looseStock';
 import { getEditionShopFallback } from '@/lib/branding';
-import { Checkbox } from '@/components/ui/checkbox';
 import { paymentMethodLabel } from '@/lib/paymentSplit';
+import {
+  pickReportColumns,
+  reportSnColDefEntry,
+  formatReportDate,
+  formatReportDateTime,
+  formatReportPeriod,
+  reportAppliedFiltersLine,
+  reportSectionHeading,
+  reportDateColMeta,
+  reportDateColMetaLeft,
+  reportDateTimeColMeta,
+  reportTimestampCells,
+  withReportSerial,
+} from '@/lib/reportColumns';
 
 const PREVIEW_ZOOM_STEPS = [0.75, 1, 1.25] as const;
 
@@ -71,32 +95,35 @@ type DaywiseColKey =
   | 'margin';
 
 const DAYWISE_COL_DEFS: { key: DaywiseColKey; label: string; locked?: boolean }[] = [
-  { key: 'date', label: 'Date', locked: true },
+  { ...reportDateColMetaLeft(), locked: true },
   { key: 'transactions', label: 'Bills' },
   { key: 'returns', label: 'Ret. #' },
   { key: 'returnAmount', label: 'Returns' },
   { key: 'gross', label: 'Gross' },
-  { key: 'revenue', label: 'Net Sales', locked: true },
   { key: 'avgBill', label: 'Avg bill' },
   { key: 'profit', label: 'GP' },
   { key: 'margin', label: 'Margin %' },
+  { key: 'revenue', label: 'Net Sales', locked: true },
 ];
 
 const DEFAULT_DAYWISE_COLS: DaywiseColKey[] = [
   'date',
   'transactions',
+  'returns',
   'returnAmount',
   'gross',
-  'revenue',
   'profit',
+  'revenue',
 ];
 
 type BillColKey =
+  | 'sn'
   | 'invoiceNumber'
   | 'date'
-  | 'time'
+  | 'dateTime'
   | 'customerName'
   | 'salesman'
+  | 'createdByName'
   | 'paymentMethod'
   | 'itemCount'
   | 'subtotal'
@@ -104,80 +131,53 @@ type BillColKey =
   | 'tax'
   | 'total'
   | 'profit'
+  | 'returnAmount'
   | 'creditAmount'
   | 'notes';
 const BILL_COL_DEFS: { key: BillColKey; label: string; locked?: boolean }[] = [
+  reportSnColDefEntry(),
   { key: 'invoiceNumber', label: 'Invoice #', locked: true },
-  { key: 'date', label: 'Date' },
-  { key: 'time', label: 'Time' },
   { key: 'customerName', label: 'Customer' },
   { key: 'salesman', label: 'Salesman' },
+  { key: 'createdByName', label: 'User' },
   { key: 'paymentMethod', label: 'Payment' },
   { key: 'itemCount', label: 'Lines' },
   { key: 'subtotal', label: 'Subtotal' },
   { key: 'discount', label: 'Discount' },
   { key: 'tax', label: 'Tax' },
-  { key: 'total', label: 'Total', locked: true },
   { key: 'profit', label: 'GP' },
+  { key: 'returnAmount', label: 'Returns' },
   { key: 'creditAmount', label: 'Credit' },
   { key: 'notes', label: 'Notes' },
+  reportDateColMeta(),
+  reportDateTimeColMeta(),
+  { key: 'total', label: 'Total', locked: true },
 ];
 const DEFAULT_BILL_COLS: BillColKey[] = [
+  'sn',
   'invoiceNumber',
-  'date',
-  'time',
   'customerName',
   'salesman',
+  'createdByName',
   'paymentMethod',
   'itemCount',
+  'subtotal',
   'discount',
+  'tax',
+  'profit',
+  'returnAmount',
+  'dateTime',
   'total',
 ];
 
-type ReturnColKey =
-  | 'returnNumber'
-  | 'invoiceNumber'
-  | 'customerName'
-  | 'itemCount'
-  | 'subtotal'
-  | 'discount'
-  | 'tax'
-  | 'total'
-  | 'notes'
-  | 'createdAt'
-  | 'time';
-const RETURN_COL_DEFS: { key: ReturnColKey; label: string; locked?: boolean }[] = [
-  { key: 'returnNumber', label: 'Return #', locked: true },
-  { key: 'invoiceNumber', label: 'Invoice #' },
-  { key: 'customerName', label: 'Customer' },
-  { key: 'itemCount', label: 'Lines' },
-  { key: 'subtotal', label: 'Subtotal' },
-  { key: 'discount', label: 'Discount' },
-  { key: 'tax', label: 'Tax' },
-  { key: 'total', label: 'Total', locked: true },
-  { key: 'notes', label: 'Notes' },
-  { key: 'createdAt', label: 'Date' },
-  { key: 'time', label: 'Time' },
-];
-const DEFAULT_RETURN_COLS: ReturnColKey[] = [
-  'returnNumber',
-  'invoiceNumber',
-  'customerName',
-  'itemCount',
-  'discount',
-  'total',
-  'createdAt',
-  'time',
-];
-
-type ProductColKey = 'rank' | 'name' | 'qty' | 'revenue';
+type ProductColKey = 'sn' | 'name' | 'qty' | 'revenue';
 const PRODUCT_COL_DEFS: { key: ProductColKey; label: string; locked?: boolean }[] = [
-  { key: 'rank', label: '#' },
+  reportSnColDefEntry(),
   { key: 'name', label: 'Item', locked: true },
   { key: 'qty', label: 'Qty' },
   { key: 'revenue', label: 'Sales', locked: true },
 ];
-const DEFAULT_PRODUCT_COLS: ProductColKey[] = ['rank', 'name', 'qty', 'revenue'];
+const DEFAULT_PRODUCT_COLS: ProductColKey[] = ['sn', 'name', 'qty', 'revenue'];
 
 type CompareColKey =
   | 'day'
@@ -189,14 +189,14 @@ type CompareColKey =
   | 'purchaseReturns'
   | 'netPurchases';
 const COMPARE_COL_DEFS: { key: CompareColKey; label: string; locked?: boolean }[] = [
-  { key: 'day', label: 'Date', locked: true },
-  { key: 'sales', label: 'Sales' },
+  { ...reportDateColMetaLeft('day'), locked: true },
+  { key: 'sales', label: 'Sale amt' },
   { key: 'discounts', label: 'Discount' },
   { key: 'saleReturns', label: 'Sale ret.' },
-  { key: 'netSales', label: 'Net sales', locked: true },
-  { key: 'purchases', label: 'Purchases' },
+  { key: 'netSales', label: 'Net sale', locked: true },
+  { key: 'purchases', label: 'Pur. amt' },
   { key: 'purchaseReturns', label: 'Pur. ret.' },
-  { key: 'netPurchases', label: 'Net purch.' },
+  { key: 'netPurchases', label: 'Net purch.', locked: true },
 ];
 const DEFAULT_COMPARE_COLS: CompareColKey[] = [
   'day',
@@ -220,32 +220,15 @@ function toggleColKey<T extends string>(
   if (def?.locked) return;
   set((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
 }
-type PreviewZoom = (typeof PREVIEW_ZOOM_STEPS)[number] | 'fit';
-
-/** Print / A4 — compact DD-MM-YY. */
-function formatReportDate(raw: string | Date | null | undefined): string {
-  if (raw == null || raw === '') return '—';
-  if (typeof raw === 'string') {
-    const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (m) return `${m[3]}-${m[2]}-${m[1].slice(2)}`;
-  }
-  const d = raw instanceof Date ? raw : new Date(raw);
-  if (Number.isNaN(d.getTime())) return String(raw);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${String(d.getFullYear()).slice(2)}`;
+function uniqueSorted(values: Iterable<string>): string[] {
+  return Array.from(new Set(values)).filter(Boolean).sort((a, b) => a.localeCompare(b));
 }
 
-/** Print — HH:mm from timestamp. */
-function formatReportTime(raw: string | Date | null | undefined): string {
-  if (raw == null || raw === '') return '—';
-  const d = raw instanceof Date ? raw : new Date(raw);
-  if (Number.isNaN(d.getTime())) {
-    const m = String(raw).match(/(\d{2}):(\d{2})/);
-    return m ? `${m[1]}:${m[2]}` : '—';
-  }
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function namedOrFallback(raw: string | undefined, fallback: string) {
+  return (raw || '').trim() || fallback;
 }
+
+type PreviewZoom = (typeof PREVIEW_ZOOM_STEPS)[number];
 
 /** CSV — full DD-MM-YYYY (optional time for bill timestamps). */
 function formatFullDate(raw: string | Date | null | undefined, withTime = false): string {
@@ -262,8 +245,18 @@ function formatFullDate(raw: string | Date | null | undefined, withTime = false)
   return `${base} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-type DateRange = 'today' | 'week' | 'month' | 'custom';
-type TabId = 'trend' | 'products' | 'bills' | 'returns' | 'compare';
+type TabId =
+  | 'bills'
+  | 'detail'
+  | 'invoice'
+  | 'salesmanSummary'
+  | 'salesmanDetail'
+  | 'userSummary'
+  | 'userDetail'
+  | 'products'
+  | 'trend'
+  | 'returns'
+  | 'compare';
 
 interface AnalyticsMetrics {
   grossRevenue: number;
@@ -303,16 +296,6 @@ interface AnalyticsTopProduct {
   revenue: number;
 }
 
-interface AnalyticsLowStock {
-  id: string;
-  name: string;
-  sku?: string;
-  stock: number;
-  looseQty?: number;
-  unitsPerPack?: number;
-  reorderLevel?: number | null;
-}
-
 function formatTopProductQty(p: AnalyticsTopProduct): string {
   const tablets = p.quantityTablets ?? p.quantity;
   if (!p.pack || p.pack <= 1) {
@@ -329,6 +312,9 @@ interface AnalyticsBillItem {
   quantity: number;
   saleUnit?: SaleUnit | string;
   unitsPerPack?: number;
+  sellingPrice?: number;
+  discount?: number;
+  discountPercent?: number;
   total: number;
 }
 
@@ -344,12 +330,104 @@ function formatAnalyticsLineQty(it: {
   return String(qty);
 }
 
+function analyticsLineRate(it: {
+  sellingPrice?: number;
+  quantity?: number;
+  total?: number;
+}): number {
+  const price = Number(it.sellingPrice);
+  if (Number.isFinite(price) && price > 0) return price;
+  const qty = Number(it.quantity) || 0;
+  if (qty) return (Number(it.total) || 0) / qty;
+  return 0;
+}
+
+function analyticsLineDiscountParts(it: {
+  sellingPrice?: number;
+  quantity?: number;
+  total?: number;
+  discount?: number;
+  discountPercent?: number;
+}): { pct: number; amt: number } {
+  const amt = Math.max(0, Number(it.discount) || 0);
+  const storedPct = Number(it.discountPercent) || 0;
+  if (storedPct > 0.001) return { pct: Math.round(storedPct * 100) / 100, amt };
+  const qty = Number(it.quantity) || 0;
+  const gross = Number(it.total) || analyticsLineRate(it) * qty;
+  const pct = gross > 0.001 && amt > 0.001 ? Math.round((amt / gross) * 10000) / 100 : 0;
+  return { pct, amt };
+}
+
+function analyticsLineGross(it: {
+  sellingPrice?: number;
+  quantity?: number;
+  total?: number;
+}): number {
+  const qty = Number(it.quantity) || 0;
+  const fromRate = analyticsLineRate(it) * qty;
+  if (fromRate > 0.001) return Math.round(fromRate * 100) / 100;
+  return Math.max(0, Number(it.total) || 0);
+}
+
+function mapSaleDetailLines(
+  items: Array<{
+    productName?: string;
+    quantity?: number;
+    saleUnit?: SaleUnit | string;
+    unitsPerPack?: number;
+    sellingPrice?: number;
+    discount?: number;
+    discountPercent?: number;
+    total?: number;
+  }>,
+  formatAmount: (n: number) => string,
+  billReturnAmount = 0
+) {
+  let subtotalSum = 0;
+  let discSum = 0;
+  let netSum = 0;
+  const rows = (items || []).map((it) => {
+    const { pct, amt } = analyticsLineDiscountParts(it);
+    const gross = analyticsLineGross(it);
+    const net = Math.max(0, Math.round((gross - amt) * 100) / 100);
+    subtotalSum += gross;
+    discSum += amt;
+    netSum += net;
+    return {
+      name: it.productName || '—',
+      qty: formatAnalyticsLineQty(it),
+      rate: formatAmount(analyticsLineRate(it)),
+      subtotal: formatAmount(gross),
+      discPct: pct > 0.001 ? String(pct) : '—',
+      discAmt: amt > 0.001 ? formatAmount(amt) : '—',
+      total: formatAmount(net),
+      returnAmount: '',
+    };
+  });
+  return {
+    rows: withReportSerial(rows),
+    totalsRow: {
+      sn: '',
+      name: 'Total',
+      qty: '',
+      rate: '',
+      subtotal: formatAmount(subtotalSum),
+      discPct: '',
+      discAmt: formatAmount(discSum),
+      total: formatAmount(netSum),
+      returnAmount: billReturnAmount > 0.001 ? formatAmount(billReturnAmount) : '',
+    },
+  };
+}
+
 interface AnalyticsBill {
   id: string;
   invoiceNumber: string;
   createdAt: string;
   customerName: string;
   salesman?: string;
+  createdBy?: string;
+  createdByName?: string;
   subtotal?: number;
   discount?: number;
   tax?: number;
@@ -375,7 +453,6 @@ interface AnalyticsSummaryResponse {
   metrics: AnalyticsMetrics;
   trend: AnalyticsTrendRow[];
   topProducts: AnalyticsTopProduct[];
-  lowStock?: AnalyticsLowStock[];
   bills: AnalyticsBill[];
   billsTotal?: number;
   billsTruncated?: boolean;
@@ -457,20 +534,98 @@ const EMPTY_METRICS: AnalyticsMetrics = {
   revenueChange: 0,
 };
 
-const TABS: { id: TabId; label: string }[] = [
-  { id: 'trend', label: 'Day-wise' },
-  { id: 'products', label: 'Top Items' },
-  { id: 'bills', label: 'Bill List' },
-  { id: 'returns', label: 'Sale Returns' },
-  { id: 'compare', label: 'Sale vs Purchase' },
+type DetailColKey =
+  | 'sn'
+  | 'name'
+  | 'qty'
+  | 'rate'
+  | 'subtotal'
+  | 'discPct'
+  | 'discAmt'
+  | 'total'
+  | 'returnAmount';
+const DETAIL_COL_DEFS: { key: DetailColKey; label: string; locked?: boolean }[] = [
+  reportSnColDefEntry(),
+  { key: 'name', label: 'Item', locked: true },
+  { key: 'qty', label: 'Qty' },
+  { key: 'rate', label: 'Rate' },
+  { key: 'subtotal', label: 'Subtotal' },
+  { key: 'discPct', label: 'Disc%' },
+  { key: 'discAmt', label: 'DiscAmt' },
+  { key: 'total', label: 'Total', locked: true },
+  { key: 'returnAmount', label: 'Returns' },
+];
+const DEFAULT_DETAIL_COLS: DetailColKey[] = [
+  'sn',
+  'name',
+  'qty',
+  'rate',
+  'subtotal',
+  'discPct',
+  'discAmt',
+  'total',
+  'returnAmount',
 ];
 
+type ReturnLineColKey = Exclude<DetailColKey, 'returnAmount'>;
+const RETURN_LINE_COL_DEFS: { key: ReturnLineColKey; label: string; locked?: boolean }[] =
+  DETAIL_COL_DEFS.filter((c) => c.key !== 'returnAmount') as {
+    key: ReturnLineColKey;
+    label: string;
+    locked?: boolean;
+  }[];
+const DEFAULT_RETURN_LINE_COLS: ReturnLineColKey[] = DEFAULT_DETAIL_COLS.filter(
+  (k) => k !== 'returnAmount'
+);
+
+type UserSummaryColKey = 'sn' | 'user' | 'bills' | 'returnAmount' | 'total';
+const USER_SUMMARY_COL_DEFS: { key: UserSummaryColKey; label: string; locked?: boolean }[] = [
+  reportSnColDefEntry(),
+  { key: 'user', label: 'User', locked: true },
+  { key: 'bills', label: 'Bills' },
+  { key: 'returnAmount', label: 'Returns' },
+  { key: 'total', label: 'Total', locked: true },
+];
+const DEFAULT_USER_SUMMARY_COLS: UserSummaryColKey[] = ['sn', 'user', 'bills', 'returnAmount', 'total'];
+
+type SalesmanSummaryColKey = 'sn' | 'salesman' | 'bills' | 'returnAmount' | 'total';
+const SALESMAN_SUMMARY_COL_DEFS: { key: SalesmanSummaryColKey; label: string; locked?: boolean }[] = [
+  reportSnColDefEntry(),
+  { key: 'salesman', label: 'Salesman', locked: true },
+  { key: 'bills', label: 'Bills' },
+  { key: 'returnAmount', label: 'Returns' },
+  { key: 'total', label: 'Total', locked: true },
+];
+const DEFAULT_SALESMAN_SUMMARY_COLS: SalesmanSummaryColKey[] = [
+  'sn',
+  'salesman',
+  'bills',
+  'returnAmount',
+  'total',
+];
+
+const SALES_REPORTS: { id: TabId; label: string; purchases?: boolean }[] = [
+  { id: 'bills', label: 'Sale Summary' },
+  { id: 'detail', label: 'Sale Detail' },
+  { id: 'invoice', label: 'Invoice Wise' },
+  { id: 'salesmanSummary', label: 'Salesman Summary' },
+  { id: 'salesmanDetail', label: 'Salesman Detail' },
+  { id: 'userSummary', label: 'User Summary' },
+  { id: 'userDetail', label: 'User Detail' },
+  { id: 'products', label: 'Product Wise' },
+  { id: 'trend', label: 'Day-wise' },
+  { id: 'returns', label: 'Sale Returns' },
+  { id: 'compare', label: 'Sale / Purchase Summary', purchases: true },
+];
+
+const TAB_IDS = new Set<TabId>(SALES_REPORTS.map((r) => r.id));
+
 function parseTab(raw: string | null, allowCompare = true): TabId {
-  if (raw === 'products' || raw === 'bills' || raw === 'returns' || raw === 'trend') {
-    return raw;
+  if (raw && TAB_IDS.has(raw as TabId)) {
+    if (raw === 'compare' && !allowCompare) return 'bills';
+    return raw as TabId;
   }
-  if (raw === 'compare' && allowCompare) return 'compare';
-  return 'trend';
+  return 'bills';
 }
 
 export default function Analytics() {
@@ -481,18 +636,21 @@ export default function Analytics() {
   const {
     formatMoney,
     formatAmount,
-    nowParts,
-    todayKey,
-    subDaysFromKey,
     timezone,
     enablePurchases,
     shopType,
     taxEnabled,
   } = useShopLocale();
-
-  const [dateRange, setDateRange] = useState<DateRange>('month');
-  const [customStart, setCustomStart] = useState(() => subDaysFromKey(todayKey(), 30));
-  const [customEnd, setCustomEnd] = useState(() => todayKey());
+  const period = useReportPeriodRange({ includePriorPeriod: true });
+  const range = useMemo(
+    () => ({
+      from: period.from,
+      to: period.to,
+      prevFrom: period.prevFrom ?? period.from,
+      prevTo: period.prevTo ?? period.to,
+    }),
+    [period.from, period.to, period.prevFrom, period.prevTo]
+  );
   const [activeTab, setActiveTab] = useState<TabId>(() =>
     parseTab(searchParams.get('tab'), true)
   );
@@ -502,9 +660,12 @@ export default function Analytics() {
   const [returnsLoading, setReturnsLoading] = useState(false);
   const [compare, setCompare] = useState<CompareData | null>(null);
   const [compareLoading, setCompareLoading] = useState(false);
-  const [selectedBillId, setSelectedBillId] = useState<string | null>(null);
-  const [selectedReturnId, setSelectedReturnId] = useState<string | null>(null);
   const [listSearch, setListSearch] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState<string[]>([]);
+  const [salesmanFilter, setSalesmanFilter] = useState<string[]>([]);
+  const [userFilter, setUserFilter] = useState<string[]>([]);
+  const [customerFilter, setCustomerFilter] = useState<string[]>([]);
+  const [columnsOpen, setColumnsOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [visibleDayCols, setVisibleDayCols] = useState<DaywiseColKey[]>(() => [
     ...DEFAULT_DAYWISE_COLS,
@@ -512,18 +673,27 @@ export default function Analytics() {
   const [visibleBillCols, setVisibleBillCols] = useState<BillColKey[]>(() => [
     ...DEFAULT_BILL_COLS,
   ]);
-  const [visibleReturnCols, setVisibleReturnCols] = useState<ReturnColKey[]>(() => [
-    ...DEFAULT_RETURN_COLS,
-  ]);
   const [visibleProductCols, setVisibleProductCols] = useState<ProductColKey[]>(() => [
     ...DEFAULT_PRODUCT_COLS,
+  ]);
+  const [visibleDetailCols, setVisibleDetailCols] = useState<DetailColKey[]>(() => [
+    ...DEFAULT_DETAIL_COLS,
+  ]);
+  const [visibleReturnCols, setVisibleReturnCols] = useState<ReturnLineColKey[]>(() => [
+    ...DEFAULT_RETURN_LINE_COLS,
+  ]);
+  const [visibleSalesmanSummaryCols, setVisibleSalesmanSummaryCols] = useState<
+    SalesmanSummaryColKey[]
+  >(() => [...DEFAULT_SALESMAN_SUMMARY_COLS]);
+  const [visibleUserSummaryCols, setVisibleUserSummaryCols] = useState<UserSummaryColKey[]>(() => [
+    ...DEFAULT_USER_SUMMARY_COLS,
   ]);
   const [visibleCompareCols, setVisibleCompareCols] = useState<CompareColKey[]>(() => [
     ...DEFAULT_COMPARE_COLS,
   ]);
   const [pageOrientation, setPageOrientation] = useState<PrintPageOrientation>('portrait');
 
-  const [previewZoom, setPreviewZoom] = useState<PreviewZoom>('fit');
+  const [previewZoom, setPreviewZoom] = useState<PreviewZoom>(1);
   const [previewPages, setPreviewPages] = useState<PrintPreviewPageInfo>({
     currentPage: 1,
     totalPages: 1,
@@ -544,7 +714,7 @@ export default function Analytics() {
   }, [searchParams, enablePurchases]);
 
   const visibleTabs = useMemo(
-    () => TABS.filter((t) => t.id !== 'compare' || enablePurchases),
+    () => SALES_REPORTS.filter((t) => !t.purchases || enablePurchases),
     [enablePurchases]
   );
 
@@ -559,14 +729,12 @@ export default function Analytics() {
     (id: TabId) => {
       if (id === activeTab) return;
       closePreviewFind();
-      setPreviewZoom('fit');
+      setPreviewZoom(1);
       setPreviewPages({ currentPage: 1, totalPages: 1 });
-      setSelectedBillId(null);
-      setSelectedReturnId(null);
       setListSearch('');
       setActiveTab(id);
       const next = new URLSearchParams(searchParams);
-      if (id === 'trend') next.delete('tab');
+      if (id === 'bills') next.delete('tab');
       else next.set('tab', id);
       setSearchParams(next, { replace: true });
     },
@@ -575,57 +743,17 @@ export default function Analytics() {
 
   useEffect(() => {
     if (!enablePurchases && activeTab === 'compare') {
-      setTab('trend');
+      setTab('bills');
     }
     // Only bounce when purchases flag flips off while on compare.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enablePurchases]);
 
-  const range = useMemo(() => {
-    const today = todayKey();
-    const pad = (n: number) => String(n).padStart(2, '0');
-
-    if (dateRange === 'today') {
-      const prev = subDaysFromKey(today, 1);
-      return { from: today, to: today, prevFrom: prev, prevTo: prev };
-    }
-
-    if (dateRange === 'week') {
-      return {
-        from: subDaysFromKey(today, 6),
-        to: today,
-        prevFrom: subDaysFromKey(today, 13),
-        prevTo: subDaysFromKey(today, 7),
-      };
-    }
-
-    if (dateRange === 'custom') {
-      const [sy, sm, sd] = customStart.split('-').map(Number);
-      const [ey, em, ed] = customEnd.split('-').map(Number);
-      const days = Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86400000);
-      const prevTo = subDaysFromKey(customStart, 1);
-      const prevFrom = subDaysFromKey(prevTo, days);
-      return { from: customStart, to: customEnd, prevFrom, prevTo };
-    }
-
-    const { year, month } = nowParts();
-    const monthStart = `${year}-${pad(month)}-01`;
-    const nextMonth = month === 12 ? 1 : month + 1;
-    const nextYear = month === 12 ? year + 1 : year;
-    const monthEnd = subDaysFromKey(`${nextYear}-${pad(nextMonth)}-01`, 1);
-    const prevMonth = month === 1 ? 12 : month - 1;
-    const prevYear = month === 1 ? year - 1 : year;
-    const prevMonthStart = `${prevYear}-${pad(prevMonth)}-01`;
-    const prevMonthEnd = subDaysFromKey(monthStart, 1);
-    return { from: monthStart, to: monthEnd, prevFrom: prevMonthStart, prevTo: prevMonthEnd };
-  }, [dateRange, customStart, customEnd, nowParts, todayKey, subDaysFromKey]);
-
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setSelectedBillId(null);
     api
-      .getAnalyticsSummary({ ...range, tz: timezone, billLimit: 2000 })
+      .getAnalyticsSummary({ ...range, tz: timezone })
       .then((res: AnalyticsSummaryResponse) => {
         if (!cancelled) setData(res);
       })
@@ -644,9 +772,20 @@ export default function Analytics() {
   }, [range.from, range.to, range.prevFrom, range.prevTo, refreshKey, timezone]);
 
   useEffect(() => {
+    if (
+      activeTab !== 'returns' &&
+      activeTab !== 'bills' &&
+      activeTab !== 'detail' &&
+      activeTab !== 'invoice' &&
+      activeTab !== 'salesmanSummary' &&
+      activeTab !== 'salesmanDetail' &&
+      activeTab !== 'userSummary' &&
+      activeTab !== 'userDetail'
+    ) {
+      return;
+    }
     let cancelled = false;
     setReturnsLoading(true);
-    setSelectedReturnId(null);
     api
       .getSaleReturnsReport({ from: range.from, to: range.to, tz: timezone })
       .then((res: SaleReturnsData) => {
@@ -668,7 +807,7 @@ export default function Analytics() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range.from, range.to, refreshKey, timezone]);
+  }, [activeTab, range.from, range.to, refreshKey, timezone]);
 
   useEffect(() => {
     if (activeTab !== 'compare' || !enablePurchases) return;
@@ -700,12 +839,9 @@ export default function Analytics() {
   const showProfit = canViewProfit && (data ? data.showProfit : true);
   const metrics = data?.metrics ?? EMPTY_METRICS;
   const topProducts = data?.topProducts ?? [];
-  const lowStock = data?.lowStock ?? [];
   const periodBills = data?.bills ?? [];
-  const selectedBill = periodBills.find((b) => b.id === selectedBillId) || null;
-  const selectedReturn = saleReturns?.rows.find((r) => r.id === selectedReturnId) || null;
 
-  const periodLabelCompact = `${formatReportDate(range.from)} → ${formatReportDate(range.to)}`;
+  const periodLabelCompact = formatReportPeriod(range.from, range.to);
   const shopName = settings?.companyName || getEditionShopFallback(shopType);
   const shopAddress = settings?.address || null;
   const shopPhone = settings?.phone || null;
@@ -722,8 +858,7 @@ export default function Analytics() {
       logoUrl,
       edition: shopType,
       period: periodLabelCompact,
-      documentLabel: 'Management report',
-      printedAt: false as const,
+      printedAt: formatReportDateTime(new Date()),
       orientation: pageOrientation,
     }),
     [shopName, shopAddress, shopPhone, logoUrl, shopType, periodLabelCompact, pageOrientation]
@@ -732,10 +867,16 @@ export default function Analytics() {
   const toggleDayCol = (key: DaywiseColKey) =>
     toggleColKey(key, DAYWISE_COL_DEFS, setVisibleDayCols);
   const toggleBillCol = (key: BillColKey) => toggleColKey(key, BILL_COL_DEFS, setVisibleBillCols);
-  const toggleReturnCol = (key: ReturnColKey) =>
-    toggleColKey(key, RETURN_COL_DEFS, setVisibleReturnCols);
   const toggleProductCol = (key: ProductColKey) =>
     toggleColKey(key, PRODUCT_COL_DEFS, setVisibleProductCols);
+  const toggleDetailCol = (key: DetailColKey) =>
+    toggleColKey(key, DETAIL_COL_DEFS, setVisibleDetailCols);
+  const toggleReturnCol = (key: ReturnLineColKey) =>
+    toggleColKey(key, RETURN_LINE_COL_DEFS, setVisibleReturnCols);
+  const toggleSalesmanSummaryCol = (key: SalesmanSummaryColKey) =>
+    toggleColKey(key, SALESMAN_SUMMARY_COL_DEFS, setVisibleSalesmanSummaryCols);
+  const toggleUserSummaryCol = (key: UserSummaryColKey) =>
+    toggleColKey(key, USER_SUMMARY_COL_DEFS, setVisibleUserSummaryCols);
   const toggleCompareCol = (key: CompareColKey) =>
     toggleColKey(key, COMPARE_COL_DEFS, setVisibleCompareCols);
 
@@ -753,29 +894,50 @@ export default function Analytics() {
         toggle: (k) => toggleDayCol(k as DaywiseColKey),
       };
     }
-    if (activeTab === 'bills') {
+    if (activeTab === 'bills' || activeTab === 'salesmanDetail' || activeTab === 'userDetail') {
       return {
         defs: BILL_COL_DEFS.filter((c) => {
           if (c.key === 'tax' && !taxEnabled) return false;
           if (c.key === 'profit' && !showProfit) return false;
+          if (activeTab === 'salesmanDetail' && c.key === 'salesman') return false;
+          if (activeTab === 'userDetail' && c.key === 'createdByName') return false;
           return true;
         }),
         visible: visibleBillCols,
         toggle: (k) => toggleBillCol(k as BillColKey),
       };
     }
+    if (activeTab === 'detail' || activeTab === 'invoice') {
+      return {
+        defs: DETAIL_COL_DEFS,
+        visible: visibleDetailCols,
+        toggle: (k) => toggleDetailCol(k as DetailColKey),
+      };
+    }
     if (activeTab === 'returns') {
       return {
-        defs: RETURN_COL_DEFS.filter((c) => !(c.key === 'tax' && !taxEnabled)),
+        defs: RETURN_LINE_COL_DEFS,
         visible: visibleReturnCols,
-        toggle: (k) => toggleReturnCol(k as ReturnColKey),
+        toggle: (k) => toggleReturnCol(k as Exclude<DetailColKey, 'returnAmount'>),
+      };
+    }
+    if (activeTab === 'salesmanSummary') {
+      return {
+        defs: SALESMAN_SUMMARY_COL_DEFS,
+        visible: visibleSalesmanSummaryCols,
+        toggle: (k) => toggleSalesmanSummaryCol(k as SalesmanSummaryColKey),
+      };
+    }
+    if (activeTab === 'userSummary') {
+      return {
+        defs: USER_SUMMARY_COL_DEFS,
+        visible: visibleUserSummaryCols,
+        toggle: (k) => toggleUserSummaryCol(k as UserSummaryColKey),
       };
     }
     if (activeTab === 'products') {
       return {
-        defs: PRODUCT_COL_DEFS.map((c) =>
-          c.key === 'name' ? { ...c, label: shopType === 'pharmacy' ? 'Medicine' : 'Item' } : c
-        ),
+        defs: PRODUCT_COL_DEFS,
         visible: visibleProductCols,
         toggle: (k) => toggleProductCol(k as ProductColKey),
       };
@@ -793,24 +955,99 @@ export default function Analytics() {
     showProfit,
     visibleDayCols,
     visibleBillCols,
-    visibleReturnCols,
     visibleProductCols,
+    visibleDetailCols,
+    visibleReturnCols,
+    visibleSalesmanSummaryCols,
+    visibleUserSummaryCols,
     visibleCompareCols,
     taxEnabled,
-    shopType,
     enablePurchases,
   ]);
 
+  const showPaymentFilter =
+    activeTab === 'bills' ||
+    activeTab === 'detail' ||
+    activeTab === 'invoice' ||
+    activeTab === 'salesmanSummary' ||
+    activeTab === 'salesmanDetail' ||
+    activeTab === 'userSummary' ||
+    activeTab === 'userDetail';
+  const showSalesmanFilter =
+    activeTab === 'bills' ||
+    activeTab === 'detail' ||
+    activeTab === 'invoice' ||
+    activeTab === 'salesmanSummary' ||
+    activeTab === 'salesmanDetail';
+  const showUserFilter =
+    activeTab === 'bills' ||
+    activeTab === 'detail' ||
+    activeTab === 'invoice' ||
+    activeTab === 'userSummary' ||
+    activeTab === 'userDetail';
+  const showCustomerFilter =
+    activeTab === 'bills' || activeTab === 'detail' || activeTab === 'invoice';
+  const showListSearch =
+    activeTab === 'bills' ||
+    activeTab === 'detail' ||
+    activeTab === 'invoice' ||
+    activeTab === 'salesmanDetail' ||
+    activeTab === 'userDetail' ||
+    activeTab === 'returns' ||
+    activeTab === 'products';
+
   const filteredBills = useMemo(() => {
     const q = listSearch.trim().toLowerCase();
-    if (!q) return periodBills;
-    return periodBills.filter(
-      (b) =>
+    const pay = new Set(showPaymentFilter ? paymentFilter : []);
+    const salesmen = new Set(showSalesmanFilter ? salesmanFilter : []);
+    const users = new Set(showUserFilter ? userFilter : []);
+    const customers = new Set(showCustomerFilter ? customerFilter : []);
+    return periodBills.filter((b) => {
+      if (pay.size && !pay.has(paymentMethodLabel(b.paymentMethod))) return false;
+      if (salesmen.size && !salesmen.has(namedOrFallback(b.salesman, 'No salesman'))) return false;
+      if (users.size && !users.has(namedOrFallback(b.createdByName, 'No user'))) return false;
+      if (customers.size && !customers.has(namedOrFallback(b.customerName, 'Walk-in'))) {
+        return false;
+      }
+      if (!q || !showListSearch) return true;
+      return (
         b.invoiceNumber.toLowerCase().includes(q) ||
         (b.customerName || '').toLowerCase().includes(q) ||
-        (b.salesman || '').toLowerCase().includes(q)
-    );
-  }, [periodBills, listSearch]);
+        (b.salesman || '').toLowerCase().includes(q) ||
+        (b.createdByName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [
+    periodBills,
+    listSearch,
+    paymentFilter,
+    salesmanFilter,
+    userFilter,
+    customerFilter,
+    activeTab,
+    showPaymentFilter,
+    showSalesmanFilter,
+    showUserFilter,
+    showCustomerFilter,
+    showListSearch,
+  ]);
+
+  const paymentOptions = useMemo(
+    () => uniqueSorted(periodBills.map((b) => paymentMethodLabel(b.paymentMethod))),
+    [periodBills]
+  );
+  const salesmanOptions = useMemo(
+    () => uniqueSorted(periodBills.map((b) => namedOrFallback(b.salesman, 'No salesman'))),
+    [periodBills]
+  );
+  const userOptions = useMemo(
+    () => uniqueSorted(periodBills.map((b) => namedOrFallback(b.createdByName, 'No user'))),
+    [periodBills]
+  );
+  const customerOptions = useMemo(
+    () => uniqueSorted(periodBills.map((b) => namedOrFallback(b.customerName, 'Walk-in'))),
+    [periodBills]
+  );
 
   const filteredReturns = useMemo(() => {
     const rows = saleReturns?.rows || [];
@@ -830,89 +1067,76 @@ export default function Analytics() {
     return topProducts.filter((p) => p.name.toLowerCase().includes(q));
   }, [topProducts, listSearch]);
 
-  const reportHtml = useMemo(() => {
+  const reportPayload = useMemo((): JsreportTablePayload | null => {
     if (activeTab === 'returns') {
-      if (!saleReturns) return '';
+      if (!saleReturns) return null;
       const rows = listSearch.trim() ? filteredReturns : saleReturns.rows;
-      if (!rows.length && !(selectedReturn?.items?.length)) return '';
-      const show = new Set(visibleReturnCols);
-      const colMeta: { key: ReturnColKey; label: string; align?: 'left' | 'right' }[] = [
-        { key: 'returnNumber', label: 'Return #' },
-        { key: 'invoiceNumber', label: 'Invoice #' },
-        { key: 'customerName', label: 'Customer' },
-        { key: 'itemCount', label: 'Lines', align: 'right' },
-        { key: 'subtotal', label: 'Subtotal', align: 'right' },
-        { key: 'discount', label: 'Discount', align: 'right' },
-        ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const }] : []),
-        { key: 'total', label: 'Total', align: 'right' },
-        { key: 'notes', label: 'Notes' },
-        { key: 'createdAt', label: 'Date' },
-        { key: 'time', label: 'Time' },
-      ];
-      return buildSimpleA4TableHtml({
+      if (!rows.length) return null;
+      const lineCols = pickReportColumns(
+        [
+          { key: 'name' as const, label: 'Item' },
+          { key: 'qty' as const, label: 'Qty', align: 'right' as const },
+          { key: 'rate' as const, label: 'Rate', align: 'right' as const },
+          { key: 'subtotal' as const, label: 'Subtotal', align: 'right' as const },
+          { key: 'discPct' as const, label: 'Disc%', align: 'right' as const },
+          { key: 'discAmt' as const, label: 'DiscAmt', align: 'right' as const },
+          { key: 'total' as const, label: 'Total', align: 'right' as const },
+        ],
+        new Set(visibleReturnCols)
+      );
+      return simpleA4ToJsreport({
         ...reportBase,
-        title: 'Sale Returns',
-        subtitle: selectedReturn
-          ? `Detail: ${selectedReturn.returnNumber}`
-          : `${saleReturns.totals.count} returns · ${formatMoney(saleReturns.totals.total)}`,
-        tableTitle: 'Returns register',
+        title: 'Sale Returns Report',
+        filters: reportAppliedFiltersLine([
+          { label: 'Search', on: showListSearch ? listSearch : '' },
+        ]),
         kpis: [
           { label: 'Returns', value: String(saleReturns.totals.count) },
           { label: 'Return value', value: formatMoney(saleReturns.totals.total) },
           { label: 'Qty returned', value: String(saleReturns.totals.qty) },
         ],
-        columns: colMeta.filter((c) => show.has(c.key)),
-        rows: rows.map((r) => ({
-          returnNumber: r.returnNumber,
-          invoiceNumber: r.invoiceNumber || '—',
-          customerName: r.customerName || '—',
-          itemCount: r.itemCount,
-          subtotal: formatAmount(r.subtotal ?? 0),
-          discount: formatAmount(r.discount ?? 0),
-          tax: formatAmount(r.tax ?? 0),
-          total: formatAmount(r.total),
-          notes: r.notes || '—',
-          createdAt: formatReportDate(r.createdAt),
-          time: formatReportTime(r.createdAt),
-        })),
-        sections:
-          selectedReturn && selectedReturn.items?.length
-            ? [
-                {
-                  title: `Line detail · ${selectedReturn.returnNumber}`,
-                  columns: [
-                    { key: 'name', label: 'Item' },
-                    { key: 'qty', label: 'Qty', align: 'right' as const },
-                    { key: 'total', label: 'Total', align: 'right' as const },
-                  ],
-                  rows: selectedReturn.items.map((it) => ({
-                    name: it.productName || '—',
-                    qty: formatAnalyticsLineQty(it),
-                    total: formatAmount(it.total ?? 0),
-                  })),
-                },
-              ]
-            : undefined,
+        columns: [],
+        rows: [],
+        sections: rows.map((r) => {
+          const lines = mapSaleDetailLines(r.items || [], formatAmount);
+          return {
+            ...reportSectionHeading(r.returnNumber, [
+              r.invoiceNumber ? `Inv ${r.invoiceNumber}` : null,
+              r.customerName || '—',
+              formatReportDateTime(r.createdAt),
+            ]),
+            columns: lineCols,
+            rows: lines.rows,
+            totalsRow: lines.totalsRow,
+          };
+        }),
       });
     }
 
     if (activeTab === 'compare') {
-      if (!enablePurchases || !compare?.days.length) return '';
+      if (!enablePurchases || !compare?.days.length) return null;
       const show = new Set(visibleCompareCols);
       const colMeta: { key: CompareColKey; label: string; align?: 'left' | 'right' }[] = [
-        { key: 'day', label: 'Date' },
-        { key: 'sales', label: 'Sales', align: 'right' },
+        reportDateColMetaLeft('day'),
+        { key: 'sales', label: 'Sale amt', align: 'right' },
         { key: 'discounts', label: 'Discount', align: 'right' },
         { key: 'saleReturns', label: 'Sale ret.', align: 'right' },
-        { key: 'netSales', label: 'Net sales', align: 'right' },
-        { key: 'purchases', label: 'Purchases', align: 'right' },
+        { key: 'netSales', label: 'Net sale', align: 'right' },
+        { key: 'purchases', label: 'Pur. amt', align: 'right' },
         { key: 'purchaseReturns', label: 'Pur. ret.', align: 'right' },
         { key: 'netPurchases', label: 'Net purch.', align: 'right' },
       ];
-      return buildSimpleA4TableHtml({
+      const days = compare.days;
+      const salesSum = days.reduce((s, d) => s + (Number(d.sales) || 0), 0);
+      const discountsSum = days.reduce((s, d) => s + (Number(d.discounts) || 0), 0);
+      const saleReturnsSum = days.reduce((s, d) => s + (Number(d.saleReturns) || 0), 0);
+      const netSalesSum = days.reduce((s, d) => s + (Number(d.netSales) || 0), 0);
+      const purchasesSum = days.reduce((s, d) => s + (Number(d.purchases) || 0), 0);
+      const purchaseReturnsSum = days.reduce((s, d) => s + (Number(d.purchaseReturns) || 0), 0);
+      const netPurchasesSum = days.reduce((s, d) => s + (Number(d.netPurchases) || 0), 0);
+      return simpleA4ToJsreport({
         ...reportBase,
-        title: 'Sale vs Purchase',
-        tableTitle: 'Daily movement',
+        title: 'Sale / Purchase Summary Report',
         kpis: [
           { label: 'Net sales', value: formatMoney(compare.summary.netSales) },
           { label: 'Discounts', value: formatMoney(compare.summary.discountsTotal || 0) },
@@ -923,7 +1147,7 @@ export default function Analytics() {
           },
         ],
         columns: colMeta.filter((c) => show.has(c.key)),
-        rows: [...compare.days].reverse().map((d) => ({
+        rows: [...days].reverse().map((d) => ({
           day: formatReportDate(d.day),
           sales: formatAmount(d.sales),
           discounts: formatAmount(d.discounts || 0),
@@ -933,119 +1157,454 @@ export default function Analytics() {
           purchaseReturns: formatAmount(d.purchaseReturns),
           netPurchases: formatAmount(d.netPurchases),
         })),
+        totalsRow: {
+          day: 'Total',
+          sales: formatAmount(salesSum),
+          discounts: formatAmount(discountsSum),
+          saleReturns: formatAmount(saleReturnsSum),
+          netSales: formatAmount(netSalesSum),
+          purchases: formatAmount(purchasesSum),
+          purchaseReturns: formatAmount(purchaseReturnsSum),
+          netPurchases: formatAmount(netPurchasesSum),
+        },
       });
     }
 
     if (activeTab === 'products') {
-      if (!filteredProducts.length) return '';
+      if (!filteredProducts.length) return null;
       const revTotal = filteredProducts.reduce((s, p) => s + (Number(p.revenue) || 0), 0);
       const show = new Set(visibleProductCols);
       const colMeta: { key: ProductColKey; label: string; align?: 'left' | 'right' }[] = [
-        { key: 'rank', label: '#', align: 'right' },
-        { key: 'name', label: shopType === 'pharmacy' ? 'Medicine' : 'Item' },
+        { key: 'name', label: 'Item' },
         { key: 'qty', label: 'Qty', align: 'right' },
         { key: 'revenue', label: 'Sales', align: 'right' },
       ];
-      return buildSimpleA4TableHtml({
+      return simpleA4ToJsreport({
         ...reportBase,
-        title: 'Top Items',
+        title: 'Product Wise Report',
         tableTitle: 'Ranked by sales amount',
         kpis: [
           { label: 'Items listed', value: String(filteredProducts.length) },
           { label: 'Sales amount', value: formatMoney(revTotal) },
         ],
-        columns: colMeta.filter((c) => show.has(c.key)),
-        rows: filteredProducts.map((p, i) => ({
-          rank: i + 1,
-          name: p.name,
-          qty: formatTopProductQty(p),
-          revenue: formatAmount(p.revenue),
-        })),
+        columns: pickReportColumns(colMeta, show),
+        rows: withReportSerial(
+          filteredProducts.map((p) => ({
+            name: p.name,
+            qty: formatTopProductQty(p),
+            revenue: formatAmount(p.revenue),
+          }))
+        ),
+        totalsRow: {
+          sn: '',
+          name: 'Total',
+          qty: '',
+          revenue: formatAmount(revTotal),
+        },
         footerNote: 'For cost and margin by item, open Item Profit.',
       });
     }
 
-    if (activeTab === 'bills') {
-      if (!data) return '';
-      const rows = listSearch.trim() ? filteredBills : periodBills;
-      if (!rows.length && !(selectedBill?.items?.length)) return '';
-      const show = new Set(visibleBillCols);
-      const colMeta: { key: BillColKey; label: string; align?: 'left' | 'right' }[] = [
+    const billFamily =
+      activeTab === 'bills' ||
+      activeTab === 'detail' ||
+      activeTab === 'invoice' ||
+      activeTab === 'salesmanSummary' ||
+      activeTab === 'salesmanDetail' ||
+      activeTab === 'userSummary' ||
+      activeTab === 'userDetail';
+    if (billFamily) {
+      if (!data) return null;
+      const invoiceRows = filteredBills;
+      const periodReturnRows = saleReturns?.rows || [];
+      if (!invoiceRows.length && !(activeTab === 'bills' && periodReturnRows.length)) return null;
+      const returnAmountByInvoice = new Map<string, number>();
+      for (const r of periodReturnRows) {
+        const key = (r.invoiceNumber || '').trim().toLowerCase();
+        if (!key) continue;
+        returnAmountByInvoice.set(key, (returnAmountByInvoice.get(key) || 0) + (Number(r.total) || 0));
+      }
+      const billReturnAmount = (inv: AnalyticsBill) =>
+        returnAmountByInvoice.get((inv.invoiceNumber || '').trim().toLowerCase()) || 0;
+      const showBills = new Set(visibleBillCols);
+      const billColMeta: { key: BillColKey; label: string; align?: 'left' | 'right' }[] = [
         { key: 'invoiceNumber', label: 'Invoice #' },
-        { key: 'date', label: 'Date' },
-        { key: 'time', label: 'Time' },
         { key: 'customerName', label: 'Customer' },
         { key: 'salesman', label: 'Salesman' },
+        { key: 'createdByName', label: 'User' },
         { key: 'paymentMethod', label: 'Payment' },
         { key: 'itemCount', label: 'Lines', align: 'right' },
         { key: 'subtotal', label: 'Subtotal', align: 'right' },
         { key: 'discount', label: 'Discount', align: 'right' },
         ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const }] : []),
-        { key: 'total', label: 'Total', align: 'right' },
         ...(showProfit ? [{ key: 'profit' as const, label: 'GP', align: 'right' as const }] : []),
+        { key: 'returnAmount', label: 'Returns', align: 'right' },
         { key: 'creditAmount', label: 'Credit', align: 'right' },
         { key: 'notes', label: 'Notes' },
+        reportDateColMeta(),
+        reportDateTimeColMeta(),
+        { key: 'total', label: 'Total', align: 'right' },
       ];
-      return buildSimpleA4TableHtml({
+      const mapBill = (inv: AnalyticsBill) => ({
+        invoiceNumber: inv.invoiceNumber,
+        ...reportTimestampCells(inv.createdAt),
+        customerName: inv.customerName || '—',
+        salesman: inv.salesman?.trim() || '—',
+        createdByName: inv.createdByName?.trim() || 'No user',
+        paymentMethod: paymentMethodLabel(inv.paymentMethod),
+        itemCount: inv.itemCount,
+        subtotal: formatAmount(inv.subtotal ?? 0),
+        discount: formatAmount(inv.discount ?? 0),
+        tax: formatAmount(inv.tax ?? 0),
+        total: formatAmount(inv.total),
+        profit: inv.profit != null ? formatAmount(inv.profit) : '—',
+        returnAmount: formatAmount(billReturnAmount(inv)),
+        creditAmount: formatAmount(inv.creditAmount ?? 0),
+        notes: inv.notes?.trim() || '—',
+      });
+      const billTotals = (list: AnalyticsBill[]) => {
+        const linesSum = list.reduce((s, b) => s + (Number(b.itemCount) || 0), 0);
+        const subtotalSum = list.reduce((s, b) => s + (Number(b.subtotal) || 0), 0);
+        const discountSum = list.reduce((s, b) => s + (Number(b.discount) || 0), 0);
+        const taxSum = list.reduce((s, b) => s + (Number(b.tax) || 0), 0);
+        const totalSum = list.reduce((s, b) => s + (Number(b.total) || 0), 0);
+        const profitSum = list.reduce((s, b) => s + (Number(b.profit) || 0), 0);
+        const returnSum = list.reduce((s, b) => s + billReturnAmount(b), 0);
+        const creditSum = list.reduce((s, b) => s + (Number(b.creditAmount) || 0), 0);
+        const hasProfitVals = list.some((b) => b.profit != null);
+        return {
+          sn: '',
+          invoiceNumber: 'Total',
+          customerName: '',
+          salesman: '',
+          createdByName: '',
+          paymentMethod: '',
+          itemCount: linesSum,
+          subtotal: formatAmount(subtotalSum),
+          discount: formatAmount(discountSum),
+          tax: formatAmount(taxSum),
+          total: formatAmount(totalSum),
+          profit: showProfit && hasProfitVals ? formatAmount(profitSum) : '',
+          returnAmount: formatAmount(returnSum),
+          creditAmount: formatAmount(creditSum),
+          notes: '',
+          date: '',
+          dateTime: '',
+        };
+      };
+      const filterLine = reportAppliedFiltersLine([
+        { label: 'Payment', on: showPaymentFilter ? paymentFilter : [] },
+        { label: 'Salesman', on: showSalesmanFilter ? salesmanFilter : [] },
+        { label: 'User', on: showUserFilter ? userFilter : [] },
+        { label: 'Customer', on: showCustomerFilter ? customerFilter : [] },
+        { label: 'Search', on: showListSearch ? listSearch : '' },
+      ]);
+      const listedTotal = invoiceRows.reduce((s, b) => s + (Number(b.total) || 0), 0);
+
+      const listedReturnTotal = invoiceRows.reduce((s, b) => s + billReturnAmount(b), 0);
+      const returnsKpi =
+        listedReturnTotal > 0.001
+          ? [{ label: 'Returns', value: formatMoney(listedReturnTotal) }]
+          : [];
+
+      const lineColMeta: { key: DetailColKey; label: string; align?: 'left' | 'right' }[] = [
+        { key: 'name', label: 'Item' },
+        { key: 'qty', label: 'Qty', align: 'right' },
+        { key: 'rate', label: 'Rate', align: 'right' },
+        { key: 'subtotal', label: 'Subtotal', align: 'right' },
+        { key: 'discPct', label: 'Disc%', align: 'right' },
+        { key: 'discAmt', label: 'DiscAmt', align: 'right' },
+        { key: 'total', label: 'Total', align: 'right' },
+        { key: 'returnAmount', label: 'Returns', align: 'right' },
+      ];
+      const invoiceItemSections = (bills: AnalyticsBill[]) => {
+        const lineCols = pickReportColumns(lineColMeta, new Set(visibleDetailCols));
+        return bills.map((b) => {
+          const ret = billReturnAmount(b);
+          const lines = mapSaleDetailLines(b.items || [], formatAmount, ret);
+          return {
+            ...reportSectionHeading(b.invoiceNumber, [
+              b.customerName || '—',
+              paymentMethodLabel(b.paymentMethod),
+              b.createdByName?.trim() ? `Entered by ${b.createdByName.trim()}` : null,
+              ret > 0.001 ? `Returns ${formatAmount(ret)}` : null,
+              formatReportDateTime(b.createdAt),
+            ]),
+            columns: lineCols,
+            rows: lines.rows,
+            totalsRow: lines.totalsRow,
+          };
+        });
+      };
+
+      if (activeTab === 'detail') {
+        if (!invoiceRows.some((b) => (b.items || []).length)) return null;
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'Sale Detail Report',
+          filters: filterLine,
+          kpis: [
+            { label: 'Bills', value: String(invoiceRows.length) },
+            { label: 'Listed total', value: formatMoney(listedTotal) },
+            ...returnsKpi,
+          ],
+          columns: [],
+          rows: [],
+          sections: invoiceItemSections(invoiceRows),
+        });
+      }
+
+      if (activeTab === 'invoice') {
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'Invoice Wise Report',
+          filters: filterLine,
+          kpis: [
+            { label: 'Invoices', value: String(invoiceRows.length) },
+            { label: 'Total', value: formatMoney(listedTotal) },
+            ...returnsKpi,
+          ],
+          columns: [],
+          rows: [],
+          sections: invoiceItemSections(invoiceRows),
+        });
+      }
+
+      if (activeTab === 'salesmanSummary') {
+        const show = new Set(visibleSalesmanSummaryCols);
+        const map = new Map<string, { bills: number; total: number; returnAmount: number }>();
+        for (const b of invoiceRows) {
+          const key = (b.salesman || '').trim() || 'No salesman';
+          const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0 };
+          prev.bills += 1;
+          prev.total += Number(b.total) || 0;
+          prev.returnAmount += billReturnAmount(b);
+          map.set(key, prev);
+        }
+        const rows = Array.from(map.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([salesman, v]) => ({
+            salesman,
+            bills: v.bills,
+            returnAmount: formatAmount(v.returnAmount),
+            total: formatAmount(v.total),
+            _total: v.total,
+            _bills: v.bills,
+            _returnAmount: v.returnAmount,
+          }));
+        const billsSum = rows.reduce((s, r) => s + r._bills, 0);
+        const totalSum = rows.reduce((s, r) => s + r._total, 0);
+        const returnSum = rows.reduce((s, r) => s + r._returnAmount, 0);
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'Salesman Wise Summary Report',
+          filters: filterLine,
+          kpis: [
+            { label: 'Salesmen', value: String(rows.length) },
+            { label: 'Bills', value: String(billsSum) },
+            ...returnsKpi,
+            { label: 'Total', value: formatMoney(totalSum) },
+          ],
+          columns: pickReportColumns(
+            [
+              { key: 'salesman' as const, label: 'Salesman' },
+              { key: 'bills' as const, label: 'Bills', align: 'right' as const },
+              { key: 'returnAmount' as const, label: 'Returns', align: 'right' as const },
+              { key: 'total' as const, label: 'Total', align: 'right' as const },
+            ],
+            show
+          ),
+          rows: withReportSerial(
+            rows.map(({ _total, _bills, _returnAmount, ...row }) => row)
+          ),
+          totalsRow: {
+            sn: '',
+            salesman: 'Total',
+            bills: billsSum,
+            returnAmount: formatAmount(returnSum),
+            total: formatAmount(totalSum),
+          },
+        });
+      }
+
+      const billCols = pickReportColumns(billColMeta, showBills, (c) => {
+        if (activeTab === 'salesmanDetail' && c.key === 'salesman') return false;
+        if (activeTab === 'userDetail' && c.key === 'createdByName') return false;
+        return true;
+      });
+
+      if (activeTab === 'userSummary') {
+        const show = new Set(visibleUserSummaryCols);
+        const map = new Map<string, { bills: number; total: number; returnAmount: number }>();
+        for (const b of invoiceRows) {
+          const key = (b.createdByName || '').trim() || 'No user';
+          const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0 };
+          prev.bills += 1;
+          prev.total += Number(b.total) || 0;
+          prev.returnAmount += billReturnAmount(b);
+          map.set(key, prev);
+        }
+        const rows = Array.from(map.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([user, v]) => ({
+            user,
+            bills: v.bills,
+            returnAmount: formatAmount(v.returnAmount),
+            total: formatAmount(v.total),
+            _total: v.total,
+            _bills: v.bills,
+            _returnAmount: v.returnAmount,
+          }));
+        const billsSum = rows.reduce((s, r) => s + r._bills, 0);
+        const totalSum = rows.reduce((s, r) => s + r._total, 0);
+        const returnSum = rows.reduce((s, r) => s + r._returnAmount, 0);
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'User Wise Summary Report',
+          filters: filterLine,
+          kpis: [
+            { label: 'Users', value: String(rows.length) },
+            { label: 'Bills', value: String(billsSum) },
+            ...returnsKpi,
+            { label: 'Total', value: formatMoney(totalSum) },
+          ],
+          columns: pickReportColumns(
+            [
+              { key: 'user' as const, label: 'User' },
+              { key: 'bills' as const, label: 'Bills', align: 'right' as const },
+              { key: 'returnAmount' as const, label: 'Returns', align: 'right' as const },
+              { key: 'total' as const, label: 'Total', align: 'right' as const },
+            ],
+            show
+          ),
+          rows: withReportSerial(
+            rows.map(({ _total, _bills, _returnAmount, ...row }) => row)
+          ),
+          totalsRow: {
+            sn: '',
+            user: 'Total',
+            bills: billsSum,
+            returnAmount: formatAmount(returnSum),
+            total: formatAmount(totalSum),
+          },
+        });
+      }
+
+      if (activeTab === 'userDetail') {
+        const map = new Map<string, AnalyticsBill[]>();
+        for (const b of invoiceRows) {
+          const key = (b.createdByName || '').trim() || 'No user';
+          const list = map.get(key);
+          if (list) list.push(b);
+          else map.set(key, [b]);
+        }
+        const grouped = Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'User Wise Detail Report',
+          filters: filterLine,
+          kpis: [
+            { label: 'Bills listed', value: String(invoiceRows.length) },
+            { label: 'Listed total', value: formatMoney(listedTotal) },
+            ...returnsKpi,
+          ],
+          columns: [],
+          rows: [],
+          sections: grouped.map(([title, list]) => ({
+            ...reportSectionHeading(title),
+            columns: billCols,
+            rows: withReportSerial(list.map(mapBill)),
+            totalsRow: billTotals(list),
+          })),
+        });
+      }
+
+      if (activeTab === 'salesmanDetail') {
+        const map = new Map<string, AnalyticsBill[]>();
+        for (const b of invoiceRows) {
+          const key = (b.salesman || '').trim() || 'No salesman';
+          const list = map.get(key);
+          if (list) list.push(b);
+          else map.set(key, [b]);
+        }
+        const grouped = Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'Salesman Wise Detail Report',
+          filters: filterLine,
+          kpis: [
+            { label: 'Bills listed', value: String(invoiceRows.length) },
+            { label: 'Listed total', value: formatMoney(listedTotal) },
+            ...returnsKpi,
+          ],
+          columns: [],
+          rows: [],
+          sections: grouped.map(([title, list]) => ({
+            ...reportSectionHeading(title),
+            columns: billCols,
+            rows: withReportSerial(list.map(mapBill)),
+            totalsRow: billTotals(list),
+          })),
+        });
+      }
+
+      const listedInvoiceKeys = new Set(
+        invoiceRows.map((b) => (b.invoiceNumber || '').trim().toLowerCase()).filter(Boolean)
+      );
+      const orphanReturns = periodReturnRows.filter((r) => {
+        const key = (r.invoiceNumber || '').trim().toLowerCase();
+        return !key || !listedInvoiceKeys.has(key);
+      });
+      const summaryReturnTotal =
+        invoiceRows.reduce((s, b) => s + billReturnAmount(b), 0) +
+        orphanReturns.reduce((s, r) => s + (Number(r.total) || 0), 0);
+
+      return simpleA4ToJsreport({
         ...reportBase,
-        title: 'Sales Bills',
-        subtitle: data.billsTruncated
-          ? `Showing ${periodBills.length} of ${data.billsTotal ?? periodBills.length} bills (period totals use full set)`
-          : selectedBill
-            ? `Detail: ${selectedBill.invoiceNumber}`
-            : undefined,
-        tableTitle: 'Invoice register',
+        title: 'Sale Summary Report',
+        filters: filterLine,
         kpis: [
-          { label: 'Bills listed', value: String(rows.length) },
+          { label: 'Bills listed', value: String(invoiceRows.length) },
+          { label: 'Listed total', value: formatMoney(listedTotal) },
           {
-            label: 'Listed total',
-            value: formatMoney(rows.reduce((s, b) => s + (Number(b.total) || 0), 0)),
+            label: 'Returns',
+            value: formatMoney(metrics.totalRefunds),
+            hint: `${metrics.totalReturns} return(s)`,
           },
           { label: 'Period net', value: formatMoney(metrics.totalRevenue) },
         ],
-        columns: colMeta.filter((c) => show.has(c.key)),
-        rows: rows.map((inv) => ({
-          invoiceNumber: inv.invoiceNumber,
-          date: formatReportDate(inv.createdAt),
-          time: formatReportTime(inv.createdAt),
-          customerName: inv.customerName || '—',
-          salesman: inv.salesman?.trim() || '—',
-          paymentMethod: paymentMethodLabel(inv.paymentMethod),
-          itemCount: inv.itemCount,
-          subtotal: formatAmount(inv.subtotal ?? 0),
-          discount: formatAmount(inv.discount ?? 0),
-          tax: formatAmount(inv.tax ?? 0),
-          total: formatAmount(inv.total),
-          profit: inv.profit != null ? formatAmount(inv.profit) : '—',
-          creditAmount: formatAmount(inv.creditAmount ?? 0),
-          notes: inv.notes?.trim() || '—',
-        })),
-        sections:
-          selectedBill && selectedBill.items?.length
-            ? [
-                {
-                  title: `Line detail · ${selectedBill.invoiceNumber}${
-                    selectedBill.salesman?.trim() ? ` · ${selectedBill.salesman.trim()}` : ''
-                  }`,
-                  columns: [
-                    { key: 'name', label: 'Item' },
-                    { key: 'qty', label: 'Qty', align: 'right' as const },
-                    { key: 'total', label: 'Total', align: 'right' as const },
-                  ],
-                  rows: selectedBill.items.map((it) => ({
-                    name: it.productName || '—',
-                    qty: formatAnalyticsLineQty(it),
-                    total: formatAmount(it.total),
-                  })),
-                },
-              ]
-            : undefined,
+        columns: billCols,
+        rows: withReportSerial([
+          ...invoiceRows.map(mapBill),
+          ...orphanReturns.map((r) => ({
+            invoiceNumber: r.invoiceNumber || r.returnNumber,
+            customerName: r.customerName || '—',
+            salesman: '—',
+            createdByName: '—',
+            paymentMethod: 'Return',
+            itemCount: r.itemCount,
+            subtotal: '',
+            discount: '',
+            tax: '',
+            total: '',
+            profit: '',
+            returnAmount: formatAmount(r.total),
+            creditAmount: '',
+            notes: r.returnNumber,
+            ...reportTimestampCells(r.createdAt),
+          })),
+        ]),
+        totalsRow: {
+          ...billTotals(invoiceRows),
+          returnAmount: formatAmount(summaryReturnTotal),
+        },
       });
     }
 
-    // Day-wise (default)
+    // Day-wise
+    if (activeTab !== 'trend') return null;
     const trend = data?.trend ?? [];
-    if (!trend.length) return '';
+    if (!trend.length) return null;
     const dayRows = [...trend].reverse();
     const show = new Set(visibleDayCols);
 
@@ -1093,12 +1652,11 @@ export default function Analytics() {
       label: string;
       align?: 'left' | 'right';
     }[] = [
-      { key: 'date', label: 'Date' },
+      reportDateColMetaLeft(),
       { key: 'transactions', label: 'Bills', align: 'right' },
       { key: 'returns', label: 'Ret. #', align: 'right' },
       { key: 'returnAmount', label: 'Returns', align: 'right' },
       { key: 'gross', label: 'Gross', align: 'right' },
-      { key: 'revenue', label: 'Net Sales', align: 'right' },
       { key: 'avgBill', label: 'Avg bill', align: 'right' },
       ...(showProfit
         ? [
@@ -1106,12 +1664,17 @@ export default function Analytics() {
             { key: 'margin' as const, label: 'Margin %', align: 'right' as const },
           ]
         : []),
+      { key: 'revenue', label: 'Net Sales', align: 'right' },
     ];
     const columns = colMeta.filter((c) => show.has(c.key));
+    const tableRows = enriched.map(
+      ({ _gross: _g, _returnAmount: _ra, _revenue: _rv, _profit: _p, _avgBill: _ab, ...row }) =>
+        row
+    );
 
-    return buildSimpleA4TableHtml({
+    return simpleA4ToJsreport({
       ...reportBase,
-      title: 'Sales Report',
+      title: 'Day-wise Sales Report',
       subtitle: `Avg bill ${formatMoney(metrics.avgTransactionValue)} · Net items ${
         metrics.itemsSold - metrics.itemsReturned
       }`,
@@ -1145,7 +1708,7 @@ export default function Analytics() {
             ]),
       ],
       columns,
-      rows: enriched,
+      rows: tableRows,
       totalsRow: {
         date: 'Total',
         transactions: billsSum,
@@ -1162,43 +1725,49 @@ export default function Analytics() {
     activeTab,
     saleReturns,
     filteredReturns,
-    selectedReturn,
     reportBase,
     formatMoney,
     formatAmount,
     enablePurchases,
     compare,
     filteredProducts,
-    shopType,
     data,
     listSearch,
     filteredBills,
     periodBills,
-    selectedBill,
     metrics,
     showProfit,
     vsPriorHint,
     visibleDayCols,
     visibleBillCols,
-    visibleReturnCols,
     visibleProductCols,
+    visibleDetailCols,
+    visibleReturnCols,
+    visibleSalesmanSummaryCols,
+    visibleUserSummaryCols,
     visibleCompareCols,
     taxEnabled,
+    paymentFilter,
+    salesmanFilter,
+    userFilter,
+    customerFilter,
   ]);
+
+  const { html: reportHtml, loading: reportRenderLoading } = useJsreportHtml(
+    reportPayload,
+    pageOrientation
+  );
 
   const printReport = useCallback(() => {
     if (!reportHtml) return;
     const fallback =
-      activeTab === 'returns'
-        ? 'Sale Returns Report'
-        : activeTab === 'compare'
-          ? 'Sale vs Purchase'
-          : activeTab === 'products'
-            ? 'Top Items'
-            : activeTab === 'bills'
-              ? 'Sales Bill List'
-              : 'Sales Report';
-    const ok = openPrintDocument(reportHtml, titleFromPrintHtml(reportHtml, fallback));
+      SALES_REPORTS.find((r) => r.id === activeTab)?.label
+        ? `${SALES_REPORTS.find((r) => r.id === activeTab)!.label} Report`
+        : 'Sales Report';
+    const ok = openPrintDocument(
+      htmlFromPreview(previewRef.current, reportHtml),
+      titleFromPrintHtml(reportHtml, fallback)
+    );
     if (!ok) {
       toast({
         title: 'Print blocked',
@@ -1209,31 +1778,134 @@ export default function Analytics() {
   }, [reportHtml, activeTab, toast]);
 
   const exportCsv = useCallback(() => {
-    if (activeTab === 'bills') {
+    const returnByInvoice = new Map<string, number>();
+    for (const r of saleReturns?.rows || []) {
+      const key = (r.invoiceNumber || '').trim().toLowerCase();
+      if (!key) continue;
+      returnByInvoice.set(key, (returnByInvoice.get(key) || 0) + (Number(r.total) || 0));
+    }
+    const retAmt = (inv: AnalyticsBill) =>
+      returnByInvoice.get((inv.invoiceNumber || '').trim().toLowerCase()) || 0;
+
+    if (activeTab === 'bills' || activeTab === 'salesmanDetail' || activeTab === 'userDetail') {
       const n = downloadCsv(
-        `sales-bills-${todayCsvStamp()}.csv`,
+        `sales-${activeTab}-${todayCsvStamp()}.csv`,
         [
           { key: 'invoiceNumber', label: 'Invoice #' },
           { key: 'date', label: 'Date' },
           { key: 'customer', label: 'Customer' },
-          { key: 'total', label: 'Total' },
+          { key: 'salesman', label: 'Salesman' },
+          { key: 'user', label: 'User' },
+          { key: 'payment', label: 'Payment' },
           { key: 'items', label: 'Lines' },
+          { key: 'total', label: 'Total' },
+          { key: 'returnAmount', label: 'Returns' },
         ],
-        periodBills.map((inv) => ({
+        filteredBills.map((inv) => ({
           invoiceNumber: inv.invoiceNumber,
           date: formatFullDate(inv.createdAt, true),
           customer: inv.customerName || '',
-          total: inv.total,
+          salesman: inv.salesman || '',
+          user: inv.createdByName || '',
+          payment: paymentMethodLabel(inv.paymentMethod),
           items: inv.itemCount,
+          total: inv.total,
+          returnAmount: retAmt(inv),
         }))
       );
-      toast({
-        title: 'CSV exported',
-        description: data?.billsTruncated
-          ? `${n} bill(s) — list capped at ${data.billLimit}, some bills not included`
-          : `${n} bill(s)`,
-        variant: data?.billsTruncated ? 'destructive' : undefined,
-      });
+      toast({ title: 'CSV exported', description: `${n} bill(s)` });
+      return;
+    }
+    if (activeTab === 'detail' || activeTab === 'invoice') {
+      const flat: Record<string, string | number>[] = [];
+      for (const b of filteredBills) {
+        for (const it of b.items || []) {
+          flat.push({
+            invoiceNumber: b.invoiceNumber,
+            date: formatFullDate(b.createdAt, true),
+            customer: b.customerName || '',
+            item: it.productName || '',
+            qty: it.quantity ?? '',
+            rate: it.sellingPrice ?? '',
+            total: it.total ?? '',
+            returnAmount: '',
+          });
+        }
+        const ra = retAmt(b);
+        if (ra > 0.001) {
+          flat.push({
+            invoiceNumber: b.invoiceNumber,
+            date: formatFullDate(b.createdAt, true),
+            customer: b.customerName || '',
+            item: 'Returns',
+            qty: '',
+            rate: '',
+            total: '',
+            returnAmount: ra,
+          });
+        }
+      }
+      const n = downloadCsv(
+        `sales-${activeTab}-lines-${todayCsvStamp()}.csv`,
+        [
+          { key: 'invoiceNumber', label: 'Invoice #' },
+          { key: 'date', label: 'Date' },
+          { key: 'customer', label: 'Customer' },
+          { key: 'item', label: 'Item' },
+          { key: 'qty', label: 'Qty' },
+          { key: 'rate', label: 'Rate' },
+          { key: 'total', label: 'Total' },
+          { key: 'returnAmount', label: 'Returns' },
+        ],
+        flat
+      );
+      toast({ title: 'CSV exported', description: `${n} row(s)` });
+      return;
+    }
+    if (activeTab === 'salesmanSummary') {
+      const map = new Map<string, { bills: number; total: number; returnAmount: number }>();
+      for (const b of filteredBills) {
+        const key = (b.salesman || '').trim() || 'No salesman';
+        const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0 };
+        prev.bills += 1;
+        prev.total += Number(b.total) || 0;
+        prev.returnAmount += retAmt(b);
+        map.set(key, prev);
+      }
+      const n = downloadCsv(
+        `sales-salesman-summary-${todayCsvStamp()}.csv`,
+        [
+          { key: 'salesman', label: 'Salesman' },
+          { key: 'bills', label: 'Bills' },
+          { key: 'returnAmount', label: 'Returns' },
+          { key: 'total', label: 'Total' },
+        ],
+        Array.from(map.entries()).map(([salesman, v]) => ({ salesman, ...v }))
+      );
+      toast({ title: 'CSV exported', description: `${n} row(s)` });
+      return;
+    }
+    if (activeTab === 'userSummary') {
+      const map = new Map<string, { bills: number; total: number; returnAmount: number }>();
+      for (const b of filteredBills) {
+        const key = (b.createdByName || '').trim() || 'No user';
+        const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0 };
+        prev.bills += 1;
+        prev.total += Number(b.total) || 0;
+        prev.returnAmount += retAmt(b);
+        map.set(key, prev);
+      }
+      const n = downloadCsv(
+        `sales-user-summary-${todayCsvStamp()}.csv`,
+        [
+          { key: 'user', label: 'User' },
+          { key: 'bills', label: 'Bills' },
+          { key: 'returnAmount', label: 'Returns' },
+          { key: 'total', label: 'Total' },
+        ],
+        Array.from(map.entries()).map(([user, v]) => ({ user, ...v }))
+      );
+      toast({ title: 'CSV exported', description: `${n} row(s)` });
       return;
     }
     if (activeTab === 'products') {
@@ -1244,7 +1916,7 @@ export default function Analytics() {
           { key: 'qty', label: 'Qty' },
           { key: 'revenue', label: 'Revenue' },
         ],
-        topProducts.map((p) => ({
+        filteredProducts.map((p) => ({
           name: p.name,
           qty: formatTopProductQty(p),
           revenue: p.revenue,
@@ -1254,6 +1926,7 @@ export default function Analytics() {
       return;
     }
     if (activeTab === 'returns' && saleReturns) {
+      const rows = listSearch.trim() ? filteredReturns : saleReturns.rows;
       const n = downloadCsv(
         `sale-returns-${todayCsvStamp()}.csv`,
         [
@@ -1263,7 +1936,7 @@ export default function Analytics() {
           { key: 'date', label: 'Date' },
           { key: 'total', label: 'Total' },
         ],
-        saleReturns.rows.map((r) => ({
+        rows.map((r) => ({
           returnNumber: r.returnNumber,
           invoiceNumber: r.invoiceNumber || '',
           customer: r.customerName || '',
@@ -1301,6 +1974,7 @@ export default function Analytics() {
       toast({ title: 'CSV exported', description: `${n} day(s)` });
       return;
     }
+    if (activeTab !== 'trend') return;
     const trend = data?.trend ?? [];
     const n = downloadCsv(
       `sales-trend-${todayCsvStamp()}.csv`,
@@ -1344,9 +2018,11 @@ export default function Analytics() {
     toast({ title: 'CSV exported', description: `${n} row(s)` });
   }, [
     activeTab,
-    periodBills,
+    filteredBills,
+    filteredProducts,
+    filteredReturns,
+    listSearch,
     data,
-    topProducts,
     saleReturns,
     enablePurchases,
     compare,
@@ -1357,9 +2033,17 @@ export default function Analytics() {
   const tabLoading =
     activeTab === 'returns'
       ? returnsLoading
-      : activeTab === 'compare'
-        ? compareLoading
-        : loading;
+      : activeTab === 'bills' ||
+          activeTab === 'detail' ||
+          activeTab === 'invoice' ||
+          activeTab === 'salesmanSummary' ||
+          activeTab === 'salesmanDetail' ||
+          activeTab === 'userSummary' ||
+          activeTab === 'userDetail'
+        ? loading || returnsLoading
+        : activeTab === 'compare'
+          ? compareLoading
+          : loading;
 
   const canExport =
     activeTab === 'returns'
@@ -1367,16 +2051,13 @@ export default function Analytics() {
       : activeTab === 'compare'
         ? !!compare?.days.length
         : activeTab === 'products'
-          ? topProducts.length > 0
-          : activeTab === 'bills'
-            ? periodBills.length > 0
-            : (data?.trend?.length ?? 0) > 0;
+          ? filteredProducts.length > 0
+          : activeTab === 'trend'
+            ? (data?.trend?.length ?? 0) > 0
+            : filteredBills.length > 0 ||
+              (activeTab === 'bills' && !!saleReturns?.rows.length);
 
   const nudgePreviewZoom = (dir: -1 | 1) => {
-    if (previewZoom === 'fit') {
-      setPreviewZoom(dir > 0 ? 1 : 0.75);
-      return;
-    }
     const idx = PREVIEW_ZOOM_STEPS.indexOf(previewZoom);
     const next = PREVIEW_ZOOM_STEPS[Math.min(PREVIEW_ZOOM_STEPS.length - 1, Math.max(0, idx + dir))];
     setPreviewZoom(next);
@@ -1434,92 +2115,81 @@ export default function Analytics() {
   const emptyMessage =
     activeTab === 'returns'
       ? 'No sale returns in selected period'
-      : activeTab === 'compare'
-        ? 'No activity in range'
-        : activeTab === 'products'
-          ? 'No item sales in this period'
-          : activeTab === 'bills'
-            ? 'No bills in selected period'
-            : 'No day-wise data';
+        : activeTab === 'compare'
+          ? 'No activity in range'
+          : activeTab === 'products'
+            ? 'No item sales in this period'
+            : activeTab === 'trend'
+              ? 'No day-wise data'
+              : 'No bills in selected period';
 
   return (
     <PageShell fillViewport className="flex min-h-0 flex-col gap-2">
-      <PageTitleBar
-        title="Sales Report"
-        icon={BarChart3}
-        className="pb-1.5"
-        actions={
-          <div className="flex max-w-full flex-wrap overflow-hidden rounded-md border">
-            {visibleTabs.map((t) => (
-              <Button
-                key={t.id}
-                type="button"
-                size="sm"
-                variant={activeTab === t.id ? 'default' : 'ghost'}
-                className="h-7 rounded-none px-2 text-xs"
-                onClick={() => setTab(t.id)}
-              >
-                {t.label}
-              </Button>
-            ))}
-          </div>
-        }
-      />
+      <PageTitleBar title="Sales Report" icon={BarChart3} className="pb-1.5" />
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[260px_1fr]">
+        <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[300px_1fr]">
           <aside className="flex min-h-0 flex-col overflow-hidden border-b bg-muted/15 lg:border-b-0 lg:border-r">
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="space-y-2 border-b border-border/50 p-2.5">
-                <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">Period</Label>
-                  <Select value={dateRange} onValueChange={(v) => setDateRange(v as DateRange)}>
-                    <SelectTrigger className="h-8 text-xs" aria-label="Period">
-                      <SelectValue placeholder="Period" />
+            <ReportStudioAsideHeader />
+            <ReportStudioAsideScroll>
+              <ReportStudioFilterSection>
+                <ReportFilterField label="Report">
+                  <Select value={activeTab} onValueChange={(v) => setTab(v as TabId)}>
+                    <SelectTrigger className={reportFilterInputClass}>
+                      <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="today">Today</SelectItem>
-                      <SelectItem value="week">Last 7 Days</SelectItem>
-                      <SelectItem value="month">This Month</SelectItem>
-                      <SelectItem value="custom">Custom Range</SelectItem>
+                    <SelectContent className={reportFilterSelectContentClass}>
+                      {visibleTabs.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>
+                          {t.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
-                </div>
-                {dateRange === 'custom' && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label htmlFor="salesFrom" className="text-[11px] text-muted-foreground">
-                        From
-                      </Label>
-                      <Input
-                        id="salesFrom"
-                        type="date"
-                        value={customStart}
-                        onChange={(e) => setCustomStart(e.target.value)}
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label htmlFor="salesTo" className="text-[11px] text-muted-foreground">
-                        To
-                      </Label>
-                      <Input
-                        id="salesTo"
-                        type="date"
-                        value={customEnd}
-                        onChange={(e) => setCustomEnd(e.target.value)}
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                  </div>
+                </ReportFilterField>
+                <ReportPeriodSelect
+                  idPrefix="sales"
+                  preset={period.preset}
+                  onPresetChange={period.setPreset}
+                  customStart={period.customStart}
+                  customEnd={period.customEnd}
+                  onCustomStartChange={period.setCustomStart}
+                  onCustomEndChange={period.setCustomEnd}
+                />
+                {showPaymentFilter && (
+                  <ReportMultiFilter
+                    label="Payment"
+                    options={paymentOptions}
+                    selected={paymentFilter}
+                    onChange={setPaymentFilter}
+                  />
                 )}
-                {(activeTab === 'bills' ||
-                  activeTab === 'returns' ||
-                  activeTab === 'products') && (
-                  <div className="space-y-1">
-                    <Label htmlFor="salesSearch" className="text-[11px] text-muted-foreground">
-                      Search
-                    </Label>
+                {showSalesmanFilter && (
+                  <ReportMultiFilter
+                    label="Salesman"
+                    options={salesmanOptions}
+                    selected={salesmanFilter}
+                    onChange={setSalesmanFilter}
+                  />
+                )}
+                {showUserFilter && (
+                  <ReportMultiFilter
+                    label="User"
+                    options={userOptions}
+                    selected={userFilter}
+                    onChange={setUserFilter}
+                  />
+                )}
+                {showCustomerFilter && (
+                  <ReportMultiFilter
+                    label="Customer"
+                    options={customerOptions}
+                    selected={customerFilter}
+                    onChange={setCustomerFilter}
+                  />
+                )}
+                {showListSearch && (
+                  <ReportFilterField label="Search" htmlFor="salesSearch">
                     <div className="relative">
                       <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                       <Input
@@ -1529,225 +2199,35 @@ export default function Analytics() {
                         placeholder={
                           activeTab === 'products'
                             ? 'Item name…'
-                            : activeTab === 'bills'
-                              ? 'Invoice # or customer…'
-                              : 'Return # or customer…'
+                            : activeTab === 'returns'
+                                ? 'Return # or customer…'
+                                : 'Invoice # or customer…'
                         }
-                        className="h-8 pl-7 text-xs"
+                        className={reportFilterSearchInputClass}
                       />
                     </div>
-                  </div>
+                  </ReportFilterField>
                 )}
 
-                {activeColumnPicker && (
-                  <div className="space-y-1 border-t border-border/50 pt-2">
-                    <Label className="text-[11px] text-muted-foreground">Columns</Label>
-                    <div className="grid grid-cols-2 gap-x-2 gap-y-1">
-                      {activeColumnPicker.defs.map((c) => (
-                        <label
-                          key={c.key}
-                          className={cn(
-                            'flex items-center gap-1.5 text-[11px]',
-                            c.locked ? 'opacity-70' : 'cursor-pointer'
-                          )}
-                        >
-                          <Checkbox
-                            checked={activeColumnPicker.visible.includes(c.key)}
-                            disabled={c.locked}
-                            onCheckedChange={() => activeColumnPicker.toggle(c.key)}
-                            className="h-3.5 w-3.5"
-                          />
-                          {c.label}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {(activeTab === 'bills' || activeTab === 'returns') && (
-                <>
-                  <div className="border-b border-border/50 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                    {activeTab === 'bills' ? 'Bills' : 'Returns'}
-                    {(selectedBillId || selectedReturnId) && (
-                      <button
-                        type="button"
-                        className="ml-2 normal-case font-normal tracking-normal text-muted-foreground hover:text-foreground"
-                        onClick={() => {
-                          setSelectedBillId(null);
-                          setSelectedReturnId(null);
-                        }}
-                      >
-                        Clear detail
-                      </button>
-                    )}
-                  </div>
-                  <div className="app-h-scroll min-h-0 flex-1">
-                    {tabLoading ? (
-                      <div className="flex h-20 items-center justify-center">
-                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                      </div>
-                    ) : activeTab === 'bills' ? (
-                      !filteredBills.length ? (
-                        <p className="p-3 text-center text-[11px] text-muted-foreground">{emptyMessage}.</p>
-                      ) : (
-                        <ul>
-                          {data?.billsTruncated ? (
-                            <li className="border-b border-border/40 bg-muted/30 px-2.5 py-1.5 text-[10px] text-muted-foreground">
-                              Showing {periodBills.length} of {data.billsTotal} — totals use full
-                              period.
-                            </li>
-                          ) : null}
-                          {filteredBills.map((inv) => (
-                            <li key={inv.id}>
-                              <button
-                                type="button"
-                                className={cn(
-                                  'w-full border-b border-border/40 px-2.5 py-1.5 text-left transition-colors',
-                                  selectedBillId === inv.id ? 'bg-primary/10' : 'hover:bg-muted/50'
-                                )}
-                                onClick={() =>
-                                  setSelectedBillId((prev) => (prev === inv.id ? null : inv.id))
-                                }
-                              >
-                                <div className="flex items-baseline justify-between gap-2">
-                                  <span className="truncate font-mono text-[11px] font-medium">
-                                    {inv.invoiceNumber}
-                                  </span>
-                                  <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">
-                                    {formatMoney(inv.total)}
-                                  </span>
-                                </div>
-                                <div className="truncate text-[10px] text-muted-foreground">
-                                  {inv.customerName || '—'} · {formatReportDate(inv.createdAt)} ·{' '}
-                                  {inv.itemCount} lines
-                                </div>
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )
-                    ) : !filteredReturns.length ? (
-                      <p className="p-3 text-center text-[11px] text-muted-foreground">{emptyMessage}.</p>
-                    ) : (
-                      <ul>
-                        {filteredReturns.map((r) => (
-                          <li key={r.id}>
-                            <button
-                              type="button"
-                              className={cn(
-                                'w-full border-b border-border/40 px-2.5 py-1.5 text-left transition-colors',
-                                selectedReturnId === r.id ? 'bg-primary/10' : 'hover:bg-muted/50'
-                              )}
-                              onClick={() =>
-                                setSelectedReturnId((prev) => (prev === r.id ? null : r.id))
-                              }
-                            >
-                              <div className="flex items-baseline justify-between gap-2">
-                                <span className="truncate font-mono text-[11px] font-medium">
-                                  {r.returnNumber}
-                                </span>
-                                <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">
-                                  {formatMoney(r.total)}
-                                </span>
-                              </div>
-                              <div className="truncate text-[10px] text-muted-foreground">
-                                {r.invoiceNumber || '—'} · {r.customerName || '—'} ·{' '}
-                                {formatReportDate(r.createdAt)}
-                              </div>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </>
-              )}
-
-              {activeTab === 'products' && (
-                <div className="app-h-scroll min-h-0 flex-1">
-                  <div className="border-b border-border/50 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                    Top items
-                  </div>
-                  {loading ? (
-                    <div className="flex h-20 items-center justify-center">
-                      <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                    </div>
-                  ) : !filteredProducts.length ? (
-                    <p className="p-3 text-center text-[11px] text-muted-foreground">{emptyMessage}.</p>
-                  ) : (
-                    <ul>
-                      {filteredProducts.slice(0, 40).map((p, i) => (
-                        <li
-                          key={p.productId || p.name}
-                          className="flex items-baseline justify-between gap-2 border-b border-border/40 px-2.5 py-1.5 text-[11px]"
-                        >
-                          <span className="truncate">
-                            <span className="text-muted-foreground">{i + 1}. </span>
-                            {p.name}
-                          </span>
-                          <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">
-                            {formatMoney(p.revenue)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <p className="border-t border-border/50 px-2.5 py-2 text-[10px] leading-snug text-muted-foreground">
+                {activeColumnPicker ? (
+                  <ReportColumnsCollapsible
+                    defs={activeColumnPicker.defs}
+                    visible={activeColumnPicker.visible}
+                    onToggle={activeColumnPicker.toggle}
+                    open={columnsOpen}
+                    onOpenChange={setColumnsOpen}
+                  />
+                ) : null}
+                {activeTab === 'products' && (
+                  <p className="border-t border-border/50 pt-2.5 text-xs leading-snug text-muted-foreground">
                     Cost &amp; margin:{' '}
                     <Link to="/item-profit" className="underline underline-offset-2 hover:text-foreground">
                       Item Profit
                     </Link>
                   </p>
-                </div>
-              )}
-
-              {(activeTab === 'trend' || activeTab === 'compare') && lowStock.length > 0 && (
-                <div className="max-h-[35%] shrink-0 overflow-hidden border-b border-border/50">
-                  <div className="flex items-center justify-between gap-2 border-b border-border/50 px-2.5 py-1.5">
-                    <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                      Low stock · {lowStock.length}
-                    </span>
-                    <Link
-                      to="/products"
-                      className="text-[10px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                    >
-                      Products
-                    </Link>
-                  </div>
-                  <div className="app-h-scroll max-h-full">
-                    {lowStock.slice(0, 20).map((p) => {
-                      const pack = Number(p.unitsPerPack) || 0;
-                      const stockLabel =
-                        pack > 1
-                          ? formatStripTabStockDisplay(
-                              Number(p.stock) || 0,
-                              Number(p.looseQty) || 0,
-                              pack,
-                              'Pack'
-                            )
-                          : String(Number(p.stock) || 0);
-                      return (
-                        <div
-                          key={p.id}
-                          className="border-b border-border/40 px-2.5 py-1 text-[11px]"
-                        >
-                          <div className="truncate font-medium">{p.name}</div>
-                          <div className="text-[10px] text-muted-foreground">
-                            {stockLabel}
-                            {p.reorderLevel != null ? ` · reorder ${p.reorderLevel}` : ''}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {(activeTab === 'trend' || activeTab === 'compare') && (
-                <div className="app-h-scroll min-h-0 flex-1" />
-              )}
-            </div>
+                )}
+              </ReportStudioFilterSection>
+            </ReportStudioAsideScroll>
           </aside>
 
           <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-200/70 dark:bg-neutral-950/50">
@@ -1823,34 +2303,21 @@ export default function Analytics() {
                   size="sm"
                   variant="ghost"
                   className="h-7 w-7 px-0"
-                  onClick={() => setPreviewZoom('fit')}
-                  title="Fit width"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 w-7 px-0"
-                  disabled={previewZoom !== 'fit' && previewZoom <= PREVIEW_ZOOM_STEPS[0]}
+                  disabled={previewZoom <= PREVIEW_ZOOM_STEPS[0]}
                   onClick={() => nudgePreviewZoom(-1)}
                   title="Zoom out"
                 >
                   <ZoomOut className="h-3.5 w-3.5" />
                 </Button>
                 <span className="hidden min-w-[2.5rem] text-center text-[10px] tabular-nums text-muted-foreground sm:inline">
-                  {previewZoom === 'fit' ? 'Fit' : `${Math.round(previewZoom * 100)}%`}
+                  {`${Math.round(previewZoom * 100)}%`}
                 </span>
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
                   className="h-7 w-7 px-0"
-                  disabled={
-                    previewZoom !== 'fit' &&
-                    previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]
-                  }
+                  disabled={previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]}
                   onClick={() => nudgePreviewZoom(1)}
                   title="Zoom in"
                 >
@@ -1948,7 +2415,7 @@ export default function Analytics() {
             )}
 
             <div className="min-h-0 flex-1 p-3">
-              {tabLoading ? (
+              {tabLoading || reportRenderLoading ? (
                 <div className="flex h-full items-center justify-center">
                   <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                 </div>
@@ -1958,7 +2425,7 @@ export default function Analytics() {
                   html={reportHtml}
                   variant="a4"
                   orientation={pageOrientation}
-                  scale={previewZoom === 'fit' ? undefined : previewZoom}
+                  scale={previewZoom}
                   onPageInfo={setPreviewPages}
                   className="h-full min-h-0 rounded-sm bg-transparent"
                 />

@@ -231,6 +231,12 @@ async function migrationV6(prisma) {
   console.log('Migration v6: users.user_code (+ backfill 1, 2, 3…)');
 }
 
+/** Who created the purchase bill (POS login). */
+async function migrationV7(prisma) {
+  await executeRaw(prisma, 'ALTER TABLE purchases ADD COLUMN IF NOT EXISTS created_by TEXT');
+  console.log('Migration v7: purchases.created_by');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -238,6 +244,7 @@ const MIGRATIONS = {
   4: migrationV4,
   5: migrationV5,
   6: migrationV6,
+  7: migrationV7,
 };
 
 export async function runPostgresqlMigrations(prisma) {

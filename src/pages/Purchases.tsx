@@ -74,7 +74,7 @@ import { lineExclusiveTax } from '@/lib/tax';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
-import { buildSimpleA4TableHtml } from '@/lib/print';
+import { renderJsreportHtml, simpleA4ToJsreport } from '@/lib/reportJsreport';
 import { StockInsightsPanel } from '@/components/stock/StockInsightsPanel';
 import type { PurchaseSuggestion, StockInsights } from '@/lib/stockInsights';
 import { Product, Purchase, PurchaseItem, PurchaseOrder } from '@/types/pos';
@@ -88,7 +88,7 @@ import {
   sanitizeDecimalTyping,
 } from '@/lib/decimalTyping';
 import { LooseTableHead } from '@/components/UnitQtyColumnHeaders';
-import { getEditionShopFallback } from '@/lib/branding';
+import { reportShopChrome } from '@/lib/reportColumns';
 
 const HISTORY_PAGE_SIZE = 50;
 
@@ -158,7 +158,7 @@ export default function Purchases() {
   const { formatMoney, formatDate, showBatchExpiry, timezone, currency, discountMode, todayKey, subDaysFromKey, nowParts, shopType } =
     useShopLocale();
   const { dayClosed } = useDayClosedStatus();
-  const { settings: printSettings } = usePrintAssets();
+  const { settings: printSettings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -349,6 +349,7 @@ export default function Purchases() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewTitle, setPreviewTitle] = useState('Purchase');
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [productMatches, setProductMatches] = useState<Product[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -949,17 +950,26 @@ export default function Purchases() {
     }
   };
 
-  const handlePrintPurchase = (p: Purchase) => {
+  const handlePrintPurchase = async (p: Purchase) => {
     const status = (p.status || 'paid').toLowerCase();
     const paid = p.paidAmount ?? 0;
     const balance = p.balanceDue ?? Math.max(0, p.total - paid);
     const title = `Purchase ${p.purchaseNumber}`;
     setPreviewTitle(title);
-    setPreviewHtml(
-      buildSimpleA4TableHtml({
+    setPreviewOpen(true);
+    setPreviewHtml('');
+    setPreviewLoading(true);
+    try {
+      const html = await renderJsreportHtml(
+        simpleA4ToJsreport({
         title: 'Purchase Bill',
+        ...reportShopChrome(printSettings, shopType, logoUrl),
         subtitle: `${p.purchaseNumber} · ${p.supplierName} · ${formatDate(p.createdAt, 'short')} · ${status}`,
-        shopName: printSettings?.companyName || getEditionShopFallback(shopType),
+        kpis: [
+          { label: 'Total', value: formatMoney(p.total) },
+          { label: 'Paid', value: formatMoney(paid) },
+          { label: 'Balance', value: formatMoney(balance) },
+        ],
         fileStem: 'Purchase-Bill',
         fileId: p.purchaseNumber,
         timezone,
@@ -980,19 +990,33 @@ export default function Purchases() {
           tax: (Number(item.tax) || 0) > 0 ? formatMoney(item.tax) : '—',
           amt: formatMoney(item.total),
         })),
-        footerNote: `Subtotal ${formatMoney(p.subtotal)} · ${
+        footerNote: [
+          `Subtotal ${formatMoney(p.subtotal)}`,
           p.discount
             ? `${discountLabel(
                 discountMode,
                 discountPercentOfSubtotal(p.discount, p.subtotal)
-              )} ${formatMoney(p.discount)} · `
-            : ''
-        }${
-          (Number(p.tax) || 0) > 0 ? `Tax ${formatMoney(p.tax)} · ` : ''
-        }Total ${formatMoney(p.total)} · Paid ${formatMoney(paid)} · Balance ${formatMoney(balance)}${p.dueDate ? ` · Due ${formatDate(p.dueDate, 'short')}` : ''}${p.notes ? ` · ${p.notes}` : ''}`,
+              )} ${formatMoney(p.discount)}`
+            : '',
+          (Number(p.tax) || 0) > 0 ? `Tax ${formatMoney(p.tax)}` : '',
+          p.dueDate ? `Due ${formatDate(p.dueDate, 'short')}` : '',
+          p.notes || '',
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined,
       })
-    );
-    setPreviewOpen(true);
+      );
+      setPreviewHtml(html);
+    } catch (err) {
+      setPreviewOpen(false);
+      toast({
+        title: 'Preview failed',
+        description: getErrorMessage(err),
+        variant: 'destructive',
+      });
+    } finally {
+      setPreviewLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -2150,7 +2174,7 @@ export default function Purchases() {
         open={previewOpen}
         onOpenChange={setPreviewOpen}
         title={previewTitle}
-        html={previewHtml}
+        html={previewLoading ? '' : previewHtml}
       />
     </PageShell>
   );

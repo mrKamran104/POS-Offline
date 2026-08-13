@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{#if fileTitle}}{{fileTitle}}{{else}}{{title}}{{/if}}</title>
+  <style>{{{styles}}}</style>
+</head>
+<body{{#if promo}} data-promo="{{promo}}"{{/if}}>
+  <div class="rpt-doc">
+    <div class="rpt-head">
+      <div class="rpt-head-row">
+        <div class="rpt-brand">
+          {{#if logoUrl}}
+          <div class="rpt-logo-slot"><img class="rpt-logo" src="{{logoUrl}}" alt="" /></div>
+          {{/if}}
+          <div class="rpt-brand-text">
+            <div class="rpt-shop">{{shopName}}</div>
+            {{#if shopAddress}}
+            <div class="rpt-shop-address">{{shopAddress}}</div>
+            {{/if}}
+            {{#if shopPhone}}
+            <div class="rpt-shop-phone">Tel: {{shopPhone}}</div>
+            {{/if}}
+          </div>
+        </div>
+        {{#if printedAt}}
+        <div class="rpt-head-right">
+          <div class="rpt-print-label">Print Date/Time</div>
+          <div class="rpt-print-at">{{printedAt}}</div>
+        </div>
+        {{/if}}
+      </div>
+      <div class="rpt-head-doc{{#unless kpis.length}} rpt-head-doc-end{{/unless}}">
+        <div class="rpt-title">
+          {{title}}{{#if period}}<span class="rpt-period"> · {{period}}</span>{{/if}}
+        </div>
+        {{#if filters}}
+        <div class="rpt-filters"><span class="rpt-filters-label">Filters:</span> {{filters}}</div>
+        {{/if}}
+        {{#if subtitle}}
+        <div class="rpt-meta">{{subtitle}}</div>
+        {{/if}}
+      </div>
+      {{#if kpis.length}}
+      <div class="rpt-kpis">
+        {{#each kpis}}
+        <div class="rpt-kpi">
+          <span class="rpt-kpi-label">{{label}}</span>
+          <span class="rpt-kpi-value">{{value}}</span>
+          {{#if hint}}
+          <span class="rpt-kpi-hint">{{hint}}</span>
+          {{/if}}
+        </div>
+        {{/each}}
+      </div>
+      {{/if}}
+    </div>
+
+    {{#if tableTitle}}
+    <div class="rpt-section-title">{{tableTitle}}</div>
+    {{/if}}
+
+    {{#if columns.length}}
+    <table class="rpt{{#if dense}} rpt-dense{{/if}}{{#if crowded}} rpt-crowded{{/if}}{{#if headerWrap}} rpt-head-wrap{{/if}}">
+      {{#if colgroup}}{{{colgroup}}}{{/if}}
+      <thead>
+        <tr>
+          {{#each columns}}
+          <th class="col-{{kind}} c-{{align}}{{#if nowrap}} col-nowrap{{/if}}{{#if emphasis}} c-{{emphasis}}{{/if}}">{{label}}</th>
+          {{/each}}
+        </tr>
+      </thead>
+      <tbody>
+        {{#each rows}}
+        <tr>
+          {{#each ../columns}}
+          <td class="col-{{kind}} c-{{align}}{{#if nowrap}} col-nowrap{{/if}}{{#if emphasis}} c-{{emphasis}}{{/if}}">{{lookup .. key}}</td>
+          {{/each}}
+        </tr>
+        {{/each}}
+        {{#each totalsRows}}
+        <tr class="totals{{#if _start}} totals-start{{/if}}{{#if _grand}} totals-grand{{/if}}">
+          {{#each ../columns}}
+          <td class="col-{{kind}} c-{{align}}{{#if nowrap}} col-nowrap{{/if}}{{#if emphasis}} c-{{emphasis}}{{/if}}">{{lookup .. key}}</td>
+          {{/each}}
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+    {{/if}}
+
+    {{#each sections}}
+    <div class="rpt-section-title">
+      {{#if titleLead}}
+      <span class="rpt-section-id">{{titleLead}}</span>{{#if titleRest}}<span class="rpt-section-meta"> · {{titleRest}}</span>{{/if}}
+      {{else}}
+      {{title}}
+      {{/if}}
+    </div>
+    <table class="rpt{{#if dense}} rpt-dense{{/if}}{{#if crowded}} rpt-crowded{{/if}}{{#if headerWrap}} rpt-head-wrap{{/if}}">
+      {{#if colgroup}}{{{colgroup}}}{{/if}}
+      <thead>
+        <tr>
+          {{#each columns}}
+          <th class="col-{{kind}} c-{{align}}{{#if nowrap}} col-nowrap{{/if}}{{#if emphasis}} c-{{emphasis}}{{/if}}">{{label}}</th>
+          {{/each}}
+        </tr>
+      </thead>
+      <tbody>
+        {{#each rows}}
+        <tr>
+          {{#each ../columns}}
+          <td class="col-{{kind}} c-{{align}}{{#if nowrap}} col-nowrap{{/if}}{{#if emphasis}} c-{{emphasis}}{{/if}}">{{lookup .. key}}</td>
+          {{/each}}
+        </tr>
+        {{/each}}
+        {{#each totalsRows}}
+        <tr class="totals{{#if _start}} totals-start{{/if}}{{#if _grand}} totals-grand{{/if}}">
+          {{#each ../columns}}
+          <td class="col-{{kind}} c-{{align}}{{#if nowrap}} col-nowrap{{/if}}{{#if emphasis}} c-{{emphasis}}{{/if}}">{{lookup .. key}}</td>
+          {{/each}}
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+    {{/each}}
+
+    {{#if footerNote}}
+    <div class="rpt-foot">{{footerNote}}</div>
+    {{/if}}
+  </div>
+</body>
+</html>

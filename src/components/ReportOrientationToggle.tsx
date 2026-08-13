@@ -10,47 +10,31 @@ type Props = {
   className?: string;
 };
 
-/** Compact Portrait / Landscape toggle for report studio toolbars. */
+/** Single-icon Portrait ↔ Landscape toggle — shows current page shape. */
 export function ReportOrientationToggle({ value, onChange, disabled, className }: Props) {
+  const isLandscape = value === 'landscape';
+  const next: PrintPageOrientation = isLandscape ? 'portrait' : 'landscape';
+
   return (
-    <div
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      disabled={disabled}
       className={cn(
-        'inline-flex items-center overflow-hidden rounded-md border border-border/70',
+        'h-7 w-7 border border-border/70 px-0 shadow-none',
         className
       )}
-      role="group"
-      aria-label="Page orientation"
+      title={isLandscape ? 'Switch to portrait' : 'Switch to landscape'}
+      aria-label={isLandscape ? 'Switch to portrait' : 'Switch to landscape'}
+      aria-pressed={isLandscape}
+      onClick={() => onChange(next)}
     >
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        disabled={disabled}
-        className={cn(
-          'h-7 w-7 rounded-none px-0',
-          value === 'portrait' && 'bg-muted'
-        )}
-        title="Portrait"
-        aria-pressed={value === 'portrait'}
-        onClick={() => onChange('portrait')}
-      >
-        <RectangleVertical className="h-3.5 w-3.5" />
-      </Button>
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        disabled={disabled}
-        className={cn(
-          'h-7 w-7 rounded-none px-0',
-          value === 'landscape' && 'bg-muted'
-        )}
-        title="Landscape"
-        aria-pressed={value === 'landscape'}
-        onClick={() => onChange('landscape')}
-      >
-        <RectangleHorizontal className="h-3.5 w-3.5" />
-      </Button>
-    </div>
+      {isLandscape ? (
+        <RectangleHorizontal className="h-4 w-4" strokeWidth={1.75} />
+      ) : (
+        <RectangleVertical className="h-4 w-4" strokeWidth={1.75} />
+      )}
+    </Button>
   );
 }

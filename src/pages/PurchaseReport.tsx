@@ -5,8 +5,13 @@ import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { AppSelect } from '@/components/AppSelect';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Loader2,
   RefreshCw,
@@ -15,7 +20,6 @@ import {
   Printer,
   ZoomIn,
   ZoomOut,
-  Maximize2,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
@@ -29,85 +33,134 @@ import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { buildSimpleA4TableHtml, titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { simpleA4ToJsreport, type JsreportTablePayload } from '@/lib/reportJsreport';
+import { useJsreportHtml } from '@/hooks/useJsreportHtml';
 import { openPrintDocument } from '@/lib/print/utils';
 import {
   PrintPreviewFrame,
+  htmlFromPreview,
   type PrintPreviewHandle,
   type PrintPreviewPageInfo,
   type PrintPreviewFindResult,
 } from '@/components/PrintPreviewFrame';
 import { ReportOrientationToggle } from '@/components/ReportOrientationToggle';
 import { ReportPreviewPageNav } from '@/components/ReportPreviewPageNav';
+import { ReportStudioAsideHeader } from '@/components/ReportStudioAsideHeader';
+import {
+  ReportStudioAsideScroll,
+  ReportStudioFilterSection,
+  ReportFilterField,
+  reportFilterSearchInputClass,
+  reportFilterInputClass,
+  reportFilterSelectContentClass,
+} from '@/components/ReportStudioAsideLayout';
+import { ReportPeriodSelect } from '@/components/ReportPeriodSelect';
+import { ReportMultiFilter } from '@/components/ReportMultiFilter';
+import { ReportColumnsCollapsible } from '@/components/ReportColumnsCollapsible';
+import { useReportPeriodRange } from '@/hooks/useReportPeriodRange';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import type { StockInsights } from '@/lib/stockInsights';
 import { purchaseSuggestionLabel } from '@/lib/stockInsights';
 import { formatLooseStockDisplay } from '@/lib/looseStock';
 import { getEditionShopFallback } from '@/lib/branding';
+import { paymentMethodLabel } from '@/lib/paymentSplit';
+import {
+  pickReportColumns,
+  reportSnColDefEntry,
+  formatReportDate,
+  formatReportDateTime,
+  formatReportPeriod,
+  reportAppliedFiltersLine,
+  reportSectionHeading,
+  reportDateColMeta,
+  reportDateTimeColMeta,
+  reportTimestampCells,
+  withReportSerial,
+} from '@/lib/reportColumns';
 
 const PREVIEW_ZOOM_STEPS = [0.75, 1, 1.25] as const;
-type PreviewZoom = (typeof PREVIEW_ZOOM_STEPS)[number] | 'fit';
+type PreviewZoom = (typeof PREVIEW_ZOOM_STEPS)[number];
 
 type PurchaseColKey =
+  | 'sn'
   | 'purchaseNumber'
   | 'supplierName'
+  | 'createdByName'
+  | 'payMethod'
   | 'itemCount'
   | 'subtotal'
   | 'discount'
+  | 'tax'
+  | 'returnAmount'
   | 'total'
-  | 'createdAt'
-  | 'time';
+  | 'date'
+  | 'dateTime';
 const PURCHASE_COL_DEFS: { key: PurchaseColKey; label: string; locked?: boolean }[] = [
+  reportSnColDefEntry(),
   { key: 'purchaseNumber', label: 'Bill #', locked: true },
   { key: 'supplierName', label: 'Supplier' },
+  { key: 'createdByName', label: 'User' },
+  { key: 'payMethod', label: 'Payment' },
   { key: 'itemCount', label: 'Lines' },
   { key: 'subtotal', label: 'Subtotal' },
   { key: 'discount', label: 'Discount' },
+  { key: 'tax', label: 'Tax' },
+  { key: 'returnAmount', label: 'Returns' },
+  reportDateColMeta(),
+  reportDateTimeColMeta(),
   { key: 'total', label: 'Total', locked: true },
-  { key: 'createdAt', label: 'Date' },
-  { key: 'time', label: 'Time' },
 ];
 const DEFAULT_PURCHASE_COLS: PurchaseColKey[] = [
+  'sn',
   'purchaseNumber',
   'supplierName',
+  'payMethod',
   'itemCount',
+  'subtotal',
   'discount',
+  'tax',
+  'returnAmount',
+  'dateTime',
   'total',
-  'createdAt',
 ];
 
-type ReturnColKey =
-  | 'returnNumber'
-  | 'purchaseNumber'
-  | 'supplierName'
-  | 'itemCount'
+type PurchaseLineColKey =
+  | 'sn'
+  | 'productName'
+  | 'quantity'
+  | 'price'
+  | 'subtotal'
+  | 'discPct'
+  | 'discAmt'
   | 'total'
-  | 'notes'
-  | 'createdAt'
-  | 'time';
-const RETURN_COL_DEFS: { key: ReturnColKey; label: string; locked?: boolean }[] = [
-  { key: 'returnNumber', label: 'Return #', locked: true },
-  { key: 'purchaseNumber', label: 'Bill #' },
-  { key: 'supplierName', label: 'Supplier' },
-  { key: 'itemCount', label: 'Lines' },
+  | 'returnAmount';
+const PURCHASE_LINE_COL_DEFS: { key: PurchaseLineColKey; label: string; locked?: boolean }[] = [
+  reportSnColDefEntry(),
+  { key: 'productName', label: 'Item', locked: true },
+  { key: 'quantity', label: 'Qty' },
+  { key: 'price', label: 'Rate' },
+  { key: 'subtotal', label: 'Subtotal' },
+  { key: 'discPct', label: 'Disc%' },
+  { key: 'discAmt', label: 'DiscAmt' },
   { key: 'total', label: 'Total', locked: true },
-  { key: 'notes', label: 'Notes' },
-  { key: 'createdAt', label: 'Date' },
-  { key: 'time', label: 'Time' },
+  { key: 'returnAmount', label: 'Returns' },
 ];
-const DEFAULT_RETURN_COLS: ReturnColKey[] = [
-  'returnNumber',
-  'purchaseNumber',
-  'supplierName',
-  'itemCount',
+const DEFAULT_PURCHASE_LINE_COLS: PurchaseLineColKey[] = [
+  'sn',
+  'productName',
+  'quantity',
+  'price',
+  'subtotal',
+  'discPct',
+  'discAmt',
   'total',
-  'createdAt',
-  'time',
+  'returnAmount',
 ];
 
 type RestockColKey =
+  | 'sn'
   | 'name'
   | 'sku'
   | 'stock'
@@ -116,22 +169,23 @@ type RestockColKey =
   | 'reason'
   | 'expiryDate';
 const RESTOCK_COL_DEFS: { key: RestockColKey; label: string; locked?: boolean }[] = [
+  reportSnColDefEntry(),
   { key: 'name', label: 'Item', locked: true },
   { key: 'sku', label: 'SKU' },
   { key: 'stock', label: 'Stock' },
   { key: 'reorderLevel', label: 'Reorder' },
-  { key: 'suggestQty', label: 'Suggest' },
   { key: 'reason', label: 'Reason' },
   { key: 'expiryDate', label: 'Expiry' },
+  { key: 'suggestQty', label: 'Suggest', locked: true },
 ];
 const DEFAULT_RESTOCK_COLS: RestockColKey[] = [
+  'sn',
   'name',
   'sku',
   'stock',
-  'reorderLevel',
-  'suggestQty',
   'reason',
   'expiryDate',
+  'suggestQty',
 ];
 
 type ColDef = { key: string; label: string; locked?: boolean };
@@ -146,29 +200,12 @@ function toggleColKey<T extends string>(
   set((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
 }
 
-/** Print / A4 — compact DD-MM-YY. */
-function formatReportDate(raw: string | Date | null | undefined): string {
-  if (raw == null || raw === '') return '—';
-  if (typeof raw === 'string') {
-    const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (m) return `${m[3]}-${m[2]}-${m[1].slice(2)}`;
-  }
-  const d = raw instanceof Date ? raw : new Date(raw);
-  if (Number.isNaN(d.getTime())) return String(raw);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${String(d.getFullYear()).slice(2)}`;
+function uniqueSorted(values: Iterable<string>): string[] {
+  return Array.from(new Set(values)).filter(Boolean).sort((a, b) => a.localeCompare(b));
 }
 
-/** Print — HH:mm from timestamp. */
-function formatReportTime(raw: string | Date | null | undefined): string {
-  if (raw == null || raw === '') return '—';
-  const d = raw instanceof Date ? raw : new Date(raw);
-  if (Number.isNaN(d.getTime())) {
-    const m = String(raw).match(/(\d{2}):(\d{2})/);
-    return m ? `${m[1]}:${m[2]}` : '—';
-  }
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function namedOrFallback(raw: string | undefined, fallback: string) {
+  return (raw || '').trim() || fallback;
 }
 
 /** CSV — full DD-MM-YYYY. */
@@ -205,8 +242,12 @@ type PurchaseReportRow = {
   items: LineItem[];
   subtotal: number;
   discount: number;
+  tax?: number;
   total: number;
+  payMethod?: string;
   createdAt: string;
+  createdBy?: string;
+  createdByName?: string;
 };
 
 type PurchaseReportData = {
@@ -224,6 +265,9 @@ type PurchaseReturnRow = {
   supplierName: string;
   itemCount: number;
   items: LineItem[];
+  subtotal?: number;
+  discount?: number;
+  tax?: number;
   total: number;
   notes: string;
   createdAt: string;
@@ -237,7 +281,30 @@ type PurchaseReturnsData = {
   totals: { count: number; total: number };
 };
 
-type Tab = 'purchases' | 'returns' | 'restock';
+type Tab =
+  | 'purchases'
+  | 'detail'
+  | 'invoice'
+  | 'supplierSummary'
+  | 'supplierDetail'
+  | 'userSummary'
+  | 'userDetail'
+  | 'products'
+  | 'returns'
+  | 'restock';
+
+const PURCHASE_REPORTS: { id: Tab; label: string }[] = [
+  { id: 'purchases', label: 'Purchase Summary' },
+  { id: 'detail', label: 'Purchase Detail' },
+  { id: 'invoice', label: 'Invoice Wise' },
+  { id: 'supplierSummary', label: 'Supplier Summary' },
+  { id: 'supplierDetail', label: 'Supplier Detail' },
+  { id: 'userSummary', label: 'User Summary' },
+  { id: 'userDetail', label: 'User Detail' },
+  { id: 'products', label: 'Product Wise' },
+  { id: 'returns', label: 'Purchase Returns' },
+  { id: 'restock', label: 'Restock' },
+];
 
 function lineItemQty(item: LineItem) {
   const received = Number(item.receivedQty ?? item.quantity) || 0;
@@ -284,26 +351,82 @@ function lineItemTotal(item: LineItem) {
   return qty * price;
 }
 
+function mapPurchaseDetailLines(
+  items: LineItem[],
+  billDiscount: number,
+  formatAmount: (n: number) => string,
+  billReturnAmount = 0
+) {
+  const list = items || [];
+  const grosses = list.map((it) => lineItemTotal(it));
+  const grossSum = grosses.reduce((s, g) => s + g, 0);
+  const discTotal = Math.max(0, Number(billDiscount) || 0);
+  let allocated = 0;
+  let subtotalSum = 0;
+  let discSum = 0;
+  let netSum = 0;
+  const rows = list.map((it, i) => {
+    const gross = Math.round((grosses[i] || 0) * 100) / 100;
+    const isLast = i === list.length - 1;
+    let amt = 0;
+    if (discTotal > 0.001 && grossSum > 0.001) {
+      amt = isLast
+        ? Math.round((discTotal - allocated) * 100) / 100
+        : Math.round(((discTotal * gross) / grossSum) * 100) / 100;
+      allocated += amt;
+    }
+    const pct = gross > 0.001 && amt > 0.001 ? Math.round((amt / gross) * 10000) / 100 : 0;
+    const net = Math.max(0, Math.round((gross - amt) * 100) / 100);
+    subtotalSum += gross;
+    discSum += amt;
+    netSum += net;
+    return {
+      productName: it.productName || '—',
+      quantity: lineItemQty(it),
+      price: formatAmount(lineItemPrice(it)),
+      subtotal: formatAmount(gross),
+      discPct: pct > 0.001 ? String(pct) : '—',
+      discAmt: amt > 0.001 ? formatAmount(amt) : '—',
+      total: formatAmount(net),
+      returnAmount: '',
+    };
+  });
+  return {
+    rows: withReportSerial(rows),
+    totalsRow: {
+      sn: '',
+      productName: 'Total',
+      quantity: '',
+      price: '',
+      subtotal: formatAmount(subtotalSum),
+      discPct: '',
+      discAmt: formatAmount(discSum),
+      total: formatAmount(netSum),
+      returnAmount: billReturnAmount > 0.001 ? formatAmount(billReturnAmount) : '',
+    },
+  };
+}
+
 export default function PurchaseReport() {
   useEnsurePOSData('suppliers');
   const { suppliers } = usePOS();
-  const { formatMoney, formatAmount, showBatchExpiry, todayKey, monthStartKey, timezone, shopType } =
-    useShopLocale();
+  const { formatMoney, formatAmount, showBatchExpiry, timezone, shopType, taxEnabled } = useShopLocale();
+  const period = useReportPeriodRange();
+  const { from, to } = period;
   const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
 
   const [tab, setTab] = useState<Tab>('purchases');
-  const [from, setFrom] = useState(() => monthStartKey());
-  const [to, setTo] = useState(() => todayKey());
-  const [supplierId, setSupplierId] = useState('');
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [supplierFilter, setSupplierFilter] = useState<string[]>([]);
+  const [userFilter, setUserFilter] = useState<string[]>([]);
   const [billSearch, setBillSearch] = useState('');
   const [data, setData] = useState<PurchaseReportData | null>(null);
   const [returnsData, setReturnsData] = useState<PurchaseReturnsData | null>(null);
   const [restockData, setRestockData] = useState<StockInsights | null>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const [previewZoom, setPreviewZoom] = useState<PreviewZoom>('fit');
+  const [previewZoom, setPreviewZoom] = useState<PreviewZoom>(1);
   const [previewPages, setPreviewPages] = useState<PrintPreviewPageInfo>({
     currentPage: 1,
     totalPages: 1,
@@ -319,9 +442,9 @@ export default function PurchaseReport() {
   const [visiblePurchaseCols, setVisiblePurchaseCols] = useState<PurchaseColKey[]>(() => [
     ...DEFAULT_PURCHASE_COLS,
   ]);
-  const [visibleReturnCols, setVisibleReturnCols] = useState<ReturnColKey[]>(() => [
-    ...DEFAULT_RETURN_COLS,
-  ]);
+  const [visiblePurchaseLineCols, setVisiblePurchaseLineCols] = useState<PurchaseLineColKey[]>(
+    () => [...DEFAULT_PURCHASE_LINE_COLS]
+  );
   const [visibleRestockCols, setVisibleRestockCols] = useState<RestockColKey[]>(() => [
     ...DEFAULT_RESTOCK_COLS,
   ]);
@@ -330,8 +453,8 @@ export default function PurchaseReport() {
 
   const togglePurchaseCol = (key: PurchaseColKey) =>
     toggleColKey(key, PURCHASE_COL_DEFS, setVisiblePurchaseCols);
-  const toggleReturnCol = (key: ReturnColKey) =>
-    toggleColKey(key, RETURN_COL_DEFS, setVisibleReturnCols);
+  const togglePurchaseLineCol = (key: PurchaseLineColKey) =>
+    toggleColKey(key, PURCHASE_LINE_COL_DEFS, setVisiblePurchaseLineCols);
   const toggleRestockCol = (key: RestockColKey) =>
     toggleColKey(key, RESTOCK_COL_DEFS, setVisibleRestockCols);
 
@@ -339,68 +462,105 @@ export default function PurchaseReport() {
     defs: ColDef[];
     visible: string[];
     toggle: (key: string) => void;
-  } => {
-    if (tab === 'purchases') {
+  } | null => {
+    if (tab === 'restock') {
       return {
-        defs: PURCHASE_COL_DEFS,
-        visible: visiblePurchaseCols,
-        toggle: (k) => togglePurchaseCol(k as PurchaseColKey),
+        defs: RESTOCK_COL_DEFS.filter((c) => showBatchExpiry || c.key !== 'expiryDate'),
+        visible: visibleRestockCols,
+        toggle: (k) => toggleRestockCol(k as RestockColKey),
+      };
+    }
+    if (tab === 'detail' || tab === 'invoice') {
+      return {
+        defs: PURCHASE_LINE_COL_DEFS,
+        visible: visiblePurchaseLineCols,
+        toggle: (k) => togglePurchaseLineCol(k as PurchaseLineColKey),
       };
     }
     if (tab === 'returns') {
       return {
-        defs: RETURN_COL_DEFS,
-        visible: visibleReturnCols,
-        toggle: (k) => toggleReturnCol(k as ReturnColKey),
+        defs: PURCHASE_LINE_COL_DEFS.filter((c) => c.key !== 'returnAmount'),
+        visible: visiblePurchaseLineCols,
+        toggle: (k) => togglePurchaseLineCol(k as PurchaseLineColKey),
       };
     }
+    if (tab === 'products' || tab === 'supplierSummary' || tab === 'userSummary') {
+      return null;
+    }
     return {
-      defs: RESTOCK_COL_DEFS.filter((c) => showBatchExpiry || c.key !== 'expiryDate'),
-      visible: visibleRestockCols,
-      toggle: (k) => toggleRestockCol(k as RestockColKey),
+      defs: PURCHASE_COL_DEFS.filter((c) => {
+        if (c.key === 'tax' && !taxEnabled) return false;
+        if (tab === 'userDetail' && c.key === 'createdByName') return false;
+        if (tab === 'supplierDetail' && c.key === 'supplierName') return false;
+        return true;
+      }),
+      visible: visiblePurchaseCols,
+      toggle: (k) => togglePurchaseCol(k as PurchaseColKey),
     };
-  }, [tab, visiblePurchaseCols, visibleReturnCols, visibleRestockCols, showBatchExpiry]);
+  }, [
+    tab,
+    visiblePurchaseCols,
+    visiblePurchaseLineCols,
+    visibleRestockCols,
+    showBatchExpiry,
+    taxEnabled,
+  ]);
 
-  const supplierOptions = useMemo(
-    () => [
-      { value: '__all__', label: 'All suppliers' },
-      ...suppliers.map((s) => ({ value: s.id, label: s.name })),
-    ],
-    [suppliers]
-  );
+  const showSupplierFilter = tab !== 'restock';
+  const showUserFilter =
+    tab === 'purchases' ||
+    tab === 'detail' ||
+    tab === 'invoice' ||
+    tab === 'supplierSummary' ||
+    tab === 'supplierDetail' ||
+    tab === 'userSummary' ||
+    tab === 'userDetail' ||
+    tab === 'products';
+  const showBillSearch =
+    tab === 'purchases' ||
+    tab === 'detail' ||
+    tab === 'invoice' ||
+    tab === 'supplierDetail' ||
+    tab === 'userDetail' ||
+    tab === 'products' ||
+    tab === 'returns';
 
   const requestIdRef = useRef(0);
 
   const load = useCallback(async () => {
     const requestId = ++requestIdRef.current;
     setLoading(true);
-    setSelectedId(null);
     try {
       const params = {
         from: from || undefined,
         to: to || undefined,
-        supplierId: supplierId || undefined,
         tz: timezone,
       };
-      if (tab === 'purchases') {
-        const result = (await api.getPurchaseReport(params)) as PurchaseReportData;
-        if (requestIdRef.current === requestId) setData(result);
+      if (tab === 'restock') {
+        const result = (await api.getStockInsights({ limit: 0 })) as StockInsights;
+        if (requestIdRef.current === requestId) setRestockData(result);
       } else if (tab === 'returns') {
         const result = (await api.getPurchaseReturnsReport(params)) as PurchaseReturnsData;
         if (requestIdRef.current === requestId) setReturnsData(result);
       } else {
-        const result = (await api.getStockInsights({ limit: 200 })) as StockInsights;
-        if (requestIdRef.current === requestId) setRestockData(result);
+        const [result, returnsResult] = await Promise.all([
+          api.getPurchaseReport(params),
+          api.getPurchaseReturnsReport(params),
+        ]);
+        if (requestIdRef.current === requestId) {
+          setData(result as PurchaseReportData);
+          setReturnsData(returnsResult as PurchaseReturnsData);
+        }
       }
     } catch (error: unknown) {
       if (requestIdRef.current === requestId) {
         toast({
           title:
-            tab === 'purchases'
-              ? 'Failed to load purchase report'
-              : tab === 'returns'
-                ? 'Failed to load purchase returns'
-                : 'Failed to load restock suggestions',
+            tab === 'returns'
+              ? 'Failed to load purchase returns'
+              : tab === 'restock'
+                ? 'Failed to load restock suggestions'
+                : 'Failed to load purchase report',
           description: getErrorMessage(error),
           variant: 'destructive',
         });
@@ -408,7 +568,7 @@ export default function PurchaseReport() {
     } finally {
       if (requestIdRef.current === requestId) setLoading(false);
     }
-  }, [from, to, supplierId, tab, timezone, toast]);
+  }, [from, to, tab, timezone, toast]);
 
   useEffect(() => {
     void load();
@@ -425,44 +585,75 @@ export default function PurchaseReport() {
     (next: Tab) => {
       if (next === tab) return;
       closePreviewFind();
-      setPreviewZoom('fit');
+      setPreviewZoom(1);
       setPreviewPages({ currentPage: 1, totalPages: 1 });
-      setSelectedId(null);
       setBillSearch('');
       setTab(next);
     },
     [tab, closePreviewFind]
   );
 
-  const selectedPurchase = data?.rows.find((r) => r.id === selectedId) ?? null;
-  const selectedReturn = returnsData?.rows.find((r) => r.id === selectedId) ?? null;
-  const selectedItems =
-    tab === 'purchases' ? selectedPurchase?.items ?? [] : selectedReturn?.items ?? [];
-
   const purchaseRows = useMemo(() => {
     const rows = data?.rows || [];
-    const q = billSearch.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter(
-      (r) =>
+    const suppliersSet = new Set(showSupplierFilter ? supplierFilter : []);
+    const usersSet = new Set(showUserFilter ? userFilter : []);
+    const q = showBillSearch && tab !== 'returns' ? billSearch.trim().toLowerCase() : '';
+    return rows.filter((r) => {
+      if (suppliersSet.size && !suppliersSet.has(namedOrFallback(r.supplierName, 'No supplier'))) {
+        return false;
+      }
+      if (usersSet.size && !usersSet.has(namedOrFallback(r.createdByName, 'No user'))) return false;
+      if (!q) return true;
+      return (
         r.purchaseNumber.toLowerCase().includes(q) ||
-        (r.supplierName || '').toLowerCase().includes(q)
-    );
-  }, [data, billSearch]);
+        (r.supplierName || '').toLowerCase().includes(q) ||
+        (r.createdByName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [
+    data,
+    billSearch,
+    supplierFilter,
+    userFilter,
+    showSupplierFilter,
+    showUserFilter,
+    showBillSearch,
+    tab,
+  ]);
 
   const returnRows = useMemo(() => {
     const rows = returnsData?.rows || [];
-    const q = billSearch.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter(
-      (r) =>
+    const suppliersSet = new Set(showSupplierFilter ? supplierFilter : []);
+    const q = showBillSearch ? billSearch.trim().toLowerCase() : '';
+    return rows.filter((r) => {
+      if (suppliersSet.size && !suppliersSet.has(namedOrFallback(r.supplierName, 'No supplier'))) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         r.returnNumber.toLowerCase().includes(q) ||
         (r.purchaseNumber || '').toLowerCase().includes(q) ||
         (r.supplierName || '').toLowerCase().includes(q)
-    );
-  }, [returnsData, billSearch]);
+      );
+    });
+  }, [returnsData, billSearch, supplierFilter, showSupplierFilter, showBillSearch]);
 
-  const periodLabelCompact = `${formatReportDate(from)} → ${formatReportDate(to)}`;
+  const supplierOptions = useMemo(
+    () =>
+      uniqueSorted([
+        ...suppliers.map((s) => s.name),
+        ...(data?.rows || []).map((r) => namedOrFallback(r.supplierName, 'No supplier')),
+        ...(returnsData?.rows || []).map((r) => namedOrFallback(r.supplierName, 'No supplier')),
+      ]),
+    [suppliers, data, returnsData]
+  );
+  const userOptions = useMemo(
+    () =>
+      uniqueSorted((data?.rows || []).map((r) => namedOrFallback(r.createdByName, 'No user'))),
+    [data]
+  );
+
+  const periodLabelCompact = formatReportPeriod(from, to);
   const reportBase = useMemo(
     () => ({
       shopName: settings?.companyName || getEditionShopFallback(shopType),
@@ -471,8 +662,7 @@ export default function PurchaseReport() {
       logoUrl,
       edition: shopType,
       period: periodLabelCompact,
-      documentLabel: 'Management report',
-      printedAt: false as const,
+      printedAt: formatReportDateTime(new Date()),
       orientation: pageOrientation,
     }),
     [
@@ -486,89 +676,11 @@ export default function PurchaseReport() {
     ]
   );
 
-  const lineItemSection = useMemo(() => {
-    if (!selectedId || !selectedItems.length || tab === 'restock') return undefined;
-    const lineColumns = [
-      { key: 'productName', label: 'Item' },
-      ...(showBatchExpiry
-        ? [
-            { key: 'batchNo', label: 'Batch' },
-            { key: 'expiryDate', label: 'Expiry' },
-          ]
-        : []),
-      { key: 'quantity', label: 'Qty', align: 'right' as const },
-      { key: 'price', label: 'Price', align: 'right' as const },
-      { key: 'total', label: 'Total', align: 'right' as const },
-    ];
-    return [
-      {
-        title: `Line Items · ${
-          tab === 'purchases'
-            ? selectedPurchase?.purchaseNumber || ''
-            : selectedReturn?.returnNumber || ''
-        }`,
-        columns: lineColumns,
-        rows: selectedItems.map((item) => ({
-          productName: item.productName || '—',
-          ...(showBatchExpiry
-            ? {
-                batchNo: item.batchNo || '—',
-                expiryDate: formatReportDate(item.expiryDate),
-              }
-            : {}),
-          quantity: lineItemQty(item),
-          price: formatAmount(lineItemPrice(item)),
-          total: formatAmount(lineItemTotal(item)),
-        })),
-      },
-    ];
-  }, [
-    selectedId,
-    selectedItems,
-    tab,
-    showBatchExpiry,
-    selectedPurchase,
-    selectedReturn,
-    formatAmount,
-  ]);
-
-  const bySupplierSection = useMemo(() => {
-    const list =
-      tab === 'purchases' ? data?.bySupplier : tab === 'returns' ? returnsData?.bySupplier : undefined;
-    if (!list?.length) return undefined;
-    const countSum = list.reduce((s, x) => s + (Number(x.count) || 0), 0);
-    const totalSum = list.reduce((s, x) => s + (Number(x.total) || 0), 0);
-    return [
-      {
-        title: 'By Supplier',
-        columns: [
-          { key: 'supplierName', label: 'Supplier' },
-          {
-            key: 'count',
-            label: tab === 'purchases' ? 'Bills' : 'Returns',
-            align: 'right' as const,
-          },
-          { key: 'total', label: 'Total', align: 'right' as const },
-        ],
-        rows: list.map((s) => ({
-          supplierName: s.supplierName,
-          count: s.count,
-          total: formatAmount(s.total),
-        })),
-        totalsRow: {
-          supplierName: 'Total',
-          count: countSum,
-          total: formatAmount(totalSum),
-        },
-      },
-    ];
-  }, [tab, data, returnsData, formatAmount]);
-
-  const reportHtml = useMemo(() => {
+  const reportPayload = useMemo((): JsreportTablePayload | null => {
     if (tab === 'restock') {
-      if (!restockData) return '';
+      if (!restockData) return null;
       const shown = restockData.purchaseSuggestions.length;
-      if (!shown) return '';
+      if (!shown) return null;
       const total = restockData.purchaseSuggestionsTotal ?? shown;
       const capped = total > shown;
       const show = new Set(visibleRestockCols);
@@ -577,11 +689,11 @@ export default function PurchaseReport() {
         { key: 'sku', label: 'SKU' },
         { key: 'stock', label: 'Stock', align: 'right' },
         { key: 'reorderLevel', label: 'Reorder', align: 'right' },
-        { key: 'suggestQty', label: 'Suggest', align: 'right' },
         { key: 'reason', label: 'Reason' },
         ...(showBatchExpiry ? [{ key: 'expiryDate' as const, label: 'Expiry' }] : []),
+        { key: 'suggestQty', label: 'Suggest', align: 'right' },
       ];
-      return buildSimpleA4TableHtml({
+      return simpleA4ToJsreport({
         ...reportBase,
         title: 'Purchase Restock Suggestions',
         subtitle: capped
@@ -589,108 +701,452 @@ export default function PurchaseReport() {
           : `${shown} item(s) · low / out / expiring`,
         tableTitle: 'Restock suggestions',
         kpis: [{ label: 'Items listed', value: String(shown) }],
-        columns: colMeta.filter((c) => show.has(c.key)),
-        rows: restockData.purchaseSuggestions.map((s) => ({
-          name: s.name,
-          sku: s.sku || '—',
-          stock: suggestionStockLabel(s),
-          reorderLevel: s.reorderLevel,
-          suggestQty: suggestionQtyLabel(s),
-          reason: purchaseSuggestionLabel(s),
-          expiryDate: s.expiryDate ? formatReportDate(s.expiryDate) : '—',
-        })),
+        columns: pickReportColumns(colMeta, show),
+        rows: withReportSerial(
+          restockData.purchaseSuggestions.map((s) => ({
+            name: s.name,
+            sku: s.sku || '—',
+            stock: suggestionStockLabel(s),
+            reorderLevel: s.reorderLevel,
+            suggestQty: suggestionQtyLabel(s),
+            reason: purchaseSuggestionLabel(s),
+            expiryDate: s.expiryDate ? formatReportDate(s.expiryDate) : '—',
+          }))
+        ),
       });
     }
 
-    const sections = [...(bySupplierSection || []), ...(lineItemSection || [])];
+    const filters = reportAppliedFiltersLine([
+      { label: 'Supplier', on: showSupplierFilter ? supplierFilter : [] },
+      { label: 'User', on: showUserFilter ? userFilter : [] },
+      { label: 'Search', on: showBillSearch ? billSearch : '' },
+    ]);
 
-    if (tab === 'purchases') {
-      if (!data) return '';
-      const rows = billSearch.trim() ? purchaseRows : data.rows;
-      if (!rows.length && !sections.length) return '';
+    if (tab !== 'returns') {
+      if (!data) return null;
+      const rows = purchaseRows;
+      const periodReturnRows = returnsData?.rows || [];
+      if (!rows.length && !(tab === 'purchases' && periodReturnRows.length)) return null;
+      const returnAmountByBill = new Map<string, number>();
+      for (const r of periodReturnRows) {
+        const key = (r.purchaseNumber || '').trim().toLowerCase();
+        if (!key) continue;
+        returnAmountByBill.set(key, (returnAmountByBill.get(key) || 0) + (Number(r.total) || 0));
+      }
+      const billReturnAmount = (bill: PurchaseReportRow) =>
+        returnAmountByBill.get((bill.purchaseNumber || '').trim().toLowerCase()) || 0;
       const show = new Set(visiblePurchaseCols);
       const colMeta: { key: PurchaseColKey; label: string; align?: 'left' | 'right' }[] = [
         { key: 'purchaseNumber', label: 'Bill #' },
         { key: 'supplierName', label: 'Supplier' },
+        { key: 'createdByName', label: 'User' },
+        { key: 'payMethod', label: 'Payment' },
         { key: 'itemCount', label: 'Lines', align: 'right' },
         { key: 'subtotal', label: 'Subtotal', align: 'right' },
         { key: 'discount', label: 'Discount', align: 'right' },
+        ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const }] : []),
+        { key: 'returnAmount', label: 'Returns', align: 'right' },
+        reportDateColMeta(),
+        reportDateTimeColMeta(),
         { key: 'total', label: 'Total', align: 'right' },
-        { key: 'createdAt', label: 'Date' },
-        { key: 'time', label: 'Time' },
       ];
-      const linesSum = rows.reduce((s, r) => s + (Number(r.itemCount) || 0), 0);
-      const subtotalSum = rows.reduce((s, r) => s + (Number(r.subtotal) || 0), 0);
-      const discountSum = rows.reduce((s, r) => s + (Number(r.discount) || 0), 0);
-      const totalSum = rows.reduce((s, r) => s + (Number(r.total) || 0), 0);
-      const subtitleParts = [
-        billSearch.trim() ? `Search: ${billSearch.trim()}` : null,
-        selectedPurchase ? `Detail: ${selectedPurchase.purchaseNumber}` : null,
-      ].filter(Boolean);
-      return buildSimpleA4TableHtml({
+      const billCols = pickReportColumns(colMeta, show, (c) => {
+        if (tab === 'userDetail' && c.key === 'createdByName') return false;
+        if (tab === 'supplierDetail' && c.key === 'supplierName') return false;
+        return true;
+      });
+      const mapBill = (r: PurchaseReportRow) => ({
+        purchaseNumber: r.purchaseNumber,
+        supplierName: r.supplierName,
+        createdByName: r.createdByName?.trim() || 'No user',
+        payMethod: paymentMethodLabel(r.payMethod),
+        itemCount: r.itemCount,
+        subtotal: formatAmount(r.subtotal ?? 0),
+        discount: formatAmount(r.discount ?? 0),
+        tax: formatAmount(r.tax ?? 0),
+        returnAmount: formatAmount(billReturnAmount(r)),
+        total: formatAmount(r.total),
+        ...reportTimestampCells(r.createdAt),
+      });
+      const billTotals = (list: PurchaseReportRow[]) => {
+        const linesSum = list.reduce((s, r) => s + (Number(r.itemCount) || 0), 0);
+        const subtotalSum = list.reduce((s, r) => s + (Number(r.subtotal) || 0), 0);
+        const discountSum = list.reduce((s, r) => s + (Number(r.discount) || 0), 0);
+        const taxSum = list.reduce((s, r) => s + (Number(r.tax) || 0), 0);
+        const totalSum = list.reduce((s, r) => s + (Number(r.total) || 0), 0);
+        const returnSum = list.reduce((s, r) => s + billReturnAmount(r), 0);
+        return {
+          sn: '',
+          purchaseNumber: 'Total',
+          supplierName: '',
+          createdByName: '',
+          payMethod: '',
+          itemCount: linesSum,
+          subtotal: formatAmount(subtotalSum),
+          discount: formatAmount(discountSum),
+          tax: formatAmount(taxSum),
+          returnAmount: formatAmount(returnSum),
+          total: formatAmount(totalSum),
+          date: '',
+          dateTime: '',
+        };
+      };
+      const listedTotal = rows.reduce((s, r) => s + (Number(r.total) || 0), 0);
+      const listedReturnTotal = rows.reduce((s, r) => s + billReturnAmount(r), 0);
+      const returnsKpi =
+        listedReturnTotal > 0.001
+          ? [{ label: 'Returns', value: formatMoney(listedReturnTotal) }]
+          : [];
+
+      const lineColMeta: { key: PurchaseLineColKey; label: string; align?: 'left' | 'right' }[] = [
+        { key: 'productName', label: 'Item' },
+        { key: 'quantity', label: 'Qty', align: 'right' },
+        { key: 'price', label: 'Rate', align: 'right' },
+        { key: 'subtotal', label: 'Subtotal', align: 'right' },
+        { key: 'discPct', label: 'Disc%', align: 'right' },
+        { key: 'discAmt', label: 'DiscAmt', align: 'right' },
+        { key: 'total', label: 'Total', align: 'right' },
+        { key: 'returnAmount', label: 'Returns', align: 'right' },
+      ];
+      const purchaseItemSections = (list: PurchaseReportRow[]) => {
+        const lineCols = pickReportColumns(lineColMeta, new Set(visiblePurchaseLineCols));
+        return list.map((r) => {
+          const ret = billReturnAmount(r);
+          const lines = mapPurchaseDetailLines(
+            r.items || [],
+            Number(r.discount) || 0,
+            formatAmount,
+            ret
+          );
+          return {
+            ...reportSectionHeading(r.purchaseNumber, [
+              r.supplierName || '—',
+              r.payMethod ? paymentMethodLabel(r.payMethod) : null,
+              ret > 0.001 ? `Returns ${formatAmount(ret)}` : null,
+              formatReportDateTime(r.createdAt),
+            ]),
+            columns: lineCols,
+            rows: lines.rows,
+            totalsRow: lines.totalsRow,
+          };
+        });
+      };
+
+      if (tab === 'detail') {
+        if (!rows.some((r) => (r.items || []).length)) return null;
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'Purchase Detail Report',
+          filters,
+          kpis: [
+            { label: 'Bills', value: String(rows.length) },
+            { label: 'Listed total', value: formatMoney(listedTotal) },
+            ...returnsKpi,
+          ],
+          columns: [],
+          rows: [],
+          sections: purchaseItemSections(rows),
+        });
+      }
+
+      if (tab === 'invoice') {
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'Invoice Wise Report',
+          filters,
+          kpis: [
+            { label: 'Bills', value: String(rows.length) },
+            { label: 'Total', value: formatMoney(listedTotal) },
+            ...returnsKpi,
+          ],
+          columns: [],
+          rows: [],
+          sections: purchaseItemSections(rows),
+        });
+      }
+
+      if (tab === 'supplierSummary') {
+        const map = new Map<string, { count: number; total: number; returnAmount: number }>();
+        for (const r of rows) {
+          const key = namedOrFallback(r.supplierName, 'No supplier');
+          const prev = map.get(key) || { count: 0, total: 0, returnAmount: 0 };
+          prev.count += 1;
+          prev.total += Number(r.total) || 0;
+          prev.returnAmount += billReturnAmount(r);
+          map.set(key, prev);
+        }
+        const list = Array.from(map.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([supplierName, v]) => ({
+            supplierName,
+            count: v.count,
+            returnAmount: v.returnAmount,
+            total: v.total,
+          }));
+        if (!list.length) return null;
+        const countSum = list.reduce((s, x) => s + (Number(x.count) || 0), 0);
+        const totalSum = list.reduce((s, x) => s + (Number(x.total) || 0), 0);
+        const returnSum = list.reduce((s, x) => s + (Number(x.returnAmount) || 0), 0);
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'Supplier Wise Summary Report',
+          filters,
+          kpis: [
+            { label: 'Suppliers', value: String(list.length) },
+            { label: 'Bills', value: String(countSum) },
+            ...returnsKpi,
+            { label: 'Total', value: formatMoney(totalSum) },
+          ],
+          columns: [
+            { key: 'supplierName', label: 'Supplier' },
+            { key: 'count', label: 'Bills', align: 'right' },
+            { key: 'returnAmount', label: 'Returns', align: 'right' },
+            { key: 'total', label: 'Total', align: 'right' },
+          ],
+          rows: withReportSerial(
+            list.map((s) => ({
+              supplierName: s.supplierName,
+              count: s.count,
+              returnAmount: formatAmount(s.returnAmount),
+              total: formatAmount(s.total),
+            }))
+          ),
+          totalsRow: {
+            sn: '',
+            supplierName: 'Total',
+            count: countSum,
+            returnAmount: formatAmount(returnSum),
+            total: formatAmount(totalSum),
+          },
+        });
+      }
+
+      if (tab === 'supplierDetail') {
+        const map = new Map<string, PurchaseReportRow[]>();
+        for (const r of rows) {
+          const key = (r.supplierName || '').trim() || 'No supplier';
+          const list = map.get(key);
+          if (list) list.push(r);
+          else map.set(key, [r]);
+        }
+        const grouped = Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'Supplier Wise Detail Report',
+          filters,
+          kpis: [
+            { label: 'Bills listed', value: String(rows.length) },
+            { label: 'Listed total', value: formatMoney(listedTotal) },
+            ...returnsKpi,
+          ],
+          columns: [],
+          rows: [],
+          sections: grouped.map(([title, list]) => ({
+            ...reportSectionHeading(title),
+            columns: billCols,
+            rows: withReportSerial(list.map(mapBill)),
+            totalsRow: billTotals(list),
+          })),
+        });
+      }
+
+      if (tab === 'userSummary') {
+        const map = new Map<string, { bills: number; total: number; returnAmount: number }>();
+        for (const r of rows) {
+          const key = (r.createdByName || '').trim() || 'No user';
+          const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0 };
+          prev.bills += 1;
+          prev.total += Number(r.total) || 0;
+          prev.returnAmount += billReturnAmount(r);
+          map.set(key, prev);
+        }
+        const list = Array.from(map.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([user, v]) => ({
+            user,
+            bills: v.bills,
+            returnAmount: formatAmount(v.returnAmount),
+            total: formatAmount(v.total),
+            _total: v.total,
+            _bills: v.bills,
+            _returnAmount: v.returnAmount,
+          }));
+        if (!list.length) return null;
+        const billsSum = list.reduce((s, x) => s + x._bills, 0);
+        const totalSum = list.reduce((s, x) => s + x._total, 0);
+        const returnSum = list.reduce((s, x) => s + x._returnAmount, 0);
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'User Wise Summary Report',
+          filters,
+          kpis: [
+            { label: 'Users', value: String(list.length) },
+            { label: 'Bills', value: String(billsSum) },
+            ...returnsKpi,
+            { label: 'Total', value: formatMoney(totalSum) },
+          ],
+          columns: [
+            { key: 'user', label: 'User' },
+            { key: 'bills', label: 'Bills', align: 'right' },
+            { key: 'returnAmount', label: 'Returns', align: 'right' },
+            { key: 'total', label: 'Total', align: 'right' },
+          ],
+          rows: withReportSerial(list.map(({ _total, _bills, _returnAmount, ...row }) => row)),
+          totalsRow: {
+            sn: '',
+            user: 'Total',
+            bills: billsSum,
+            returnAmount: formatAmount(returnSum),
+            total: formatAmount(totalSum),
+          },
+        });
+      }
+
+      if (tab === 'userDetail') {
+        const map = new Map<string, PurchaseReportRow[]>();
+        for (const r of rows) {
+          const key = (r.createdByName || '').trim() || 'No user';
+          const list = map.get(key);
+          if (list) list.push(r);
+          else map.set(key, [r]);
+        }
+        const grouped = Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'User Wise Detail Report',
+          filters,
+          kpis: [
+            { label: 'Bills listed', value: String(rows.length) },
+            { label: 'Listed total', value: formatMoney(listedTotal) },
+            ...returnsKpi,
+          ],
+          columns: [],
+          rows: [],
+          sections: grouped.map(([title, list]) => ({
+            ...reportSectionHeading(title),
+            columns: billCols,
+            rows: withReportSerial(list.map(mapBill)),
+            totalsRow: billTotals(list),
+          })),
+        });
+      }
+
+      if (tab === 'products') {
+        const map = new Map<string, { qty: number; total: number }>();
+        for (const r of rows) {
+          for (const it of r.items || []) {
+            const key = (it.productName || '').trim() || 'Unknown';
+            const prev = map.get(key) || { qty: 0, total: 0 };
+            prev.qty += Number(it.receivedQty ?? it.quantity) || 0;
+            prev.total += lineItemTotal(it);
+            map.set(key, prev);
+          }
+        }
+        const productRows = Array.from(map.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([name, v]) => ({
+            productName: name,
+            quantity: String(Math.round(v.qty * 1000) / 1000),
+            total: formatAmount(v.total),
+            _total: v.total,
+          }));
+        if (!productRows.length) return null;
+        const totalSum = productRows.reduce((s, r) => s + r._total, 0);
+        return simpleA4ToJsreport({
+          ...reportBase,
+          title: 'Product Wise Report',
+          filters,
+          kpis: [
+            { label: 'Items', value: String(productRows.length) },
+            { label: 'Total', value: formatMoney(totalSum) },
+          ],
+          columns: [
+            { key: 'productName', label: 'Item' },
+            { key: 'quantity', label: 'Qty', align: 'right' },
+            { key: 'total', label: 'Total', align: 'right' },
+          ],
+          rows: withReportSerial(productRows.map(({ _total, ...row }) => row)),
+          totalsRow: {
+            sn: '',
+            productName: 'Total',
+            quantity: '',
+            total: formatAmount(totalSum),
+          },
+        });
+      }
+
+      const listedBillKeys = new Set(
+        rows.map((r) => (r.purchaseNumber || '').trim().toLowerCase()).filter(Boolean)
+      );
+      const orphanReturns = periodReturnRows.filter((r) => {
+        const key = (r.purchaseNumber || '').trim().toLowerCase();
+        return !key || !listedBillKeys.has(key);
+      });
+      const summaryReturnTotal =
+        listedReturnTotal + orphanReturns.reduce((s, r) => s + (Number(r.total) || 0), 0);
+
+      return simpleA4ToJsreport({
         ...reportBase,
-        title: 'Purchase Report',
-        subtitle: subtitleParts.length ? subtitleParts.join(' · ') : undefined,
-        tableTitle: 'Purchase register',
+        title: 'Purchase Summary Report',
+        filters,
         kpis: [
           { label: 'Bills listed', value: String(rows.length) },
-          { label: 'Listed total', value: formatMoney(totalSum) },
+          { label: 'Listed total', value: formatMoney(listedTotal) },
+          {
+            label: 'Returns',
+            value: formatMoney(returnsData?.totals.total ?? summaryReturnTotal),
+            hint: returnsData?.totals.count ? `${returnsData.totals.count} return(s)` : undefined,
+          },
           {
             label: 'Period total',
             value: formatMoney(data.totals.total),
             hint: `${data.totals.count} bill(s)`,
           },
         ],
-        columns: colMeta.filter((c) => show.has(c.key)),
-        rows: rows.map((r) => ({
-          purchaseNumber: r.purchaseNumber,
-          supplierName: r.supplierName,
-          itemCount: r.itemCount,
-          subtotal: formatAmount(r.subtotal ?? 0),
-          discount: formatAmount(r.discount ?? 0),
-          total: formatAmount(r.total),
-          createdAt: formatReportDate(r.createdAt),
-          time: formatReportTime(r.createdAt),
-        })),
+        columns: billCols,
+        rows: withReportSerial([
+          ...rows.map(mapBill),
+          ...orphanReturns.map((r) => ({
+            purchaseNumber: r.purchaseNumber || r.returnNumber,
+            supplierName: r.supplierName || '—',
+            createdByName: '—',
+            payMethod: 'Return',
+            itemCount: r.itemCount,
+            subtotal: '',
+            discount: '',
+            tax: '',
+            returnAmount: formatAmount(r.total),
+            total: '',
+            ...reportTimestampCells(r.createdAt),
+          })),
+        ]),
         totalsRow: {
-          purchaseNumber: 'Total',
-          supplierName: '',
-          itemCount: linesSum,
-          subtotal: formatAmount(subtotalSum),
-          discount: formatAmount(discountSum),
-          total: formatAmount(totalSum),
-          createdAt: '',
-          time: '',
+          ...billTotals(rows),
+          returnAmount: formatAmount(summaryReturnTotal),
         },
-        sections: sections.length ? sections : undefined,
       });
     }
 
-    if (!returnsData) return '';
-    const rows = billSearch.trim() ? returnRows : returnsData.rows;
-    if (!rows.length && !sections.length) return '';
-    const show = new Set(visibleReturnCols);
-    const colMeta: { key: ReturnColKey; label: string; align?: 'left' | 'right' }[] = [
-      { key: 'returnNumber', label: 'Return #' },
-      { key: 'purchaseNumber', label: 'Bill #' },
-      { key: 'supplierName', label: 'Supplier' },
-      { key: 'itemCount', label: 'Lines', align: 'right' },
-      { key: 'total', label: 'Total', align: 'right' },
-      { key: 'notes', label: 'Notes' },
-      { key: 'createdAt', label: 'Date' },
-      { key: 'time', label: 'Time' },
-    ];
-    const linesSum = rows.reduce((s, r) => s + (Number(r.itemCount) || 0), 0);
+    if (!returnsData) return null;
+    const rows = returnRows;
+    if (!rows.length) return null;
     const totalSum = rows.reduce((s, r) => s + (Number(r.total) || 0), 0);
-    const returnSubtitleParts = [
-      billSearch.trim() ? `Search: ${billSearch.trim()}` : null,
-      selectedReturn ? `Detail: ${selectedReturn.returnNumber}` : null,
-    ].filter(Boolean);
-    return buildSimpleA4TableHtml({
+    const lineCols = pickReportColumns(
+      [
+        { key: 'productName' as const, label: 'Item' },
+        { key: 'quantity' as const, label: 'Qty', align: 'right' as const },
+        { key: 'price' as const, label: 'Rate', align: 'right' as const },
+        { key: 'subtotal' as const, label: 'Subtotal', align: 'right' as const },
+        { key: 'discPct' as const, label: 'Disc%', align: 'right' as const },
+        { key: 'discAmt' as const, label: 'DiscAmt', align: 'right' as const },
+        { key: 'total' as const, label: 'Total', align: 'right' as const },
+      ],
+      new Set(visiblePurchaseLineCols)
+    );
+    return simpleA4ToJsreport({
       ...reportBase,
       title: 'Purchase Returns Report',
-      subtitle: returnSubtitleParts.length ? returnSubtitleParts.join(' · ') : undefined,
-      tableTitle: 'Returns register',
+      filters,
       kpis: [
         { label: 'Returns listed', value: String(rows.length) },
         { label: 'Listed total', value: formatMoney(totalSum) },
@@ -700,61 +1156,54 @@ export default function PurchaseReport() {
           hint: `${returnsData.totals.count} return(s)`,
         },
       ],
-      columns: colMeta.filter((c) => show.has(c.key)),
-      rows: rows.map((r) => ({
-        returnNumber: r.returnNumber,
-        purchaseNumber: r.purchaseNumber || '—',
-        supplierName: r.supplierName,
-        itemCount: r.itemCount,
-        total: formatAmount(r.total),
-        notes: r.notes?.trim() || '—',
-        createdAt: formatReportDate(r.createdAt),
-        time: formatReportTime(r.createdAt),
-      })),
-      totalsRow: {
-        returnNumber: 'Total',
-        purchaseNumber: '',
-        supplierName: '',
-        itemCount: linesSum,
-        total: formatAmount(totalSum),
-        notes: '',
-        createdAt: '',
-        time: '',
-      },
-      sections: sections.length ? sections : undefined,
+      columns: [],
+      rows: [],
+      sections: rows.map((r) => {
+        const lines = mapPurchaseDetailLines(r.items || [], Number(r.discount) || 0, formatAmount);
+        return {
+          ...reportSectionHeading(r.returnNumber, [
+            r.purchaseNumber ? `Bill ${r.purchaseNumber}` : null,
+            r.supplierName || '—',
+            formatReportDateTime(r.createdAt),
+          ]),
+          columns: lineCols,
+          rows: lines.rows,
+          totalsRow: lines.totalsRow,
+        };
+      }),
     });
   }, [
     tab,
     restockData,
     data,
     returnsData,
-    from,
-    to,
     formatMoney,
     formatAmount,
     reportBase,
     showBatchExpiry,
-    bySupplierSection,
-    lineItemSection,
     billSearch,
     purchaseRows,
     returnRows,
-    selectedPurchase,
-    selectedReturn,
     visiblePurchaseCols,
-    visibleReturnCols,
+    visiblePurchaseLineCols,
     visibleRestockCols,
+    supplierFilter,
+    userFilter,
+    showSupplierFilter,
+    showUserFilter,
+    showBillSearch,
+    taxEnabled,
   ]);
+
+  const { html: reportHtml, loading: reportRenderLoading } = useJsreportHtml(
+    reportPayload,
+    pageOrientation
+  );
 
   const printReport = useCallback(() => {
     if (!reportHtml) return;
-    const fallback =
-      tab === 'purchases'
-        ? 'Purchase Report'
-        : tab === 'returns'
-          ? 'Purchase Returns Report'
-          : 'Restock Suggestions';
-    const ok = openPrintDocument(reportHtml, titleFromPrintHtml(reportHtml, fallback));
+    const fallback = `${PURCHASE_REPORTS.find((r) => r.id === tab)?.label || 'Purchase'} Report`;
+    const ok = openPrintDocument(htmlFromPreview(previewRef.current, reportHtml), titleFromPrintHtml(reportHtml, fallback));
     if (!ok) {
       toast({
         title: 'Print blocked',
@@ -765,6 +1214,15 @@ export default function PurchaseReport() {
   }, [reportHtml, tab, toast]);
 
   const exportSummaryCsv = useCallback(() => {
+    const returnByBill = new Map<string, number>();
+    for (const ret of returnsData?.rows || []) {
+      const key = (ret.purchaseNumber || '').trim().toLowerCase();
+      if (!key) continue;
+      returnByBill.set(key, (returnByBill.get(key) || 0) + (Number(ret.total) || 0));
+    }
+    const retAmt = (r: PurchaseReportRow) =>
+      returnByBill.get((r.purchaseNumber || '').trim().toLowerCase()) || 0;
+
     if (tab === 'restock' && restockData) {
       const n = downloadCsv(
         `restock-suggestions-${todayCsvStamp()}.csv`,
@@ -787,33 +1245,7 @@ export default function PurchaseReport() {
           expiryDate: s.expiryDate ? formatFullDate(s.expiryDate) : '',
         }))
       );
-      const total = restockData.purchaseSuggestionsTotal ?? n;
-      toast({
-        title: 'CSV exported',
-        description:
-          total > n ? `Showing ${n} of ${total} suggestion(s)` : `${n} suggestion(s)`,
-      });
-      return;
-    }
-    if (tab === 'purchases' && data) {
-      const n = downloadCsv(
-        `purchases-${from}_to_${to}.csv`,
-        [
-          { key: 'purchaseNumber', label: 'Purchase #' },
-          { key: 'date', label: 'Date' },
-          { key: 'supplier', label: 'Supplier' },
-          { key: 'items', label: 'Lines' },
-          { key: 'total', label: 'Total' },
-        ],
-        data.rows.map((r) => ({
-          purchaseNumber: r.purchaseNumber,
-          date: r.createdAt ? formatFullDate(r.createdAt) : '',
-          supplier: r.supplierName || '',
-          items: r.items?.length ?? 0,
-          total: r.total,
-        }))
-      );
-      toast({ title: 'CSV exported', description: `${n} purchase(s)` });
+      toast({ title: 'CSV exported', description: `${n} suggestion(s)` });
       return;
     }
     if (tab === 'returns' && returnsData) {
@@ -826,7 +1258,7 @@ export default function PurchaseReport() {
           { key: 'items', label: 'Lines' },
           { key: 'total', label: 'Total' },
         ],
-        returnsData.rows.map((r) => ({
+        returnRows.map((r) => ({
           returnNumber: r.returnNumber,
           date: r.createdAt ? formatFullDate(r.createdAt) : '',
           supplier: r.supplierName || '',
@@ -835,18 +1267,125 @@ export default function PurchaseReport() {
         }))
       );
       toast({ title: 'CSV exported', description: `${n} return(s)` });
+      return;
     }
-  }, [tab, restockData, data, returnsData, from, to, showBatchExpiry, toast]);
+    if (tab === 'supplierSummary') {
+      const map = new Map<string, { count: number; total: number; returnAmount: number }>();
+      for (const r of purchaseRows) {
+        const key = namedOrFallback(r.supplierName, 'No supplier');
+        const prev = map.get(key) || { count: 0, total: 0, returnAmount: 0 };
+        prev.count += 1;
+        prev.total += Number(r.total) || 0;
+        prev.returnAmount += retAmt(r);
+        map.set(key, prev);
+      }
+      const n = downloadCsv(
+        `purchase-supplier-summary-${from}_to_${to}.csv`,
+        [
+          { key: 'supplier', label: 'Supplier' },
+          { key: 'count', label: 'Bills' },
+          { key: 'returnAmount', label: 'Returns' },
+          { key: 'total', label: 'Total' },
+        ],
+        Array.from(map.entries()).map(([supplier, v]) => ({ supplier, ...v }))
+      );
+      toast({ title: 'CSV exported', description: `${n} row(s)` });
+      return;
+    }
+    if (tab === 'userSummary') {
+      const map = new Map<string, { bills: number; total: number; returnAmount: number }>();
+      for (const r of purchaseRows) {
+        const key = (r.createdByName || '').trim() || 'No user';
+        const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0 };
+        prev.bills += 1;
+        prev.total += Number(r.total) || 0;
+        prev.returnAmount += retAmt(r);
+        map.set(key, prev);
+      }
+      const n = downloadCsv(
+        `purchase-user-summary-${from}_to_${to}.csv`,
+        [
+          { key: 'user', label: 'User' },
+          { key: 'bills', label: 'Bills' },
+          { key: 'returnAmount', label: 'Returns' },
+          { key: 'total', label: 'Total' },
+        ],
+        Array.from(map.entries()).map(([user, v]) => ({ user, ...v }))
+      );
+      toast({ title: 'CSV exported', description: `${n} row(s)` });
+      return;
+    }
+    if (tab === 'products') {
+      const map = new Map<string, { qty: number; total: number }>();
+      for (const r of purchaseRows) {
+        for (const it of r.items || []) {
+          const key = (it.productName || '').trim() || 'Unknown';
+          const prev = map.get(key) || { qty: 0, total: 0 };
+          prev.qty += Number(it.receivedQty ?? it.quantity) || 0;
+          prev.total += lineItemTotal(it);
+          map.set(key, prev);
+        }
+      }
+      const n = downloadCsv(
+        `purchase-products-${from}_to_${to}.csv`,
+        [
+          { key: 'productName', label: 'Item' },
+          { key: 'qty', label: 'Qty' },
+          { key: 'total', label: 'Total' },
+        ],
+        Array.from(map.entries()).map(([productName, v]) => ({
+          productName,
+          qty: Math.round(v.qty * 1000) / 1000,
+          total: v.total,
+        }))
+      );
+      toast({ title: 'CSV exported', description: `${n} item(s)` });
+      return;
+    }
+    if (!purchaseRows.length && tab !== 'purchases') return;
+    const n = downloadCsv(
+      `purchases-${tab}-${from}_to_${to}.csv`,
+      [
+        { key: 'purchaseNumber', label: 'Purchase #' },
+        { key: 'date', label: 'Date' },
+        { key: 'supplier', label: 'Supplier' },
+        { key: 'user', label: 'User' },
+        { key: 'items', label: 'Lines' },
+        { key: 'total', label: 'Total' },
+        { key: 'returnAmount', label: 'Returns' },
+      ],
+      purchaseRows.map((r) => ({
+        purchaseNumber: r.purchaseNumber,
+        date: r.createdAt ? formatFullDate(r.createdAt) : '',
+        supplier: r.supplierName || '',
+        user: r.createdByName || '',
+        items: r.items?.length ?? 0,
+        total: r.total,
+        returnAmount: retAmt(r),
+      }))
+    );
+    toast({ title: 'CSV exported', description: `${n} purchase(s)` });
+  }, [
+    tab,
+    restockData,
+    purchaseRows,
+    returnRows,
+    returnsData,
+    from,
+    to,
+    showBatchExpiry,
+    toast,
+  ]);
 
   const exportLineDetailCsv = useCallback(() => {
-    const rows = tab === 'purchases' ? data?.rows : returnsData?.rows;
+    const isReturns = tab === 'returns';
+    const rows = isReturns ? returnRows : purchaseRows;
     if (!rows?.length || tab === 'restock') return;
     const flat: Record<string, string | number>[] = [];
     for (const bill of rows) {
-      const billNo =
-        tab === 'purchases'
-          ? (bill as PurchaseReportRow).purchaseNumber
-          : (bill as PurchaseReturnRow).returnNumber;
+      const billNo = isReturns
+        ? (bill as PurchaseReturnRow).returnNumber
+        : (bill as PurchaseReportRow).purchaseNumber;
       for (const item of bill.items || []) {
         flat.push({
           billNo,
@@ -866,7 +1405,7 @@ export default function PurchaseReport() {
       }
     }
     const cols = [
-      { key: 'billNo', label: tab === 'purchases' ? 'Purchase #' : 'Return #' },
+      { key: 'billNo', label: isReturns ? 'Return #' : 'Purchase #' },
       { key: 'date', label: 'Date' },
       { key: 'supplier', label: 'Supplier' },
       { key: 'item', label: 'Item' },
@@ -882,15 +1421,10 @@ export default function PurchaseReport() {
     ];
     const n = downloadCsv(`${tab}-lines-${from}_to_${to}.csv`, cols, flat);
     toast({ title: 'Line detail CSV exported', description: `${n} row(s)` });
-  }, [tab, data, returnsData, showBatchExpiry, from, to, toast]);
+  }, [tab, purchaseRows, returnRows, showBatchExpiry, from, to, toast]);
 
-  const listRows = tab === 'purchases' ? purchaseRows : tab === 'returns' ? returnRows : [];
 
   const nudgePreviewZoom = (dir: -1 | 1) => {
-    if (previewZoom === 'fit') {
-      setPreviewZoom(dir > 0 ? 1 : 0.75);
-      return;
-    }
     const idx = PREVIEW_ZOOM_STEPS.indexOf(previewZoom);
     const next = PREVIEW_ZOOM_STEPS[Math.min(PREVIEW_ZOOM_STEPS.length - 1, Math.max(0, idx + dir))];
     setPreviewZoom(next);
@@ -948,248 +1482,97 @@ export default function PurchaseReport() {
   const emptyMessage =
     tab === 'restock'
       ? 'No restock suggestions — stock levels look OK'
-      : tab === 'purchases'
-        ? 'No purchases in range'
-        : 'No purchase returns in range';
+      : tab === 'returns'
+        ? 'No purchase returns in range'
+        : 'No purchases in range';
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
-      <PageTitleBar
-        title="Purchase Report"
-        icon={ClipboardList}
-        className="pb-1.5"
-        actions={
-          <div className="flex overflow-hidden rounded-md border">
-            <Button
-              type="button"
-              size="sm"
-              variant={tab === 'purchases' ? 'default' : 'ghost'}
-              className="h-7 rounded-none px-2.5 text-xs"
-              onClick={() => switchTab('purchases')}
-            >
-              Purchases
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={tab === 'returns' ? 'default' : 'ghost'}
-              className="h-7 rounded-none px-2.5 text-xs"
-              onClick={() => switchTab('returns')}
-            >
-              Returns
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={tab === 'restock' ? 'default' : 'ghost'}
-              className="h-7 rounded-none px-2.5 text-xs"
-              onClick={() => switchTab('restock')}
-            >
-              Restock
-            </Button>
-          </div>
-        }
-      />
+      <PageTitleBar title="Purchase Report" icon={ClipboardList} className="pb-1.5" />
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[260px_1fr]">
+        <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[300px_1fr]">
           <aside className="flex min-h-0 flex-col overflow-hidden border-b bg-muted/15 lg:border-b-0 lg:border-r">
-            <div className="flex min-h-0 flex-1 flex-col">
-              {tab !== 'restock' ? (
-                <div className="space-y-2 border-b border-border/50 p-2.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label htmlFor="purchaseFrom" className="text-[11px] text-muted-foreground">
-                        From
-                      </Label>
-                      <Input
-                        id="purchaseFrom"
-                        type="date"
-                        value={from}
-                        onChange={(e) => setFrom(e.target.value)}
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label htmlFor="purchaseTo" className="text-[11px] text-muted-foreground">
-                        To
-                      </Label>
-                      <Input
-                        id="purchaseTo"
-                        type="date"
-                        value={to}
-                        onChange={(e) => setTo(e.target.value)}
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">Supplier</Label>
-                    <AppSelect
-                      value={supplierId || '__all__'}
-                      onChange={(v) => setSupplierId(v === '__all__' ? '' : v)}
+            <ReportStudioAsideHeader />
+            <ReportStudioAsideScroll>
+              <ReportStudioFilterSection>
+                  <ReportFilterField label="Report">
+                    <Select value={tab} onValueChange={(v) => switchTab(v as Tab)}>
+                      <SelectTrigger className={reportFilterInputClass}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className={reportFilterSelectContentClass}>
+                        {PURCHASE_REPORTS.map((r) => (
+                          <SelectItem key={r.id} value={r.id}>
+                            {r.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </ReportFilterField>
+                  {tab === 'restock' ? (
+                    <p className="text-xs font-normal leading-snug text-muted-foreground">
+                      Low / out / expiring items with suggested purchase quantities (whole strips where
+                      pack size applies).
+                    </p>
+                  ) : (
+                    <>
+                  <ReportPeriodSelect
+                    idPrefix="purchase"
+                    preset={period.preset}
+                    onPresetChange={period.setPreset}
+                    customStart={period.customStart}
+                    customEnd={period.customEnd}
+                    onCustomStartChange={period.setCustomStart}
+                    onCustomEndChange={period.setCustomEnd}
+                  />
+                  {showSupplierFilter && (
+                    <ReportMultiFilter
+                      label="Supplier"
                       options={supplierOptions}
-                      placeholder="Supplier"
+                      selected={supplierFilter}
+                      onChange={setSupplierFilter}
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="purchaseBillSearch" className="text-[11px] text-muted-foreground">
-                      Search
-                    </Label>
+                  )}
+                  {showUserFilter && (
+                    <ReportMultiFilter
+                      label="User"
+                      options={userOptions}
+                      selected={userFilter}
+                      onChange={setUserFilter}
+                    />
+                  )}
+                  {showBillSearch && (
+                  <ReportFilterField label="Search" htmlFor="purchaseBillSearch">
                     <div className="relative">
                       <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                       <Input
                         id="purchaseBillSearch"
                         value={billSearch}
                         onChange={(e) => setBillSearch(e.target.value)}
-                        placeholder={tab === 'purchases' ? 'Bill # or supplier…' : 'Return # or supplier…'}
-                        className="h-8 pl-7 text-xs"
+                        placeholder={
+                          tab === 'returns'
+                            ? 'Return # or supplier…'
+                            : 'Bill # or supplier…'
+                        }
+                        className={reportFilterSearchInputClass}
                       />
                     </div>
-                  </div>
-                  <div className="space-y-1 border-t border-border/50 pt-2">
-                    <Label className="text-[11px] text-muted-foreground">Columns</Label>
-                    <div className="grid grid-cols-2 gap-x-2 gap-y-1">
-                      {activeColumnPicker.defs.map((c) => (
-                        <label
-                          key={c.key}
-                          className={cn(
-                            'flex items-center gap-1.5 text-[11px]',
-                            c.locked ? 'opacity-70' : 'cursor-pointer'
-                          )}
-                        >
-                          <Checkbox
-                            checked={activeColumnPicker.visible.includes(c.key)}
-                            disabled={c.locked}
-                            onCheckedChange={() => activeColumnPicker.toggle(c.key)}
-                            className="h-3.5 w-3.5"
-                          />
-                          {c.label}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2 border-b border-border/50 p-2.5">
-                  <p className="text-[11px] leading-snug text-muted-foreground">
-                    Low / out / expiring items with suggested purchase quantities (whole strips where
-                    pack size applies).
-                  </p>
-                  <div className="space-y-1 border-t border-border/50 pt-2">
-                    <Label className="text-[11px] text-muted-foreground">Columns</Label>
-                    <div className="grid grid-cols-2 gap-x-2 gap-y-1">
-                      {activeColumnPicker.defs.map((c) => (
-                        <label
-                          key={c.key}
-                          className={cn(
-                            'flex items-center gap-1.5 text-[11px]',
-                            c.locked ? 'opacity-70' : 'cursor-pointer'
-                          )}
-                        >
-                          <Checkbox
-                            checked={activeColumnPicker.visible.includes(c.key)}
-                            disabled={c.locked}
-                            onCheckedChange={() => activeColumnPicker.toggle(c.key)}
-                            className="h-3.5 w-3.5"
-                          />
-                          {c.label}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {tab !== 'restock' && (
-                <>
-                  <div className="border-b border-border/50 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                    {tab === 'purchases' ? 'Bills' : 'Returns'}
-                    {selectedId ? (
-                      <button
-                        type="button"
-                        className="ml-2 normal-case font-normal tracking-normal text-muted-foreground hover:text-foreground"
-                        onClick={() => setSelectedId(null)}
-                      >
-                        Clear detail
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className="app-h-scroll min-h-0 flex-1">
-                    {loading ? (
-                      <div className="flex h-20 items-center justify-center">
-                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                      </div>
-                    ) : !listRows.length ? (
-                      <p className="p-3 text-center text-[11px] text-muted-foreground">{emptyMessage}.</p>
-                    ) : (
-                      <ul>
-                        {listRows.map((r) => {
-                          const id = r.id;
-                          const title =
-                            tab === 'purchases'
-                              ? (r as PurchaseReportRow).purchaseNumber
-                              : (r as PurchaseReturnRow).returnNumber;
-                          return (
-                            <li key={id}>
-                              <button
-                                type="button"
-                                className={cn(
-                                  'w-full border-b border-border/40 px-2.5 py-1.5 text-left transition-colors',
-                                  selectedId === id ? 'bg-primary/10' : 'hover:bg-muted/50'
-                                )}
-                                onClick={() =>
-                                  setSelectedId((prev) => (prev === id ? null : id))
-                                }
-                              >
-                                <div className="flex items-baseline justify-between gap-2">
-                                  <span className="truncate font-mono text-[11px] font-medium">
-                                    {title}
-                                  </span>
-                                  <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">
-                                    {formatMoney(r.total)}
-                                  </span>
-                                </div>
-                                <div className="truncate text-[10px] text-muted-foreground">
-                                  {r.supplierName || '—'} · {formatReportDate(r.createdAt)} ·{' '}
-                                  {r.itemCount} lines
-                                </div>
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </div>
-                </>
-              )}
-
-              {tab === 'restock' && (
-                <div className="app-h-scroll min-h-0 flex-1">
-                  {loading ? (
-                    <div className="flex h-20 items-center justify-center">
-                      <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                    </div>
-                  ) : !restockData?.purchaseSuggestions.length ? (
-                    <p className="p-3 text-center text-[11px] text-muted-foreground">{emptyMessage}.</p>
-                  ) : (
-                    <ul>
-                      {restockData.purchaseSuggestions.map((s) => (
-                        <li
-                          key={s.productId}
-                          className="border-b border-border/40 px-2.5 py-1.5"
-                        >
-                          <div className="truncate text-[11px] font-medium">{s.name}</div>
-                          <div className="truncate text-[10px] text-muted-foreground">
-                            Suggest {suggestionQtyLabel(s)} · {purchaseSuggestionLabel(s)}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
+                  </ReportFilterField>
                   )}
-                </div>
-              )}
-            </div>
+                    </>
+                  )}
+                  {activeColumnPicker ? (
+                  <ReportColumnsCollapsible
+                    defs={activeColumnPicker.defs}
+                    visible={activeColumnPicker.visible}
+                    onToggle={activeColumnPicker.toggle}
+                    open={columnsOpen}
+                    onOpenChange={setColumnsOpen}
+                  />
+                  ) : null}
+                </ReportStudioFilterSection>
+            </ReportStudioAsideScroll>
           </aside>
 
           <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-200/70 dark:bg-neutral-950/50">
@@ -1248,9 +1631,9 @@ export default function PurchaseReport() {
                       disabled={
                         tab === 'restock'
                           ? !restockData?.purchaseSuggestions.length
-                          : tab === 'purchases'
-                            ? !data?.rows.length
-                            : !returnsData?.rows.length
+                          : tab === 'returns'
+                            ? !returnRows.length
+                            : !purchaseRows.length
                       }
                       onClick={() => {
                         exportSummaryCsv();
@@ -1260,13 +1643,16 @@ export default function PurchaseReport() {
                       <Download className="h-3.5 w-3.5" />
                       {tab === 'restock' ? 'Suggestions CSV' : 'Summary CSV'}
                     </button>
-                    {tab !== 'restock' && (
+                    {(tab === 'purchases' ||
+                      tab === 'detail' ||
+                      tab === 'invoice' ||
+                      tab === 'supplierDetail' ||
+                      tab === 'userDetail' ||
+                      tab === 'returns') && (
                       <button
                         type="button"
                         className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-muted disabled:opacity-50"
-                        disabled={
-                          tab === 'purchases' ? !data?.rows.length : !returnsData?.rows.length
-                        }
+                        disabled={tab === 'returns' ? !returnRows.length : !purchaseRows.length}
                         onClick={() => {
                           exportLineDetailCsv();
                           setExportOpen(false);
@@ -1287,34 +1673,21 @@ export default function PurchaseReport() {
                   size="sm"
                   variant="ghost"
                   className="h-7 w-7 px-0"
-                  onClick={() => setPreviewZoom('fit')}
-                  title="Fit width"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 w-7 px-0"
-                  disabled={previewZoom !== 'fit' && previewZoom <= PREVIEW_ZOOM_STEPS[0]}
+                  disabled={previewZoom <= PREVIEW_ZOOM_STEPS[0]}
                   onClick={() => nudgePreviewZoom(-1)}
                   title="Zoom out"
                 >
                   <ZoomOut className="h-3.5 w-3.5" />
                 </Button>
                 <span className="hidden min-w-[2.5rem] text-center text-[10px] tabular-nums text-muted-foreground sm:inline">
-                  {previewZoom === 'fit' ? 'Fit' : `${Math.round(previewZoom * 100)}%`}
+                  {`${Math.round(previewZoom * 100)}%`}
                 </span>
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
                   className="h-7 w-7 px-0"
-                  disabled={
-                    previewZoom !== 'fit' &&
-                    previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]
-                  }
+                  disabled={previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]}
                   onClick={() => nudgePreviewZoom(1)}
                   title="Zoom in"
                 >
@@ -1412,7 +1785,7 @@ export default function PurchaseReport() {
             )}
 
             <div className="min-h-0 flex-1 p-3">
-              {loading ? (
+              {loading || reportRenderLoading ? (
                 <div className="flex h-full items-center justify-center">
                   <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                 </div>
@@ -1422,7 +1795,7 @@ export default function PurchaseReport() {
                   html={reportHtml}
                   variant="a4"
                   orientation={pageOrientation}
-                  scale={previewZoom === 'fit' ? undefined : previewZoom}
+                  scale={previewZoom}
                   onPageInfo={setPreviewPages}
                   className="h-full min-h-0 rounded-sm bg-transparent"
                 />

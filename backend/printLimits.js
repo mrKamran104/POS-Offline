@@ -5,9 +5,9 @@ import { defaultShowBatchExpiry, applyShopTypeDefaults } from './shopType.js';
 export const PRINT_FIELD_LIMITS = {
   companyName: 48,
   address: 120,
-  phone: 24,
+  phone: 30,
   email: 60,
-  footerText: 120,
+  footerText: 500,
   thermalHeaderLine: 60,
   thermalThankYouLine: 60,
   thermalFooterLine: 60,

@@ -4,15 +4,6 @@ import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   Loader2,
   RefreshCw,
@@ -21,7 +12,6 @@ import {
   Printer,
   ZoomIn,
   ZoomOut,
-  Maximize2,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
@@ -35,46 +25,65 @@ import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { buildSimpleA4TableHtml, titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { simpleA4ToJsreport, type JsreportTablePayload } from '@/lib/reportJsreport';
+import { useJsreportHtml } from '@/hooks/useJsreportHtml';
 import { openPrintDocument } from '@/lib/print/utils';
 import {
   PrintPreviewFrame,
+  htmlFromPreview,
   type PrintPreviewHandle,
   type PrintPreviewPageInfo,
   type PrintPreviewFindResult,
 } from '@/components/PrintPreviewFrame';
 import { ReportOrientationToggle } from '@/components/ReportOrientationToggle';
 import { ReportPreviewPageNav } from '@/components/ReportPreviewPageNav';
+import { ReportStudioAsideHeader } from '@/components/ReportStudioAsideHeader';
+import {
+  ReportStudioAsideScroll,
+  ReportStudioFilterSection,
+} from '@/components/ReportStudioAsideLayout';
+import { ReportPeriodSelect } from '@/components/ReportPeriodSelect';
+import { ReportMultiFilter } from '@/components/ReportMultiFilter';
+import { ReportColumnsCollapsible } from '@/components/ReportColumnsCollapsible';
+import { useReportPeriodRange } from '@/hooks/useReportPeriodRange';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { getEditionShopFallback } from '@/lib/branding';
+import {
+  pickReportColumns,
+  reportSnColDefEntry,
+  reportDateColMeta,
+  reportDateTimeColMeta,
+  formatReportDateTime,
+  formatReportPeriod,
+  reportTimestampCells,
+  reportAppliedFiltersLine,
+  withReportSerial,
+} from '@/lib/reportColumns';
 
 const PREVIEW_ZOOM_STEPS = [0.75, 1, 1.25] as const;
-type PreviewZoom = (typeof PREVIEW_ZOOM_STEPS)[number] | 'fit';
+type PreviewZoom = (typeof PREVIEW_ZOOM_STEPS)[number];
 
-type ExpenseColKey = 'date' | 'category' | 'description' | 'amount';
+type ExpenseColKey = 'sn' | 'date' | 'dateTime' | 'category' | 'description' | 'method' | 'amount';
 
 const EXPENSE_COL_DEFS: { key: ExpenseColKey; label: string; locked?: boolean }[] = [
-  { key: 'date', label: 'Date' },
+  reportSnColDefEntry(),
   { key: 'category', label: 'Category' },
   { key: 'description', label: 'Description' },
+  { key: 'method', label: 'Method' },
+  reportDateColMeta(),
+  reportDateTimeColMeta(),
   { key: 'amount', label: 'Amount', locked: true },
 ];
 
-const DEFAULT_EXPENSE_COLS: ExpenseColKey[] = ['date', 'category', 'description', 'amount'];
-
-/** Print / A4 — compact DD-MM-YY. */
-function formatReportDate(raw: string | Date | null | undefined): string {
-  if (raw == null || raw === '') return '—';
-  if (typeof raw === 'string') {
-    const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (m) return `${m[3]}-${m[2]}-${m[1].slice(2)}`;
-  }
-  const d = raw instanceof Date ? raw : new Date(raw);
-  if (Number.isNaN(d.getTime())) return String(raw);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${String(d.getFullYear()).slice(2)}`;
-}
+const DEFAULT_EXPENSE_COLS: ExpenseColKey[] = [
+  'sn',
+  'category',
+  'description',
+  'dateTime',
+  'amount',
+];
 
 /** CSV / UI labels — DD-MM-YYYY. */
 function formatFullDate(raw: string | Date | null | undefined): string {
@@ -126,8 +135,6 @@ export default function ProfitLoss() {
   const {
     formatMoney,
     formatAmount,
-    todayKey: shopToday,
-    monthStartKey,
     timezone,
     enablePurchases,
     taxEnabled,
@@ -136,18 +143,19 @@ export default function ProfitLoss() {
   } = useShopLocale();
   const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
+  const period = useReportPeriodRange();
+  const { from, to } = period;
 
-  const [from, setFrom] = useState(() => monthStartKey());
-  const [to, setTo] = useState(() => shopToday());
   const [data, setData] = useState<ProfitLossData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
   const [visibleExpenseCols, setVisibleExpenseCols] = useState<ExpenseColKey[]>(() => [
     ...DEFAULT_EXPENSE_COLS,
   ]);
+  const [columnsOpen, setColumnsOpen] = useState(false);
   const [pageOrientation, setPageOrientation] = useState<PrintPageOrientation>('portrait');
 
-  const [previewZoom, setPreviewZoom] = useState<PreviewZoom>('fit');
+  const [previewZoom, setPreviewZoom] = useState<PreviewZoom>(1);
   const [previewPages, setPreviewPages] = useState<PrintPreviewPageInfo>({
     currentPage: 1,
     totalPages: 1,
@@ -168,7 +176,7 @@ export default function ProfitLoss() {
   const load = useCallback(async () => {
     const requestId = ++requestIdRef.current;
     setLoading(true);
-    setCategoryFilter(null);
+    setCategoryFilter([]);
     try {
       const result = (await api.getProfitLossReport({ from, to, tz: timezone })) as ProfitLossData;
       if (requestIdRef.current === requestId) setData(result);
@@ -194,8 +202,9 @@ export default function ProfitLoss() {
 
   const filteredExpenses = useMemo(() => {
     const rows = data?.expenseRows || [];
-    if (!categoryFilter) return rows;
-    return rows.filter((e) => (e.category || '') === categoryFilter);
+    if (!categoryFilter.length) return rows;
+    const set = new Set(categoryFilter);
+    return rows.filter((e) => set.has((e.category || '').trim()));
   }, [data, categoryFilter]);
 
   const summaryRows = useMemo(() => {
@@ -246,23 +255,36 @@ export default function ProfitLoss() {
     );
   };
 
-  const reportHtml = useMemo(() => {
-    if (!data || !s) return '';
-    const rangeLabel = `${formatReportDate(from)} → ${formatReportDate(to)}`;
+  const reportPayload = useMemo((): JsreportTablePayload | null => {
+    if (!data || !s) return null;
+    const rangeLabel = formatReportPeriod(from, to);
     const showExpense = new Set(visibleExpenseCols);
-    const expenseColMeta: { key: ExpenseColKey; label: string; align?: 'left' | 'right' }[] = [
-      { key: 'date', label: 'Date' },
-      { key: 'category', label: 'Category' },
+    const expenseColMeta: { key: ExpenseColKey; label: string; align?: 'left' | 'right'; hug?: boolean }[] = [
+      { key: 'category', label: 'Category', hug: true },
       { key: 'description', label: 'Description' },
-      { key: 'amount', label: 'Amount', align: 'right' },
+      { key: 'method', label: 'Method' },
+      reportDateColMeta(),
+      reportDateTimeColMeta(),
+      { key: 'amount', label: 'Amount', align: 'right', hug: true },
     ];
-    return buildSimpleA4TableHtml({
+    return simpleA4ToJsreport({
       title: 'Profit & Loss',
-      subtitle: `${rangeLabel} · ${s.invoiceCount} invoices · ${s.expenseCount} expenses${
-        enablePurchases ? ' · Purchases = stock-in spend, not COGS' : ''
-      }${categoryFilter ? ` · Expense detail: ${categoryFilter}` : ''}`,
+      period: rangeLabel,
+      filters: reportAppliedFiltersLine([{ label: 'Category', on: categoryFilter }]),
+      subtitle: enablePurchases ? 'Purchases = stock-in spend, not COGS' : undefined,
       shopName: settings?.companyName || getEditionShopFallback(shopType),
+      shopAddress: settings?.address || null,
+      shopPhone: settings?.phone || null,
       logoUrl,
+      kpis: [
+        { label: 'Invoices', value: String(s.invoiceCount) },
+        { label: 'Returns', value: String(s.returnCount) },
+        { label: 'Expenses', value: String(s.expenseCount) },
+        { label: 'Net sales', value: formatMoney(s.netSales) },
+        ...(showProfit
+          ? [{ label: 'Net after exp.', value: formatMoney(s.netAfterExpenses ?? 0) }]
+          : []),
+      ],
       columns: [
         { key: 'line', label: 'Line' },
         { key: 'amount', label: 'Amount', align: 'right' },
@@ -279,19 +301,41 @@ export default function ProfitLoss() {
             category: c.category,
             total: formatAmount(c.total),
           })),
+          totalsRow: {
+            category: 'Total',
+            total: formatAmount(
+              data.expensesByCategory.reduce((sum, c) => sum + (Number(c.total) || 0), 0)
+            ),
+          },
         },
         {
-          title: categoryFilter ? `Expense Detail (${categoryFilter})` : 'Expense Detail',
-          columns: expenseColMeta.filter((c) => showExpense.has(c.key)),
-          rows: filteredExpenses.map((e) => ({
-            date: formatReportDate(e.date),
-            category: e.category || '—',
-            description: e.description || '—',
-            amount: formatAmount(e.amount),
-          })),
+          title: categoryFilter.length
+            ? `Expense Detail (${categoryFilter.join(', ')})`
+            : 'Expense Detail',
+          columns: pickReportColumns(expenseColMeta, showExpense),
+          rows: withReportSerial(
+            filteredExpenses.map((e) => ({
+              ...reportTimestampCells(e.date),
+              category: e.category || '—',
+              description: e.description || '—',
+              method: e.method || '—',
+              amount: formatAmount(e.amount),
+            }))
+          ),
+          totalsRow: {
+            sn: '',
+            category: 'Total',
+            description: '',
+            method: '',
+            date: '',
+            dateTime: '',
+            amount: formatAmount(
+              filteredExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
+            ),
+          },
         },
       ],
-      printedAt: false,
+      printedAt: formatReportDateTime(new Date()),
       orientation: pageOrientation,
     });
   }, [
@@ -302,18 +346,30 @@ export default function ProfitLoss() {
     enablePurchases,
     categoryFilter,
     settings?.companyName,
+    settings?.address,
+    settings?.phone,
     shopType,
     logoUrl,
     summaryRows,
     filteredExpenses,
     visibleExpenseCols,
     formatAmount,
+    formatMoney,
+    showProfit,
     pageOrientation,
   ]);
 
+  const { html: reportHtml, loading: reportRenderLoading } = useJsreportHtml(
+    reportPayload,
+    pageOrientation
+  );
+
   const printReport = useCallback(() => {
     if (!reportHtml) return;
-    const ok = openPrintDocument(reportHtml, titleFromPrintHtml(reportHtml, 'Profit & Loss'));
+    const ok = openPrintDocument(
+      htmlFromPreview(previewRef.current, reportHtml),
+      titleFromPrintHtml(reportHtml, 'Profit & Loss')
+    );
     if (!ok) {
       toast({
         title: 'Print blocked',
@@ -398,10 +454,6 @@ export default function ProfitLoss() {
   ]);
 
   const nudgePreviewZoom = (dir: -1 | 1) => {
-    if (previewZoom === 'fit') {
-      setPreviewZoom(dir > 0 ? 1 : 0.75);
-      return;
-    }
     const idx = PREVIEW_ZOOM_STEPS.indexOf(previewZoom);
     const next = PREVIEW_ZOOM_STEPS[Math.min(PREVIEW_ZOOM_STEPS.length - 1, Math.max(0, idx + dir))];
     setPreviewZoom(next);
@@ -468,157 +520,35 @@ export default function ProfitLoss() {
       <PageTitleBar title="Profit & Loss" icon={CircleDollarSign} className="pb-1.5" />
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[260px_1fr]">
+        <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[300px_1fr]">
           <aside className="flex min-h-0 flex-col overflow-hidden border-b bg-muted/15 lg:border-b-0 lg:border-r">
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="space-y-2 border-b border-border/50 p-2.5">
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <Label htmlFor="pnlFrom" className="text-[11px] text-muted-foreground">
-                      From
-                    </Label>
-                    <Input
-                      id="pnlFrom"
-                      type="date"
-                      value={from}
-                      onChange={(e) => setFrom(e.target.value)}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="pnlTo" className="text-[11px] text-muted-foreground">
-                      To
-                    </Label>
-                    <Input
-                      id="pnlTo"
-                      type="date"
-                      value={to}
-                      onChange={(e) => setTo(e.target.value)}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label className="text-[11px] text-muted-foreground">Expense category</Label>
-                    {categoryFilter ? (
-                      <button
-                        type="button"
-                        className="text-[11px] text-muted-foreground hover:text-foreground"
-                        onClick={() => setCategoryFilter(null)}
-                      >
-                        Clear
-                      </button>
-                    ) : null}
-                  </div>
-                  <Select
-                    value={categoryFilter || '__all__'}
-                    onValueChange={(v) => setCategoryFilter(v === '__all__' ? null : v)}
-                  >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__all__">All categories</SelectItem>
-                      {(data?.expensesByCategory || []).map((c) => (
-                        <SelectItem key={c.category} value={c.category}>
-                          {c.category}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1 border-t border-border/50 pt-2">
-                  <Label className="text-[11px] text-muted-foreground">Expense columns</Label>
-                  <div className="grid grid-cols-2 gap-x-2 gap-y-1">
-                    {EXPENSE_COL_DEFS.map((c) => (
-                      <label
-                        key={c.key}
-                        className={cn(
-                          'flex items-center gap-1.5 text-[11px]',
-                          c.locked ? 'opacity-70' : 'cursor-pointer'
-                        )}
-                      >
-                        <Checkbox
-                          checked={visibleExpenseCols.includes(c.key)}
-                          disabled={c.locked}
-                          onCheckedChange={() => toggleExpenseCol(c.key)}
-                          className="h-3.5 w-3.5"
-                        />
-                        {c.label}
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="border-b border-border/50 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                By category
-              </div>
-              <div className="app-h-scroll min-h-0 flex-1">
-                {loading ? (
-                  <div className="flex h-20 items-center justify-center">
-                    <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                  </div>
-                ) : !(data?.expensesByCategory.length) ? (
-                  <p className="p-3 text-center text-[11px] text-muted-foreground">No expenses in range.</p>
-                ) : (
-                  <ul>
-                    {data.expensesByCategory.map((c) => (
-                      <li key={c.category}>
-                        <button
-                          type="button"
-                          className={cn(
-                            'flex w-full items-baseline justify-between gap-2 border-b border-border/40 px-2.5 py-1.5 text-left transition-colors',
-                            categoryFilter === c.category
-                              ? 'bg-primary/10'
-                              : 'hover:bg-muted/50'
-                          )}
-                          onClick={() =>
-                            setCategoryFilter((prev) => (prev === c.category ? null : c.category))
-                          }
-                        >
-                          <span className="truncate text-[11px] font-medium">{c.category}</span>
-                          <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">
-                            {formatMoney(c.total)}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              {s && (
-                <div className="space-y-0.5 border-t border-border/50 p-2.5 text-[11px] tabular-nums text-muted-foreground">
-                  <div className="flex justify-between gap-2">
-                    <span>Invoices</span>
-                    <span className="text-foreground">{s.invoiceCount}</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span>Returns</span>
-                    <span className="text-foreground">{s.returnCount}</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span>Expenses</span>
-                    <span className="text-foreground">{s.expenseCount}</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span>Net sales</span>
-                    <span className="text-foreground">{formatMoney(s.netSales)}</span>
-                  </div>
-                  {showProfit ? (
-                    <div className="flex justify-between gap-2">
-                      <span>Net after exp.</span>
-                      <span className="text-foreground">
-                        {formatMoney(s.netAfterExpenses ?? 0)}
-                      </span>
-                    </div>
-                  ) : null}
-                </div>
-              )}
-            </div>
+            <ReportStudioAsideHeader />
+            <ReportStudioAsideScroll>
+              <ReportStudioFilterSection>
+                <ReportPeriodSelect
+                  idPrefix="pnl"
+                  preset={period.preset}
+                  onPresetChange={period.setPreset}
+                  customStart={period.customStart}
+                  customEnd={period.customEnd}
+                  onCustomStartChange={period.setCustomStart}
+                  onCustomEndChange={period.setCustomEnd}
+                />
+                <ReportMultiFilter
+                  label="Expense category"
+                  options={(data?.expensesByCategory || []).map((c) => c.category).filter(Boolean)}
+                  selected={categoryFilter}
+                  onChange={setCategoryFilter}
+                />
+                <ReportColumnsCollapsible
+                  defs={EXPENSE_COL_DEFS}
+                  visible={visibleExpenseCols}
+                  onToggle={(k) => toggleExpenseCol(k as ExpenseColKey)}
+                  open={columnsOpen}
+                  onOpenChange={setColumnsOpen}
+                />
+              </ReportStudioFilterSection>
+            </ReportStudioAsideScroll>
           </aside>
 
           <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-200/70 dark:bg-neutral-950/50">
@@ -694,34 +624,21 @@ export default function ProfitLoss() {
                   size="sm"
                   variant="ghost"
                   className="h-7 w-7 px-0"
-                  onClick={() => setPreviewZoom('fit')}
-                  title="Fit width"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 w-7 px-0"
-                  disabled={previewZoom !== 'fit' && previewZoom <= PREVIEW_ZOOM_STEPS[0]}
+                  disabled={previewZoom <= PREVIEW_ZOOM_STEPS[0]}
                   onClick={() => nudgePreviewZoom(-1)}
                   title="Zoom out"
                 >
                   <ZoomOut className="h-3.5 w-3.5" />
                 </Button>
                 <span className="hidden min-w-[2.5rem] text-center text-[10px] tabular-nums text-muted-foreground sm:inline">
-                  {previewZoom === 'fit' ? 'Fit' : `${Math.round(previewZoom * 100)}%`}
+                  {`${Math.round(previewZoom * 100)}%`}
                 </span>
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
                   className="h-7 w-7 px-0"
-                  disabled={
-                    previewZoom !== 'fit' &&
-                    previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]
-                  }
+                  disabled={previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]}
                   onClick={() => nudgePreviewZoom(1)}
                   title="Zoom in"
                 >
@@ -823,13 +740,17 @@ export default function ProfitLoss() {
                 <div className="flex h-full items-center justify-center">
                   <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                 </div>
+              ) : reportRenderLoading ? (
+                <div className="flex h-full items-center justify-center">
+                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                </div>
               ) : reportHtml ? (
                 <PrintPreviewFrame
                   ref={previewRef}
                   html={reportHtml}
                   variant="a4"
                   orientation={pageOrientation}
-                  scale={previewZoom === 'fit' ? undefined : previewZoom}
+                  scale={previewZoom}
                   onPageInfo={setPreviewPages}
                   className="h-full min-h-0 rounded-sm bg-transparent"
                 />

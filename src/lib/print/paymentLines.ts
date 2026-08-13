@@ -57,7 +57,7 @@ export function paymentRowsHtml(
   currencySymbol: string,
   mode: 'thermal' | 'a4'
 ): string {
-  const rows = buildPaymentDetailRows(invoice, currencySymbol, mode === 'thermal');
+  const rows = buildPaymentDetailRows(invoice, currencySymbol, true);
   if (mode === 'thermal') {
     return rows
       .map(

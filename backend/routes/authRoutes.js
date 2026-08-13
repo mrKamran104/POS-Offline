@@ -486,7 +486,7 @@ app.post('/api/auth/setup', async (req, res) => {
     if (shopContactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(shopContactEmail)) {
       return res.status(400).json({ error: 'Shop email is not valid' });
     }
-    const shopPhone = String(phone || '').trim().slice(0, 24);
+    const shopPhone = String(phone || '').trim().slice(0, 30);
     const shopAddress = String(address || '').trim().slice(0, 120);
 
     const existingUser = await authRepository.findUserByEmailInsensitive(mail);

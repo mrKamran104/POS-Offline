@@ -476,6 +476,16 @@ async function migrationV6(prisma) {
   console.log('Migration v6: users.user_code (+ backfill 1, 2, 3…)');
 }
 
+/** Who created the purchase bill (POS login). */
+async function migrationV7(prisma) {
+  const cols = await queryRaw(prisma, `PRAGMA table_info(purchases)`);
+  const names = new Set((cols || []).map((c) => String(c.name || '')));
+  if (!names.has('created_by')) {
+    await executeRaw(prisma, `ALTER TABLE purchases ADD COLUMN created_by TEXT`);
+  }
+  console.log('Migration v7: purchases.created_by');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -483,6 +493,7 @@ const MIGRATIONS = {
   4: migrationV4,
   5: migrationV5,
   6: migrationV6,
+  7: migrationV7,
 };
 
 async function configureSqlitePragmas(prisma) {

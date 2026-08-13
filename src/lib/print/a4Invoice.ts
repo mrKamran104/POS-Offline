@@ -1,11 +1,10 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
-import { isTaxInvoice } from '@/lib/tax';
 import { getEditionReceiptLine } from '@/lib/branding';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { A4_BASE_CSS } from './styles';
-import { escapeHtml, formatMoney, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
+import { escapeHtml, formatPlainAmount, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 import { buildA4InvoiceTableRows } from './invoiceBatchPrint';
 import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { productLineLabel } from '@/lib/shopType';
@@ -16,28 +15,55 @@ const A4_INVOICE_CSS = `
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 20px;
+    gap: 16px;
+    flex-wrap: nowrap;
     padding-bottom: 16px;
     border-bottom: 2px solid #111;
     margin-bottom: 20px;
   }
-  .brand { flex: 1; }
-  .logo { max-height: 60px; max-width: 160px; object-fit: contain; margin-bottom: 8px; display: block; }
+  .brand {
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+  .logo-slot {
+    position: relative;
+    flex: 0 0 64px;
+    width: 64px;
+    align-self: stretch;
+    min-height: 1px;
+  }
+  .logo-slot .logo {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    max-width: none;
+    object-fit: contain;
+    object-position: center center;
+    display: block;
+  }
+  .brand-copy { min-width: 0; }
   .brand h1 {
-    font-size: 20px;
-    font-weight: bold;
-    margin-bottom: 6px;
+    font-size: 16px;
+    font-weight: 700;
+    margin: 0;
+    line-height: 1.2;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
   .brand p {
-    font-size: 12px;
+    font-size: 11px;
     color: #444;
-    line-height: 1.5;
+    line-height: 1.35;
+    margin-top: 2px;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
-  .doc-side { text-align: right; }
+  .doc-side { text-align: right; flex-shrink: 0; }
   .doc-title { font-size: 18px; font-weight: bold; letter-spacing: 1px; margin-bottom: 8px; }
   .doc-no { font-size: 13px; font-weight: bold; }
   .meta {
@@ -104,9 +130,12 @@ const A4_INVOICE_CSS = `
     margin-top: 32px;
     padding-top: 12px;
     border-top: 1px solid #ddd;
-    text-align: center;
+    text-align: left;
     font-size: 11px;
+    font-weight: normal;
     color: #666;
+    line-height: 1.45;
+    white-space: pre-line;
   }
   .branding {
     margin-top: 16px;
@@ -122,11 +151,9 @@ export function renderA4InvoiceHtml(
   logoUrl?: string | null
 ): string {
   const tpl = mergePrintTemplate(settings.templateConfig);
-  const sym = tpl.currencySymbol;
   const a4 = tpl.a4;
   const taxAmt = Number(invoice.tax) || 0;
-  const taxDoc = isTaxInvoice(taxAmt, tpl.taxEnabled && taxAmt > 0);
-  const docTitle = taxDoc ? 'TAX INVOICE' : a4.invoiceTitle || 'INVOICE';
+  const docTitle = a4.invoiceTitle || 'SALE INVOICE';
   const taxLabel = tpl.taxLabel || 'VAT';
 
   const contactBits: string[] = [];
@@ -152,10 +179,12 @@ export function renderA4InvoiceHtml(
     <div class="page">
       <div class="header">
         <div class="brand">
-          ${logoUrl && a4.showLogo ? `<img class="logo" src="${escapeHtml(logoUrl)}" alt="" />` : ''}
-          <h1>${escapeHtml(settings.companyName)}</h1>
-          ${a4.showAddress && settings.address ? `<p>${multilineHtml(settings.address)}</p>` : ''}
-          ${contactBits.length ? `<p>${contactBits.join(' · ')}</p>` : ''}
+          ${logoUrl && a4.showLogo ? `<div class="logo-slot"><img class="logo" src="${escapeHtml(logoUrl)}" alt="" /></div>` : ''}
+          <div class="brand-copy">
+            <h1>${escapeHtml(settings.companyName)}</h1>
+            ${a4.showAddress && settings.address ? `<p>${multilineHtml(settings.address)}</p>` : ''}
+            ${contactBits.length ? `<p>${contactBits.join(' · ')}</p>` : ''}
+          </div>
         </div>
         <div class="doc-side">
           <div class="doc-title">${escapeHtml(docTitle)}</div>
@@ -173,7 +202,7 @@ export function renderA4InvoiceHtml(
               ? `<p><strong>Salesman:</strong> ${escapeHtml(salesman)}</p>`
               : ''
           }
-          ${a4.showPayment ? paymentRowsHtml(invoice, sym, 'a4') : ''}
+          ${a4.showPayment ? paymentRowsHtml(invoice, '', 'a4') : ''}
         </div>
         <div>
           <h3>Bill To</h3>
@@ -211,17 +240,17 @@ export function renderA4InvoiceHtml(
               }</td>
               ${showBatch ? `<td class="batch">${escapeHtml(row.batch)}</td><td class="expiry">${escapeHtml(row.expiry)}</td>` : ''}
               <td class="center">${row.qty}</td>
-              <td class="num">${formatMoney(row.price, sym)}</td>
+              <td class="num">${formatPlainAmount(row.price)}</td>
               ${
                 showLineDisc
                   ? `<td class="num">${
                       row.discAmount != null && row.discAmount > 0
-                        ? `-${formatMoney(row.discAmount, sym)}`
+                        ? `-${formatPlainAmount(row.discAmount)}`
                         : '—'
                     }</td>`
                   : ''
               }
-              <td class="num">${formatMoney(row.amount, sym)}</td>
+              <td class="num">${formatPlainAmount(row.amount)}</td>
             </tr>`
             )
             .join('')}
@@ -229,13 +258,9 @@ export function renderA4InvoiceHtml(
       </table>
 
       <div class="bottom">
-        ${
-          settings.footerText
-            ? `<div class="notes"><h4>Notes</h4><p>${multilineHtml(settings.footerText)}</p></div>`
-            : '<div></div>'
-        }
+        <div></div>
         <div class="totals">
-          <div class="totals-row"><span>Subtotal</span><span>${formatMoney(invoice.subtotal, sym)}</span></div>
+          <div class="totals-row"><span>Subtotal</span><span>${formatPlainAmount(invoice.subtotal)}</span></div>
           ${
             invoice.discount > 0
               ? `<div class="totals-row"><span>${escapeHtml(
@@ -245,21 +270,25 @@ export function renderA4InvoiceHtml(
                         tpl.discountMode,
                         discountPercentOfSubtotal(invoice.discount, invoice.subtotal)
                       )
-                )}</span><span>-${formatMoney(invoice.discount, sym)}</span></div>`
+                )}</span><span>-${formatPlainAmount(invoice.discount)}</span></div>`
               : ''
           }
           ${
             taxAmt > 0
               ? `<div class="totals-row"><span>${escapeHtml(taxLabel)}${
                   tpl.taxRatePercent > 0 ? ` (${tpl.taxRatePercent}%)` : ''
-                }</span><span>${formatMoney(taxAmt, sym)}</span></div>`
+                }</span><span>${formatPlainAmount(taxAmt)}</span></div>`
               : ''
           }
-          <div class="totals-row grand"><span>Total</span><span>${formatMoney(invoice.total, sym)}</span></div>
+          <div class="totals-row grand"><span>Total</span><span>${formatPlainAmount(invoice.total)}</span></div>
         </div>
       </div>
 
-      ${settings.footerText ? '' : `<div class="footer">${escapeHtml(settings.companyName)}</div>`}
+      ${
+        settings.footerText?.trim()
+          ? `<div class="footer">${multilineHtml(settings.footerText.trim())}</div>`
+          : ''
+      }
       <div class="branding">${escapeHtml(getEditionReceiptLine(tpl.shopType))}</div>
     </div>
   `;

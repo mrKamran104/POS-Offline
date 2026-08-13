@@ -13,18 +13,35 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Loader2, RefreshCw, Boxes, Download, Printer, ZoomIn, ZoomOut, Check, Maximize2, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Search, X, SquarePen } from 'lucide-react';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Loader2, RefreshCw, Boxes, Download, Printer, ZoomIn, ZoomOut, Check, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Search, X, SquarePen } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { buildSimpleA4TableHtml, titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { simpleA4ToJsreport, type JsreportTablePayload } from '@/lib/reportJsreport';
+import { useJsreportHtml } from '@/hooks/useJsreportHtml';
 import { openPrintDocument } from '@/lib/print/utils';
-import { PrintPreviewFrame, type PrintPreviewHandle, type PrintPreviewPageInfo, type PrintPreviewFindResult } from '@/components/PrintPreviewFrame';
+import { PrintPreviewFrame, htmlFromPreview, type PrintPreviewHandle, type PrintPreviewPageInfo, type PrintPreviewFindResult } from '@/components/PrintPreviewFrame';
 import { ReportOrientationToggle } from '@/components/ReportOrientationToggle';
 import { ReportPreviewPageNav } from '@/components/ReportPreviewPageNav';
+import { ReportStudioAsideHeader } from '@/components/ReportStudioAsideHeader';
+import {
+  ReportStudioAsideScroll,
+  ReportStudioAsideSubheader,
+  ReportStudioFilterSection,
+  ReportFilterField,
+  reportFilterInputClass,
+  reportFilterSelectContentClass,
+  reportFilterSearchInputClass,
+  reportFilterLabelClass,
+} from '@/components/ReportStudioAsideLayout';
+import { ReportPeriodSelect } from '@/components/ReportPeriodSelect';
+import { ReportMultiFilter } from '@/components/ReportMultiFilter';
+import { useReportPeriodRange } from '@/hooks/useReportPeriodRange';
 import {
   EXPIRY_LOSS_SOURCE_LABELS,
   formatExpiryLossQty,
@@ -32,7 +49,7 @@ import {
 } from '@/components/stock/ExpiryLossReportPanel';
 import type { StockInsights } from '@/lib/stockInsights';
 import { cn } from '@/lib/utils';
-import { getEditionShopFallback } from '@/lib/branding';
+import { getEditionReceiptLine, getEditionShopFallback } from '@/lib/branding';
 import { formatAmount } from '@/lib/shopLocale';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -53,9 +70,20 @@ import {
   STOCK_FORMULA_PRESETS,
   type FormulaFieldDef,
 } from '@/lib/reportFormula';
+import {
+  pickReportColumns,
+  reportSnColDefEntry,
+  REPORT_COLUMN_FILTER_LABEL,
+  reportDateColMeta,
+  reportDateTimeColMeta,
+  reportTimestampCells,
+  reportAppliedFiltersLine,
+  reportSectionHeading,
+  withReportSerial,
+} from '@/lib/reportColumns';
 
 const PREVIEW_ZOOM_STEPS = [0.75, 1, 1.25] as const;
-type PreviewZoom = (typeof PREVIEW_ZOOM_STEPS)[number] | 'fit';
+type PreviewZoom = (typeof PREVIEW_ZOOM_STEPS)[number];
 
 /** Print / A4 report — compact DD-MM-YY (optional HH:mm). */
 function formatStockReportDate(
@@ -109,71 +137,135 @@ const FORMULA_FIELDS_BY_GROUP = STOCK_FORMULA_FIELD_GROUPS.map((group) => ({
 }));
 
 type InventoryColKey =
+  | 'sn'
   | 'name'
   | 'sku'
+  | 'category'
+  | 'company'
+  | 'supplier'
   | 'stock'
+  | 'unit'
+  | 'location'
+  | 'batchNo'
+  | 'expiry'
   | 'costPrice'
   | 'stockValue'
   | 'sellingPrice'
   | 'retailValue'
-  | 'location'
-  | 'batchNo'
-  | 'expiry'
-  | 'status';
+  | 'barcode'
+  | 'status'
+  | 'reorderLevel'
+  | 'stockRequired'
+  | 'lastSale'
+  | 'idleDays';
 
 const INVENTORY_COL_DEFS: { key: InventoryColKey; label: string; locked?: boolean }[] = [
+  reportSnColDefEntry(),
   { key: 'name', label: 'Item', locked: true },
   { key: 'sku', label: 'SKU' },
+  { key: 'category', label: 'Category' },
+  { key: 'company', label: 'Company' },
+  { key: 'supplier', label: 'Supplier' },
   { key: 'stock', label: 'Qty', locked: true },
+  { key: 'reorderLevel', label: 'Min' },
+  { key: 'stockRequired', label: 'Required' },
+  { key: 'unit', label: 'Unit' },
+  { key: 'location', label: 'Loc' },
+  { key: 'batchNo', label: 'Batch' },
+  { key: 'expiry', label: 'Expiry' },
   { key: 'costPrice', label: 'Cost' },
   { key: 'stockValue', label: 'Stock val' },
   { key: 'sellingPrice', label: 'Retail' },
   { key: 'retailValue', label: 'Retail val' },
-  { key: 'location', label: 'Loc' },
-  { key: 'batchNo', label: 'Batch' },
-  { key: 'expiry', label: 'Expiry' },
+  { key: 'barcode', label: 'Barcode' },
+  { key: 'lastSale', label: 'Last sale' },
+  { key: 'idleDays', label: 'Idle days' },
   { key: 'status', label: 'Status' },
 ];
 
 const DEFAULT_VISIBLE_COLS: InventoryColKey[] = [
+  'sn',
   'name',
   'sku',
   'stock',
+  'location',
   'costPrice',
   'stockValue',
   'sellingPrice',
   'retailValue',
-  'batchNo',
-  'expiry',
   'status',
 ];
 
-const FILTER_LABELS: Record<string, string> = {
-  all: 'All items',
-  low: 'Low stock',
-  out: 'Out of stock',
-  expired: 'Expired',
-  expiring: 'Expiring soon',
-  missingExpiry: 'Missing expiry',
-  dead: 'Dead stock',
+const VISIBLE_BY_FILTER: Record<string, InventoryColKey[]> = {
+  all: [...DEFAULT_VISIBLE_COLS],
+  in: ['sn', 'name', 'sku', 'location', 'stock', 'costPrice', 'stockValue', 'sellingPrice'],
+  low: ['sn', 'name', 'location', 'stock', 'reorderLevel', 'stockRequired', 'sellingPrice'],
+  out: ['sn', 'name', 'location', 'reorderLevel', 'sellingPrice'],
+  dead: ['sn', 'name', 'location', 'lastSale', 'idleDays', 'stock', 'stockValue'],
+  expired: ['sn', 'name', 'batchNo', 'expiry', 'stock', 'stockValue'],
+  expiring: ['sn', 'name', 'batchNo', 'expiry', 'stock', 'stockValue'],
+  missingExpiry: ['sn', 'name', 'location', 'stock'],
 };
 
-type LedgerColKey = 'at' | 'type' | 'ref' | 'qtyIn' | 'qtyOut' | 'balance' | 'note';
+type InventoryGroupBy = 'none' | 'location' | 'company' | 'supplier';
+
+const INVENTORY_REPORTS: { value: string; label: string; expiry?: boolean }[] = [
+  { value: 'in', label: 'Available stock' },
+  { value: 'all', label: 'All items' },
+  { value: 'low', label: 'Short stock' },
+  { value: 'out', label: 'Out of stock' },
+  { value: 'dead', label: 'Dead stock' },
+  { value: 'expired', label: 'Expired', expiry: true },
+  { value: 'expiring', label: 'Expiring soon', expiry: true },
+  { value: 'missingExpiry', label: 'Missing expiry', expiry: true },
+];
+
+const STOCK_DOCUMENT_TITLES: Record<string, string> = {
+  all: 'Stock Report',
+  in: 'Available Stock Report',
+  low: 'Short Stock Report',
+  out: 'Out of Stock Report',
+  expired: 'Expired Stock Report',
+  expiring: 'Expiring Stock Report',
+  missingExpiry: 'Missing Expiry Report',
+  dead: 'Dead Stock Report',
+};
+
+function inventoryDocumentTitle(filter: string, deadDays: number, expiryDays: number): string {
+  if (filter === 'dead') return `Dead Stock Report — ${deadDays} Day(s)`;
+  if (filter === 'expiring') return `Expiring Stock Report — ${expiryDays} Day(s)`;
+  return STOCK_DOCUMENT_TITLES[filter] || 'Stock Report';
+}
+
+type LedgerColKey = 'sn' | 'date' | 'dateTime' | 'type' | 'ref' | 'qtyIn' | 'qtyOut' | 'balance' | 'note';
 
 const LEDGER_COL_DEFS: { key: LedgerColKey; label: string; locked?: boolean }[] = [
-  { key: 'at', label: 'Date', locked: true },
+  reportSnColDefEntry(),
   { key: 'type', label: 'Type' },
   { key: 'ref', label: 'Ref' },
   { key: 'qtyIn', label: 'In' },
   { key: 'qtyOut', label: 'Out' },
-  { key: 'balance', label: 'Balance', locked: true },
   { key: 'note', label: 'Note' },
+  { ...reportDateColMeta(), locked: true },
+  reportDateTimeColMeta(),
+  { key: 'balance', label: 'Balance', locked: true },
 ];
 
-const DEFAULT_VISIBLE_LEDGER_COLS: LedgerColKey[] = LEDGER_COL_DEFS.map((c) => c.key);
+const DEFAULT_VISIBLE_LEDGER_COLS: LedgerColKey[] = [
+  'sn',
+  'type',
+  'ref',
+  'qtyIn',
+  'qtyOut',
+  'note',
+  'dateTime',
+  'balance',
+];
 
 type ExpiryLossColKey =
+  | 'sn'
   | 'date'
+  | 'dateTime'
   | 'type'
   | 'ref'
   | 'item'
@@ -184,18 +276,29 @@ type ExpiryLossColKey =
   | 'supplier';
 
 const EXPIRY_LOSS_COL_DEFS: { key: ExpiryLossColKey; label: string; locked?: boolean }[] = [
-  { key: 'date', label: 'Date' },
+  reportSnColDefEntry(),
   { key: 'type', label: 'Type' },
   { key: 'ref', label: 'Ref' },
   { key: 'item', label: 'Item', locked: true },
   { key: 'batch', label: 'Batch' },
   { key: 'expiry', label: 'Expiry' },
   { key: 'qty', label: 'Qty' },
-  { key: 'value', label: 'Value' },
   { key: 'supplier', label: 'Supplier' },
+  reportDateColMeta(),
+  reportDateTimeColMeta(),
+  { key: 'value', label: 'Value', locked: true },
 ];
 
-const DEFAULT_VISIBLE_EXPIRY_COLS: ExpiryLossColKey[] = EXPIRY_LOSS_COL_DEFS.map((c) => c.key);
+const DEFAULT_VISIBLE_EXPIRY_COLS: ExpiryLossColKey[] = [
+  'sn',
+  'date',
+  'item',
+  'batch',
+  'expiry',
+  'qty',
+  'supplier',
+  'value',
+];
 
 /** Compact pack/loose qty — e.g. `10P+3L`. */
 function formatStockReportQty(strips: number, loose: number, pack: number, unit = 'Pcs'): string {
@@ -232,6 +335,13 @@ type StockRow = {
   expiring?: boolean;
   missingExpiry?: boolean;
   batchNo?: string;
+  reorderLevel?: number;
+  company?: string;
+  supplierName?: string;
+  supplierId?: string;
+  lastSaleAt?: string | null;
+  lastSaleDate?: string | null;
+  idleDays?: number | null;
 };
 
 type StockReportData = {
@@ -262,7 +372,7 @@ type LedgerData = {
   openingBalance?: number;
 };
 
-const STOCK_FILTERS = ['all', 'low', 'out', 'expired', 'expiring', 'missingExpiry', 'dead'] as const;
+const STOCK_FILTERS = ['all', 'in', 'low', 'out', 'expired', 'expiring', 'missingExpiry', 'dead'] as const;
 
 type Mode = 'inventory' | 'ledger' | 'expiryLoss';
 
@@ -282,7 +392,7 @@ function stockStatus(r: StockRow, filter: string): string {
   if (r.expiring || filter === 'expiring') return 'Expiring';
   if (r.low) return 'Low';
   if (filter === 'dead' || r.dead) return 'Dead';
-  return 'OK';
+  return 'In stock';
 }
 
 function round3(n: number): number {
@@ -303,6 +413,98 @@ function formatStockQty(r: StockRow): string {
   return String(strips);
 }
 
+function effectiveStockQty(r: StockRow): number {
+  const strips = Number(r.stock) || 0;
+  const loose = Number(r.looseQty) || 0;
+  const pack = Number(r.unitsPerPack) || 0;
+  return pack > 1 ? strips + loose / pack : strips;
+}
+
+function stockRequiredQty(r: StockRow): number {
+  const reorder = Number(r.reorderLevel) || 0;
+  if (reorder <= 0) return 0;
+  return Math.max(0, round3(reorder - effectiveStockQty(r)));
+}
+
+function uniqueSorted(values: Iterable<string>): string[] {
+  return Array.from(new Set(values)).filter(Boolean).sort((a, b) => a.localeCompare(b));
+}
+
+function inventoryGroupLabel(r: StockRow, by: InventoryGroupBy): string {
+  if (by === 'location') return (r.location || '').trim() || 'No location';
+  if (by === 'company') return (r.company || '').trim() || 'No company';
+  if (by === 'supplier') return (r.supplierName || '').trim() || 'No supplier';
+  return '';
+}
+
+function inventoryPrintRow(r: StockRow, filter: string): Record<string, string | number> {
+  return {
+    name: r.name,
+    sku: r.sku,
+    category: (r.category || '').trim() || '—',
+    company: (r.company || '').trim() || '—',
+    supplier: (r.supplierName || '').trim() || '—',
+    stock: formatStockQty(r),
+    reorderLevel: r.reorderLevel != null && r.reorderLevel > 0 ? String(r.reorderLevel) : '—',
+    stockRequired: String(stockRequiredQty(r)),
+    unit: (r.unit || '').trim() || '—',
+    costPrice: formatAmount(r.costPrice),
+    stockValue: formatAmount(r.stockValue),
+    sellingPrice: formatAmount(r.sellingPrice),
+    retailValue: formatAmount(r.retailValue),
+    location: (r.location || '').trim() || '—',
+    batchNo: r.batchNo || '—',
+    expiry: r.expiryDate ? formatStockReportDate(r.expiryDate) : '—',
+    barcode: (r.barcode || '').trim() || '—',
+    lastSale: r.lastSaleDate ? formatStockReportDate(r.lastSaleDate) : 'Never',
+    idleDays: r.idleDays == null ? 'Never' : String(r.idleDays),
+    status: stockStatus(r, filter),
+  };
+}
+
+function inventoryTotalsRow(
+  rows: StockRow[],
+  show: Set<string>,
+  canViewCostPrice: boolean
+): Record<string, string | number> {
+  let qty = 0;
+  let stockValue = 0;
+  let retailValue = 0;
+  let required = 0;
+  for (const r of rows) {
+    qty += Number(r.stock) || 0;
+    if (Number(r.unitsPerPack) > 1 && Number(r.looseQty) > 0) {
+      qty += Number(r.looseQty) / Number(r.unitsPerPack);
+    }
+    stockValue += Number(r.stockValue) || 0;
+    retailValue += Number(r.retailValue) || 0;
+    required += stockRequiredQty(r);
+  }
+  return {
+    sn: '',
+    name: 'Total',
+    sku: '',
+    category: '',
+    company: '',
+    supplier: '',
+    stock: String(Math.round(qty * 1000) / 1000),
+    reorderLevel: '',
+    stockRequired: show.has('stockRequired') ? String(round3(required)) : '',
+    unit: '',
+    costPrice: '',
+    stockValue: canViewCostPrice ? formatAmount(stockValue) : '',
+    sellingPrice: '',
+    retailValue: formatAmount(retailValue),
+    location: '',
+    batchNo: '',
+    expiry: '',
+    barcode: '',
+    lastSale: '',
+    idleDays: '',
+    status: '',
+  };
+}
+
 function parseDaysParam(raw: string | null, fallback: number): number {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 1) return fallback;
@@ -311,7 +513,7 @@ function parseDaysParam(raw: string | null, fallback: number): number {
 
 export default function StockReport() {
   const { canViewCostPrice } = usePermissions();
-  const { formatMoney, showBatchExpiry, expiryWarnDays, todayKey, monthStartKey, timezone, shopType } =
+  const { formatMoney, showBatchExpiry, expiryWarnDays, timezone, shopType, enableSuppliers, enablePurchases } =
     useShopLocale();
   const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
@@ -329,12 +531,18 @@ export default function StockReport() {
       : expiryWarnDays
   );
   const [inventorySearch, setInventorySearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
+  const [companyFilter, setCompanyFilter] = useState<string[]>([]);
+  const [supplierFilter, setSupplierFilter] = useState<string[]>([]);
+  const [locationFilter, setLocationFilter] = useState<string[]>([]);
+  const [groupBy, setGroupBy] = useState<InventoryGroupBy>('none');
   /** Draft text in the Formula Workshop dialog. */
   const [formulaDraft, setFormulaDraft] = useState('');
   /** Last applied formula (filters table / print / CSV). */
   const [formulaApplied, setFormulaApplied] = useState('');
   const [formulaOpen, setFormulaOpen] = useState(false);
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [formulaCheckMsg, setFormulaCheckMsg] = useState<string | null>(null);
   const [formulaFocusField, setFormulaFocusField] = useState<FormulaFieldDef | null>(null);
   const [formulaOpHint, setFormulaOpHint] = useState<string | null>(null);
@@ -345,20 +553,20 @@ export default function StockReport() {
   const [productCatalog, setProductCatalog] = useState<StockRow[]>([]);
   const [productSearch, setProductSearch] = useState('');
   const [selectedProductId, setSelectedProductId] = useState('');
-  const [ledgerFrom, setLedgerFrom] = useState(() => monthStartKey());
-  const [ledgerTo, setLedgerTo] = useState(() => todayKey());
+  const ledgerPeriod = useReportPeriodRange();
+  const { from: ledgerFrom, to: ledgerTo } = ledgerPeriod;
   const [ledger, setLedger] = useState<LedgerData | null>(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
 
-  const [expiryLossFrom, setExpiryLossFrom] = useState(() => monthStartKey());
-  const [expiryLossTo, setExpiryLossTo] = useState(() => todayKey());
+  const expiryLossPeriod = useReportPeriodRange();
+  const { from: expiryLossFrom, to: expiryLossTo } = expiryLossPeriod;
   const [expiryLossSource, setExpiryLossSource] = useState<'all' | 'disposal' | 'supplier_return'>(
     'all'
   );
   const [expiryLoss, setExpiryLoss] = useState<ExpiryLossData | null>(null);
   const [expiryLossLoading, setExpiryLossLoading] = useState(false);
 
-  const [previewZoom, setPreviewZoom] = useState<PreviewZoom>('fit');
+  const [previewZoom, setPreviewZoom] = useState<PreviewZoom>(1);
   const [previewPages, setPreviewPages] = useState<PrintPreviewPageInfo>({
     currentPage: 1,
     totalPages: 1,
@@ -399,6 +607,8 @@ export default function StockReport() {
       const next = STOCK_FILTERS.includes(f as (typeof STOCK_FILTERS)[number]) ? f : 'all';
       setFilter(next);
       setMode('inventory');
+      const preset = VISIBLE_BY_FILTER[next];
+      if (preset) setVisibleCols([...preset]);
       if (next === 'all') {
         setSearchParams({}, { replace: true });
         return;
@@ -489,21 +699,40 @@ export default function StockReport() {
   }, [mode, productCatalog.length, loadProductCatalog]);
 
   const categories = useMemo(() => {
-    const set = new Set<string>();
-    for (const r of data?.rows || []) {
-      const c = (r.category || '').trim();
-      if (c) set.add(c);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    return uniqueSorted((data?.rows || []).map((r) => (r.category || '').trim()));
   }, [data]);
+  const companies = useMemo(() => {
+    return uniqueSorted((data?.rows || []).map((r) => (r.company || '').trim()));
+  }, [data]);
+  const locations = useMemo(() => {
+    return uniqueSorted((data?.rows || []).map((r) => (r.location || '').trim()));
+  }, [data]);
+  const suppliers = useMemo(() => {
+    return uniqueSorted((data?.rows || []).map((r) => (r.supplierName || '').trim()));
+  }, [data]);
+
+  const showSupplierFilters = enableSuppliers || enablePurchases;
+
+  useEffect(() => {
+    if (showSupplierFilters) return;
+    setSupplierFilter([]);
+    setGroupBy((prev) => (prev === 'supplier' ? 'none' : prev));
+  }, [showSupplierFilters]);
 
   const formulaParsed = useMemo(() => parseReportFormula(formulaApplied), [formulaApplied]);
 
   const filteredInventory = useMemo(() => {
     const rows = data?.rows || [];
     const q = inventorySearch.trim().toLowerCase();
+    const categorySet = new Set(categoryFilter);
+    const companySet = new Set(companyFilter);
+    const supplierSet = new Set(supplierFilter);
+    const locationSet = new Set(locationFilter);
     return rows.filter((r) => {
-      if (categoryFilter && (r.category || '') !== categoryFilter) return false;
+      if (categorySet.size && !categorySet.has((r.category || '').trim())) return false;
+      if (companySet.size && !companySet.has((r.company || '').trim())) return false;
+      if (supplierSet.size && !supplierSet.has((r.supplierName || '').trim())) return false;
+      if (locationSet.size && !locationSet.has((r.location || '').trim())) return false;
       if (formulaParsed.ok && formulaApplied.trim()) {
         if (!formulaParsed.match(stockRowToFormulaContext(r))) return false;
       }
@@ -512,10 +741,22 @@ export default function StockReport() {
         r.name.toLowerCase().includes(q) ||
         (r.sku || '').toLowerCase().includes(q) ||
         (r.barcode || '').toLowerCase().includes(q) ||
-        (r.category || '').toLowerCase().includes(q)
+        (r.category || '').toLowerCase().includes(q) ||
+        (r.company || '').toLowerCase().includes(q) ||
+        (r.supplierName || '').toLowerCase().includes(q) ||
+        (r.location || '').toLowerCase().includes(q)
       );
     });
-  }, [data, inventorySearch, categoryFilter, formulaParsed, formulaApplied]);
+  }, [
+    data,
+    inventorySearch,
+    categoryFilter,
+    companyFilter,
+    supplierFilter,
+    locationFilter,
+    formulaParsed,
+    formulaApplied,
+  ]);
 
   const applyFormula = useCallback((raw?: string) => {
     const next = (raw ?? formulaDraft).trim();
@@ -530,6 +771,7 @@ export default function StockReport() {
     }
     setFormulaDraft(next);
     setFormulaApplied(next);
+    setAdvancedOpen(true);
     return true;
   }, [formulaDraft, toast]);
 
@@ -713,11 +955,23 @@ export default function StockReport() {
     () =>
       Boolean(
         inventorySearch.trim() ||
-          categoryFilter ||
+          categoryFilter.length ||
+          companyFilter.length ||
+          supplierFilter.length ||
+          locationFilter.length ||
           formulaApplied.trim() ||
           (data && filteredInventory.length !== data.count)
       ),
-    [inventorySearch, categoryFilter, formulaApplied, data, filteredInventory.length]
+    [
+      inventorySearch,
+      categoryFilter.length,
+      companyFilter.length,
+      supplierFilter.length,
+      locationFilter.length,
+      formulaApplied,
+      data,
+      filteredInventory.length,
+    ]
   );
 
   const reportBase = useMemo(
@@ -727,8 +981,7 @@ export default function StockReport() {
       shopPhone: settings?.phone || null,
       logoUrl,
       edition: shopType,
-      documentLabel: 'Management report',
-      printedAt: false as const,
+      printedAt: formatStockReportDate(new Date(), true),
       orientation: pageOrientation,
     }),
     [
@@ -741,71 +994,85 @@ export default function StockReport() {
     ]
   );
 
-  const inventoryReportHtml = useMemo(() => {
-    if (!data) return '';
+  const inventoryReportPayload = useMemo((): JsreportTablePayload | null => {
+    if (!data) return null;
     const show = new Set(visibleCols);
     const colMeta: {
       key: InventoryColKey;
       label: string;
       align?: 'left' | 'right';
+      hug?: boolean;
+      emphasis?: 'danger';
     }[] = [
       { key: 'name', label: 'Item' },
       { key: 'sku', label: 'SKU' },
+      { key: 'category', label: 'Category' },
+      { key: 'company', label: 'Company' },
+      { key: 'supplier', label: 'Supplier' },
       { key: 'stock', label: 'Qty', align: 'right' },
+      { key: 'reorderLevel', label: 'Min', align: 'right', hug: true },
+      { key: 'stockRequired', label: 'Required', align: 'right', hug: true, emphasis: 'danger' },
+      { key: 'unit', label: 'Unit' },
+      { key: 'location', label: 'Loc' },
+      { key: 'batchNo', label: 'Batch' },
+      { key: 'expiry', label: 'Expiry' },
       { key: 'costPrice', label: 'Cost', align: 'right' },
       { key: 'stockValue', label: 'Stock val', align: 'right' },
       { key: 'sellingPrice', label: 'Retail', align: 'right' },
       { key: 'retailValue', label: 'Retail val', align: 'right' },
-      { key: 'location', label: 'Loc' },
-      { key: 'batchNo', label: 'Batch' },
-      { key: 'expiry', label: 'Expiry' },
+      { key: 'barcode', label: 'Barcode' },
+      { key: 'lastSale', label: 'Last sale', hug: true },
+      { key: 'idleDays', label: 'Idle days', align: 'right', hug: true, emphasis: 'danger' },
       { key: 'status', label: 'Status' },
     ];
-    const cols = colMeta.filter((c) => {
-      if (!show.has(c.key)) return false;
-      if ((c.key === 'costPrice' || c.key === 'stockValue') && !canViewCostPrice) return false;
-      if ((c.key === 'batchNo' || c.key === 'expiry') && !showBatchExpiry) return false;
-      return true;
-    });
+    const hideGroupKey: InventoryColKey | null =
+      groupBy === 'none' ? null : groupBy === 'supplier' ? 'supplier' : groupBy;
+    const cols = pickReportColumns(colMeta, show, (c) => {
+        if (hideGroupKey && c.key === hideGroupKey) return false;
+        if ((c.key === 'costPrice' || c.key === 'stockValue') && !canViewCostPrice) return false;
+        if ((c.key === 'batchNo' || c.key === 'expiry') && !showBatchExpiry) return false;
+        if (c.key === 'supplier' && !showSupplierFilters) return false;
+        return true;
+      });
     const hasLoose = filteredInventory.some(
       (r) => (Number(r.unitsPerPack) || 0) > 1 || (Number(r.looseQty) || 0) > 0
     );
-    const asOf = formatStockReportDate(new Date(), true);
-    const filterLabel = FILTER_LABELS[filter] || filter;
-    const filterBits = [
-      filter !== 'all'
-        ? `${filterLabel}${
-            filter === 'dead' ? ` (${deadDays}d)` : filter === 'expiring' ? ` (${expiryDays}d)` : ''
-          }`
-        : null,
-      categoryFilter ? `Category: ${categoryFilter}` : null,
-      formulaApplied.trim() ? `Formula applied` : null,
-      inventorySearch.trim() ? `Search: ${inventorySearch.trim()}` : null,
-    ].filter(Boolean);
-    const qtyListed = Math.round(filteredTotals.qty * 1000) / 1000;
-    const totalsRow: Record<string, string | number> = {
-      name: 'Total',
-      sku: '',
-      stock: hasLoose ? `${qtyListed} (tab eq.)` : String(qtyListed),
-      costPrice: '',
-      stockValue: canViewCostPrice ? formatAmount(filteredTotals.stockValue) : '',
-      sellingPrice: '',
-      retailValue: formatAmount(filteredTotals.retailValue),
-      location: '',
-      batchNo: '',
-      expiry: '',
-      status: `${filteredInventory.length} items`,
-    };
-    return buildSimpleA4TableHtml({
-      ...reportBase,
-      title: 'Stock Report',
-      period: `As of ${asOf}`,
-      subtitle: filterBits.length ? filterBits.join(' · ') : undefined,
-      tableTitle: 'Inventory listing',
+    const filters = reportAppliedFiltersLine([
+      { label: 'Category', on: categoryFilter },
+      { label: 'Company', on: companyFilter },
+      { label: 'Supplier', on: supplierFilter },
+      { label: 'Location', on: locationFilter },
+      { label: 'Search', on: inventorySearch },
+      { label: 'Group', on: groupBy !== 'none' },
+      { label: 'Formula', on: formulaApplied.trim() },
+    ]);
+    const grouped =
+      groupBy === 'none'
+        ? null
+        : (() => {
+            const map = new Map<string, StockRow[]>();
+            for (const r of filteredInventory) {
+              const key = inventoryGroupLabel(r, groupBy);
+              const list = map.get(key);
+              if (list) list.push(r);
+              else map.set(key, [r]);
+            }
+            return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+          })();
+    return {
+      title: inventoryDocumentTitle(filter, deadDays, expiryDays),
+      filters,
+      shopName: reportBase.shopName,
+      shopAddress: reportBase.shopAddress,
+      shopPhone: reportBase.shopPhone,
+      logoUrl: reportBase.logoUrl,
+      promo: getEditionReceiptLine(reportBase.edition),
+      printedAt: reportBase.printedAt,
+      timezone,
       kpis: [
-        { label: 'Items listed', value: String(filteredInventory.length) },
+        { label: 'Items', value: String(filteredInventory.length) },
         {
-          label: 'Retail value',
+          label: 'Retail',
           value: formatMoney(filteredTotals.retailValue),
         },
         ...(canViewCostPrice
@@ -819,30 +1086,28 @@ export default function StockReport() {
         ...(inventoryIsFiltered && data
           ? [
               {
-                label: 'Catalog total',
+                label: 'Catalog',
                 value: String(data.count),
                 hint: `${formatMoney(data.totals.retailValue)} retail`,
               },
             ]
           : []),
       ],
-      columns: cols,
-      rows: filteredInventory.map((r) => ({
-        name: r.name,
-        sku: r.sku,
-        stock: formatStockQty(r),
-        costPrice: formatAmount(r.costPrice),
-        stockValue: formatAmount(r.stockValue),
-        sellingPrice: formatAmount(r.sellingPrice),
-        retailValue: formatAmount(r.retailValue),
-        location: (r.location || '').trim() || '—',
-        batchNo: r.batchNo || '—',
-        expiry: r.expiryDate ? formatStockReportDate(r.expiryDate) : '—',
-        status: stockStatus(r, filter),
-      })),
-      totalsRow,
+      columns: grouped ? [] : cols,
+      rows: grouped
+        ? []
+        : withReportSerial(filteredInventory.map((r) => inventoryPrintRow(r, filter))),
+      totalsRow: grouped ? undefined : inventoryTotalsRow(filteredInventory, show, canViewCostPrice),
+      sections: grouped
+        ? grouped.map(([title, rows]) => ({
+            ...reportSectionHeading(title),
+            columns: cols,
+            rows: withReportSerial(rows.map((r) => inventoryPrintRow(r, filter))),
+            totalsRow: inventoryTotalsRow(rows, show, canViewCostPrice),
+          }))
+        : undefined,
       footerNote: hasLoose ? 'Qty: packs (P) + loose (L); total row uses tablet equivalent where mixed.' : undefined,
-    });
+    };
   }, [
     data,
     filteredInventory,
@@ -852,14 +1117,25 @@ export default function StockReport() {
     expiryDays,
     formulaApplied,
     categoryFilter,
+    companyFilter,
+    supplierFilter,
+    locationFilter,
+    groupBy,
     inventorySearch,
     inventoryIsFiltered,
     canViewCostPrice,
     showBatchExpiry,
+    showSupplierFilters,
     reportBase,
     formatMoney,
     visibleCols,
+    timezone,
   ]);
+
+  const { html: inventoryReportHtml, loading: inventoryReportLoading } = useJsreportHtml(
+    mode === 'inventory' ? inventoryReportPayload : null,
+    pageOrientation
+  );
 
   const toggleInventoryCol = (key: InventoryColKey) => {
     const def = INVENTORY_COL_DEFS.find((c) => c.key === key);
@@ -888,7 +1164,7 @@ export default function StockReport() {
   const printInventoryReport = useCallback(() => {
     if (!inventoryReportHtml) return;
     const ok = openPrintDocument(
-      inventoryReportHtml,
+      htmlFromPreview(previewRef.current, inventoryReportHtml),
       titleFromPrintHtml(inventoryReportHtml, 'Stock Report')
     );
     if (!ok) {
@@ -900,23 +1176,25 @@ export default function StockReport() {
     }
   }, [inventoryReportHtml, toast]);
 
-  const ledgerReportHtml = useMemo(() => {
-    if (!ledger) return '';
+  const ledgerReportPayload = useMemo((): JsreportTablePayload | null => {
+    if (!ledger) return null;
     const show = new Set(visibleLedgerCols);
     const colMeta: {
       key: LedgerColKey;
       label: string;
       align?: 'left' | 'right';
+      hug?: boolean;
     }[] = [
-      { key: 'at', label: 'Date' },
-      { key: 'type', label: 'Type' },
-      { key: 'ref', label: 'Ref' },
-      { key: 'qtyIn', label: 'In', align: 'right' },
-      { key: 'qtyOut', label: 'Out', align: 'right' },
-      { key: 'balance', label: 'Balance', align: 'right' },
+      { key: 'type', label: 'Type', hug: true },
+      { key: 'ref', label: 'Ref', hug: true },
+      { key: 'qtyIn', label: 'In', align: 'right', hug: true },
+      { key: 'qtyOut', label: 'Out', align: 'right', hug: true },
       { key: 'note', label: 'Note' },
+      reportDateColMeta(),
+      reportDateTimeColMeta(),
+      { key: 'balance', label: 'Balance', align: 'right', hug: true },
     ];
-    const cols = colMeta.filter((c) => show.has(c.key));
+    const cols = pickReportColumns(colMeta, show);
     const onHand =
       Number(ledger.product.looseQty) > 0
         ? `${ledger.product.stock}P+${ledger.product.looseQty}L`
@@ -924,7 +1202,7 @@ export default function StockReport() {
     const rangeLabel = `${formatStockReportDate(ledgerFrom || null)} → ${formatStockReportDate(ledgerTo || null)}`;
     const qtyInSum = ledger.rows.reduce((s, r) => s + (Number(r.qtyIn) || 0), 0);
     const qtyOutSum = ledger.rows.reduce((s, r) => s + (Number(r.qtyOut) || 0), 0);
-    return buildSimpleA4TableHtml({
+    return simpleA4ToJsreport({
       ...reportBase,
       title: 'Stock Ledger',
       period: rangeLabel,
@@ -936,17 +1214,21 @@ export default function StockReport() {
         { label: 'On hand now', value: onHand },
       ],
       columns: cols,
-      rows: ledger.rows.map((r) => ({
-        at: formatStockReportDate(r.at),
-        type: TYPE_LABELS[r.type] || r.type,
-        ref: r.ref,
-        qtyIn: r.qtyIn ? round3(r.qtyIn) : '',
-        qtyOut: r.qtyOut ? round3(r.qtyOut) : '',
-        balance: round3(r.balance),
-        note: r.note || '',
-      })),
+      rows: withReportSerial(
+        ledger.rows.map((r) => ({
+          ...reportTimestampCells(r.at),
+          type: TYPE_LABELS[r.type] || r.type,
+          ref: r.ref,
+          qtyIn: r.qtyIn ? round3(r.qtyIn) : '',
+          qtyOut: r.qtyOut ? round3(r.qtyOut) : '',
+          balance: round3(r.balance),
+          note: r.note || '',
+        }))
+      ),
       totalsRow: {
-        at: 'Total',
+        sn: '',
+        date: 'Total',
+        dateTime: '',
         type: '',
         ref: '',
         qtyIn: qtyInSum ? round3(qtyInSum) : '',
@@ -957,10 +1239,15 @@ export default function StockReport() {
     });
   }, [ledger, ledgerFrom, ledgerTo, reportBase, visibleLedgerCols]);
 
+  const { html: ledgerReportHtml, loading: ledgerReportLoading } = useJsreportHtml(
+    mode === 'ledger' ? ledgerReportPayload : null,
+    pageOrientation
+  );
+
   const printLedgerReport = useCallback(() => {
     if (!ledgerReportHtml) return;
     const ok = openPrintDocument(
-      ledgerReportHtml,
+      htmlFromPreview(previewRef.current, ledgerReportHtml),
       titleFromPrintHtml(ledgerReportHtml, 'Stock Ledger')
     );
     if (!ok) {
@@ -998,8 +1285,8 @@ export default function StockReport() {
     toast({ title: 'CSV exported', description: `${n} row(s)` });
   }, [ledger, toast]);
 
-  const expiryLossReportHtml = useMemo(() => {
-    if (!expiryLoss) return '';
+  const expiryLossReportPayload = useMemo((): JsreportTablePayload | null => {
+    if (!expiryLoss) return null;
     const show = new Set(visibleExpiryCols);
     const rangeLabel = `${formatStockReportDate(expiryLossFrom || null)} → ${formatStockReportDate(expiryLossTo || null)}`;
     const sourceLabel = EXPIRY_LOSS_SOURCE_LABELS[expiryLossSource] || 'All events';
@@ -1008,24 +1295,26 @@ export default function StockReport() {
       label: string;
       align?: 'left' | 'right';
     }[] = [
-      { key: 'date', label: 'Date' },
       { key: 'type', label: 'Type' },
       { key: 'ref', label: 'Ref' },
       { key: 'item', label: 'Item' },
       { key: 'batch', label: 'Batch' },
       { key: 'expiry', label: 'Expiry' },
       { key: 'qty', label: 'Qty', align: 'right' },
-      { key: 'value', label: 'Value', align: 'right' },
       { key: 'supplier', label: 'Supplier' },
+      reportDateColMeta(),
+      reportDateTimeColMeta(),
+      { key: 'value', label: 'Value', align: 'right' },
     ];
-    const cols = colMeta.filter((c) => {
-      if (!show.has(c.key)) return false;
+    const cols = pickReportColumns(colMeta, show, (c) => {
       if (c.key === 'value' && !canViewCostPrice) return false;
       return true;
     });
 
     const totalsRow: Record<string, string | number> = {
+      sn: '',
       date: 'Total',
+      dateTime: '',
       type: '',
       ref: '',
       item: `${expiryLoss.totals.rowCount} events`,
@@ -1040,7 +1329,7 @@ export default function StockReport() {
       );
     }
 
-    return buildSimpleA4TableHtml({
+    return simpleA4ToJsreport({
       ...reportBase,
       title: 'Expiry Loss Report',
       period: rangeLabel,
@@ -1068,17 +1357,19 @@ export default function StockReport() {
         },
       ],
       columns: cols,
-      rows: expiryLoss.rows.map((r) => ({
-        date: formatStockReportDate(r.date),
-        type: r.source === 'disposal' ? 'Disposal' : 'Return',
-        ref: r.ref,
-        item: r.productName,
-        batch: r.batchNo || '—',
-        expiry: r.expiryDate ? formatStockReportDate(r.expiryDate) : '—',
-        qty: formatExpiryLossQty(r),
-        value: canViewCostPrice ? formatAmount(r.value) : '',
-        supplier: r.supplierName || '—',
-      })),
+      rows: withReportSerial(
+        expiryLoss.rows.map((r) => ({
+          ...reportTimestampCells(r.date),
+          type: r.source === 'disposal' ? 'Disposal' : 'Return',
+          ref: r.ref,
+          item: r.productName,
+          batch: r.batchNo || '—',
+          expiry: r.expiryDate ? formatStockReportDate(r.expiryDate) : '—',
+          qty: formatExpiryLossQty(r),
+          value: canViewCostPrice ? formatAmount(r.value) : '',
+          supplier: r.supplierName || '—',
+        }))
+      ),
       totalsRow,
       footerNote:
         'Expired write-offs and supplier batch returns. Overrides: see Audit Report.',
@@ -1094,10 +1385,13 @@ export default function StockReport() {
     visibleExpiryCols,
   ]);
 
+  const { html: expiryLossReportHtml, loading: expiryLossReportRenderLoading } =
+    useJsreportHtml(mode === 'expiryLoss' ? expiryLossReportPayload : null, pageOrientation);
+
   const printExpiryLossReport = useCallback(() => {
     if (!expiryLossReportHtml) return;
     const ok = openPrintDocument(
-      expiryLossReportHtml,
+      htmlFromPreview(previewRef.current, expiryLossReportHtml),
       titleFromPrintHtml(expiryLossReportHtml, 'Expiry Loss Report')
     );
     if (!ok) {
@@ -1162,8 +1456,14 @@ export default function StockReport() {
         { key: 'sku', label: 'SKU' },
         { key: 'name', label: 'Name' },
         { key: 'category', label: 'Category' },
+        { key: 'company', label: 'Company' },
+        ...(showSupplierFilters ? [{ key: 'supplier', label: 'Supplier' }] : []),
         { key: 'stock', label: 'Qty' },
+        { key: 'reorderLevel', label: 'Min' },
+        { key: 'stockRequired', label: 'Required' },
         { key: 'location', label: 'Loc' },
+        { key: 'lastSale', label: 'Last sale' },
+        { key: 'idleDays', label: 'Idle days' },
         { key: 'sellingPrice', label: 'Retail' },
         { key: 'retailValue', label: 'Retail val' },
         ...(showBatchExpiry ? [{ key: 'batchNo', label: 'Batch' }] : []),
@@ -1180,8 +1480,14 @@ export default function StockReport() {
         sku: r.sku || '',
         name: r.name,
         category: r.category || '',
+        company: r.company || '',
+        supplier: r.supplierName || '',
         stock: formatStockQty(r),
+        reorderLevel: r.reorderLevel ?? '',
+        stockRequired: stockRequiredQty(r),
         location: r.location || '',
+        lastSale: r.lastSaleDate ? formatStockFullDate(r.lastSaleDate) : '',
+        idleDays: r.idleDays ?? '',
         sellingPrice: r.sellingPrice ?? '',
         retailValue: r.retailValue ?? '',
         batchNo: r.batchNo || '',
@@ -1192,13 +1498,9 @@ export default function StockReport() {
       }))
     );
     toast({ title: 'CSV exported', description: `${n} item(s)` });
-  }, [filteredInventory, filter, showBatchExpiry, canViewCostPrice, toast]);
+  }, [filteredInventory, filter, showBatchExpiry, canViewCostPrice, showSupplierFilters, toast]);
 
   const nudgePreviewZoom = (dir: -1 | 1) => {
-    if (previewZoom === 'fit') {
-      setPreviewZoom(dir > 0 ? 1 : 0.75);
-      return;
-    }
     const idx = PREVIEW_ZOOM_STEPS.indexOf(previewZoom);
     const next = PREVIEW_ZOOM_STEPS[Math.min(PREVIEW_ZOOM_STEPS.length - 1, Math.max(0, idx + dir))];
     setPreviewZoom(next);
@@ -1238,7 +1540,7 @@ export default function StockReport() {
     (next: Mode) => {
       if (next === mode) return;
       closePreviewFind();
-      setPreviewZoom('fit');
+      setPreviewZoom(1);
       setPreviewPages({ currentPage: 1, totalPages: 1 });
       setMode(next);
     },
@@ -1317,35 +1619,29 @@ export default function StockReport() {
 
       {mode === 'inventory' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-          <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[260px_1fr]">
+          <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[300px_1fr]">
             <aside className="flex min-h-0 flex-col overflow-hidden border-b bg-muted/15 lg:border-b-0 lg:border-r">
-              <div className="app-h-scroll min-h-0 flex-1 space-y-2 p-2.5">
-                <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">Status</Label>
+              <ReportStudioAsideHeader />
+              <ReportStudioAsideScroll>
+              <ReportStudioFilterSection>
+                <ReportFilterField label="Report">
                   <Select value={filter} onValueChange={applyInventoryFilter}>
-                    <SelectTrigger className="h-8 text-xs">
+                    <SelectTrigger className={reportFilterInputClass}>
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All items</SelectItem>
-                      <SelectItem value="low">Low stock</SelectItem>
-                      <SelectItem value="out">Out of stock</SelectItem>
-                      {showBatchExpiry && (
-                        <>
-                          <SelectItem value="expired">Expired</SelectItem>
-                          <SelectItem value="expiring">Expiring soon</SelectItem>
-                          <SelectItem value="missingExpiry">Missing expiry</SelectItem>
-                        </>
-                      )}
-                      <SelectItem value="dead">Dead stock</SelectItem>
+                    <SelectContent className={reportFilterSelectContentClass}>
+                      {INVENTORY_REPORTS.filter((r) => !r.expiry || showBatchExpiry).map((r) => (
+                        <SelectItem key={r.value} value={r.value}>
+                          {r.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
-                </div>
+                </ReportFilterField>
                 {(filter === 'dead' || filter === 'expiring') && (
-                  <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">
-                      {filter === 'dead' ? 'No sales (days)' : 'Within (days)'}
-                    </Label>
+                  <ReportFilterField
+                    label={filter === 'dead' ? 'No sales (days)' : 'Within (days)'}
+                  >
                     <Input
                       type="number"
                       min={1}
@@ -1365,34 +1661,56 @@ export default function StockReport() {
                           );
                         }
                       }}
-                      className="h-8 text-xs"
+                      className={reportFilterInputClass}
                     />
-                  </div>
+                  </ReportFilterField>
                 )}
-                <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">Category</Label>
+                <ReportFilterField label="View">
                   <Select
-                    value={categoryFilter || '__all__'}
-                    onValueChange={(v) => setCategoryFilter(v === '__all__' ? '' : v)}
+                    value={groupBy}
+                    onValueChange={(v) => setGroupBy(v as InventoryGroupBy)}
                   >
-                    <SelectTrigger className="h-8 text-xs">
+                    <SelectTrigger className={reportFilterInputClass}>
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__all__">All</SelectItem>
-                      {categories.map((c) => (
-                        <SelectItem key={c} value={c}>
-                          {c}
-                        </SelectItem>
-                      ))}
+                    <SelectContent className={reportFilterSelectContentClass}>
+                      <SelectItem value="none">All</SelectItem>
+                      <SelectItem value="location">Location</SelectItem>
+                      <SelectItem value="company">Company</SelectItem>
+                      {showSupplierFilters ? (
+                        <SelectItem value="supplier">Supplier</SelectItem>
+                      ) : null}
                     </SelectContent>
                   </Select>
-                </div>
+                </ReportFilterField>
+                <ReportMultiFilter
+                  label="Company"
+                  options={companies}
+                  selected={companyFilter}
+                  onChange={setCompanyFilter}
+                />
+                {showSupplierFilters ? (
+                  <ReportMultiFilter
+                    label="Supplier"
+                    options={suppliers}
+                    selected={supplierFilter}
+                    onChange={setSupplierFilter}
+                  />
+                ) : null}
+                <ReportMultiFilter
+                  label="Location"
+                  options={locations}
+                  selected={locationFilter}
+                  onChange={setLocationFilter}
+                />
+                <ReportMultiFilter
+                  label="Category"
+                  options={categories}
+                  selected={categoryFilter}
+                  onChange={setCategoryFilter}
+                />
 
-                <div className="space-y-1">
-                  <Label htmlFor="inventorySearch" className="text-[11px] text-muted-foreground">
-                    Search
-                  </Label>
+                <ReportFilterField label="Search" htmlFor="inventorySearch">
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                     <Input
@@ -1400,78 +1718,113 @@ export default function StockReport() {
                       value={inventorySearch}
                       onChange={(e) => setInventorySearch(e.target.value)}
                       placeholder="Name, SKU, barcode…"
-                      className="h-8 pl-7 text-xs"
+                      className={reportFilterSearchInputClass}
                     />
                   </div>
-                </div>
+                </ReportFilterField>
 
-                <div className="space-y-1 border-t border-border/50 pt-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label className="text-[11px] text-muted-foreground">Selection formula</Label>
-                    {formulaApplied.trim() ? (
+                <Collapsible open={columnsOpen} onOpenChange={setColumnsOpen}>
+                  <CollapsibleTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between border-t border-border/50 pt-2.5 text-left text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <span>
+                        Columns
+                        <span className="tabular-nums">
+                          {` · ${visibleCols.length}`}
+                        </span>
+                      </span>
+                      <ChevronDown
+                        className={cn('h-3.5 w-3.5 shrink-0 transition-transform', columnsOpen && 'rotate-180')}
+                      />
+                    </button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <div className="grid grid-cols-2 gap-x-2 gap-y-1 pt-2">
+                      {INVENTORY_COL_DEFS.filter((c) => {
+                        if ((c.key === 'costPrice' || c.key === 'stockValue') && !canViewCostPrice) {
+                          return false;
+                        }
+                        if ((c.key === 'batchNo' || c.key === 'expiry') && !showBatchExpiry) {
+                          return false;
+                        }
+                        if (c.key === 'supplier' && !showSupplierFilters) return false;
+                        return true;
+                      }).map((c) => (
+                        <label
+                          key={c.key}
+                          className={cn(
+                            'flex items-center gap-1.5 text-xs',
+                            c.locked ? 'opacity-70' : 'cursor-pointer'
+                          )}
+                        >
+                          <Checkbox
+                            checked={visibleCols.includes(c.key)}
+                            disabled={c.locked}
+                            onCheckedChange={() => toggleInventoryCol(c.key)}
+                            className="h-3.5 w-3.5"
+                          />
+                          {c.label}
+                        </label>
+                      ))}
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
+
+                <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+                  <CollapsibleTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between border-t border-border/50 pt-2.5 text-left text-xs text-muted-foreground hover:text-foreground"
+                    >
+                      <span>
+                        Advanced
+                        {formulaApplied.trim() ? ' · formula on' : ''}
+                      </span>
+                      <ChevronDown
+                        className={cn('h-3.5 w-3.5 shrink-0 transition-transform', advancedOpen && 'rotate-180')}
+                      />
+                    </button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <div className="pt-2">
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span className={reportFilterLabelClass}>Formula</span>
+                        {formulaApplied.trim() ? (
+                          <button
+                            type="button"
+                            className="text-xs font-normal text-muted-foreground hover:text-foreground"
+                            onClick={clearFormula}
+                          >
+                            Clear
+                          </button>
+                        ) : null}
+                      </div>
                       <button
                         type="button"
-                        className="text-[11px] text-muted-foreground hover:text-foreground"
-                        onClick={clearFormula}
-                      >
-                        Clear
-                      </button>
-                    ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openFormulaWorkshop}
-                    className={cn(
-                      'flex w-full items-start gap-2 rounded-md border border-input bg-background px-2 py-1.5 text-left transition-colors',
-                      'hover:border-primary/40 hover:bg-primary/[0.03]'
-                    )}
-                    title="Open Formula Workshop"
-                  >
-                    <span
-                      className={cn(
-                        'min-w-0 flex-1 font-mono text-[11px] leading-snug',
-                        formulaApplied.trim()
-                          ? 'text-foreground'
-                          : 'text-muted-foreground'
-                      )}
-                    >
-                      {formulaApplied.trim() || 'No formula (all records)'}
-                    </span>
-                    <SquarePen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  </button>
-                </div>
-
-                <div className="space-y-1 border-t border-border/50 pt-2">
-                  <Label className="text-[11px] text-muted-foreground">Columns</Label>
-                  <div className="grid grid-cols-2 gap-x-2 gap-y-1">
-                    {INVENTORY_COL_DEFS.filter((c) => {
-                      if ((c.key === 'costPrice' || c.key === 'stockValue') && !canViewCostPrice) {
-                        return false;
-                      }
-                      if ((c.key === 'batchNo' || c.key === 'expiry') && !showBatchExpiry) {
-                        return false;
-                      }
-                      return true;
-                    }).map((c) => (
-                      <label
-                        key={c.key}
+                        onClick={openFormulaWorkshop}
                         className={cn(
-                          'flex items-center gap-1.5 text-[11px]',
-                          c.locked ? 'opacity-70' : 'cursor-pointer'
+                          'flex w-full items-start gap-2 rounded-md border border-input bg-background px-2 py-1.5 text-left transition-colors',
+                          'hover:border-primary/40 hover:bg-primary/[0.03]'
                         )}
+                        title="Open Formula Workshop"
                       >
-                        <Checkbox
-                          checked={visibleCols.includes(c.key)}
-                          disabled={c.locked}
-                          onCheckedChange={() => toggleInventoryCol(c.key)}
-                          className="h-3.5 w-3.5"
-                        />
-                        {c.label}
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              </div>
+                        <span
+                          className={cn(
+                            'min-w-0 flex-1 font-mono text-xs leading-snug',
+                            formulaApplied.trim() ? 'text-foreground' : 'text-muted-foreground'
+                          )}
+                        >
+                          {formulaApplied.trim() || 'No formula (all records)'}
+                        </span>
+                        <SquarePen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      </button>
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
+              </ReportStudioFilterSection>
+              </ReportStudioAsideScroll>
             </aside>
 
             <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-200/70 dark:bg-neutral-950/50">
@@ -1551,34 +1904,21 @@ export default function StockReport() {
                     size="sm"
                     variant="ghost"
                     className="h-7 w-7 px-0"
-                    onClick={() => setPreviewZoom('fit')}
-                    title="Fit width"
-                  >
-                    <Maximize2 className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 w-7 px-0"
-                    disabled={previewZoom !== 'fit' && previewZoom <= PREVIEW_ZOOM_STEPS[0]}
+                    disabled={previewZoom <= PREVIEW_ZOOM_STEPS[0]}
                     onClick={() => nudgePreviewZoom(-1)}
                     title="Zoom out"
                   >
                     <ZoomOut className="h-3.5 w-3.5" />
                   </Button>
                   <span className="hidden min-w-[2.5rem] text-center text-[10px] tabular-nums text-muted-foreground sm:inline">
-                    {previewZoom === 'fit' ? 'Fit' : `${Math.round(previewZoom * 100)}%`}
+                    {`${Math.round(previewZoom * 100)}%`}
                   </span>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
                     className="h-7 w-7 px-0"
-                    disabled={
-                      previewZoom !== 'fit' &&
-                      previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]
-                    }
+                    disabled={previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]}
                     onClick={() => nudgePreviewZoom(1)}
                     title="Zoom in"
                   >
@@ -1678,7 +2018,7 @@ export default function StockReport() {
               )}
 
               <div className="min-h-0 flex-1 p-3">
-                {loading ? (
+                {loading || inventoryReportLoading ? (
                   <div className="flex h-full items-center justify-center">
                     <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                   </div>
@@ -1688,7 +2028,7 @@ export default function StockReport() {
                     html={inventoryReportHtml}
                     variant="a4"
                     orientation={pageOrientation}
-                    scale={previewZoom === 'fit' ? undefined : previewZoom}
+                    scale={previewZoom}
                     onPageInfo={setPreviewPages}
                     className="h-full min-h-0 rounded-sm bg-transparent"
                   />
@@ -1705,14 +2045,21 @@ export default function StockReport() {
 
       {mode === 'ledger' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-          <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[260px_1fr]">
+          <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[300px_1fr]">
             <aside className="flex min-h-0 flex-col overflow-hidden border-b bg-muted/15 lg:border-b-0 lg:border-r">
-              <div className="flex min-h-0 flex-1 flex-col">
-                <div className="space-y-2 border-b border-border/50 p-2.5">
-                  <div className="space-y-1">
-                    <Label htmlFor="ledgerProductSearch" className="text-[11px] text-muted-foreground">
-                      Product
-                    </Label>
+              <ReportStudioAsideHeader />
+              <ReportStudioAsideScroll>
+                <ReportStudioFilterSection>
+                  <ReportPeriodSelect
+                    idPrefix="ledger"
+                    preset={ledgerPeriod.preset}
+                    onPresetChange={ledgerPeriod.setPreset}
+                    customStart={ledgerPeriod.customStart}
+                    customEnd={ledgerPeriod.customEnd}
+                    onCustomStartChange={ledgerPeriod.setCustomStart}
+                    onCustomEndChange={ledgerPeriod.setCustomEnd}
+                  />
+                  <ReportFilterField label="Product" htmlFor="ledgerProductSearch">
                     <div className="relative">
                       <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                       <Input
@@ -1720,44 +2067,17 @@ export default function StockReport() {
                         value={productSearch}
                         onChange={(e) => setProductSearch(e.target.value)}
                         placeholder="Name, SKU, barcode…"
-                        className="h-8 pl-7 text-xs"
+                        className={reportFilterSearchInputClass}
                       />
                     </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label htmlFor="ledgerFrom" className="text-[11px] text-muted-foreground">
-                        From
-                      </Label>
-                      <Input
-                        id="ledgerFrom"
-                        type="date"
-                        value={ledgerFrom}
-                        onChange={(e) => setLedgerFrom(e.target.value)}
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label htmlFor="ledgerTo" className="text-[11px] text-muted-foreground">
-                        To
-                      </Label>
-                      <Input
-                        id="ledgerTo"
-                        type="date"
-                        value={ledgerTo}
-                        onChange={(e) => setLedgerTo(e.target.value)}
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-1 border-t border-border/50 pt-2">
-                    <Label className="text-[11px] text-muted-foreground">Columns</Label>
+                  </ReportFilterField>
+                  <ReportFilterField label={REPORT_COLUMN_FILTER_LABEL} divided>
                     <div className="grid grid-cols-2 gap-x-2 gap-y-1">
                       {LEDGER_COL_DEFS.map((c) => (
                         <label
                           key={c.key}
                           className={cn(
-                            'flex items-center gap-1.5 text-[11px]',
+                            'flex items-center gap-1.5 text-xs',
                             c.locked ? 'opacity-70' : 'cursor-pointer'
                           )}
                         >
@@ -1771,15 +2091,13 @@ export default function StockReport() {
                         </label>
                       ))}
                     </div>
-                  </div>
-                </div>
+                  </ReportFilterField>
+                </ReportStudioFilterSection>
 
-                <div className="border-b border-border/50 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">
-                  Products
-                </div>
-                <div className="app-h-scroll min-h-0 flex-1">
+                <ReportStudioAsideSubheader title="Products" />
+                <div className="min-h-0">
                   {!filteredProducts.length ? (
-                    <p className="p-3 text-center text-[11px] text-muted-foreground">No products match.</p>
+                    <p className="p-3 text-center text-xs text-muted-foreground">No products match.</p>
                   ) : (
                     <ul>
                       {filteredProducts.map((p) => (
@@ -1794,8 +2112,8 @@ export default function StockReport() {
                             )}
                             onClick={() => setSelectedProductId(p.id)}
                           >
-                            <div className="truncate text-[11px] font-medium leading-snug">{p.name}</div>
-                            <div className="truncate font-mono text-[10px] text-muted-foreground">
+                            <div className="truncate text-xs font-medium leading-snug">{p.name}</div>
+                            <div className="truncate font-mono text-xs text-muted-foreground">
                               {p.sku || '—'} · Qty {formatStockQty(p)}
                             </div>
                           </button>
@@ -1804,7 +2122,7 @@ export default function StockReport() {
                     </ul>
                   )}
                 </div>
-              </div>
+              </ReportStudioAsideScroll>
             </aside>
 
             <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-200/70 dark:bg-neutral-950/50">
@@ -1880,34 +2198,21 @@ export default function StockReport() {
                     size="sm"
                     variant="ghost"
                     className="h-7 w-7 px-0"
-                    onClick={() => setPreviewZoom('fit')}
-                    title="Fit width"
-                  >
-                    <Maximize2 className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 w-7 px-0"
-                    disabled={previewZoom !== 'fit' && previewZoom <= PREVIEW_ZOOM_STEPS[0]}
+                    disabled={previewZoom <= PREVIEW_ZOOM_STEPS[0]}
                     onClick={() => nudgePreviewZoom(-1)}
                     title="Zoom out"
                   >
                     <ZoomOut className="h-3.5 w-3.5" />
                   </Button>
                   <span className="hidden min-w-[2.5rem] text-center text-[10px] tabular-nums text-muted-foreground sm:inline">
-                    {previewZoom === 'fit' ? 'Fit' : `${Math.round(previewZoom * 100)}%`}
+                    {`${Math.round(previewZoom * 100)}%`}
                   </span>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
                     className="h-7 w-7 px-0"
-                    disabled={
-                      previewZoom !== 'fit' &&
-                      previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]
-                    }
+                    disabled={previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]}
                     onClick={() => nudgePreviewZoom(1)}
                     title="Zoom in"
                   >
@@ -2005,7 +2310,7 @@ export default function StockReport() {
               )}
 
               <div className="min-h-0 flex-1 p-3">
-                {ledgerLoading ? (
+                {ledgerLoading || ledgerReportLoading ? (
                   <div className="flex h-full items-center justify-center">
                     <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                   </div>
@@ -2019,7 +2324,7 @@ export default function StockReport() {
                     html={ledgerReportHtml}
                     variant="a4"
                     orientation={pageOrientation}
-                    scale={previewZoom === 'fit' ? undefined : previewZoom}
+                    scale={previewZoom}
                     onPageInfo={setPreviewPages}
                     className="h-full min-h-0 rounded-sm bg-transparent"
                   />
@@ -2036,47 +2341,31 @@ export default function StockReport() {
 
       {mode === 'expiryLoss' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-          <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[260px_1fr]">
+          <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[300px_1fr]">
             <aside className="flex min-h-0 flex-col overflow-hidden border-b bg-muted/15 lg:border-b-0 lg:border-r">
-              <div className="app-h-scroll min-h-0 flex-1 space-y-2 p-2.5">
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <Label htmlFor="expiryLossFrom" className="text-[11px] text-muted-foreground">
-                      From
-                    </Label>
-                    <Input
-                      id="expiryLossFrom"
-                      type="date"
-                      value={expiryLossFrom}
-                      onChange={(e) => setExpiryLossFrom(e.target.value)}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="expiryLossTo" className="text-[11px] text-muted-foreground">
-                      To
-                    </Label>
-                    <Input
-                      id="expiryLossTo"
-                      type="date"
-                      value={expiryLossTo}
-                      onChange={(e) => setExpiryLossTo(e.target.value)}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">Event type</Label>
+              <ReportStudioAsideHeader />
+              <ReportStudioAsideScroll>
+              <ReportStudioFilterSection>
+                <ReportPeriodSelect
+                  idPrefix="expiryLoss"
+                  preset={expiryLossPeriod.preset}
+                  onPresetChange={expiryLossPeriod.setPreset}
+                  customStart={expiryLossPeriod.customStart}
+                  customEnd={expiryLossPeriod.customEnd}
+                  onCustomStartChange={expiryLossPeriod.setCustomStart}
+                  onCustomEndChange={expiryLossPeriod.setCustomEnd}
+                />
+                <ReportFilterField label="Event type">
                   <Select
                     value={expiryLossSource}
                     onValueChange={(v) =>
                       setExpiryLossSource(v as 'all' | 'disposal' | 'supplier_return')
                     }
                   >
-                    <SelectTrigger className="h-8 text-xs">
+                    <SelectTrigger className={reportFilterInputClass}>
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className={reportFilterSelectContentClass}>
                       <SelectItem value="all">{EXPIRY_LOSS_SOURCE_LABELS.all}</SelectItem>
                       <SelectItem value="disposal">{EXPIRY_LOSS_SOURCE_LABELS.disposal}</SelectItem>
                       <SelectItem value="supplier_return">
@@ -2084,9 +2373,8 @@ export default function StockReport() {
                       </SelectItem>
                     </SelectContent>
                   </Select>
-                </div>
-                <div className="space-y-1 border-t border-border/50 pt-2">
-                  <Label className="text-[11px] text-muted-foreground">Columns</Label>
+                </ReportFilterField>
+                <ReportFilterField label={REPORT_COLUMN_FILTER_LABEL} divided>
                   <div className="grid grid-cols-2 gap-x-2 gap-y-1">
                     {EXPIRY_LOSS_COL_DEFS.filter((c) => {
                       if (c.key === 'value' && !canViewCostPrice) return false;
@@ -2095,7 +2383,7 @@ export default function StockReport() {
                       <label
                         key={c.key}
                         className={cn(
-                          'flex items-center gap-1.5 text-[11px]',
+                          'flex items-center gap-1.5 text-xs',
                           c.locked ? 'opacity-70' : 'cursor-pointer'
                         )}
                       >
@@ -2109,15 +2397,16 @@ export default function StockReport() {
                       </label>
                     ))}
                   </div>
-                </div>
-                <p className="border-t border-border/50 pt-2 text-[11px] leading-snug text-muted-foreground">
+                </ReportFilterField>
+                <p className="border-t border-border/50 pt-2.5 text-xs font-normal leading-snug text-muted-foreground">
                   Expired write-offs and batch supplier returns. Manager overrides:{' '}
                   <Link to="/audit-log" className="font-medium text-foreground hover:underline">
                     Audit Report
                   </Link>
                   .
                 </p>
-              </div>
+              </ReportStudioFilterSection>
+              </ReportStudioAsideScroll>
             </aside>
 
             <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-200/70 dark:bg-neutral-950/50">
@@ -2193,34 +2482,21 @@ export default function StockReport() {
                     size="sm"
                     variant="ghost"
                     className="h-7 w-7 px-0"
-                    onClick={() => setPreviewZoom('fit')}
-                    title="Fit width"
-                  >
-                    <Maximize2 className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 w-7 px-0"
-                    disabled={previewZoom !== 'fit' && previewZoom <= PREVIEW_ZOOM_STEPS[0]}
+                    disabled={previewZoom <= PREVIEW_ZOOM_STEPS[0]}
                     onClick={() => nudgePreviewZoom(-1)}
                     title="Zoom out"
                   >
                     <ZoomOut className="h-3.5 w-3.5" />
                   </Button>
                   <span className="hidden min-w-[2.5rem] text-center text-[10px] tabular-nums text-muted-foreground sm:inline">
-                    {previewZoom === 'fit' ? 'Fit' : `${Math.round(previewZoom * 100)}%`}
+                    {`${Math.round(previewZoom * 100)}%`}
                   </span>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
                     className="h-7 w-7 px-0"
-                    disabled={
-                      previewZoom !== 'fit' &&
-                      previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]
-                    }
+                    disabled={previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]}
                     onClick={() => nudgePreviewZoom(1)}
                     title="Zoom in"
                   >
@@ -2318,7 +2594,7 @@ export default function StockReport() {
               )}
 
               <div className="min-h-0 flex-1 p-3">
-                {expiryLossLoading ? (
+                {expiryLossLoading || expiryLossReportRenderLoading ? (
                   <div className="flex h-full items-center justify-center">
                     <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                   </div>
@@ -2328,7 +2604,7 @@ export default function StockReport() {
                     html={expiryLossReportHtml}
                     variant="a4"
                     orientation={pageOrientation}
-                    scale={previewZoom === 'fit' ? undefined : previewZoom}
+                    scale={previewZoom}
                     onPageInfo={setPreviewPages}
                     className="h-full min-h-0 rounded-sm bg-transparent"
                   />
@@ -2459,7 +2735,7 @@ export default function StockReport() {
                       <button
                         key={preset.formula}
                         type="button"
-                        className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                        className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                         onClick={() => applyFormulaPreset(preset.formula)}
                         title={preset.formula}
                       >
@@ -2487,7 +2763,7 @@ export default function StockReport() {
 
           <div className="border-b border-border/80 bg-muted/20 px-4 py-2">
             {formulaOpHint && !formulaFocusField ? (
-              <p className="text-[11px] text-muted-foreground">{formulaOpHint}</p>
+              <p className="text-xs text-muted-foreground">{formulaOpHint}</p>
             ) : formulaFocusField ? (
               <div className="space-y-0.5">
                 <p className="text-[11px] text-foreground">
@@ -2507,7 +2783,7 @@ export default function StockReport() {
                 </p>
               </div>
             ) : (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Select a field on the left to see what it evaluates.
               </p>
             )}

@@ -1,5 +1,7 @@
 import { queryRaw } from '../utils/rawSql.js';
 
+const USER_DISPLAY_NAME_SQL = `COALESCE(NULLIF(TRIM(u.full_name), ''), NULLIF(TRIM(u.email), ''), '')`;
+
 function rangeWhere(startSql, endSql, alias = '') {
   const column = alias ? `${alias}.created_at` : 'created_at';
   const clauses = [];
@@ -44,15 +46,18 @@ export function createReportingRepository(prisma) {
       supplierId = null,
       descending = true,
     } = {}) {
-      const { clauses, params } = rangeWhere(startSql, endSql);
+      const { clauses, params } = rangeWhere(startSql, endSql, 'p');
       if (supplierId) {
-        clauses.push('supplier_id = ?');
+        clauses.push('p.supplier_id = ?');
         params.push(supplierId);
       }
       const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
       return queryRaw(
         prisma,
-        `SELECT * FROM purchases ${whereSql} ORDER BY created_at ${descending ? 'DESC' : 'ASC'}`,
+        `SELECT p.*, ${USER_DISPLAY_NAME_SQL} AS created_by_name
+         FROM purchases p
+         LEFT JOIN users u ON u.id = p.created_by
+         ${whereSql} ORDER BY p.created_at ${descending ? 'DESC' : 'ASC'}`,
         ...params
       );
     },
@@ -77,10 +82,13 @@ export function createReportingRepository(prisma) {
     },
 
     async listInvoices({ startSql = null, endSql = null, descending = true } = {}) {
-      const { whereSql, params } = rangeWhere(startSql, endSql);
+      const { whereSql, params } = rangeWhere(startSql, endSql, 'i');
       return queryRaw(
         prisma,
-        `SELECT * FROM invoices ${whereSql} ORDER BY created_at ${descending ? 'DESC' : 'ASC'}`,
+        `SELECT i.*, ${USER_DISPLAY_NAME_SQL} AS created_by_name
+         FROM invoices i
+         LEFT JOIN users u ON u.id = i.created_by
+         ${whereSql} ORDER BY i.created_at ${descending ? 'DESC' : 'ASC'}`,
         ...params
       );
     },

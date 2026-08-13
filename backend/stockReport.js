@@ -1,11 +1,92 @@
 import { toExpiryKey, isMissingExpiry } from './expiry.js';
 import { shopTodayKey, calendarDateKey, toDateKeyInTz } from './utils/dateKey.js';
-import { getDefaultReorderLevel, isProductLowStock } from './stockAlerts.js';
+import { getDefaultReorderLevel, isProductLowStock, resolveReorderLevel } from './stockAlerts.js';
 import { isBatchInventoryEnabledFromTemplate } from './templateConfig.js';
 import { resolveUnitsPerPack, productTabletsAvailable } from './looseStock.js';
 import { queryRaw } from './utils/rawSql.js';
 
-function mapProductRow(p, { defaultReorder, filter, soldRecently, todayKey, soonKey }) {
+function daysBetweenKeys(fromKey, toKey) {
+  const parse = (k) => {
+    const m = String(k || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return null;
+    return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  };
+  const a = parse(fromKey);
+  const b = parse(toKey);
+  if (a == null || b == null) return null;
+  return Math.max(0, Math.round((b - a) / 86400000));
+}
+
+function parseDocItems(raw) {
+  try {
+    const items = JSON.parse(raw || '[]');
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
+async function loadLastSaleByProduct(prisma, tz) {
+  const invoices = await queryRaw(prisma, 'SELECT items, created_at FROM invoices');
+  const lastSaleByProduct = new Map();
+  for (const inv of invoices) {
+    const at = inv.created_at;
+    const key = toDateKeyInTz(at, tz);
+    if (!key) continue;
+    for (const item of parseDocItems(inv.items)) {
+      const pid = item.productId;
+      if (!pid) continue;
+      const prev = lastSaleByProduct.get(pid);
+      if (!prev || key > prev.key || (key === prev.key && String(at) > String(prev.at))) {
+        lastSaleByProduct.set(pid, { at, key });
+      }
+    }
+  }
+  return lastSaleByProduct;
+}
+
+async function loadLastSupplierByProduct(prisma) {
+  const purchases = await queryRaw(
+    prisma,
+    'SELECT items, created_at, supplier_id, supplier_name FROM purchases'
+  );
+  const lastSupplierByProduct = new Map();
+  for (const p of purchases) {
+    const at = p.created_at;
+    const name = String(p.supplier_name || '').trim();
+    const id = String(p.supplier_id || '').trim();
+    if (!name && !id) continue;
+    for (const item of parseDocItems(p.items)) {
+      const pid = item.productId;
+      if (!pid) continue;
+      const prev = lastSupplierByProduct.get(pid);
+      if (!prev || String(at) > String(prev.at)) {
+        lastSupplierByProduct.set(pid, { at, name, id });
+      }
+    }
+  }
+  return lastSupplierByProduct;
+}
+
+function withTradeFields(row, { lastSaleByProduct, lastSupplierByProduct, todayKey, filter, sinceKey }) {
+  const pid = row.productId || row.id;
+  const sale = lastSaleByProduct.get(pid);
+  const sup = lastSupplierByProduct.get(pid);
+  const lastSaleDate = sale?.key || null;
+  const soldRecently = Boolean(lastSaleDate && lastSaleDate >= sinceKey);
+  const onHand = !row.out;
+  return {
+    ...row,
+    supplierName: sup?.name || '',
+    supplierId: sup?.id || '',
+    lastSaleAt: sale?.at || null,
+    lastSaleDate,
+    idleDays: daysBetweenKeys(lastSaleDate, todayKey),
+    dead: filter === 'dead' ? onHand && !soldRecently : row.dead,
+  };
+}
+
+function mapProductRow(p, { defaultReorder, todayKey, soonKey }) {
   const strips = Number(p.stock) || 0;
   const loose = Number(p.loose_qty) || 0;
   const pack = resolveUnitsPerPack(p) || 0;
@@ -25,6 +106,7 @@ function mapProductRow(p, { defaultReorder, filter, soldRecently, todayKey, soon
     sku: p.sku || '',
     barcode: p.barcode || '',
     category: p.category || '',
+    company: p.company || '',
     unit: p.unit || '',
     location: p.location || '',
     stock: strips,
@@ -34,9 +116,10 @@ function mapProductRow(p, { defaultReorder, filter, soldRecently, todayKey, soon
     sellingPrice: sell,
     stockValue: stripEquiv * cost,
     retailValue: stripEquiv * sell,
+    reorderLevel: resolveReorderLevel(p.reorder_level, defaultReorder),
     low: isProductLowStock(strips, p.reorder_level, defaultReorder, loose, pack),
     out: tablets <= 0,
-    dead: filter === 'dead' ? onHand && !soldRecently.has(p.id) : false,
+    dead: false,
     expiryDate: expiryRaw,
     expired,
     expiring,
@@ -45,7 +128,7 @@ function mapProductRow(p, { defaultReorder, filter, soldRecently, todayKey, soon
   };
 }
 
-function mapBatchRow(r, { defaultReorder, filter, soldRecently, todayKey, soonKey }) {
+function mapBatchRow(r, { defaultReorder, todayKey, soonKey }) {
   const strips = Number(r.quantity) || 0;
   const loose = Number(r.loose_qty) || 0;
   const pack = resolveUnitsPerPack(r) || 0;
@@ -69,6 +152,7 @@ function mapBatchRow(r, { defaultReorder, filter, soldRecently, todayKey, soonKe
     sku: r.sku || '',
     barcode: r.barcode || '',
     category: r.category || '',
+    company: r.company || '',
     unit: r.unit || '',
     location: r.location || '',
     stock: strips,
@@ -78,9 +162,10 @@ function mapBatchRow(r, { defaultReorder, filter, soldRecently, todayKey, soonKe
     sellingPrice: sell,
     stockValue: stripEquiv * cost,
     retailValue: stripEquiv * sell,
+    reorderLevel: resolveReorderLevel(r.reorder_level, defaultReorder),
     low: isProductLowStock(productStrips, r.reorder_level, defaultReorder, productLoose, pack),
     out: productTablets <= 0,
-    dead: filter === 'dead' ? onHand && !soldRecently.has(r.id) : false,
+    dead: false,
     expiryDate: expiryRaw,
     expired,
     expiring,
@@ -103,46 +188,39 @@ export async function buildStockReport(
   const soonLimit = new Date(today);
   soonLimit.setDate(soonLimit.getDate() + expiryDays);
   const soonKey = calendarDateKey(soonLimit, tz);
+  const since = new Date(today);
+  since.setDate(since.getDate() - deadDays);
+  const sinceKey = calendarDateKey(since, tz);
 
-  let soldRecently = new Set();
-  if (filter === 'dead') {
-    const since = new Date(today);
-    since.setDate(since.getDate() - deadDays);
-    const sinceKey = calendarDateKey(since, tz);
-    const invoices = await queryRaw(prisma, 'SELECT items, created_at FROM invoices');
-    for (const inv of invoices) {
-      if (toDateKeyInTz(inv.created_at, tz) < sinceKey) continue;
-      for (const item of JSON.parse(inv.items || '[]')) {
-        if (item.productId) soldRecently.add(item.productId);
-      }
-    }
-  }
+  const [lastSaleByProduct, lastSupplierByProduct] = await Promise.all([
+    loadLastSaleByProduct(prisma, tz),
+    loadLastSupplierByProduct(prisma),
+  ]);
 
-  const ctx = { defaultReorder, filter, soldRecently, todayKey, soonKey };
+  const ctx = { defaultReorder, todayKey, soonKey };
+  const trade = { lastSaleByProduct, lastSupplierByProduct, todayKey, filter, sinceKey };
   let rows;
 
   if (batchMode && BATCH_LEVEL_FILTERS.has(filter)) {
     const batchRows = await queryRaw(
       prisma,
       `SELECT b.id AS batch_id, b.batch_no, b.expiry_date, b.quantity, b.loose_qty, b.cost_price,
-              p.id, p.name, p.sku, p.barcode, p.category, p.unit, p.location, p.selling_price, p.reorder_level,
+              p.id, p.name, p.sku, p.barcode, p.category, p.company, p.unit, p.location, p.selling_price, p.reorder_level,
               p.stock AS product_stock, p.loose_qty AS product_loose, p.units_per_pack, p.pack_size
        FROM product_batches b
        JOIN products p ON p.id = b.product_id
        WHERE b.quantity > 0 OR COALESCE(b.loose_qty, 0) > 0
        ORDER BY LOWER(p.name), b.expiry_date ASC, b.created_at ASC`
     );
-    rows = batchRows.map((r) => mapBatchRow(r, ctx));
+    rows = batchRows.map((r) => withTradeFields(mapBatchRow(r, ctx), trade));
   } else {
-    const products = await queryRaw(
-      prisma,
-      'SELECT * FROM products ORDER BY LOWER(name)'
-    );
-    rows = products.map((p) => mapProductRow(p, ctx));
+    const products = await queryRaw(prisma, 'SELECT * FROM products ORDER BY LOWER(name)');
+    rows = products.map((p) => withTradeFields(mapProductRow(p, ctx), trade));
   }
 
   if (filter === 'low') rows = rows.filter((r) => r.low && !r.out);
   if (filter === 'out') rows = rows.filter((r) => r.out);
+  if (filter === 'in') rows = rows.filter((r) => !r.out);
   if (filter === 'dead') rows = rows.filter((r) => r.dead);
   if (filter === 'expired') {
     rows = rows.filter((r) => r.expired && ((Number(r.stock) || 0) > 0 || (Number(r.looseQty) || 0) > 0));

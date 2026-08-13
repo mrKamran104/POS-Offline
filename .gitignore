@@ -46,6 +46,9 @@ electron/license/public.pem
 # Doc screenshot temp DBs (npm run docs:screenshots)
 docs/customer/assets/**/.capture-data/
 
+# Preview pagination Playwright output (bundle + screenshots)
+scripts/.test-output/
+
 # Promo video temp build (npm run docs:video / docs:video:retail)
 docs/customer/marketing/.video-build*/
 docs/customer/marketing/*/.video-build*/

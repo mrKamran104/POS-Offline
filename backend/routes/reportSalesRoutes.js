@@ -1,4 +1,3 @@
-import { getDefaultReorderLevel, isProductLowStock } from '../stockAlerts.js';
 import {
   saleReturnGross,
   invoiceLineNetRevenue,
@@ -58,7 +57,11 @@ export function registerReportSalesRoutes(app, {
           subtotal: p.subtotal || 0,
           discount: p.discount || 0,
           total: p.total || 0,
+          tax: Number(p.tax) || 0,
+          payMethod: p.pay_method || undefined,
           createdAt: p.created_at,
+          createdBy: p.created_by || undefined,
+          createdByName: String(p.created_by_name || '').trim() || undefined,
         };
         return stripPurchaseReportMoney(row, canViewCost);
       });
@@ -122,11 +125,14 @@ export function registerReportSalesRoutes(app, {
           supplierName: r.supplier_name || '',
           itemCount: items.length,
           items,
+          subtotal: Number(r.subtotal) || 0,
+          discount: Number(r.discount) || 0,
+          tax: Number(r.tax) || 0,
           total: r.total || 0,
           notes: r.notes || '',
           createdAt: r.created_at,
         };
-        return canViewCost ? row : { ...row, total: null };
+        return canViewCost ? row : { ...row, subtotal: null, discount: null, tax: null, total: null };
       });
       const bySupplier = {};
       for (const r of rows) {
@@ -305,7 +311,6 @@ export function registerReportSalesRoutes(app, {
       const to = String(req.query.to || '').trim() || null;
       const prevFrom = String(req.query.prevFrom || '').trim() || null;
       const prevTo = String(req.query.prevTo || '').trim() || null;
-      const billLimit = Math.min(5000, Math.max(50, Number(req.query.billLimit) || 2000));
       const showProfit =
         canPerformAction(req.perms, 'view.profit') || req.user?.role === 'admin';
       const tz = reportTz(req);
@@ -489,25 +494,10 @@ export function registerReportSalesRoutes(app, {
         }
       }
       const topProducts = Object.values(productSales)
-        .filter((p) => p.quantityTablets > 0)
-        .sort((a, b) => b.quantityTablets - a.quantityTablets)
-        .slice(0, 25);
+        .filter((p) => Math.abs(p.quantityTablets) > 0.001 || Math.abs(p.revenue) > 0.001)
+        .sort((a, b) => b.revenue - a.revenue);
 
-      const defaultReorder = getDefaultReorderLevel(await getTemplateConfig());
-      const lowStock = (await reportingRepository.lowStockCandidates())
-        .filter((p) =>
-          isProductLowStock(
-            p.stock,
-            p.reorderLevel,
-            defaultReorder,
-            p.looseQty,
-            p.unitsPerPack
-          )
-        )
-        .slice(0, 20);
-
-      const billsTruncated = invoices.length > billLimit;
-      const bills = invoices.slice(0, billLimit).map((inv) => {
+      const bills = invoices.map((inv) => {
         const items = parseItems(inv);
         return {
           id: inv.id,
@@ -515,6 +505,8 @@ export function registerReportSalesRoutes(app, {
           createdAt: inv.created_at,
           customerName: inv.customer_name,
           salesman: inv.salesman || undefined,
+          createdBy: inv.created_by || undefined,
+          createdByName: String(inv.created_by_name || '').trim() || undefined,
           subtotal: Number(inv.subtotal) || 0,
           discount: Number(inv.discount) || 0,
           tax: Number(inv.tax) || 0,
@@ -536,6 +528,9 @@ export function registerReportSalesRoutes(app, {
             quantity: it.quantity,
             saleUnit: it.saleUnit,
             unitsPerPack: it.unitsPerPack,
+            sellingPrice: Number(it.sellingPrice) || 0,
+            discount: Number(it.discount) || 0,
+            discountPercent: Number(it.discountPercent) || 0,
             total: it.total,
           })),
         };
@@ -548,11 +543,8 @@ export function registerReportSalesRoutes(app, {
         metrics: { ...metrics, revenueChange },
         trend,
         topProducts,
-        lowStock,
         bills,
         billsTotal: invoices.length,
-        billsTruncated,
-        billLimit,
       });
     } catch (error) {
       res.status(500).json({ error: error.message });

@@ -19,11 +19,11 @@ function compactQty(item: Invoice['items'][number]): string {
 
 function thermalCss(paperWidth: '58mm' | '80mm') {
   const is58 = paperWidth === '58mm';
-  const base = is58 ? 10 : 11;
-  const shop = is58 ? 13 : 14;
-  const small = is58 ? 9 : 10;
-  const table = is58 ? 8 : 9;
-  const total = is58 ? 12 : 14;
+  const base = is58 ? 9 : 10;
+  const shop = is58 ? 11 : 12;
+  const small = is58 ? 8 : 9;
+  const table = is58 ? 7.5 : 8.5;
+  const total = is58 ? 10.5 : 12;
 
   return `
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -33,61 +33,92 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       overflow: visible;
     }
     body {
-      font-family: 'Courier New', Courier, monospace;
+      font-family: Arial, Helvetica, sans-serif;
       font-size: ${base}px;
-      line-height: 1.35;
+      line-height: 1.2;
       color: #000;
       width: ${paperWidth};
       max-width: ${paperWidth};
       margin: 0 auto;
-      padding: 3mm 2mm;
+      padding: 2mm 1.5mm;
       background: #fff;
       overflow-x: hidden;
     }
     .center { text-align: center; }
     .shop {
       font-size: ${shop}px;
-      font-weight: bold;
+      font-weight: 700;
+      line-height: 1.15;
       margin-bottom: 2px;
+      text-align: center;
       overflow-wrap: anywhere;
       word-break: break-word;
       max-width: 100%;
     }
-    .logo { max-height: ${is58 ? '36px' : '44px'}; max-width: 90%; object-fit: contain; margin: 0 auto 6px; display: block; }
+    .brand-row {
+      text-align: left;
+      margin-bottom: 2px;
+    }
+    .brand-row.has-logo {
+      display: flex;
+      align-items: stretch;
+      justify-content: flex-start;
+      gap: 6px;
+    }
+    .logo-slot {
+      position: relative;
+      flex: 0 0 ${is58 ? '42px' : '54px'};
+      width: ${is58 ? '42px' : '54px'};
+      align-self: stretch;
+      min-height: 1px;
+    }
+    .logo-slot .logo {
+      position: absolute;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: center center;
+    }
+    .brand-copy { min-width: 0; text-align: left; }
+    .brand-row.has-logo .brand-copy { flex: 1; }
     .tagline {
       font-size: ${small}px;
-      margin-bottom: 4px;
+      margin-bottom: 2px;
       overflow-wrap: anywhere;
       word-break: break-word;
       max-width: 100%;
     }
     .label {
       font-size: ${small}px;
-      font-weight: bold;
-      letter-spacing: 1px;
-      margin: 4px 0 6px;
+      font-weight: 700;
+      letter-spacing: 0;
+      text-transform: uppercase;
+      margin: 2px 0 3px;
     }
     .contact {
       font-size: ${small}px;
-      line-height: 1.4;
-      margin-bottom: 2px;
+      line-height: 1.2;
+      margin-bottom: 1px;
+      text-align: left;
       overflow-wrap: anywhere;
       word-break: break-word;
       max-width: 100%;
     }
-    .divider { border-top: 1px dashed #000; margin: 6px 0; }
-    .divider-bold { border-top: 2px solid #000; margin: 6px 0; }
+    .divider { border-top: 1px dashed #000; margin: 3px 0; }
+    .divider-bold { border-top: 1.5px solid #000; margin: 3px 0; }
     .row {
       display: flex;
       justify-content: space-between;
       gap: 4px;
-      margin: 2px 0;
+      margin: 1px 0;
       font-size: ${small}px;
       min-width: 0;
     }
     .row > span:first-child { flex-shrink: 0; }
     .row .val {
-      font-weight: bold;
+      font-weight: 600;
       text-align: right;
       min-width: 0;
       max-width: 58%;
@@ -99,20 +130,20 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       border-collapse: collapse;
       table-layout: fixed;
       font-size: ${table}px;
-      margin-bottom: 2px;
+      margin-bottom: 1px;
     }
     .items-table th {
-      font-weight: bold;
+      font-weight: 700;
       text-align: left;
       border-bottom: 1px solid #000;
-      padding: 2px 1px;
+      padding: 1px 1px;
       vertical-align: bottom;
-      line-height: 1.2;
+      line-height: 1.15;
     }
     .items-table td {
-      padding: 2px 1px;
+      padding: 1px 1px;
       vertical-align: top;
-      line-height: 1.25;
+      line-height: 1.15;
     }
     .items-table .col-name {
       width: ${is58 ? '36%' : '38%'};
@@ -129,57 +160,60 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
     .items-table .col-amt { width: ${is58 ? '20%' : '21%'}; text-align: right; font-weight: bold; }
     .items-table .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
     .item-batch-row td {
-      font-size: ${Math.max(7, table - 1)}px;
+      font-size: ${Math.max(6.5, table - 0.5)}px;
       color: #333;
       padding-top: 0;
-      padding-bottom: 3px;
+      padding-bottom: 2px;
       border-bottom: 1px dotted #ccc;
     }
     .totals {
-      margin-top: 4px;
+      margin-top: 2px;
       font-size: ${small}px;
     }
     .totals-line {
       display: flex;
       justify-content: flex-end;
-      gap: 8px;
-      margin: 2px 0;
+      gap: 6px;
+      margin: 1px 0;
     }
-    .totals-line span:first-child { min-width: ${is58 ? '72px' : '80px'}; text-align: right; }
+    .totals-line span:first-child { min-width: ${is58 ? '64px' : '72px'}; text-align: right; }
     .totals-line span:last-child {
-      min-width: ${is58 ? '64px' : '72px'};
+      min-width: ${is58 ? '56px' : '64px'};
       text-align: right;
       font-variant-numeric: tabular-nums;
     }
     .grand-total {
       font-size: ${total}px;
-      font-weight: bold;
-      margin-top: 2px;
+      font-weight: 700;
+      margin-top: 1px;
       padding-top: 2px;
-      border-top: 2px solid #000;
+      border-top: 1.5px solid #000;
     }
     .thank {
-      text-align: center;
-      font-weight: bold;
-      margin-top: 8px;
+      text-align: left;
+      font-weight: normal;
+      font-size: ${small}px;
+      line-height: 1.25;
+      margin-top: 4px;
       overflow-wrap: anywhere;
       word-break: break-word;
       max-width: 100%;
     }
     .footer {
-      text-align: center;
+      text-align: left;
       font-size: ${small}px;
-      margin-top: 6px;
-      line-height: 1.45;
+      font-weight: normal;
+      margin-top: 4px;
+      line-height: 1.25;
       overflow-wrap: anywhere;
       word-break: break-word;
       max-width: 100%;
     }
     .branding {
       text-align: center;
-      font-size: ${Math.max(8, small - 1)}px;
-      margin-top: 8px;
-      line-height: 1.35;
+      font-size: ${Math.max(7, small - 1)}px;
+      margin-top: 4px;
+      line-height: 1.2;
       color: #333;
       overflow-wrap: anywhere;
       word-break: break-word;
@@ -206,28 +240,34 @@ export function renderThermalReceiptHtml(
   const taxLabel = tpl.taxLabel || 'VAT';
 
   const lines: string[] = [];
-
-  if (logoUrl && tpl.thermal.showLogo) {
-    lines.push(`<div class="center"><img class="logo" src="${escapeHtml(logoUrl)}" alt="" /></div>`);
+  const brandBits: string[] = [];
+  if (tpl.thermal.showAddress && settings.address) {
+    brandBits.push(`<div class="contact">${multilineHtml(settings.address)}</div>`);
   }
-
-  lines.push(`<div class="center shop">${escapeHtml(settings.companyName)}</div>`);
-
-  if (tpl.thermal.headerLine) {
-    lines.push(`<div class="center tagline">${escapeHtml(tpl.thermal.headerLine)}</div>`);
+  if (tpl.thermal.showPhone && settings.phone) {
+    brandBits.push(`<div class="contact">Tel: ${escapeHtml(settings.phone)}</div>`);
+  }
+  if (tpl.thermal.showEmail && settings.email) {
+    brandBits.push(`<div class="contact">${escapeHtml(settings.email)}</div>`);
+  }
+  const showLogo = Boolean(logoUrl && tpl.thermal.showLogo);
+  lines.push(`<div class="shop">${escapeHtml(settings.companyName)}</div>`);
+  if (showLogo || brandBits.length) {
+    lines.push(`<div class="brand-row${showLogo ? ' has-logo' : ''}">`);
+    if (showLogo) {
+      lines.push(
+        `<div class="logo-slot"><img class="logo" src="${escapeHtml(logoUrl!)}" alt="" /></div>`
+      );
+    }
+    if (brandBits.length) {
+      lines.push('<div class="brand-copy">');
+      lines.push(...brandBits);
+      lines.push('</div>');
+    }
+    lines.push('</div>');
   }
 
   lines.push(`<div class="center label">${escapeHtml(docLabel)}</div>`);
-
-  if (tpl.thermal.showAddress && settings.address) {
-    lines.push(`<div class="center contact">${multilineHtml(settings.address)}</div>`);
-  }
-  if (tpl.thermal.showPhone && settings.phone) {
-    lines.push(`<div class="center contact">Tel: ${escapeHtml(settings.phone)}</div>`);
-  }
-  if (tpl.thermal.showEmail && settings.email) {
-    lines.push(`<div class="center contact">${escapeHtml(settings.email)}</div>`);
-  }
 
   lines.push('<div class="divider-bold"></div>');
 
@@ -313,13 +353,8 @@ export function renderThermalReceiptHtml(
     lines.push('<div class="divider"></div>');
   }
 
-  if (tpl.thermal.thankYouLine) {
-    lines.push(`<div class="thank">${escapeHtml(tpl.thermal.thankYouLine)}</div>`);
-  }
-
-  const footerParts = [tpl.thermal.footerLine, settings.footerText].filter(Boolean);
-  if (footerParts.length) {
-    lines.push(`<div class="footer">${multilineHtml(footerParts.join('\n'))}</div>`);
+  if (settings.footerText?.trim()) {
+    lines.push(`<div class="thank">${multilineHtml(settings.footerText.trim())}</div>`);
   }
 
   lines.push(`<div class="branding">${escapeHtml(getEditionReceiptLine(tpl.shopType))}</div>`);

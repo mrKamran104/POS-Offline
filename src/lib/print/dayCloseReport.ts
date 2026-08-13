@@ -36,25 +36,57 @@ const DAY_CLOSE_CSS = `
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 20px;
+    gap: 16px;
+    flex-wrap: nowrap;
   }
-  .logo { max-height: 48px; max-width: 140px; object-fit: contain; margin-bottom: 8px; display: block; }
+  .header-brand {
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+  .logo-slot {
+    position: relative;
+    flex: 0 0 64px;
+    width: 64px;
+    align-self: stretch;
+    min-height: 1px;
+  }
+  .logo-slot .logo {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    max-width: none;
+    object-fit: contain;
+    object-position: center center;
+    display: block;
+  }
+  .header-copy { min-width: 0; }
+  .header-right {
+    flex-shrink: 0;
+    text-align: right;
+  }
   .header h1 {
-    font-size: 20px;
-    font-weight: bold;
-    margin-bottom: 4px;
+    font-size: 16px;
+    font-weight: 700;
+    margin: 0;
+    line-height: 1.2;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
   .header .meta {
-    font-size: 12px;
+    font-size: 11px;
     color: #555;
-    line-height: 1.45;
+    line-height: 1.35;
+    margin-top: 2px;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
-  .report-title { font-size: 17px; font-weight: bold; text-align: right; letter-spacing: 0.4px; }
-  .report-date { font-size: 12px; color: #555; text-align: right; margin-top: 4px; }
+  .report-title { font-size: 15px; font-weight: 700; letter-spacing: 0.3px; }
+  .report-date { font-size: 11px; color: #555; margin-top: 3px; }
   .badge {
     display: inline-block;
     margin-top: 6px;
@@ -262,15 +294,17 @@ export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
     <div class="page">
       <div class="header">
         <div class="header-top">
-          <div>
-            ${logoUrl ? `<img class="logo" src="${escapeHtml(logoUrl)}" alt="" />` : ''}
-            <h1>${escapeHtml(shopName)}</h1>
-            ${addressBlock ? `<div class="meta">${multilineHtml(addressBlock)}</div>` : ''}
+          <div class="header-brand">
+            ${logoUrl ? `<div class="logo-slot"><img class="logo" src="${escapeHtml(logoUrl)}" alt="" /></div>` : ''}
+            <div class="header-copy">
+              <h1>${escapeHtml(shopName)}</h1>
+              ${addressBlock ? `<div class="meta">${multilineHtml(addressBlock)}</div>` : ''}
+            </div>
           </div>
-          <div>
+          <div class="header-right">
             <div class="report-title">Daily Sheet / Z-Report</div>
             <div class="report-date">Business date ${escapeHtml(businessDate)}</div>
-            <div style="text-align:right">
+            <div>
               <span class="badge${isClosed ? '' : ' open'}">${isClosed ? 'Closed' : 'Open'}</span>
             </div>
             ${closedBy ? `<div class="closed-by">Closed by ${escapeHtml(closedBy)}</div>` : ''}

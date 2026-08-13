@@ -30,6 +30,7 @@ export function createReportHelpers({ getShopTimezone, canPerformAction, toDateK
       ...doc,
       subtotal: null,
       discount: null,
+      tax: null,
       total: null,
     };
   }

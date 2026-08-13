@@ -24,6 +24,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:preview-pagination": "node scripts/test-preview-pagination.mjs",
     "test:watch": "vitest",
     "test:backend": "vitest run --config vitest.backend.config.ts",
     "test:all": "npm test && npm run test:backend",
@@ -68,7 +69,6 @@
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.30.1",
     "react-select": "^5.10.2",
-    "sonner": "^1.7.4",
     "tailwind-merge": "^2.6.0",
     "tailwindcss-animate": "^1.0.7",
     "zod": "^3.25.76"

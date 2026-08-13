@@ -139,7 +139,7 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
     showBatchExpiry: false,
   },
   a4: {
-    invoiceTitle: 'TAX INVOICE',
+    invoiceTitle: 'SALE INVOICE',
     reportTitle: 'SALES REPORT',
     reportFooter: 'This is a computer-generated report.',
     showLogo: true,
@@ -269,6 +269,11 @@ export function mergePrintTemplate(
     a4: {
       ...DEFAULT_PRINT_TEMPLATE.a4,
       ...a4Partial,
+      invoiceTitle:
+        !String(a4Partial.invoiceTitle || '').trim() ||
+        String(a4Partial.invoiceTitle).trim().toUpperCase() === 'TAX INVOICE'
+          ? DEFAULT_PRINT_TEMPLATE.a4.invoiceTitle
+          : a4Partial.invoiceTitle,
       reportShowLogo,
       showBatchExpiry:
         typeof a4Partial.showBatchExpiry === 'boolean'

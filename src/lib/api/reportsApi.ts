@@ -105,7 +105,7 @@ export const reportsApi = {
     if (params?.action) q.set('action', params.action);
     if (params?.userId) q.set('userId', params.userId);
     if (params?.q) q.set('q', params.q);
-    if (params?.limit) q.set('limit', String(params.limit));
+    if (params?.limit != null) q.set('limit', String(params.limit));
     if (params?.offset != null) q.set('offset', String(params.offset));
     if (params?.tz) q.set('tz', params.tz);
     const s = q.toString();

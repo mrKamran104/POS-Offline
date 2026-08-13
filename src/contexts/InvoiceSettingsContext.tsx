@@ -18,8 +18,8 @@ const defaultSettings: InvoiceSettings = {
   email: '',
   footerText:
     resolveBuildEdition() === 'pharmacy'
-      ? 'Thank you for trusting us with your health!'
-      : 'Thank you for your business!',
+      ? '1. Refunds are accepted only with the original receipt, within 7 days of purchase.\n2. No returns on sugar strips, unsealed syrups, inhalers, or fridge items.\n\nThank you for trusting us with your health.'
+      : '1. Returns are accepted only with the original receipt, within 7 days of purchase.\n2. Opened, used, or perishable goods cannot be returned.\n\nThank you for shopping with us.',
   templateConfig: DEFAULT_PRINT_TEMPLATE,
 };
 

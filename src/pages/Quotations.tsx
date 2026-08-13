@@ -61,7 +61,7 @@ import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { computeBillTax } from '@/lib/tax';
 import { resolveDiscountAmount, discountAmountToInput, discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { mergePrintTemplate } from '@/lib/print/types';
-import { buildSimpleA4TableHtml } from '@/lib/print';
+import { renderJsreportHtml, simpleA4ToJsreport } from '@/lib/reportJsreport';
 import {
   formatProductStockLabel,
   formatSaleQtyLabel,
@@ -74,7 +74,7 @@ import { defaultSaleUnit } from '@/lib/posLooseCart';
 import type { Product, Quotation, QuotationItem, PaymentMethod } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
-import { getEditionShopFallback } from '@/lib/branding';
+import { reportShopChrome } from '@/lib/reportColumns';
 
 type Line = QuotationItem & { key: string; unit?: string; pack?: number | null };
 
@@ -103,7 +103,7 @@ export default function Quotations() {
   const stripUnitWord = 'Pack';
   const looseUnitWord = 'Loose';
   const { dayClosed } = useDayClosedStatus();
-  const { settings } = usePrintAssets();
+  const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -131,6 +131,7 @@ export default function Quotations() {
   const [selectedQuote, setSelectedQuote] = useState<Quotation | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [previewTitle, setPreviewTitle] = useState('Quotation');
   const requestIdRef = useRef(0);
   const listRequestIdRef = useRef(0);
@@ -542,7 +543,7 @@ export default function Quotations() {
     }
   };
 
-  const printQuote = (q: Quotation) => {
+  const printQuote = async (q: Quotation) => {
     const taxable = Math.max(0, (Number(q.subtotal) || 0) - (Number(q.discount) || 0));
     const qTax =
       Number(q.tax) > 0
@@ -550,11 +551,23 @@ export default function Quotations() {
         : Math.max(0, Math.round(((Number(q.total) || 0) - taxable) * 100) / 100);
     const title = `Quotation ${q.quotationNumber}`;
     setPreviewTitle(title);
-    setPreviewHtml(
-      buildSimpleA4TableHtml({
+    setPreviewOpen(true);
+    setPreviewHtml('');
+    setPreviewLoading(true);
+    try {
+      const html = await renderJsreportHtml(
+        simpleA4ToJsreport({
         title: 'Quotation',
-        shopName: settings?.companyName?.trim() || getEditionShopFallback(shopType),
+        ...reportShopChrome(settings, shopType, logoUrl),
         subtitle: `${q.quotationNumber} · ${q.customerName} · ${formatDate(q.createdAt, 'short')} · ${q.status}`,
+        kpis: [
+          { label: 'Subtotal', value: formatMoney(q.subtotal) },
+          ...(q.discount
+            ? [{ label: 'Discount', value: formatMoney(q.discount) }]
+            : []),
+          ...(qTax > 0 ? [{ label: taxLabel, value: formatMoney(qTax) }] : []),
+          { label: 'Total', value: formatMoney(q.total) },
+        ],
         fileStem: 'Quotation',
         fileId: q.quotationNumber,
         timezone,
@@ -581,23 +594,20 @@ export default function Quotations() {
           price: formatMoney(item.sellingPrice),
           amount: formatMoney(item.total),
         })),
-        footerNote: [
-          `Subtotal ${formatMoney(q.subtotal)}`,
-          q.discount
-            ? `${discountLabel(
-                discountMode,
-                discountPercentOfSubtotal(q.discount, q.subtotal)
-              )} −${formatMoney(q.discount)}`
-            : '',
-          qTax > 0 ? `${taxLabel} ${formatMoney(qTax)}` : '',
-          `Total ${formatMoney(q.total)}`,
-          q.notes ? `Notes: ${q.notes}` : '',
-        ]
-          .filter(Boolean)
-          .join(' · '),
+        footerNote: q.notes ? `Notes: ${q.notes}` : undefined,
       })
-    );
-    setPreviewOpen(true);
+      );
+      setPreviewHtml(html);
+    } catch (err) {
+      setPreviewOpen(false);
+      toast({
+        title: 'Preview failed',
+        description: getErrorMessage(err),
+        variant: 'destructive',
+      });
+    } finally {
+      setPreviewLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -1339,7 +1349,7 @@ export default function Quotations() {
         open={previewOpen}
         onOpenChange={setPreviewOpen}
         title={previewTitle}
-        html={previewHtml}
+        html={previewLoading ? '' : previewHtml}
       />
     </PageShell>
   );

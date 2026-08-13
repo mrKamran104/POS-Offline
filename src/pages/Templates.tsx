@@ -22,7 +22,6 @@ import {
   Loader2,
   Receipt,
   FileText,
-  BarChart3,
   Printer,
   LayoutTemplate,
   ArrowLeft,
@@ -33,13 +32,11 @@ import {
   mergePrintTemplate,
   PrintTemplateConfig,
   renderA4InvoiceHtml,
-  renderA4ReportHtml,
   renderThermalReceiptHtml,
   printThermalReceipt,
   printA4Invoice,
-  printA4Report,
 } from '@/lib/print';
-import { clampText, clampTemplateConfig, clampCompanyFields, getTextCountProps } from '@/lib/fieldLimits';
+import { PRINT_FIELD_LIMITS, clampText, clampTemplateConfig, clampCompanyFields, getTextCountProps } from '@/lib/fieldLimits';
 import {
   invalidateUploadedLogoCache,
   isUploadedLogoRef,
@@ -47,7 +44,6 @@ import {
 } from '@/lib/logoAsset';
 import { api } from '@/lib/api';
 import { SetupPanel, SetupField, SetupToggleRow } from '@/components/setup/SetupForm';
-import { SetupPageIntro } from '@/components/setup/SetupPageIntro';
 import { ShopLogoField } from '@/components/setup/ShopLogoField';
 import { PrintPreviewFrame } from '@/components/PrintPreviewFrame';
 import { PageShell } from '@/components/PageShell';
@@ -55,7 +51,7 @@ import { PageTitleBar } from '@/components/PageTitleBar';
 import { cn } from '@/lib/utils';
 import { type ShopType } from '@/lib/shopType';
 
-type TemplateTab = 'thermal' | 'a4' | 'report';
+type TemplateTab = 'thermal' | 'a4';
 
 const SAMPLE_INVOICE_GENERAL: Invoice = {
   id: 'preview',
@@ -130,19 +126,6 @@ function sampleInvoiceFor(shopType: ShopType): Invoice {
   return shopType === 'pharmacy' ? SAMPLE_INVOICE_PHARMACY : SAMPLE_INVOICE_GENERAL;
 }
 
-function sampleTopProducts(shopType: ShopType) {
-  if (shopType === 'pharmacy') {
-    return [
-      { name: 'Panadol 500mg', quantity: 120, revenue: 4800 },
-      { name: 'Augmentin 625mg Tab', quantity: 48, revenue: 13440 },
-    ];
-  }
-  return [
-    { name: 'Basmati Rice 5kg', quantity: 48, revenue: 45600 },
-    { name: 'Cooking Oil 1L', quantity: 36, revenue: 17280 },
-  ];
-}
-
 function DirectPrintPanel({
   printers,
   printerName,
@@ -165,11 +148,7 @@ function DirectPrintPanel({
   onCashDrawerChange: (v: boolean) => void;
 }) {
   return (
-    <div className="rounded border border-border overflow-hidden">
-      <div className="bg-muted/50 px-2 py-1 text-[10px] font-bold uppercase text-muted-foreground">
-        Direct print (desktop)
-      </div>
-      <div className="p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <SetupField
           label="Thermal printer"
           hint={printerHint ? `Selected: ${printerHint}` : 'Uses Windows default if none picked'}
@@ -210,15 +189,13 @@ function DirectPrintPanel({
           onCheckedChange={onCashDrawerChange}
           disabled={!cashDrawerAvailable}
         />
-      </div>
     </div>
   );
 }
 
 const TABS: { id: TemplateTab; label: string; icon: typeof Receipt }[] = [
-  { id: 'thermal', label: 'Thermal', icon: Receipt },
+  { id: 'thermal', label: 'Receipt', icon: Receipt },
   { id: 'a4', label: 'A4 Invoice', icon: FileText },
-  { id: 'report', label: 'A4 Report', icon: BarChart3 },
 ];
 
 export default function TemplatesPage() {
@@ -436,30 +413,6 @@ export default function TemplatesPage() {
     () => renderA4InvoiceHtml(deferredInvoice, deferredSettings, deferredLogo),
     [deferredInvoice, deferredSettings, deferredLogo]
   );
-  const reportHtml = useMemo(
-    () =>
-      renderA4ReportHtml(
-        {
-          periodLabel: '01 Jun 2026 — 30 Jun 2026',
-          generatedAt: new Date().toLocaleString(),
-          grossRevenue: 125000,
-          totalRevenue: 118500,
-          totalProfit: 34200,
-          totalRefunds: 6500,
-          totalTransactions: 248,
-          totalReturns: 12,
-          itemsSold: 892,
-          invoices: [
-            { invoiceNumber: 'INV-000041', date: '02 Jun 2026', customerName: 'Ali Khan', itemCount: 5, total: 3200 },
-            { invoiceNumber: 'INV-000042', date: '02 Jun 2026', customerName: 'Walk-in', itemCount: 3, total: 2700 },
-          ],
-          topProducts: sampleTopProducts(templateForm.shopType),
-        },
-        deferredSettings,
-        deferredLogo
-      ),
-    [deferredSettings, deferredLogo, templateForm.shopType]
-  );
 
   // Must run before any early return below (Rules of Hooks — same hooks every render).
   const selectedPrinterLabel = useMemo(() => {
@@ -578,29 +531,8 @@ export default function TemplatesPage() {
           variant: 'destructive',
         });
       }
-    } else if (activeTab === 'a4') {
-      ok = printA4Invoice(previewInvoice, previewSettings, previewLogo);
     } else {
-      ok = printA4Report(
-        {
-          periodLabel: '01 Jun 2026 - 30 Jun 2026',
-          generatedAt: new Date().toLocaleString(),
-          grossRevenue: 125000,
-          totalRevenue: 118500,
-          totalProfit: 34200,
-          totalRefunds: 6500,
-          totalTransactions: 248,
-          totalReturns: 12,
-          itemsSold: 892,
-          invoices: [
-            { invoiceNumber: 'INV-000041', date: '02 Jun 2026', customerName: 'Ali Khan', itemCount: 5, total: 3200 },
-            { invoiceNumber: 'INV-000042', date: '02 Jun 2026', customerName: 'Walk-in', itemCount: 3, total: 2700 },
-          ],
-          topProducts: sampleTopProducts(templateForm.shopType),
-        },
-        previewSettings,
-        previewLogo
-      );
+      ok = printA4Invoice(previewInvoice, previewSettings, previewLogo);
     }
     if (!ok) {
       toast({
@@ -621,10 +553,8 @@ export default function TemplatesPage() {
 
   const previewLabel =
     activeTab === 'thermal'
-      ? `Thermal · ${templateForm.thermal.paperWidth}`
-      : activeTab === 'a4'
-        ? 'A4 Invoice'
-        : 'A4 Sales Report';
+      ? `Receipt · ${templateForm.thermal.paperWidth}`
+      : 'A4 Invoice';
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
@@ -647,7 +577,7 @@ export default function TemplatesPage() {
             </Button>
             <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleTestPrint}>
               <Printer className="w-3.5 h-3.5 mr-1" />
-              {activeTab === 'thermal' ? 'Test thermal' : activeTab === 'a4' ? 'Test A4' : 'Test report'}
+              {activeTab === 'thermal' ? 'Test receipt' : 'Test A4'}
             </Button>
             <Button
               type="button"
@@ -673,10 +603,6 @@ export default function TemplatesPage() {
           data-invoice-setup-form
         >
           <div className="flex flex-col gap-2 pb-1">
-            <SetupPageIntro>
-              Fill shop details first, then pick what shows on the bill. Preview updates on the right — save when it looks right.
-            </SetupPageIntro>
-
             <SetupPanel title="Shop details" description="Name, contact and logo print on every bill.">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <SetupField
@@ -706,6 +632,7 @@ export default function TemplatesPage() {
                       }))
                     }
                     placeholder="03xx-xxxxxxx"
+                    maxLength={PRINT_FIELD_LIMITS.phone}
                     className="h-9"
                   />
                 </SetupField>
@@ -754,12 +681,13 @@ export default function TemplatesPage() {
                   onFileError={(message) => toast({ title: message, variant: 'destructive' })}
                 />
                 <SetupField
-                  label="Footer note"
-                  hint="Optional — returns policy, WhatsApp, thank-you line"
+                  label="Footer"
+                  hint="Prints on thermal receipt and A4 invoice — thank you, returns, WhatsApp"
                   {...getTextCountProps('footerText', companyForm.footerText.length)}
                   className="sm:col-span-2"
                 >
-                  <Input
+                  <Textarea
+                    rows={2}
                     value={companyForm.footerText}
                     onChange={(e) =>
                       setCompanyForm((prev) => ({
@@ -767,8 +695,9 @@ export default function TemplatesPage() {
                         footerText: clampText('footerText', e.target.value),
                       }))
                     }
-                    placeholder="Returns within 7 days with receipt..."
-                    className="h-9"
+                    placeholder="Thank you for shopping with us"
+                    maxLength={PRINT_FIELD_LIMITS.footerText}
+                    className="min-h-[56px] resize-none"
                   />
                 </SetupField>
               </div>
@@ -794,10 +723,7 @@ export default function TemplatesPage() {
             </div>
 
             {activeTab === 'thermal' && (
-              <SetupPanel
-                title="Thermal receipt"
-                description="Compact table — one row per item. Amounts only (no Rs symbol)."
-              >
+              <SetupPanel title="Thermal receipt" description="58mm / 80mm receipt.">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3">
                   <SetupField label="Paper width">
                     <Select
@@ -823,47 +749,6 @@ export default function TemplatesPage() {
                         updateThermal({ receiptLabel: clampText('thermalReceiptLabel', e.target.value) })
                       }
                       placeholder="SALE RECEIPT"
-                      className="h-9"
-                    />
-                  </SetupField>
-                  <SetupField
-                    label="Header line"
-                    {...getTextCountProps('thermalHeaderLine', templateForm.thermal.headerLine.length)}
-                    className="sm:col-span-2"
-                  >
-                    <Input
-                      value={templateForm.thermal.headerLine}
-                      onChange={(e) =>
-                        updateThermal({ headerLine: clampText('thermalHeaderLine', e.target.value) })
-                      }
-                      placeholder="Optional tagline"
-                      className="h-9"
-                    />
-                  </SetupField>
-                  <SetupField
-                    label="Thank you message"
-                    {...getTextCountProps('thermalThankYouLine', templateForm.thermal.thankYouLine.length)}
-                    className="sm:col-span-2"
-                  >
-                    <Input
-                      value={templateForm.thermal.thankYouLine}
-                      onChange={(e) =>
-                        updateThermal({ thankYouLine: clampText('thermalThankYouLine', e.target.value) })
-                      }
-                      className="h-9"
-                    />
-                  </SetupField>
-                  <SetupField
-                    label="Extra footer"
-                    {...getTextCountProps('thermalFooterLine', templateForm.thermal.footerLine.length)}
-                    className="sm:col-span-2"
-                  >
-                    <Input
-                      value={templateForm.thermal.footerLine}
-                      onChange={(e) =>
-                        updateThermal({ footerLine: clampText('thermalFooterLine', e.target.value) })
-                      }
-                      placeholder="WhatsApp: 03xx..."
                       className="h-9"
                     />
                   </SetupField>
@@ -916,21 +801,6 @@ export default function TemplatesPage() {
                     />
                   )}
                 </div>
-                {canDirectPrint && (
-                  <div className="mt-3">
-                    <DirectPrintPanel
-                      printers={printers}
-                      printerName={templateForm.thermal.printerName}
-                      printerHint={selectedPrinterLabel}
-                      silentPrint={templateForm.thermal.silentPrint !== false}
-                      openCashDrawer={templateForm.thermal.openCashDrawer}
-                      cashDrawerAvailable={cashDrawerAvailable}
-                      onPrinterChange={(name) => updateThermal({ printerName: name })}
-                      onSilentPrintChange={(c) => updateThermal({ silentPrint: c })}
-                      onCashDrawerChange={(c) => updateThermal({ openCashDrawer: c })}
-                    />
-                  </div>
-                )}
               </SetupPanel>
             )}
 
@@ -946,7 +816,7 @@ export default function TemplatesPage() {
                       onChange={(e) =>
                         updateA4({ invoiceTitle: clampText('a4InvoiceTitle', e.target.value) })
                       }
-                      placeholder="TAX INVOICE"
+                      placeholder="SALE INVOICE"
                       className="h-9"
                     />
                   </SetupField>
@@ -1002,41 +872,19 @@ export default function TemplatesPage() {
               </SetupPanel>
             )}
 
-            {activeTab === 'report' && (
-              <SetupPanel title="A4 sales report" description="Printed from Analytics and reports.">
-                <div className="space-y-2.5">
-                  <SetupField
-                    label="Report title"
-                    {...getTextCountProps('reportTitle', templateForm.a4.reportTitle.length)}
-                  >
-                    <Input
-                      value={templateForm.a4.reportTitle}
-                      onChange={(e) =>
-                        updateA4({ reportTitle: clampText('reportTitle', e.target.value) })
-                      }
-                      className="h-9"
-                    />
-                  </SetupField>
-                  <SetupField
-                    label="Report footer"
-                    {...getTextCountProps('reportFooter', templateForm.a4.reportFooter.length)}
-                  >
-                    <Input
-                      value={templateForm.a4.reportFooter}
-                      onChange={(e) =>
-                        updateA4({ reportFooter: clampText('reportFooter', e.target.value) })
-                      }
-                      className="h-9"
-                    />
-                  </SetupField>
-                  <div className="rounded border border-border overflow-hidden">
-                    <SetupToggleRow
-                      label="Show logo on report"
-                      checked={templateForm.a4.reportShowLogo}
-                      onCheckedChange={(c) => updateA4({ reportShowLogo: c })}
-                    />
-                  </div>
-                </div>
+            {canDirectPrint && (
+              <SetupPanel title="Printer" description="Desktop only — thermal hardware.">
+                <DirectPrintPanel
+                  printers={printers}
+                  printerName={templateForm.thermal.printerName}
+                  printerHint={selectedPrinterLabel}
+                  silentPrint={templateForm.thermal.silentPrint !== false}
+                  openCashDrawer={templateForm.thermal.openCashDrawer}
+                  cashDrawerAvailable={cashDrawerAvailable}
+                  onPrinterChange={(name) => updateThermal({ printerName: name })}
+                  onSilentPrintChange={(c) => updateThermal({ silentPrint: c })}
+                  onCashDrawerChange={(c) => updateThermal({ openCashDrawer: c })}
+                />
               </SetupPanel>
             )}
           </div>
@@ -1061,11 +909,7 @@ export default function TemplatesPage() {
             {activeTab === 'a4' && (
               <PrintPreviewFrame html={a4Html} variant="a4" className="h-full" />
             )}
-            {activeTab === 'report' && (
-              <PrintPreviewFrame html={reportHtml} variant="a4" className="h-full" />
-            )}
           </div>
-          <div className="border-t border-border bg-muted/40 px-3 py-1 min-h-[22px] shrink-0" />
         </aside>
       </div>
     </PageShell>

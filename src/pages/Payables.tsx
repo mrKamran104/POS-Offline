@@ -42,11 +42,11 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { buildSimpleA4TableHtml } from '@/lib/print';
+import { renderJsreportHtml, simpleA4ToJsreport } from '@/lib/reportJsreport';
 import type { PayableBalanceRow, SupplierPaymentMethod } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
-import { getEditionShopFallback } from '@/lib/branding';
+import { reportShopChrome } from '@/lib/reportColumns';
 
 type LedgerEntry = {
   id: string;
@@ -83,7 +83,7 @@ function SupplierPayablesContent({
   const { ensureLoaded } = usePOS();
   const { formatMoney, formatDate, dateKey, timezone, shopType } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
-  const { settings } = usePrintAssets();
+  const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
 
   const [balances, setBalances] = useState<PayableBalanceRow[]>([]);
@@ -104,6 +104,7 @@ function SupplierPayablesContent({
   const [deletePaymentId, setDeletePaymentId] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   const loadBalances = useCallback(async () => {
     setLoading(true);
@@ -315,13 +316,21 @@ function SupplierPayablesContent({
     return () => window.removeEventListener('keydown', onKey);
   }, [deletePaymentId, paying, previewOpen, handlePay]);
 
-  const handlePreviewStatement = () => {
+  const handlePreviewStatement = async () => {
     if (!ledger) return;
-    setPreviewHtml(
-      buildSimpleA4TableHtml({
+    setPreviewOpen(true);
+    setPreviewHtml('');
+    setPreviewLoading(true);
+    try {
+      const html = await renderJsreportHtml(
+        simpleA4ToJsreport({
         title: 'Payable Statement',
-        subtitle: `${ledger.supplierName}${ledger.phone ? ` · ${ledger.phone}` : ''} · Balance ${formatMoney(ledger.balance)}`,
-        shopName: settings?.companyName || getEditionShopFallback(shopType),
+        ...reportShopChrome(settings, shopType, logoUrl),
+        subtitle: ledger.supplierName,
+        kpis: [
+          { label: 'Balance', value: formatMoney(ledger.balance) },
+          { label: 'Entries', value: String(ledger.entries.length) },
+        ],
         fileId: ledger.supplierName,
         timezone,
         columns: [
@@ -340,10 +349,20 @@ function SupplierPayablesContent({
           credit: e.credit > 0 ? formatMoney(e.credit) : '—',
           balance: formatMoney(e.balance),
         })),
-        footerNote: `Closing balance ${formatMoney(ledger.balance)}`,
+        footerNote: ledger.phone ? `Phone ${ledger.phone}` : undefined,
       })
-    );
-    setPreviewOpen(true);
+      );
+      setPreviewHtml(html);
+    } catch (err) {
+      setPreviewOpen(false);
+      toast({
+        title: 'Preview failed',
+        description: getErrorMessage(err),
+        variant: 'destructive',
+      });
+    } finally {
+      setPreviewLoading(false);
+    }
   };
 
   return (
@@ -678,7 +697,7 @@ function SupplierPayablesContent({
         open={previewOpen}
         onOpenChange={setPreviewOpen}
         title="Payable Statement"
-        html={previewHtml}
+        html={previewLoading ? '' : previewHtml}
       />
     </>
   );

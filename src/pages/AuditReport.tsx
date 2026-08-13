@@ -23,13 +23,25 @@ import {
 import { Loader2, Eye, RefreshCw, ScrollText, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
+import { ReportPeriodSelect } from '@/components/ReportPeriodSelect';
+import { useReportPeriodRange } from '@/hooks/useReportPeriodRange';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { buildSimpleA4TableHtml } from '@/lib/print';
+import { type PrintPageOrientation } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { cn } from '@/lib/utils';
-import { getEditionShopFallback } from '@/lib/branding';
+import { getEditionReceiptLine } from '@/lib/branding';
+import {
+  reportSnColMeta,
+  reportDateTimeColMeta,
+  formatReportPeriod,
+  formatReportDateTime,
+  reportAppliedFiltersLine,
+  reportShopChrome,
+} from '@/lib/reportColumns';
+import { type JsreportTablePayload } from '@/lib/reportJsreport';
+import { useJsreportHtml } from '@/hooks/useJsreportHtml';
 import {
   extractChanges,
   extractFacts,
@@ -130,11 +142,11 @@ function KvTable({
 }
 
 export default function AuditReport() {
-  const { formatDate, todayKey, monthStartKey, timezone, shopType } = useShopLocale();
-  const { settings } = usePrintAssets();
+  const { formatDate, timezone, shopType } = useShopLocale();
+  const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
-  const [from, setFrom] = useState(() => monthStartKey());
-  const [to, setTo] = useState(() => todayKey());
+  const period = useReportPeriodRange();
+  const { from, to } = period;
   const [entity, setEntity] = useState('');
   const [action, setAction] = useState('');
   const [userFilter, setUserFilter] = useState('');
@@ -145,7 +157,67 @@ export default function AuditReport() {
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewHtml, setPreviewHtml] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewOrientation, setPreviewOrientation] = useState<PrintPageOrientation>('portrait');
+  const [previewBuild, setPreviewBuild] = useState<{
+    rows: AuditRow[];
+  } | null>(null);
+
+  const previewPayload = useMemo((): JsreportTablePayload | null => {
+    if (!previewBuild) return null;
+    const chrome = reportShopChrome(settings, shopType, logoUrl);
+    return {
+      title: 'Audit Log',
+      shopName: chrome.shopName,
+      shopAddress: chrome.shopAddress,
+      shopPhone: chrome.shopPhone,
+      logoUrl: chrome.logoUrl,
+      printedAt: chrome.printedAt,
+      period: formatReportPeriod(from, to),
+      promo: getEditionReceiptLine(shopType),
+      timezone,
+      filters: reportAppliedFiltersLine([
+        { label: 'Entity', on: entity },
+        { label: 'Action', on: action },
+        { label: 'User', on: userFilter },
+        { label: 'Search', on: q },
+      ]),
+      kpis: [{ label: 'Events', value: String(previewBuild.rows.length) }],
+      columns: [
+        reportSnColMeta(),
+        { key: 'userName', label: 'User' },
+        { key: 'action', label: 'Action' },
+        { key: 'entity', label: 'Entity' },
+        reportDateTimeColMeta(),
+        { key: 'summary', label: 'Summary' },
+      ],
+      rows: previewBuild.rows.map((r, i) => ({
+        sn: i + 1,
+        dateTime: formatReportDateTime(r.createdAt),
+        userName: r.userName || '—',
+        action: r.action,
+        entity: r.entity,
+        summary: r.summary || '',
+      })),
+    };
+  }, [
+    previewBuild,
+    settings,
+    logoUrl,
+    shopType,
+    from,
+    to,
+    timezone,
+    entity,
+    action,
+    userFilter,
+    q,
+  ]);
+
+  const { html: previewHtml, loading: previewRenderLoading } = useJsreportHtml(
+    previewOpen ? previewPayload : null,
+    previewOrientation
+  );
 
   // Guards against a stale (superseded) request overwriting fresher data when the
   // user changes filters again before the first response arrives.
@@ -214,30 +286,48 @@ export default function AuditReport() {
     else setQ(next);
   };
 
-  const handlePreview = () => {
+  const handlePreview = async () => {
     if (!data) return;
-    setPreviewHtml(
-      buildSimpleA4TableHtml({
-        title: 'Audit Log',
-        subtitle: `${from || '…'} → ${to || '…'} · ${filteredRows.length} events`,
-        shopName: settings?.companyName || getEditionShopFallback(shopType),
-        columns: [
-          { key: 'createdAt', label: 'When' },
-          { key: 'userName', label: 'User' },
-          { key: 'action', label: 'Action' },
-          { key: 'entity', label: 'Entity' },
-          { key: 'summary', label: 'Summary' },
-        ],
-        rows: filteredRows.map((r) => ({
-          createdAt: formatDate(r.createdAt, 'datetimeSeconds'),
-          userName: r.userName || '—',
-          action: r.action,
-          entity: r.entity,
-          summary: r.summary || '',
-        })),
-      })
-    );
-    setPreviewOpen(true);
+    setPreviewLoading(true);
+    try {
+      const fetchLimit = Math.max(total, 1);
+      const result = (await api.getAuditReport({
+        from: from || undefined,
+        to: to || undefined,
+        entity: entity || undefined,
+        action: action || undefined,
+        q: q.trim() || undefined,
+        limit: fetchLimit,
+        offset: 0,
+        tz: timezone,
+      })) as AuditData;
+
+      let rows = result.rows || [];
+      if (userFilter) {
+        rows = rows.filter((r) => (r.userName || '') === userFilter);
+      }
+
+      if (!rows.length) {
+        toast({
+          title: 'Nothing to preview',
+          description: 'No audit events match the current filters.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      setPreviewOrientation('portrait');
+      setPreviewBuild({ rows });
+      setPreviewOpen(true);
+    } catch (error: unknown) {
+      toast({
+        title: 'Preview failed',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    } finally {
+      setPreviewLoading(false);
+    }
   };
 
   return (
@@ -262,8 +352,19 @@ export default function AuditReport() {
               <RefreshCw className="h-3.5 w-3.5 mr-1" />
               Refresh
             </Button>
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={handlePreview} disabled={!data}>
-              <Eye className="h-3.5 w-3.5 mr-1" />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={() => void handlePreview()}
+              disabled={!data || previewLoading || total === 0}
+            >
+              {previewLoading ? (
+                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 mr-1" />
+              )}
               Preview
             </Button>
           </>
@@ -271,13 +372,26 @@ export default function AuditReport() {
       />
 
       <div className="shrink-0 rounded-md border bg-card p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-2">
-        <div className="flex flex-col gap-1">
-          <Label className="text-xs font-semibold">From</Label>
-          <Input type="date" value={from} onChange={(e) => { setPage(0); setFrom(e.target.value); }} className="h-9" />
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label className="text-xs font-semibold">To</Label>
-          <Input type="date" value={to} onChange={(e) => { setPage(0); setTo(e.target.value); }} className="h-9" />
+        <div className="col-span-2">
+          <ReportPeriodSelect
+            idPrefix="audit"
+            size="md"
+            preset={period.preset}
+            onPresetChange={(v) => {
+              setPage(0);
+              period.setPreset(v);
+            }}
+            customStart={period.customStart}
+            customEnd={period.customEnd}
+            onCustomStartChange={(v) => {
+              setPage(0);
+              period.setCustomStart(v);
+            }}
+            onCustomEndChange={(v) => {
+              setPage(0);
+              period.setCustomEnd(v);
+            }}
+          />
         </div>
         <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold">Entity</Label>
@@ -602,6 +716,9 @@ export default function AuditReport() {
         onOpenChange={setPreviewOpen}
         title="Audit Log"
         html={previewHtml}
+        orientation={previewOrientation}
+        onOrientationChange={setPreviewOrientation}
+        loading={previewRenderLoading}
       />
     </PageShell>
   );

@@ -406,6 +406,7 @@ export function registerPurchaseRoutes(app, {
           status,
           pay_method: billPayMethod,
           purchase_order_id: linkedPoId,
+          created_by: req.user?.id || null,
         });
 
         if (linkedPoId && linkedPo) {

@@ -136,12 +136,14 @@ export function getShopTypeSeedIdentity(shopType = DEFAULT_SHOP_TYPE) {
   if (normalizeShopType(shopType) === 'pharmacy') {
     return {
       companyName: 'My Pharmacy',
-      footerText: 'Thank you for trusting us with your health!',
+      footerText:
+        '1. Refunds are accepted only with the original receipt, within 7 days of purchase.\n2. No returns on sugar strips, unsealed syrups, inhalers, or fridge items.\n\nThank you for trusting us with your health.',
     };
   }
   return {
     companyName: 'My Shop',
-    footerText: 'Thank you for your business!',
+    footerText:
+      '1. Returns are accepted only with the original receipt, within 7 days of purchase.\n2. Opened, used, or perishable goods cannot be returned.\n\nThank you for shopping with us.',
   };
 }
 
@@ -158,7 +160,7 @@ export function getShopTypePrintSeed(shopType = DEFAULT_SHOP_TYPE) {
         thankYouLine: 'Get well soon — thank you!',
       },
       a4: {
-        invoiceTitle: 'TAX INVOICE',
+        invoiceTitle: 'SALE INVOICE',
         reportTitle: 'SALES REPORT',
       },
     };
@@ -169,7 +171,7 @@ export function getShopTypePrintSeed(shopType = DEFAULT_SHOP_TYPE) {
       thankYouLine: 'Thank you for shopping with us!',
     },
     a4: {
-      invoiceTitle: 'TAX INVOICE',
+      invoiceTitle: 'SALE INVOICE',
       reportTitle: 'SALES REPORT',
     },
   };
@@ -177,11 +179,13 @@ export function getShopTypePrintSeed(shopType = DEFAULT_SHOP_TYPE) {
 
 const GENERAL_FOOTER = getShopTypeSeedIdentity('general').footerText;
 const PHARMACY_FOOTER = getShopTypeSeedIdentity('pharmacy').footerText;
+const STALE_PHARMACY_FOOTERS = ['Thank you for trusting us with your health!'];
+const STALE_GENERAL_FOOTERS = ['Thank you for your business!'];
 const GENERAL_THANK = getShopTypePrintSeed('general').thermal.thankYouLine;
 const PHARMACY_THANK = getShopTypePrintSeed('pharmacy').thermal.thankYouLine;
 
 /**
- * If footer is empty or still the other edition's default, swap to this edition's copy.
+ * If footer is empty or still a stock default, swap to this edition's copy.
  * Custom shop footers are left alone.
  */
 export function resolveEditionFooterText(shopType, currentFooter) {
@@ -189,8 +193,13 @@ export function resolveEditionFooterText(shopType, currentFooter) {
   const wanted = getShopTypeSeedIdentity(type).footerText;
   const raw = String(currentFooter || '').trim();
   if (!raw) return wanted;
-  if (type === 'pharmacy' && raw === GENERAL_FOOTER) return wanted;
-  if (type === 'general' && raw === PHARMACY_FOOTER) return wanted;
+  if (type === 'pharmacy') {
+    if (raw === GENERAL_FOOTER || STALE_GENERAL_FOOTERS.includes(raw) || STALE_PHARMACY_FOOTERS.includes(raw)) {
+      return wanted;
+    }
+  } else if (raw === PHARMACY_FOOTER || STALE_PHARMACY_FOOTERS.includes(raw) || STALE_GENERAL_FOOTERS.includes(raw)) {
+    return wanted;
+  }
   return raw;
 }
 

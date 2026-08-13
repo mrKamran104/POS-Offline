@@ -200,10 +200,11 @@ export async function computeStockInsights(
     counts,
     expiredRows,
     expiringRows,
-    purchaseSuggestions: purchaseSuggestions.slice(
-      0,
-      Math.min(500, Math.max(1, Number(suggestionLimit) || 100))
-    ),
+    purchaseSuggestions: (() => {
+      const cap = Number(suggestionLimit);
+      if (!Number.isFinite(cap) || cap <= 0) return purchaseSuggestions;
+      return purchaseSuggestions.slice(0, cap);
+    })(),
     purchaseSuggestionsTotal: purchaseSuggestions.length,
   };
 }

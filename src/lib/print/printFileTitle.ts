@@ -16,7 +16,13 @@ const TITLE_STEM_OVERRIDES: Record<string, string> = {
   'item profit': 'Item-Profit',
   'expense register': 'Expense-Register',
   'audit report': 'Audit-Report',
+  'audit log': 'Audit-Log',
   'stock report': 'Stock-Report',
+  'available stock report': 'Available-Stock',
+  'short stock report': 'Short-Stock',
+  'out of stock report': 'Out-of-Stock',
+  'expired stock report': 'Expired-Stock',
+  'missing expiry report': 'Missing-Expiry',
   'stock ledger': 'Stock-Ledger',
   'purchase report': 'Purchase-Report',
   'purchase returns report': 'Purchase-Returns',
@@ -117,6 +123,27 @@ export function buildPrintFileTitle(
   if (id) parts.push(sanitizePrintFilePart(id, 'ID'));
   parts.push(datePart, timePart);
   return parts.join('_');
+}
+
+const PRINT_STAMP_RE = /_\d{2}-\d{2}-\d{2}_\d{4}$/;
+
+/** True when title is already `Stem_DD-MM-YY_HHMM` (optionally with an id segment). */
+export function isPrintFileTitle(title: string): boolean {
+  return PRINT_STAMP_RE.test(String(title || '').trim());
+}
+
+/** Apply the Save-as-PDF naming rule unless the title is already stamped. */
+export function ensurePrintFileTitle(
+  raw: string,
+  opts?: { fileStem?: string; id?: string | null; timezone?: string; at?: Date }
+): string {
+  const title = String(raw || '').trim() || 'Report';
+  if (isPrintFileTitle(title)) return title;
+  return buildPrintFileTitle(opts?.fileStem || humanTitleToFileStem(title), {
+    id: opts?.id,
+    timezone: opts?.timezone,
+    at: opts?.at,
+  });
 }
 
 /** Read `<title>` from print HTML (after entity decode). */

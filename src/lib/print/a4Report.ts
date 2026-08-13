@@ -16,25 +16,57 @@ const REPORT_CSS = `
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 20px;
+    gap: 16px;
+    flex-wrap: nowrap;
   }
-  .logo { max-height: 48px; max-width: 140px; object-fit: contain; margin-bottom: 8px; display: block; }
+  .header-brand {
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+  .logo-slot {
+    position: relative;
+    flex: 0 0 64px;
+    width: 64px;
+    align-self: stretch;
+    min-height: 1px;
+  }
+  .logo-slot .logo {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    max-width: none;
+    object-fit: contain;
+    object-position: center center;
+    display: block;
+  }
+  .header-copy { min-width: 0; }
+  .header-right {
+    flex-shrink: 0;
+    text-align: right;
+  }
   .header h1 {
-    font-size: 20px;
-    font-weight: bold;
-    margin-bottom: 4px;
+    font-size: 16px;
+    font-weight: 700;
+    margin: 0;
+    line-height: 1.2;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
   .header p {
-    font-size: 12px;
+    font-size: 11px;
     color: #555;
-    line-height: 1.45;
+    line-height: 1.35;
+    margin-top: 2px;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
-  .report-title { font-size: 18px; font-weight: bold; text-align: right; letter-spacing: 0.5px; }
-  .report-date { font-size: 12px; color: #555; text-align: right; margin-top: 4px; }
+  .report-title { font-size: 15px; font-weight: 700; letter-spacing: 0.3px; }
+  .report-date { font-size: 11px; color: #555; margin-top: 3px; }
   .period {
     font-size: 13px;
     margin-bottom: 20px;
@@ -84,6 +116,17 @@ const REPORT_CSS = `
     background: #f9f9f9;
   }
   .empty { text-align: center; color: #888; padding: 16px; }
+  .doc-footer {
+    margin-top: 20px;
+    padding-top: 12px;
+    border-top: 1px solid #ddd;
+    text-align: left;
+    font-size: 11px;
+    font-weight: normal;
+    color: #555;
+    line-height: 1.45;
+    white-space: pre-line;
+  }
 `;
 
 export function renderA4ReportHtml(
@@ -120,12 +163,15 @@ export function renderA4ReportHtml(
     <div class="page">
       <div class="header">
         <div class="header-top">
-          <div>
-            ${logoUrl && tpl.a4.reportShowLogo ? `<img class="logo" src="${escapeHtml(logoUrl)}" alt="" />` : ''}
-            <h1>${escapeHtml(settings.companyName)}</h1>
-            ${settings.address ? `<p>${multilineHtml(settings.address)}</p>` : ''}
+          <div class="header-brand">
+            ${logoUrl ? `<div class="logo-slot"><img class="logo" src="${escapeHtml(logoUrl)}" alt="" /></div>` : ''}
+            <div class="header-copy">
+              <h1>${escapeHtml(settings.companyName)}</h1>
+              ${settings.address ? `<p>${multilineHtml(settings.address)}</p>` : ''}
+              ${settings.phone ? `<p>Tel: ${escapeHtml(settings.phone)}</p>` : ''}
+            </div>
           </div>
-          <div>
+          <div class="header-right">
             <div class="report-title">${escapeHtml(tpl.a4.reportTitle)}</div>
             <div class="report-date">${escapeHtml(report.generatedAt)}</div>
           </div>
@@ -178,6 +224,11 @@ export function renderA4ReportHtml(
         }
       </table>
 
+      ${
+        settings.footerText?.trim()
+          ? `<p class="doc-footer">${multilineHtml(settings.footerText.trim())}</p>`
+          : ''
+      }
       ${a4FooterPromoMetaHtml(tpl.shopType)}
     </div>
   `;

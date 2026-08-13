@@ -15,11 +15,14 @@ import { Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { buildSimpleA4TableHtml } from '@/lib/print';
+import { renderJsreportHtml, simpleA4ToJsreport } from '@/lib/reportJsreport';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
-import { getEditionShopFallback } from '@/lib/branding';
+import {
+  reportAppliedFiltersLine,
+  reportShopChrome,
+} from '@/lib/reportColumns';
 
 export type AgingRow = {
   customerId: string;
@@ -53,7 +56,7 @@ export type AgingOverviewHandle = {
 export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewPanelProps>(
   function AgingOverviewPanel({ onSelectCustomer }, ref) {
     const { formatMoney, formatDate, shopType } = useShopLocale();
-    const { settings } = usePrintAssets();
+    const { settings, logoUrl } = usePrintAssets();
     const { toast } = useToast();
     const [data, setData] = useState<AgingData | null>(null);
     const [loading, setLoading] = useState(true);
@@ -62,6 +65,7 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
     const [bucketFilter, setBucketFilter] = useState<BucketKey | 'all'>('all');
     const [previewOpen, setPreviewOpen] = useState(false);
     const [previewHtml, setPreviewHtml] = useState('');
+    const [previewLoading, setPreviewLoading] = useState(false);
 
     const load = useCallback(async () => {
       setLoading(true);
@@ -114,13 +118,32 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
     const isFiltered =
       !!search.trim() || !!minBalance.trim() || bucketFilter !== 'all';
 
-    const handlePreview = useCallback(() => {
+    const handlePreview = useCallback(async () => {
       if (!data) return;
-      setPreviewHtml(
-        buildSimpleA4TableHtml({
+      setPreviewOpen(true);
+      setPreviewHtml('');
+      setPreviewLoading(true);
+      try {
+        const html = await renderJsreportHtml(
+          simpleA4ToJsreport({
           title: 'Receivables Aging',
-          subtitle: `${isFiltered ? 'Filtered total' : 'Total outstanding'} ${formatMoney(filteredTotals.total)} · Showing ${filteredRows.length}${isFiltered ? ` of ${data.rows.length}` : ''}`,
-          shopName: settings?.companyName || getEditionShopFallback(shopType),
+          ...reportShopChrome(settings, shopType, logoUrl),
+          filters: reportAppliedFiltersLine([
+            { label: 'Search', on: search },
+            { label: 'Bucket', on: bucketFilter !== 'all' },
+            { label: 'Min balance', on: minBalance },
+          ]),
+          kpis: [
+            { label: 'Accounts', value: String(filteredRows.length) },
+            {
+              label: isFiltered ? 'Filtered due' : 'Outstanding',
+              value: formatMoney(filteredTotals.total),
+            },
+            ...BUCKET_KEYS.filter((k) => (filteredTotals.buckets[k] || 0) > 0).map((k) => ({
+              label: k,
+              value: formatMoney(filteredTotals.buckets[k] || 0),
+            })),
+          ],
           columns: [
             { key: 'customerName', label: 'Customer' },
             { key: 'phone', label: 'Phone' },
@@ -137,10 +160,27 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
             bucket: r.bucket,
             oldest: r.oldestCreditAt ? formatDate(r.oldestCreditAt, 'short') : '—',
           })),
-          footerNote: BUCKET_KEYS.map((k) => `${k}: ${formatMoney(filteredTotals.buckets[k] || 0)}`).join(' · '),
+          totalsRow: {
+            customerName: 'Total',
+            phone: '',
+            balance: formatMoney(filteredTotals.total),
+            daysOutstanding: '',
+            bucket: '',
+            oldest: '',
+          },
         })
-      );
-      setPreviewOpen(true);
+        );
+        setPreviewHtml(html);
+      } catch (err) {
+        setPreviewOpen(false);
+        toast({
+          title: 'Preview failed',
+          description: getErrorMessage(err),
+          variant: 'destructive',
+        });
+      } finally {
+        setPreviewLoading(false);
+      }
     }, [
       data,
       filteredRows,
@@ -148,7 +188,11 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
       formatDate,
       formatMoney,
       isFiltered,
-      settings?.companyName,
+      search,
+      minBalance,
+      bucketFilter,
+      settings,
+      logoUrl,
       shopType,
     ]);
 
@@ -289,7 +333,7 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
           open={previewOpen}
           onOpenChange={setPreviewOpen}
           title="Receivables Aging"
-          html={previewHtml}
+          html={previewLoading ? '' : previewHtml}
         />
       </div>
     );

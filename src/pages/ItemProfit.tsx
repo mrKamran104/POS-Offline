@@ -4,15 +4,6 @@ import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   Loader2,
   RefreshCw,
@@ -21,7 +12,6 @@ import {
   Printer,
   ZoomIn,
   ZoomOut,
-  Maximize2,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
@@ -34,61 +24,71 @@ import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { buildSimpleA4TableHtml, titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { simpleA4ToJsreport, type JsreportTablePayload } from '@/lib/reportJsreport';
+import { useJsreportHtml } from '@/hooks/useJsreportHtml';
 import { openPrintDocument } from '@/lib/print/utils';
 import {
   PrintPreviewFrame,
+  htmlFromPreview,
   type PrintPreviewHandle,
   type PrintPreviewPageInfo,
   type PrintPreviewFindResult,
 } from '@/components/PrintPreviewFrame';
 import { ReportOrientationToggle } from '@/components/ReportOrientationToggle';
 import { ReportPreviewPageNav } from '@/components/ReportPreviewPageNav';
+import { ReportStudioAsideHeader } from '@/components/ReportStudioAsideHeader';
+import {
+  ReportStudioAsideScroll,
+  ReportStudioFilterSection,
+  ReportFilterField,
+  reportFilterSearchInputClass,
+} from '@/components/ReportStudioAsideLayout';
+import { ReportPeriodSelect } from '@/components/ReportPeriodSelect';
+import { ReportMultiFilter } from '@/components/ReportMultiFilter';
+import { ReportColumnsCollapsible } from '@/components/ReportColumnsCollapsible';
+import { useReportPeriodRange } from '@/hooks/useReportPeriodRange';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { rowsToCsv, todayCsvStamp } from '@/lib/csvExport';
 import { formatLooseStockDisplay } from '@/lib/looseStock';
 import { getEditionShopFallback } from '@/lib/branding';
 import { cn } from '@/lib/utils';
+import {
+  pickReportColumns,
+  reportSnColDefEntry,
+  formatReportDateTime,
+  formatReportPeriod,
+  reportAppliedFiltersLine,
+  withReportSerial,
+} from '@/lib/reportColumns';
 
 const PREVIEW_ZOOM_STEPS = [0.75, 1, 1.25] as const;
-type PreviewZoom = (typeof PREVIEW_ZOOM_STEPS)[number] | 'fit';
+type PreviewZoom = (typeof PREVIEW_ZOOM_STEPS)[number];
 
-type ItemColKey = 'productName' | 'category' | 'qtySold' | 'revenue' | 'cost' | 'profit' | 'margin';
+type ItemColKey = 'sn' | 'productName' | 'category' | 'qtySold' | 'revenue' | 'cost' | 'profit' | 'margin';
 
 const ITEM_COL_DEFS: { key: ItemColKey; label: string; locked?: boolean }[] = [
+  reportSnColDefEntry(),
   { key: 'productName', label: 'Item', locked: true },
   { key: 'category', label: 'Category' },
   { key: 'qtySold', label: 'Qty' },
-  { key: 'revenue', label: 'Revenue', locked: true },
   { key: 'cost', label: 'Cost' },
   { key: 'profit', label: 'Profit' },
   { key: 'margin', label: 'Margin' },
+  { key: 'revenue', label: 'Revenue', locked: true },
 ];
 
 const DEFAULT_ITEM_COLS: ItemColKey[] = [
+  'sn',
   'productName',
   'category',
   'qtySold',
-  'revenue',
   'cost',
   'profit',
-  'margin',
+  'revenue',
 ];
 
 const PROFIT_COL_KEYS = new Set<ItemColKey>(['cost', 'profit', 'margin']);
-
-/** Print / A4 — compact DD-MM-YY. */
-function formatReportDate(raw: string | Date | null | undefined): string {
-  if (raw == null || raw === '') return '—';
-  if (typeof raw === 'string') {
-    const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (m) return `${m[3]}-${m[2]}-${m[1].slice(2)}`;
-  }
-  const d = raw instanceof Date ? raw : new Date(raw);
-  if (Number.isNaN(d.getTime())) return String(raw);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${String(d.getFullYear()).slice(2)}`;
-}
 
 type ItemRow = {
   productId?: string;
@@ -136,25 +136,24 @@ export default function ItemProfit() {
   const {
     formatMoney,
     formatAmount,
-    todayKey: shopToday,
-    monthStartKey,
     timezone,
     taxEnabled,
     shopType,
   } = useShopLocale();
   const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
+  const period = useReportPeriodRange();
+  const { from, to } = period;
 
-  const [from, setFrom] = useState(() => monthStartKey());
-  const [to, setTo] = useState(() => shopToday());
-  const [categoryFilter, setCategoryFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
   const [itemSearch, setItemSearch] = useState('');
   const [data, setData] = useState<ItemProfitData | null>(null);
   const [loading, setLoading] = useState(true);
   const [visibleCols, setVisibleCols] = useState<ItemColKey[]>(() => [...DEFAULT_ITEM_COLS]);
+  const [columnsOpen, setColumnsOpen] = useState(false);
   const [pageOrientation, setPageOrientation] = useState<PrintPageOrientation>('portrait');
 
-  const [previewZoom, setPreviewZoom] = useState<PreviewZoom>('fit');
+  const [previewZoom, setPreviewZoom] = useState<PreviewZoom>(1);
   const [previewPages, setPreviewPages] = useState<PrintPreviewPageInfo>({
     currentPage: 1,
     totalPages: 1,
@@ -207,8 +206,9 @@ export default function ItemProfit() {
 
   const displayRows = useMemo(() => {
     let rows = [...(data?.rows || [])];
-    if (categoryFilter) {
-      rows = rows.filter((r) => (r.category || '') === categoryFilter);
+    if (categoryFilter.length) {
+      const set = new Set(categoryFilter);
+      rows = rows.filter((r) => set.has((r.category || '').trim()));
     }
     const q = itemSearch.trim().toLowerCase();
     if (q) {
@@ -226,8 +226,9 @@ export default function ItemProfit() {
 
   const filteredCategories = useMemo(() => {
     const cats = data?.byCategory || [];
-    if (!categoryFilter) return cats;
-    return cats.filter((c) => c.category === categoryFilter);
+    if (!categoryFilter.length) return cats;
+    const set = new Set(categoryFilter);
+    return cats.filter((c) => set.has(c.category));
   }, [data, categoryFilter]);
 
   const filteredTotals = useMemo(() => {
@@ -254,15 +255,14 @@ export default function ItemProfit() {
     );
   };
 
-  const reportHtml = useMemo(() => {
-    if (!data) return '';
-    const rangeLabel = `${formatReportDate(from)} → ${formatReportDate(to)}`;
+  const reportPayload = useMemo((): JsreportTablePayload | null => {
+    if (!data) return null;
+    const rangeLabel = formatReportPeriod(from, to);
     const show = new Set(visibleCols);
     const colMeta: { key: ItemColKey; label: string; align?: 'left' | 'right' }[] = [
       { key: 'productName', label: 'Item' },
       { key: 'category', label: 'Category' },
       { key: 'qtySold', label: 'Qty', align: 'right' },
-      { key: 'revenue', label: 'Revenue', align: 'right' },
       ...(showProfit
         ? [
             { key: 'cost' as const, label: 'Cost', align: 'right' as const },
@@ -270,30 +270,57 @@ export default function ItemProfit() {
             { key: 'margin' as const, label: 'Margin %', align: 'right' as const },
           ]
         : []),
+      { key: 'revenue', label: 'Revenue', align: 'right' },
     ];
-    const columns = colMeta.filter((c) => show.has(c.key));
-    const filterBits = [
-      categoryFilter ? `Category: ${categoryFilter}` : null,
-      itemSearch.trim() ? `Search: ${itemSearch.trim()}` : null,
-    ].filter(Boolean);
+    const columns = pickReportColumns(colMeta, show);
+    const filters = reportAppliedFiltersLine([
+      { label: 'Category', on: categoryFilter },
+      { label: 'Search', on: itemSearch },
+    ]);
 
-    return buildSimpleA4TableHtml({
+    const costSum = displayRows.reduce((s, r) => s + (Number(r.cost) || 0), 0);
+    const catRevenue = filteredCategories.reduce((s, c) => s + (Number(c.revenue) || 0), 0);
+    const catProfit = filteredCategories.reduce((s, c) => s + (Number(c.profit) || 0), 0);
+    const catQty = filteredCategories.reduce((s, c) => s + (Number(c.qtySold) || 0), 0);
+
+    return simpleA4ToJsreport({
       title: 'Item Profit Report',
-      subtitle: `${rangeLabel}${filterBits.length ? ` · ${filterBits.join(' · ')}` : ''} · ${displayRows.length} items · Revenue is ${
-        taxEnabled ? 'ex-tax, ' : ''
-      }after line discount`,
+      period: rangeLabel,
+      filters,
+      subtitle: `Revenue is ${taxEnabled ? 'ex-tax, ' : ''}after line discount`,
       shopName: settings?.companyName || getEditionShopFallback(shopType),
+      shopAddress: settings?.address || null,
+      shopPhone: settings?.phone || null,
       logoUrl,
+      kpis: [
+        { label: 'Items', value: String(displayRows.length) },
+        { label: 'Revenue', value: formatMoney(filteredTotals.revenue) },
+        ...(showProfit
+          ? [{ label: 'Profit', value: formatMoney(filteredTotals.profit) }]
+          : []),
+      ],
       columns,
-      rows: displayRows.map((r) => ({
-        productName: r.productName,
-        category: r.category || '—',
-        qtySold: formatItemQty(r),
-        revenue: formatAmount(r.revenue),
-        cost: r.cost != null ? formatAmount(r.cost) : '—',
-        profit: r.profit != null ? formatAmount(r.profit) : '—',
-        margin: marginPct(r.profit, r.revenue),
-      })),
+      rows: withReportSerial(
+        displayRows.map((r) => ({
+          productName: r.productName,
+          category: r.category || '—',
+          qtySold: formatItemQty(r),
+          revenue: formatAmount(r.revenue),
+          cost: r.cost != null ? formatAmount(r.cost) : '—',
+          profit: r.profit != null ? formatAmount(r.profit) : '—',
+          margin: marginPct(r.profit, r.revenue),
+        }))
+      ),
+      totalsRow: {
+        sn: '',
+        productName: 'Total',
+        category: '',
+        qtySold: '',
+        revenue: formatAmount(filteredTotals.revenue),
+        cost: showProfit ? formatAmount(costSum) : '',
+        profit: showProfit ? formatAmount(filteredTotals.profit) : '',
+        margin: showProfit ? marginPct(filteredTotals.profit, filteredTotals.revenue) : '',
+      },
       sections: [
         {
           title: 'By Category',
@@ -315,9 +342,16 @@ export default function ItemProfit() {
             profit: formatAmount(c.profit),
             margin: marginPct(c.profit, c.revenue),
           })),
+          totalsRow: {
+            category: 'Total',
+            qtySold: Math.round(catQty * 100) / 100,
+            revenue: formatAmount(catRevenue),
+            profit: showProfit ? formatAmount(catProfit) : '',
+            margin: showProfit ? marginPct(catProfit, catRevenue) : '',
+          },
         },
       ],
-      printedAt: false,
+      printedAt: formatReportDateTime(new Date()),
       orientation: pageOrientation,
     });
   }, [
@@ -329,19 +363,28 @@ export default function ItemProfit() {
     itemSearch,
     displayRows,
     filteredCategories,
+    filteredTotals,
     taxEnabled,
     settings?.companyName,
+    settings?.address,
+    settings?.phone,
     shopType,
     logoUrl,
     visibleCols,
     formatAmount,
+    formatMoney,
     pageOrientation,
   ]);
+
+  const { html: reportHtml, loading: reportRenderLoading } = useJsreportHtml(
+    reportPayload,
+    pageOrientation
+  );
 
   const printReport = useCallback(() => {
     if (!reportHtml) return;
     const ok = openPrintDocument(
-      reportHtml,
+      htmlFromPreview(previewRef.current, reportHtml),
       titleFromPrintHtml(reportHtml, 'Item Profit Report')
     );
     if (!ok) {
@@ -417,10 +460,6 @@ export default function ItemProfit() {
   }, [displayRows, filteredCategories, showProfit, from, to, toast]);
 
   const nudgePreviewZoom = (dir: -1 | 1) => {
-    if (previewZoom === 'fit') {
-      setPreviewZoom(dir > 0 ? 1 : 0.75);
-      return;
-    }
     const idx = PREVIEW_ZOOM_STEPS.indexOf(previewZoom);
     const next = PREVIEW_ZOOM_STEPS[Math.min(PREVIEW_ZOOM_STEPS.length - 1, Math.max(0, idx + dir))];
     setPreviewZoom(next);
@@ -487,60 +526,29 @@ export default function ItemProfit() {
       <PageTitleBar title="Item Profit" icon={TrendingUp} className="pb-1.5" />
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[260px_1fr]">
+        <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[300px_1fr]">
           <aside className="flex min-h-0 flex-col overflow-hidden border-b bg-muted/15 lg:border-b-0 lg:border-r">
-            <div className="app-h-scroll min-h-0 flex-1 space-y-2 p-2.5">
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <Label htmlFor="itemProfitFrom" className="text-[11px] text-muted-foreground">
-                    From
-                  </Label>
-                  <Input
-                    id="itemProfitFrom"
-                    type="date"
-                    value={from}
-                    onChange={(e) => setFrom(e.target.value)}
-                    className="h-8 text-xs"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="itemProfitTo" className="text-[11px] text-muted-foreground">
-                    To
-                  </Label>
-                  <Input
-                    id="itemProfitTo"
-                    type="date"
-                    value={to}
-                    onChange={(e) => setTo(e.target.value)}
-                    className="h-8 text-xs"
-                  />
-                </div>
-              </div>
+            <ReportStudioAsideHeader />
+            <ReportStudioAsideScroll>
+              <ReportStudioFilterSection>
+              <ReportPeriodSelect
+                idPrefix="itemProfit"
+                preset={period.preset}
+                onPresetChange={period.setPreset}
+                customStart={period.customStart}
+                customEnd={period.customEnd}
+                onCustomStartChange={period.setCustomStart}
+                onCustomEndChange={period.setCustomEnd}
+              />
 
-              <div className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground">Category</Label>
-                <Select
-                  value={categoryFilter || '__all__'}
-                  onValueChange={(v) => setCategoryFilter(v === '__all__' ? '' : v)}
-                >
-                  <SelectTrigger className="h-8 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__all__">All categories</SelectItem>
-                    {categories.map((c) => (
-                      <SelectItem key={c} value={c}>
-                        {c}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <ReportMultiFilter
+                label="Category"
+                options={categories}
+                selected={categoryFilter}
+                onChange={setCategoryFilter}
+              />
 
-              <div className="space-y-1">
-                <Label htmlFor="itemProfitSearch" className="text-[11px] text-muted-foreground">
-                  Search
-                </Label>
+              <ReportFilterField label="Search" htmlFor="itemProfitSearch">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
@@ -548,53 +556,20 @@ export default function ItemProfit() {
                     value={itemSearch}
                     onChange={(e) => setItemSearch(e.target.value)}
                     placeholder="Item or category…"
-                    className="h-8 pl-7 text-xs"
+                    className={reportFilterSearchInputClass}
                   />
                 </div>
-              </div>
+              </ReportFilterField>
 
-              <div className="space-y-1 border-t border-border/50 pt-2">
-                <Label className="text-[11px] text-muted-foreground">Columns</Label>
-                <div className="grid grid-cols-2 gap-x-2 gap-y-1">
-                  {availableColDefs.map((c) => (
-                    <label
-                      key={c.key}
-                      className={cn(
-                        'flex items-center gap-1.5 text-[11px]',
-                        c.locked ? 'opacity-70' : 'cursor-pointer'
-                      )}
-                    >
-                      <Checkbox
-                        checked={visibleCols.includes(c.key)}
-                        disabled={c.locked}
-                        onCheckedChange={() => toggleItemCol(c.key)}
-                        className="h-3.5 w-3.5"
-                      />
-                      {c.label}
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              {data && (
-                <div className="space-y-0.5 border-t border-border/50 pt-2 text-[11px] tabular-nums text-muted-foreground">
-                  <div className="flex justify-between gap-2">
-                    <span>Items</span>
-                    <span className="text-foreground">{displayRows.length}</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span>Revenue</span>
-                    <span className="text-foreground">{formatMoney(filteredTotals.revenue)}</span>
-                  </div>
-                  {showProfit ? (
-                    <div className="flex justify-between gap-2">
-                      <span>Profit</span>
-                      <span className="text-foreground">{formatMoney(filteredTotals.profit)}</span>
-                    </div>
-                  ) : null}
-                </div>
-              )}
-            </div>
+              <ReportColumnsCollapsible
+                defs={availableColDefs}
+                visible={visibleCols}
+                onToggle={(k) => toggleItemCol(k as ItemColKey)}
+                open={columnsOpen}
+                onOpenChange={setColumnsOpen}
+              />
+              </ReportStudioFilterSection>
+            </ReportStudioAsideScroll>
           </aside>
 
           <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-200/70 dark:bg-neutral-950/50">
@@ -670,34 +645,21 @@ export default function ItemProfit() {
                   size="sm"
                   variant="ghost"
                   className="h-7 w-7 px-0"
-                  onClick={() => setPreviewZoom('fit')}
-                  title="Fit width"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 w-7 px-0"
-                  disabled={previewZoom !== 'fit' && previewZoom <= PREVIEW_ZOOM_STEPS[0]}
+                  disabled={previewZoom <= PREVIEW_ZOOM_STEPS[0]}
                   onClick={() => nudgePreviewZoom(-1)}
                   title="Zoom out"
                 >
                   <ZoomOut className="h-3.5 w-3.5" />
                 </Button>
                 <span className="hidden min-w-[2.5rem] text-center text-[10px] tabular-nums text-muted-foreground sm:inline">
-                  {previewZoom === 'fit' ? 'Fit' : `${Math.round(previewZoom * 100)}%`}
+                  {`${Math.round(previewZoom * 100)}%`}
                 </span>
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
                   className="h-7 w-7 px-0"
-                  disabled={
-                    previewZoom !== 'fit' &&
-                    previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]
-                  }
+                  disabled={previewZoom >= PREVIEW_ZOOM_STEPS[PREVIEW_ZOOM_STEPS.length - 1]}
                   onClick={() => nudgePreviewZoom(1)}
                   title="Zoom in"
                 >
@@ -795,7 +757,7 @@ export default function ItemProfit() {
             )}
 
             <div className="min-h-0 flex-1 p-3">
-              {loading ? (
+              {loading || reportRenderLoading ? (
                 <div className="flex h-full items-center justify-center">
                   <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                 </div>
@@ -805,7 +767,7 @@ export default function ItemProfit() {
                   html={reportHtml}
                   variant="a4"
                   orientation={pageOrientation}
-                  scale={previewZoom === 'fit' ? undefined : previewZoom}
+                  scale={previewZoom}
                   onPageInfo={setPreviewPages}
                   className="h-full min-h-0 rounded-sm bg-transparent"
                 />

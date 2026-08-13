@@ -15,6 +15,7 @@ import { resolveRuntimeShopTypeMode, isShopTypeLocked } from './shopType.js';
 import { initManagerPinLockPersist } from './managerPin.js';
 import { createAppContext } from './createAppContext.js';
 import { registerRoutes } from './registerRoutes.js';
+import { initJsreport, closeJsreport } from './services/jsreportService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -86,6 +87,10 @@ export async function createApp(opts = {}) {
 
   registerRoutes(app, ctx, { APP_VERSION, dbProvider, dbPath });
 
+  await initJsreport().catch((err) => {
+    console.error('[jsreport] init failed — HTML reports will fall back if client handles it:', err.message);
+  });
+
   if (serveStatic) {
     const distPath = process.env.DIST_PATH || path.join(__dirname, '..', 'dist');
     const indexHtml = path.join(distPath, 'index.html');
@@ -132,6 +137,7 @@ export async function createApp(opts = {}) {
     dataDir,
     isSqlite: isSqliteProvider(dbProvider),
     async close() {
+      await closeJsreport().catch(() => {});
       await prisma.$disconnect().catch(() => {});
     },
   };

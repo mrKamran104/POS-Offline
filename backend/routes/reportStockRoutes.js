@@ -35,10 +35,15 @@ export function registerReportStockRoutes(app, {
       if (!allowed) {
         return res.status(403).json({ error: 'Access denied' });
       }
-      const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+      const limitRaw = req.query.limit;
+      let suggestionLimit = 100;
+      if (limitRaw != null && String(limitRaw).trim() !== '') {
+        const n = Number(limitRaw);
+        suggestionLimit = !Number.isFinite(n) || n <= 0 ? 0 : Math.max(1, n);
+      }
       const tpl = await getTemplateConfig();
       const report = await computeStockInsights(stockService.client, {
-        suggestionLimit: limit,
+        suggestionLimit,
         tpl,
         shopTz: getShopTimezone(),
       });

@@ -1,0 +1,125 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { background: #fff; }
+body {
+  font-family: Arial, 'Segoe UI', sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #111;
+  width: __PAGE_WIDTH__;
+  max-width: __PAGE_WIDTH__;
+  margin: 0 auto;
+  background: #fff;
+  position: relative;
+}
+@media screen {
+  body {
+    padding: 12mm;
+    min-height: 0;
+  }
+  html.a4-preview-layout body {
+    padding: 0 !important;
+  }
+  html.a4-preview-layout {
+    background: #d4d4d8;
+  }
+  .a4-preview-gap {
+    pointer-events: none;
+  }
+  .a4-preview-sheet .a4-page-foot {
+    position: absolute;
+    left: 12mm;
+    right: 12mm;
+    bottom: 6mm;
+    top: auto;
+    padding-left: 0;
+    padding-right: 0;
+    padding-top: 6px;
+    box-sizing: border-box;
+  }
+}
+@media print {
+  body {
+    width: auto;
+    max-width: none;
+    min-height: auto;
+    padding: 0 !important;
+    margin: 0;
+  }
+  html.a4-preview-layout {
+    background: #fff !important;
+  }
+  html.a4-preview-layout body {
+    min-height: 0 !important;
+    background: #fff !important;
+  }
+  .a4-preview-gap { display: none !important; }
+  .a4-preview-sheet {
+    position: relative !important;
+    left: auto !important;
+    right: auto !important;
+    top: auto !important;
+    width: __PAGE_WIDTH__ !important;
+    height: __PAGE_MIN_HEIGHT__ !important;
+    max-height: __PAGE_MIN_HEIGHT__ !important;
+    overflow: hidden !important;
+    box-shadow: none !important;
+    page-break-after: always;
+    break-after: page;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  .a4-preview-sheet:last-of-type {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  .a4-preview-sheet .a4-page-foot {
+    position: absolute !important;
+    left: 12mm !important;
+    right: 12mm !important;
+    bottom: 6mm !important;
+    top: auto !important;
+  }
+  @page {
+    size: __PAGE_SIZE__;
+    margin: 12mm 12mm calc(6mm + 22px) 12mm;
+  }
+  thead { display: table-header-group; }
+  tr { page-break-inside: avoid; }
+}
+.a4-footer-meta { display: none !important; }
+.a4-page-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 6px 0 0 0;
+  border-top: 1px solid #ddd;
+  font-size: 9px;
+  color: #666;
+  line-height: 1.25;
+  pointer-events: none;
+  box-sizing: border-box;
+  z-index: 5;
+  background: #fff;
+}
+@media screen {
+  .a4-page-foot {
+    position: absolute;
+    left: 12mm;
+    right: 12mm;
+    bottom: 6mm;
+    top: auto;
+  }
+}
+@media print {
+  .a4-page-foot {
+    position: absolute;
+    left: 12mm;
+    right: 12mm;
+    bottom: 6mm;
+    top: auto;
+  }
+}
+.a4-page-foot-promo { flex: 1; min-width: 0; text-align: left; }
+.a4-page-foot-page { flex-shrink: 0; text-align: right; color: #888; font-variant-numeric: tabular-nums; }

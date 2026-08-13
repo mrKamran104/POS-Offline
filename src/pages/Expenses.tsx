@@ -42,11 +42,15 @@ import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { ListLoadingOverlay, ListEmptyRow } from '@/components/list';
-import { buildSimpleA4TableHtml } from '@/lib/print';
+import { renderJsreportHtml, simpleA4ToJsreport } from '@/lib/reportJsreport';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
+import {
+  formatReportPeriod,
+  reportAppliedFiltersLine,
+  reportShopChrome,
+} from '@/lib/reportColumns';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import type { Expense } from '@/types/pos';
-import { getEditionShopFallback } from '@/lib/branding';
 
 const PAGE_SIZE = 50;
 
@@ -94,7 +98,7 @@ export default function Expenses() {
   const { can, isAdmin } = usePermissions();
   const { formatMoney, formatDate, todayKey, monthStartKey, shopType } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
-  const { settings } = usePrintAssets();
+  const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
 
   const [rows, setRows] = useState<Expense[]>([]);
@@ -119,6 +123,7 @@ export default function Expenses() {
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   const resetForm = useCallback(() => {
     setEditingId(null);
@@ -279,12 +284,42 @@ export default function Expenses() {
     [from, to]
   );
 
-  const handlePreview = () => {
-    setPreviewHtml(
-      buildSimpleA4TableHtml({
+  const handlePreview = async () => {
+    setPreviewOpen(true);
+    setPreviewHtml('');
+    setPreviewLoading(true);
+    try {
+      const all = (await api.getExpenses({
+        from: from || undefined,
+        to: to || undefined,
+        category: filterCategory !== 'all' ? filterCategory : undefined,
+        method: filterMethod !== 'all' ? filterMethod : undefined,
+      })) as ExpenseListResponse | Expense[];
+      const printRows = Array.isArray(all) ? all : all.rows || [];
+      const printTotals = Array.isArray(all) ? totals : all.totals || totals;
+      const entryCount = printTotals?.count ?? printRows.length;
+      const totalAmt =
+        printTotals?.total ?? printRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+      const html = await renderJsreportHtml(
+        simpleA4ToJsreport({
         title: 'Expense Register',
-        subtitle: `${periodLabel} · ${totals?.count ?? rows.length} entries · Total ${formatMoney(totals?.total ?? 0)} · Cash ${formatMoney(totals?.cashTotal ?? 0)}`,
-        shopName: settings?.companyName || getEditionShopFallback(shopType),
+        ...reportShopChrome(settings, shopType, logoUrl),
+        period: formatReportPeriod(from, to),
+        filters: reportAppliedFiltersLine([
+          { label: 'Category', on: filterCategory !== 'all' },
+          { label: 'Method', on: filterMethod !== 'all' },
+        ]),
+        kpis: [
+          { label: 'Entries', value: String(entryCount) },
+          { label: 'Total', value: formatMoney(totalAmt) },
+          { label: 'Cash', value: formatMoney(printTotals?.cashTotal ?? 0) },
+          ...(Number(printTotals?.cardTotal) > 0
+            ? [{ label: 'Card', value: formatMoney(printTotals.cardTotal) }]
+            : []),
+          ...(Number(printTotals?.bankTotal) > 0
+            ? [{ label: 'Bank', value: formatMoney(printTotals.bankTotal) }]
+            : []),
+        ],
         columns: [
           { key: 'expenseNumber', label: '#' },
           { key: 'expenseDate', label: 'Date' },
@@ -294,7 +329,7 @@ export default function Expenses() {
           { key: 'method', label: 'Method' },
           { key: 'notes', label: 'Notes' },
         ],
-        rows: rows.map((r) => ({
+        rows: printRows.map((r) => ({
           expenseNumber: r.expenseNumber,
           expenseDate: formatDate(r.expenseDate, 'date'),
           category: categoryLabel(r.category),
@@ -303,8 +338,16 @@ export default function Expenses() {
           method: r.method || 'cash',
           notes: r.notes || '—',
         })),
-        footerNote: `Cash ${formatMoney(totals?.cashTotal ?? 0)} · Card ${formatMoney(totals?.cardTotal ?? 0)} · Bank ${formatMoney(totals?.bankTotal ?? 0)}`,
-        sections: totals?.byCategory?.length
+        totalsRow: {
+          expenseNumber: 'Total',
+          expenseDate: '',
+          category: '',
+          description: '',
+          amount: formatMoney(totalAmt),
+          method: '',
+          notes: '',
+        },
+        sections: printTotals?.byCategory?.length
           ? [
               {
                 title: 'By category',
@@ -312,16 +355,32 @@ export default function Expenses() {
                   { key: 'category', label: 'Category' },
                   { key: 'amount', label: 'Amount', align: 'right' as const },
                 ],
-                rows: totals.byCategory.map((c) => ({
+                rows: printTotals.byCategory.map((c) => ({
                   category: categoryLabel(c.category),
                   amount: formatMoney(c.amount),
                 })),
+                totalsRow: {
+                  category: 'Total',
+                  amount: formatMoney(
+                    printTotals.byCategory.reduce((s, c) => s + (Number(c.amount) || 0), 0)
+                  ),
+                },
               },
             ]
           : undefined,
       })
-    );
-    setPreviewOpen(true);
+      );
+      setPreviewHtml(html);
+    } catch (err) {
+      setPreviewOpen(false);
+      toast({
+        title: 'Preview failed',
+        description: getErrorMessage(err),
+        variant: 'destructive',
+      });
+    } finally {
+      setPreviewLoading(false);
+    }
   };
 
   const handleCsv = () => {
@@ -737,7 +796,7 @@ export default function Expenses() {
         open={previewOpen}
         onOpenChange={setPreviewOpen}
         title="Expense Register"
-        html={previewHtml}
+        html={previewLoading ? '' : previewHtml}
       />
     </PageShell>
   );

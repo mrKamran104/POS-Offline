@@ -236,6 +236,7 @@ model purchases {
   due_date          String?
   status            String?            @default("unpaid")
   pay_method        String?            @default("cash")
+  created_by        String?
   /** Optional link when this stock-in fulfills (part of) a purchase order */
   purchase_order_id String?
   purchase_returns  purchase_returns[]

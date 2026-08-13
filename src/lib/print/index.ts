@@ -3,8 +3,6 @@ export type { PrintReceiptResult } from './thermalReceipt';
 export { printA4Invoice, renderA4InvoiceHtml } from './a4Invoice';
 export { printA4Report, renderA4ReportHtml } from './a4Report';
 export {
-  printSimpleA4Table,
-  buildSimpleA4TableHtml,
   buildThermalLabelsHtml,
   printThermalLabels,
   type ThermalLabelItem,
@@ -26,6 +24,7 @@ export {
 export {
   buildPrintFileTitle,
   humanTitleToFileStem,
+  ensurePrintFileTitle,
   PRINT_FILE_STEMS,
   titleFromPrintHtml,
 } from './printFileTitle';

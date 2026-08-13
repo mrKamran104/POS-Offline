@@ -108,6 +108,7 @@ export function buildReactSelectStyles(
       backgroundColor: 'hsl(var(--popover))',
       boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
       overflow: 'hidden',
+      ...(isFilter ? { maxWidth: 288 } : {}),
     }),
     menuList: (base) => ({
       ...base,
@@ -118,8 +119,15 @@ export function buildReactSelectStyles(
       ...base,
       fontSize,
       borderRadius: 'calc(var(--radius) - 4px)',
-      padding: isFilter ? '6px 8px 6px 32px' : '6px 8px',
+      padding: isFilter ? '8px 10px' : '6px 8px',
       cursor: 'pointer',
+      ...(isFilter
+        ? {
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }
+        : {}),
       backgroundColor: state.isFocused ? 'hsl(var(--primary) / 0.06)' : 'transparent',
       color: state.isFocused
         ? 'hsl(var(--foreground))'

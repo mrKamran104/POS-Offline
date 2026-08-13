@@ -294,8 +294,17 @@ await esbuild.build({
       'const __dirname=__payiloDirname(__filename);',
     ].join(''),
   },
-  // Prisma must load native engines from node_modules at runtime.
-  external: ['@prisma/client', '@prisma/client/*', '.prisma/client', '.prisma/client/*'],
+  // Prisma + jsreport must load from node_modules at runtime (workers, chrome-pdf).
+  external: [
+    '@prisma/client',
+    '@prisma/client/*',
+    '.prisma/client',
+    '.prisma/client/*',
+    '@jsreport/*',
+    'puppeteer',
+    'puppeteer/*',
+    'handlebars',
+  ],
 });
 
 const rawCode = fs.readFileSync(rawOut, 'utf8');
@@ -361,6 +370,13 @@ fs.writeFileSync(
       main: 'server.js',
       dependencies: {
         '@prisma/client': prismaClientVersion,
+        '@jsreport/jsreport-core': backendPkg.dependencies?.['@jsreport/jsreport-core'] || '4.11.1',
+        '@jsreport/jsreport-handlebars':
+          backendPkg.dependencies?.['@jsreport/jsreport-handlebars'] || '4.1.1',
+        '@jsreport/jsreport-chrome-pdf':
+          backendPkg.dependencies?.['@jsreport/jsreport-chrome-pdf'] || '4.4.1',
+        handlebars: backendPkg.dependencies?.handlebars || '4.7.9',
+        puppeteer: backendPkg.dependencies?.puppeteer || '25.4.0',
       },
     },
     null,
@@ -389,6 +405,18 @@ copyDirFiltered(prismaGenerated, outGenerated, {
 
 prunePrismaNpmPackage(outPrismaClient, dbProvider);
 pruneGeneratedClient(outGenerated, packTargets, dbProvider);
+
+console.log('Copying jsreport templates + slim runtime …');
+const reportsSrc = path.join(srcDir, 'reports');
+if (fs.existsSync(reportsSrc)) {
+  copyDirFiltered(reportsSrc, path.join(outDir, 'reports'));
+}
+const jsreportRuntimePkgs = ['@jsreport', 'puppeteer', 'puppeteer-core', '@puppeteer', 'handlebars'];
+for (const name of jsreportRuntimePkgs) {
+  const src = path.join(srcNodeModules, name);
+  if (!fs.existsSync(src)) continue;
+  copyDirFiltered(src, path.join(outDir, 'node_modules', name));
+}
 
 // Ensure no accidental CLI / dev tooling
 for (const forbidden of ['prisma', 'vitest', 'vite', '@rolldown', 'express', 'cors', 'uuid']) {

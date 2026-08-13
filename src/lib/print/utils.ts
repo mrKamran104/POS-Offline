@@ -1,5 +1,6 @@
-import { titleFromPrintHtml } from './printFileTitle';
+import { ensurePrintFileTitle, titleFromPrintHtml } from './printFileTitle';
 import { detectPrintOrientation, injectA4PrintFoot } from './pageFeet';
+import { a4PageSizePx } from './styles';
 
 export function escapeHtml(text: string | null | undefined): string {
   if (!text) return '';
@@ -49,7 +50,9 @@ export function padLine(left: string, right: string, width = 32): string {
  * picks the Pascal file name instead of the app title.
  */
 export function openPrintDocument(html: string, title: string): boolean {
-  const fileTitle = titleFromPrintHtml(html, title) || title;
+  const fileTitle = ensurePrintFileTitle(titleFromPrintHtml(html, title) || title);
+  const orientation = detectPrintOrientation(html);
+  const { widthPx, heightPx } = a4PageSizePx(orientation);
   const iframe = document.createElement('iframe');
   iframe.setAttribute('title', fileTitle);
   iframe.setAttribute('aria-hidden', 'true');
@@ -57,8 +60,8 @@ export function openPrintDocument(html: string, title: string): boolean {
     position: 'fixed',
     right: '0',
     bottom: '0',
-    width: '0',
-    height: '0',
+    width: `${widthPx}px`,
+    height: `${Math.max(heightPx * 8, 12000)}px`,
     border: '0',
     opacity: '0',
     pointerEvents: 'none',
@@ -93,12 +96,13 @@ export function openPrintDocument(html: string, title: string): boolean {
   };
 
   const isA4TableReport =
+    html.includes('data-promo') ||
     html.includes('a4-footer-meta') ||
-    html.includes('rpt-doc');
-  const orientation = detectPrintOrientation(html);
+    html.includes('rpt-doc') ||
+    html.includes('a4-preview-sheet');
   const refreshPageFeet = () => {
     if (!isA4TableReport) return;
-    injectA4PrintFoot(doc, orientation);
+    injectA4PrintFoot(doc, orientation, { iframe });
   };
 
   let cleaned = false;

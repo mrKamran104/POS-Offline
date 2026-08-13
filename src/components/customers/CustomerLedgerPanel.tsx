@@ -38,10 +38,10 @@ import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { buildSimpleA4TableHtml } from '@/lib/print';
+import { renderJsreportHtml, simpleA4ToJsreport } from '@/lib/reportJsreport';
 import type { CreditLedger, CreditPaymentMethod } from '@/types/pos';
 import { getErrorMessage } from '@/lib/errors';
-import { getEditionShopFallback } from '@/lib/branding';
+import { reportShopChrome } from '@/lib/reportColumns';
 
 type CustomerLedgerPanelProps = {
   customerId: string;
@@ -59,7 +59,7 @@ export function CustomerLedgerPanel({
   const { can, isAdmin } = usePermissions();
   const { formatMoney, formatDate, dateKey, timezone, shopType } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
-  const { settings } = usePrintAssets();
+  const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
 
   const [ledger, setLedger] = useState<CreditLedger | null>(null);
@@ -71,6 +71,7 @@ export function CustomerLedgerPanel({
   const [deletePaymentId, setDeletePaymentId] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
   const payingRef = useRef(false);
   const deletingRef = useRef(false);
 
@@ -99,13 +100,21 @@ export function CustomerLedgerPanel({
     void loadLedger();
   }, [loadLedger]);
 
-  const handlePreviewStatement = () => {
+  const handlePreviewStatement = async () => {
     if (!ledger) return;
-    setPreviewHtml(
-      buildSimpleA4TableHtml({
+    setPreviewOpen(true);
+    setPreviewHtml('');
+    setPreviewLoading(true);
+    try {
+      const html = await renderJsreportHtml(
+        simpleA4ToJsreport({
         title: 'Credit Statement',
-        subtitle: `${ledger.customerName}${ledger.phone ? ` · ${ledger.phone}` : ''} · Balance ${formatMoney(ledger.balance)}`,
-        shopName: settings?.companyName || getEditionShopFallback(shopType),
+        ...reportShopChrome(settings, shopType, logoUrl),
+        subtitle: ledger.customerName,
+        kpis: [
+          { label: 'Balance', value: formatMoney(ledger.balance) },
+          { label: 'Entries', value: String(ledger.entries.length) },
+        ],
         fileId: ledger.customerName,
         timezone,
         columns: [
@@ -124,10 +133,20 @@ export function CustomerLedgerPanel({
           credit: e.credit > 0 ? formatMoney(e.credit) : '—',
           balance: formatMoney(e.balance),
         })),
-        footerNote: `Closing balance ${formatMoney(ledger.balance)}`,
+        footerNote: ledger.phone ? `Phone ${ledger.phone}` : undefined,
       })
-    );
-    setPreviewOpen(true);
+      );
+      setPreviewHtml(html);
+    } catch (err) {
+      setPreviewOpen(false);
+      toast({
+        title: 'Preview failed',
+        description: getErrorMessage(err),
+        variant: 'destructive',
+      });
+    } finally {
+      setPreviewLoading(false);
+    }
   };
 
   const handleCollect = async () => {
@@ -436,7 +455,7 @@ export function CustomerLedgerPanel({
         open={previewOpen}
         onOpenChange={setPreviewOpen}
         title="Credit Statement"
-        html={previewHtml}
+        html={previewLoading ? '' : previewHtml}
       />
     </div>
   );
