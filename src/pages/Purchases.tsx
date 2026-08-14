@@ -18,7 +18,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { AppSelect, DialogSelectPortal, dialogSelectOutsideGuard } from '@/components/AppSelect';
+import { AppSelect, DialogSelectPortal } from '@/components/AppSelect';
+import { dialogSelectOutsideGuard } from '@/lib/dialogSelectGuard';
 import {
   Select,
   SelectContent,

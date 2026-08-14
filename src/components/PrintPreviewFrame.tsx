@@ -47,13 +47,6 @@ export type PrintPreviewHandle = {
   getPrintHtml: () => string | null;
 };
 
-export function htmlFromPreview(
-  preview: PrintPreviewHandle | null | undefined,
-  fallback: string
-): string {
-  return preview?.getPrintHtml() || fallback;
-}
-
 const FIND_MARK_ATTR = 'data-print-find';
 const FIND_STYLE_ID = 'print-preview-find-style';
 const FIND_STYLE_CSS = `
@@ -588,7 +581,7 @@ export const PrintPreviewFrame = forwardRef<PrintPreviewHandle, PrintPreviewFram
         }
         restoreParentFocus();
       },
-      [syncHeight, paginateA4, fitA4Width, variant, restoreParentFocus, scale, isPaginatedReport]
+      [syncHeight, paginateA4, fitA4Width, variant, restoreParentFocus, scale]
     );
 
     useEffect(() => {

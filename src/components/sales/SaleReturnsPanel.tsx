@@ -42,7 +42,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
-import { sectionPanelClass, sectionHeaderClass, sectionIconClass } from '@/components/SectionPanel';
+import { sectionPanelClass, sectionHeaderClass, sectionIconClass } from '@/components/sectionPanelClasses';
 import { BatchDetailLines } from '@/components/stock/BatchDetailLines';
 import { sliceBatchAllocationsForReturn } from '@/lib/batchDisplay';
 import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/list';
@@ -130,10 +130,10 @@ export function SaleReturnsPanel({
     () => !dialogOnly && !!initialInvoice && !focusHistory
   );
   const createOpen = createOpenProp ?? createOpenUncontrolled;
-  const setCreateOpen = (open: boolean) => {
+  const setCreateOpen = useCallback((open: boolean) => {
     onCreateOpenChange?.(open);
     if (createOpenProp === undefined) setCreateOpenUncontrolled(open);
-  };
+  }, [onCreateOpenChange, createOpenProp]);
   const searchRef = useRef<HTMLInputElement>(null);
   const historyRef = useRef<HTMLDivElement>(null);
   const submittingRef = useRef(false);
@@ -161,7 +161,7 @@ export function SaleReturnsPanel({
     } else {
       setCreateOpen(true);
     }
-  }, [initialInvoice, focusHistory]);
+  }, [initialInvoice, focusHistory, setCreateOpen]);
 
   // Debounced invoice picker search — queries the server instead of the full
   // in-memory invoice list (invoices are no longer preloaded on this page).

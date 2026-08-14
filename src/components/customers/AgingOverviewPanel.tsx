@@ -194,6 +194,7 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
       settings,
       logoUrl,
       shopType,
+      toast,
     ]);
 
     useImperativeHandle(

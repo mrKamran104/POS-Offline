@@ -10,15 +10,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   PrintPreviewFrame,
-  htmlFromPreview,
   type PrintPreviewFindResult,
   type PrintPreviewHandle,
 } from '@/components/PrintPreviewFrame';
+import { htmlFromPreview, titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
 import { ReportPreviewPageNav } from '@/components/ReportPreviewPageNav';
 import { ReportOrientationToggle } from '@/components/ReportOrientationToggle';
 import { openPrintDocument } from '@/lib/print/utils';
-import { titleFromPrintHtml } from '@/lib/print/printFileTitle';
-import type { PrintPageOrientation } from '@/lib/print';
 import { cn } from '@/lib/utils';
 
 type Props = {

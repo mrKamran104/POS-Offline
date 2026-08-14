@@ -6,26 +6,14 @@ import {
   reactSelectMenuProps,
   type StringOption,
 } from '@/lib/reactSelectStyles';
-import { reactSelectComponents } from '@/lib/reactSelectComponents';
+import { ClearIndicator, DropdownIndicator } from '@/lib/reactSelectComponents';
 import { cn } from '@/lib/utils';
 
 type SelectOption = { value: string; label: string };
 
 const SelectMenuPortalContext = createContext<HTMLElement | null>(null);
 
-function isReactSelectNode(target: EventTarget | null) {
-  if (!(target instanceof Element)) return false;
-  return Boolean(
-    target.closest('[class*="payilo-select"]') || target.closest('#payilo-select-menu-portal')
-  );
-}
-
-/** Prevent Radix dialog from swallowing clicks on react-select menus (body-portaled). */
-export function dialogSelectOutsideGuard(e: Event) {
-  if (isReactSelectNode(e.target)) {
-    e.preventDefault();
-  }
-}
+const selectComponents = { DropdownIndicator, ClearIndicator };
 
 /**
  * Marks dialog scroll areas. AppSelect always portals the menu to document.body
@@ -116,7 +104,7 @@ export function AppSelect({
         options={selectOptions}
         value={selected}
         onChange={(opt) => onChange(opt?.value ?? '')}
-        components={reactSelectComponents}
+        components={selectComponents}
         styles={styles}
         menuPortalTarget={portalTarget}
         menuPosition={reactSelectMenuProps.menuPosition}

@@ -251,7 +251,6 @@ export default function POS() {
     currency,
     timezone,
     todayKey,
-    enableDayClose,
     enableCustomers,
     showBatchExpiry,
     shopType,
@@ -259,7 +258,6 @@ export default function POS() {
     discountMode,
     discountDefault,
     confirmCashierOnBill,
-    loading: localeLoading,
   } = useShopLocale();
   const pharmacyUx = isPharmacyPos(shopType);
   const { toast } = useToast();

@@ -30,5 +30,5 @@
   "promoThermal": "Powered by Payilo Pharmacy | Visit payilo.vercel.app",
   "promoA4": "Powered by Payilo Pharmacy | Visit payilo.vercel.app",
   "promoReport": "Powered by Payilo Pharmacy | Visit payilo.vercel.app",
-  "icon": "../public/PayiloLogo_1.png"
+  "icon": "./example-icon.png"
 }

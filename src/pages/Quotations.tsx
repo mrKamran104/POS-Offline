@@ -23,7 +23,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { AppSelect, dialogSelectOutsideGuard } from '@/components/AppSelect';
+import { AppSelect } from '@/components/AppSelect';
+import { dialogSelectOutsideGuard } from '@/lib/dialogSelectGuard';
 import {
   AlertDialog,
   AlertDialogAction,

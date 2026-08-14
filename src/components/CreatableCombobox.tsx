@@ -6,7 +6,7 @@ import {
   reactSelectMenuProps,
   type StringOption,
 } from '@/lib/reactSelectStyles';
-import { reactSelectComponents } from '@/lib/reactSelectComponents';
+import { ClearIndicator, DropdownIndicator } from '@/lib/reactSelectComponents';
 
 type Props = {
   value: string;
@@ -61,7 +61,7 @@ export function CreatableCombobox({
       formatCreateLabel={(inputValue) => `Create "${inputValue}"`}
       noOptionsMessage={() => emptyHint}
       createOptionPosition="first"
-      components={reactSelectComponents}
+      components={{ DropdownIndicator, ClearIndicator }}
       styles={styles}
       {...reactSelectMenuProps}
       aria-label={clearOptionLabel}

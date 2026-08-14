@@ -1,7 +1,6 @@
 import type { Product, ProductBatch } from '@/types/pos';
 import {
   resolvePackQty,
-  isLooseCapableProduct,
   productTabletsAvailable,
   batchTabletsAvailable,
   stripPriceToTabletPrice,

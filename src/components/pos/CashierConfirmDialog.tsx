@@ -59,7 +59,6 @@ export function CashierConfirmDialog({
       else userIdRef.current?.focus();
     }, 50);
     return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultUserId]);
 
   const lookup = async (raw: string, focusPin = false) => {

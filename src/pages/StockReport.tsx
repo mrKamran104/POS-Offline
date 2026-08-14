@@ -14,18 +14,18 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Loader2, RefreshCw, Boxes, Download, Printer, ZoomIn, ZoomOut, Check, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Search, X, SquarePen } from 'lucide-react';
+import { Loader2, RefreshCw, Boxes, Download, Printer, ZoomIn, ZoomOut, Check, ChevronUp, ChevronDown, Search, X, SquarePen } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { htmlFromPreview, titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
 import { simpleA4ToJsreport, type JsreportTablePayload } from '@/lib/reportJsreport';
 import { useJsreportHtml } from '@/hooks/useJsreportHtml';
 import { openPrintDocument } from '@/lib/print/utils';
-import { PrintPreviewFrame, htmlFromPreview, type PrintPreviewHandle, type PrintPreviewPageInfo, type PrintPreviewFindResult } from '@/components/PrintPreviewFrame';
+import { PrintPreviewFrame, type PrintPreviewHandle, type PrintPreviewPageInfo, type PrintPreviewFindResult } from '@/components/PrintPreviewFrame';
 import { ReportOrientationToggle } from '@/components/ReportOrientationToggle';
 import { ReportPreviewPageNav } from '@/components/ReportPreviewPageNav';
 import { ReportStudioAsideHeader } from '@/components/ReportStudioAsideHeader';

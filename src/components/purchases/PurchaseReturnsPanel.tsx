@@ -15,7 +15,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { DialogSelectPortal, dialogSelectOutsideGuard } from '@/components/AppSelect';
+import { DialogSelectPortal } from '@/components/AppSelect';
+import { dialogSelectOutsideGuard } from '@/lib/dialogSelectGuard';
 import {
   Select,
   SelectContent,
@@ -172,7 +173,7 @@ export function PurchaseReturnsPanel({
   const [historySearch, setHistorySearch] = useState('');
   const [purchaseId, setPurchaseId] = useState('');
   const [loadedPurchase, setLoadedPurchase] = useState<Purchase | null>(null);
-  const [returnedByKey, setReturnedByKey] = useState<Record<string, { qty: number; loose: number }>>(
+  const [, setReturnedByKey] = useState<Record<string, { qty: number; loose: number }>>(
     {}
   );
   const [lines, setLines] = useState<Line[]>([]);
@@ -191,10 +192,10 @@ export function PurchaseReturnsPanel({
     () => !dialogOnly && !!initialPurchase
   );
   const createOpen = createOpenProp ?? createOpenUncontrolled;
-  const setCreateOpen = (open: boolean) => {
+  const setCreateOpen = useCallback((open: boolean) => {
     onCreateOpenChange?.(open);
     if (createOpenProp === undefined) setCreateOpenUncontrolled(open);
-  };
+  }, [onCreateOpenChange, createOpenProp]);
 
   const resetCreateForm = useCallback(() => {
     seededPurchaseIdRef.current = null;
@@ -386,7 +387,7 @@ export function PurchaseReturnsPanel({
     seededPurchaseIdRef.current = initialPurchase.id;
     void loadPurchaseForReturn(initialPurchase.id, initialPurchase);
     setCreateOpen(true);
-  }, [initialPurchase, loadPurchaseForReturn]);
+  }, [initialPurchase, loadPurchaseForReturn, setCreateOpen]);
 
   const selectedPurchase: Purchase | undefined =
     (loadedPurchase?.id === purchaseId ? loadedPurchase : undefined) ||

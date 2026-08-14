@@ -12,3 +12,4 @@ export {
   type PrintTemplateConfig,
 } from './types';
 export { titleFromPrintHtml } from './printFileTitle';
+export { htmlFromPreview } from './previewHtml';

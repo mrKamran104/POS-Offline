@@ -13,13 +13,12 @@ import {
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePermissions } from '@/hooks/usePermissions';
-import { titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { htmlFromPreview, titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
 import { simpleA4ToJsreport, type JsreportTablePayload } from '@/lib/reportJsreport';
 import { useJsreportHtml } from '@/hooks/useJsreportHtml';
 import { openPrintDocument } from '@/lib/print/utils';
 import {
   PrintPreviewFrame,
-  htmlFromPreview,
   type PrintPreviewHandle,
   type PrintPreviewPageInfo,
   type PrintPreviewFindResult,
@@ -534,6 +533,9 @@ const EMPTY_METRICS: AnalyticsMetrics = {
   revenueChange: 0,
 };
 
+const EMPTY_TOP_PRODUCTS: AnalyticsTopProduct[] = [];
+const EMPTY_BILLS: AnalyticsBill[] = [];
+
 type DetailColKey =
   | 'sn'
   | 'name'
@@ -838,8 +840,8 @@ export default function Analytics() {
 
   const showProfit = canViewProfit && (data ? data.showProfit : true);
   const metrics = data?.metrics ?? EMPTY_METRICS;
-  const topProducts = data?.topProducts ?? [];
-  const periodBills = data?.bills ?? [];
+  const topProducts = data?.topProducts ?? EMPTY_TOP_PRODUCTS;
+  const periodBills = data?.bills ?? EMPTY_BILLS;
 
   const periodLabelCompact = formatReportPeriod(range.from, range.to);
   const shopName = settings?.companyName || getEditionShopFallback(shopType);
@@ -1026,7 +1028,6 @@ export default function Analytics() {
     salesmanFilter,
     userFilter,
     customerFilter,
-    activeTab,
     showPaymentFilter,
     showSalesmanFilter,
     showUserFilter,
@@ -1736,7 +1737,6 @@ export default function Analytics() {
     data,
     listSearch,
     filteredBills,
-    periodBills,
     metrics,
     showProfit,
     vsPriorHint,
@@ -1753,6 +1753,11 @@ export default function Analytics() {
     salesmanFilter,
     userFilter,
     customerFilter,
+    showCustomerFilter,
+    showListSearch,
+    showPaymentFilter,
+    showSalesmanFilter,
+    showUserFilter,
   ]);
 
   const { html: reportHtml, loading: reportRenderLoading } = useJsreportHtml(

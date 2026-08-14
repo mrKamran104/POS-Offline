@@ -14,10 +14,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  DialogSelectPortal,
-  dialogSelectOutsideGuard,
-} from '@/components/AppSelect';
+import { DialogSelectPortal } from '@/components/AppSelect';
+import { dialogSelectOutsideGuard } from '@/lib/dialogSelectGuard';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import {
   Select,

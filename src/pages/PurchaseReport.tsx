@@ -20,8 +20,6 @@ import {
   Printer,
   ZoomIn,
   ZoomOut,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   ChevronDown,
   Search,
@@ -33,13 +31,12 @@ import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import { htmlFromPreview, titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
 import { simpleA4ToJsreport, type JsreportTablePayload } from '@/lib/reportJsreport';
 import { useJsreportHtml } from '@/hooks/useJsreportHtml';
 import { openPrintDocument } from '@/lib/print/utils';
 import {
   PrintPreviewFrame,
-  htmlFromPreview,
   type PrintPreviewHandle,
   type PrintPreviewPageInfo,
   type PrintPreviewFindResult,
