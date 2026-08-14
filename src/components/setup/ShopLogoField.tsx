@@ -45,7 +45,7 @@ export function ShopLogoField({
       label="Shop logo"
       hint={
         disabled
-          ? 'Logo is locked by branding.jwt'
+          ? 'This logo cannot be changed here'
           : `${logoUploadHint()} — enable Logo under Show on receipt`
       }
       className="sm:col-span-2"

@@ -1,7 +1,6 @@
 import { ExternalLink, Globe } from 'lucide-react';
 import { DEVELOPER } from '@/lib/aboutMeta';
-import { BRAND_WEBSITE } from '@/lib/branding';
-import { useEditionBrand } from '@/hooks/useEditionBrand';
+import { BRAND_WEBSITE, getEditionBrand, resolveBuildEdition } from '@/lib/branding';
 
 type DeveloperFooterProps = {
   /** Offset for main app sidebar (About page). */
@@ -12,7 +11,7 @@ type DeveloperFooterProps = {
 
 export function DeveloperFooter({ withSidebar = false, fixed = true }: DeveloperFooterProps) {
   const year = new Date().getFullYear();
-  const { name } = useEditionBrand();
+  const brand = getEditionBrand(resolveBuildEdition());
 
   const positionClass = fixed
     ? `fixed bottom-0 left-0 right-0 z-30${withSidebar ? ' md:left-[var(--app-sidebar-w,220px)]' : ''}`
@@ -25,7 +24,7 @@ export function DeveloperFooter({ withSidebar = false, fixed = true }: Developer
       <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-1.5 px-4 py-1.5 sm:flex-row sm:gap-2 md:px-8">
         <p className="text-center text-[11px] leading-snug text-muted-foreground sm:text-left">
           © {year}{' '}
-          <span className="font-semibold text-foreground/80">{name}</span>
+          <span className="font-semibold text-foreground/80">{brand.name}</span>
           <span className="mx-1.5 text-border">·</span>
           All rights reserved
         </p>

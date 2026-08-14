@@ -642,7 +642,7 @@ export default function TemplatesPage() {
               title="Shop details"
               description={
                 brandLocked
-                  ? 'Fields present in branding.jwt are locked. Delete a field from the JSON (e.g. email) to let the shop edit it here. Footer and receipt layout can always be edited.'
+                  ? 'Some shop details are locked for this installation. Footer and receipt layout can still be edited.'
                   : 'Name, contact and logo print on every bill.'
               }
             >
