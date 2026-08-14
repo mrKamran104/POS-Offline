@@ -88,12 +88,12 @@ export function registerRoutes(app, ctx, meta) {
     productsRepository,
     stockService,
     customerCredit,
+    customersRepository,
     writeAudit,
     getTemplateConfig,
     getShopTimezone,
     isBusinessDateClosed,
     toDateKeyInTz,
-    prisma,
   });
 
   registerProductRoutes(app, {

@@ -1,4 +1,3 @@
-import { SETTINGS_FIELD_LIMITS } from './printLimits.js';
 import {
   defaultExpiryWarnDaysFromTemplate,
   defaultReorderLevelFromTemplate,

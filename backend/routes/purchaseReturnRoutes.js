@@ -7,7 +7,6 @@ import { isMissingExpiry } from '../expiry.js';
 import { resolveUnitsPerPack, productTabletsAvailable } from '../looseStock.js';
 import { createCommercialRepository } from '../repositories/commercialRepository.js';
 import { linePurchaseAmount, purchasePayStatus } from '../services/supplierPayables.js';
-import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
 import { shopTodayKey } from '../utils/dateKey.js';
 import { prorateBillDiscount, proportionalReturnTax, proportionalLineTax } from '../reportHelpers.js';
@@ -16,9 +15,7 @@ export function registerPurchaseReturnRoutes(app, {
   attachUser,
   requirePage,
   requireAction,
-  canPerformAction,
   commercialRepository,
-  suppliersRepository,
   stockService,
   productsRepository,
   writeAudit,

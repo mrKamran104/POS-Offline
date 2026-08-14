@@ -3,18 +3,12 @@
  */
 import { v4 as uuidv4 } from 'uuid';
 import { createCommercialRepository } from '../repositories/commercialRepository.js';
-import {
-  canPerformAction,
-  stripProduct,
-  stripBatch,
-} from '../permissions.js';
+import { canPerformAction } from '../permissions.js';
 import { purchasePayStatus, linePurchaseAmount, normalizePurchasePayMethod } from '../services/supplierPayables.js';
 import { lineExclusiveTax } from '../reportHelpers.js';
-import { purchaseAuditMeta } from '../auditMeta.js';
-import { collectChanges, withChangesMeta, changesSummarySuffix, collectNestedChanges } from '../auditDiff.js';
-import { linesAuditMeta } from '../auditMeta.js';
+import { purchaseAuditMeta, linesAuditMeta } from '../auditMeta.js';
 import { isMissingExpiry } from '../expiry.js';
-import { resolveUnitsPerPack } from '../looseStock.js';
+import { resolveUnitsPerPack, productTabletsAvailable } from '../looseStock.js';
 import { resolveReportTz, shopRangeUtcSql } from '../utils/dateKey.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
 import {
@@ -29,15 +23,12 @@ export function registerPurchaseRoutes(app, {
   requireAction,
   commercialRepository,
   suppliersRepository,
-  supplierPayables,
   productsRepository,
   stockService,
   writeAudit,
   isBusinessDateClosed,
   toDateKeyInTz,
   getShopTimezone,
-  getTemplateConfig,
-  prisma,
 }) {
   // ===================== PURCHASE ROUTES =====================
 

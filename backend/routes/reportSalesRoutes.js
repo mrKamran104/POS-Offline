@@ -1,3 +1,4 @@
+import { canPerformAction } from '../permissions.js';
 import {
   saleReturnGross,
   invoiceLineNetRevenue,
@@ -13,9 +14,7 @@ import { createReportHelpers } from './reportShared.js';
 export function registerReportSalesRoutes(app, {
   attachUser,
   requirePage,
-  canPerformAction,
   reportingRepository,
-  getTemplateConfig,
   getShopTimezone,
   toDateKeyInTz,
 }) {

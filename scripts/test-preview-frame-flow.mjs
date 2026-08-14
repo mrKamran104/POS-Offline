@@ -58,6 +58,14 @@ function extractStyleCss(fullHtml) {
 
 async function main() {
   const bundlePath = path.join(root, 'scripts/.test-output/pageFeet.bundle.js');
+  if (!fs.existsSync(bundlePath)) {
+    console.error(
+      'Run: npx esbuild src/lib/print/pageFeet.ts --bundle --format=iife --global-name=PageFeet --outfile=scripts/.test-output/pageFeet.bundle.js --platform=browser'
+    );
+    process.exit(1);
+  }
+  const bundleSrc = fs.readFileSync(bundlePath, 'utf8');
+
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
 
@@ -73,72 +81,27 @@ async function main() {
   const bodyHtml = extractBodyHtml(fullHtml);
   const css = extractStyleCss(fullHtml);
 
-  const result = await page.evaluate(
-    async ({ bodyHtml, css, bundlePath: _bp }) => {
+  const r = await page.evaluate(
+    ({ bodyHtml, css, bundleSrc }) => {
       const iframe = document.getElementById('preview');
       const doc = iframe.contentDocument;
       doc.open();
-      doc.write(
-        '<!DOCTYPE html><html><head><style id="s"></style></head><body></body></html>'
-      );
-      doc.close();
-      doc.querySelector('style').textContent = css;
-      doc.body.innerHTML = bodyHtml;
-
-      // Load PageFeet bundle
-      await new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = '/bundle.js';
-        s.onload = resolve;
-        s.onerror = reject;
-        iframe.contentDocument.head.appendChild(s);
-      }).catch(() => {
-        /* inline below */
-      });
-
-      return {
-        hasRpt: !!doc.querySelector('.rpt-doc'),
-        rowCount: doc.querySelectorAll('tbody tr').length,
-        iframeH: iframe.style.height,
-      };
-    },
-    { bodyHtml, css }
-  );
-
-  // Serve bundle via route
-  await page.route('**/bundle.js', (route) => {
-    route.fulfill({
-      status: 200,
-      contentType: 'application/javascript',
-      path: bundlePath,
-    });
-  });
-
-  // Re-run with route
-  await page.evaluate(
-    async ({ bodyHtml, css }) => {
-      const iframe = document.getElementById('preview');
-      const doc = iframe.contentDocument;
-      doc.open();
-      doc.write(
-        '<!DOCTYPE html><html><head></head><body></body></html>'
-      );
+      doc.write('<!DOCTYPE html><html><head></head><body></body></html>');
       doc.close();
       const style = doc.createElement('style');
       style.textContent = css;
       doc.head.appendChild(style);
       doc.body.innerHTML = bodyHtml;
 
-      await new Promise((resolve, reject) => {
-        const s = doc.createElement('script');
-        s.src = 'http://localhost/bundle.js';
-        s.onload = resolve;
-        s.onerror = () => reject(new Error('bundle load failed'));
-        doc.head.appendChild(s);
-      });
+      const s = doc.createElement('script');
+      s.textContent = bundleSrc;
+      doc.head.appendChild(s);
+
+      const PF = iframe.contentWindow.PageFeet;
+      if (!PF?.injectA4PreviewFeet) throw new Error('PageFeet bundle not loaded');
 
       iframe.style.height = '12000px';
-      const pages = PageFeet.injectA4PreviewFeet(doc, 'portrait');
+      const pages = PF.injectA4PreviewFeet(doc, 'portrait', { iframe });
       const sheets = doc.querySelectorAll('.a4-preview-sheet');
       return {
         pages,
@@ -148,11 +111,16 @@ async function main() {
         bodyKids: Array.from(doc.body.children).map((c) => c.className),
       };
     },
-    { bodyHtml, css }
-  ).then((r) => {
-    console.log('Frame simulation:', JSON.stringify(r, null, 2));
-    if (r.sheets < 2 || r.p2 === 0) process.exitCode = 1;
-  });
+    { bodyHtml, css, bundleSrc }
+  );
+
+  console.log('Frame simulation:', JSON.stringify(r, null, 2));
+  if (r.sheets < 2 || r.p2 === 0) {
+    console.error('FAIL — expected 2+ preview sheets with rows on page 2');
+    process.exitCode = 1;
+  } else {
+    console.log('PASS — iframe writeHtml + inject split across pages');
+  }
 
   await browser.close();
 }

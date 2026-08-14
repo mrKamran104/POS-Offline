@@ -151,7 +151,7 @@ export function getShopTypeSeedIdentity(shopType = DEFAULT_SHOP_TYPE) {
  * Default receipt / A4 titles are the same for both editions.
  * Thank-you / footer lines differ (pharmacy vs general retail).
  */
-export function getShopTypePrintSeed(shopType = DEFAULT_SHOP_TYPE) {
+export function getShopTypePrintSeed(_shopType = DEFAULT_SHOP_TYPE) {
   return {
     thermal: {
       receiptLabel: 'SALE RECEIPT',

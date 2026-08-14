@@ -3,6 +3,7 @@
  */
 import { v4 as uuidv4 } from 'uuid';
 import {
+  canAccessPage,
   canPerformAction,
   stripReturn,
 } from '../permissions.js';
@@ -12,12 +13,8 @@ import {
   invoiceLineNetRevenue,
   prorateBillDiscount,
   proportionalLineDiscount,
-  saleReturnGross,
 } from '../reportHelpers.js';
 import { returnAuditMeta, linesAuditMeta } from '../auditMeta.js';
-import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
-import { shopRangeUtcSql } from '../utils/dateKey.js';
-import { canAccessPage } from '../permissions.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
 import { resolveUnitsPerPack, pickSaleUnit, saleQtyToTablets } from '../looseStock.js';
 import { createSalesRepository } from '../repositories/salesRepository.js';
@@ -32,7 +29,6 @@ export function registerReturnRoutes(app, {
   getShopTimezone,
   isBusinessDateClosed,
   toDateKeyInTz,
-  mapInvoice,
 }) {
   // ===================== RETURN ROUTES =====================
 
@@ -68,11 +64,6 @@ export function registerReturnRoutes(app, {
    * Returned qty maps: byLineId for new returns, byProductId for legacy rows without lineId.
    * Legacy productId totals are later FIFO-distributed across sold lines of that SKU.
    */
-  async function getReturnedQtyMaps(invoiceId) {
-    const rows = await salesRepository.getReturnsForInvoice(invoiceId);
-    return getReturnedQtyMapsFromRows(rows);
-  }
-
   function getReturnedQtyMapsFromRows(rows) {
     const byLineId = {};
     const byProductId = {};
@@ -109,28 +100,6 @@ export function registerReturnRoutes(app, {
       }
     }
     return lineIdPart;
-  }
-
-  /** Flat map keyed by lineId (and productId when unique) for FE / summary. */
-  async function getReturnedQtyByInvoice(invoiceId, soldItemsRaw) {
-    let items = soldItemsRaw;
-    if (!items) {
-      const inv = await salesRepository.getInvoice(invoiceId);
-      items = JSON.parse(inv?.items || '[]');
-    }
-    const soldItems = ensureSoldLineIds(items);
-    const maps = await getReturnedQtyMaps(invoiceId);
-    const returned = {};
-    for (const line of soldItems) {
-      const already = alreadyReturnedForSoldLine(maps, line, soldItems);
-      if (line.lineId) returned[line.lineId] = already;
-      // Keep productId key when this is the only line for that SKU (legacy FE).
-      const same = soldItems.filter((s) => s.productId === line.productId);
-      if (same.length === 1) {
-        returned[line.productId] = already;
-      }
-    }
-    return returned;
   }
 
   function getReturnedQtyFromRows(rows, soldItemsRaw) {

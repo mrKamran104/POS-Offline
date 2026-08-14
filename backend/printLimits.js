@@ -103,7 +103,7 @@ export function sanitizeTemplateConfig(raw) {
   }
 
   if (tpl.thermal && typeof tpl.thermal === 'object') {
-    const { headerLine, thankYouLine, footerLine, ...thermalRest } = tpl.thermal;
+    const { headerLine: _headerLine, thankYouLine: _thankYouLine, footerLine: _footerLine, ...thermalRest } = tpl.thermal;
     tpl.thermal = {
       ...thermalRest,
       receiptLabel: clampField('thermalReceiptLabel', thermalRest.receiptLabel),
@@ -111,7 +111,7 @@ export function sanitizeTemplateConfig(raw) {
     };
   }
   if (tpl.a4 && typeof tpl.a4 === 'object') {
-    const { reportTitle, reportFooter, reportShowLogo, ...a4Rest } = tpl.a4;
+    const { reportTitle: _reportTitle, reportFooter: _reportFooter, reportShowLogo: _reportShowLogo, ...a4Rest } = tpl.a4;
     tpl.a4 = {
       ...a4Rest,
       invoiceTitle: clampField('a4InvoiceTitle', a4Rest.invoiceTitle),

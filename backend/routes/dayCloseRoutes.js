@@ -6,8 +6,7 @@ import { shopRangeUtcSql } from '../utils/dateKey.js';
 import { invoicePaymentSplit } from '../services/customerCredit.js';
 import { normalizePurchasePayMethod } from '../services/supplierPayables.js';
 import { saleReturnGross } from '../reportHelpers.js';
-import { buildDayCloseAuditMeta, dayCloseMetaFromRow } from '../dayCloseAudit.js';
-import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
+import { buildDayCloseAuditMeta } from '../dayCloseAudit.js';
 import { canAccessPage } from '../permissions.js';
 
 export function registerDayCloseRoutes(app, {
@@ -18,9 +17,7 @@ export function registerDayCloseRoutes(app, {
   supplierPayables,
   writeAudit,
   getShopTimezone,
-  isBusinessDateClosed,
   toDateKeyInTz,
-  isDayCloseEnforced,
 }) {
   // ===================== DAY CLOSE =====================
 

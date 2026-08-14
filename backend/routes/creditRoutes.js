@@ -9,7 +9,7 @@ import {
 } from '../services/customerCredit.js';
 import { createCustomersRepository } from '../repositories/customersRepository.js';
 import { paymentAuditMeta } from '../auditMeta.js';
-import { shopRangeUtcSql } from '../utils/dateKey.js';
+import { saleReturnGross } from '../reportHelpers.js';
 
 export function registerCreditRoutes(app, {
   attachUser,
@@ -17,7 +17,6 @@ export function registerCreditRoutes(app, {
   requireAction,
   customerCredit,
   customersRepository,
-  salesRepository,
   writeAudit,
   getShopTimezone,
   isBusinessDateClosed,

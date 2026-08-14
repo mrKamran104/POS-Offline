@@ -1,8 +1,7 @@
-import { canAccessPage } from '../permissions.js';
+import { canAccessPage, canPerformAction } from '../permissions.js';
 import { buildExpiryLossReport } from '../expiryLossReport.js';
 import { shopRangeUtcSql } from '../utils/dateKey.js';
 import {
-  saleReturnGross,
   saleReturnNetItems,
   invoiceSalesExTax,
   invoiceTaxAmount,
@@ -21,7 +20,6 @@ import { createReportHelpers } from './reportShared.js';
 export function registerReportFinanceRoutes(app, {
   attachUser,
   requirePage,
-  canPerformAction,
   customerCredit,
   reportingRepository,
   stockService,

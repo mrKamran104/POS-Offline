@@ -139,6 +139,7 @@ export function registerReportJsreportRoutes(app, { attachUser }) {
 
       if (recipe === 'chrome-pdf') {
         const pdfName = String(payload.fileTitle || payload.title || 'report')
+          // eslint-disable-next-line no-control-regex -- strip ASCII controls from PDF filename
           .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
           .replace(/\s+/g, '-')
           .replace(/-+/g, '-')

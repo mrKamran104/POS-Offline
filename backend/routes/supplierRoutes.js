@@ -2,14 +2,9 @@
  * Supplier master data.
  */
 import { v4 as uuidv4 } from 'uuid';
-import {
-  canReadSuppliers,
-  canPerformAction,
-  stripProduct,
-} from '../permissions.js';
+import { canReadSuppliers } from '../permissions.js';
 import { partyAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
-import { purchasePayStatus } from '../services/supplierPayables.js';
 
 export function registerSupplierRoutes(app, {
   attachUser,
@@ -17,9 +12,6 @@ export function registerSupplierRoutes(app, {
   suppliersRepository,
   supplierPayables,
   writeAudit,
-  isBusinessDateClosed,
-  toDateKeyInTz,
-  getShopTimezone,
 }) {
   // ===================== SUPPLIER ROUTES =====================
 

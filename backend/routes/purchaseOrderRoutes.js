@@ -110,10 +110,6 @@ export function registerPurchaseOrderRoutes(app, {
       });
     }
 
-    const discountAmt = Math.min(
-      Math.max(0, Number(rawItems._discount) || 0),
-      Math.max(0, subtotal)
-    );
     // discount passed separately by callers
     return { normalized, subtotal, taxAmt };
   }

@@ -1,5 +1,5 @@
 import { getDefaultExpiryWarnDays } from '../stockAlerts.js';
-import { canAccessPage } from '../permissions.js';
+import { canAccessPage, canPerformAction } from '../permissions.js';
 import { computeStockInsights } from '../stockInsights.js';
 import { buildStockReport } from '../stockReport.js';
 import { buildExpiryLossReport } from '../expiryLossReport.js';
@@ -11,7 +11,6 @@ import { createReportHelpers } from './reportShared.js';
 export function registerReportStockRoutes(app, {
   attachUser,
   requirePage,
-  canPerformAction,
   getTemplateConfig,
   getShopTimezone,
   stockService,

@@ -4,7 +4,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { expenseAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
-import { shopTodayKey, resolveReportTz, inShopDateRange } from '../utils/dateKey.js';
+import { shopTodayKey } from '../utils/dateKey.js';
 
 export function registerExpenseRoutes(app, {
   attachUser,
@@ -21,18 +21,6 @@ export function registerExpenseRoutes(app, {
       return `Cannot save: ${dateKey} is a closed business day. Ask an admin to reopen Day Close first.`;
     }
     return null;
-  }
-
-  async function blockIfTodayClosed(req) {
-    return blockIfDateClosed(shopTodayKey(getShopTimezone()), req);
-  }
-
-  function reportTz(req) {
-    return resolveReportTz(req.query?.tz, getShopTimezone());
-  }
-
-  function inRangeAt(at, from, to, tz) {
-    return inShopDateRange(at, from, to, tz);
   }
 
   function mapExpense(row) {

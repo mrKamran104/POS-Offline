@@ -4,22 +4,16 @@
 import { v4 as uuidv4 } from 'uuid';
 import {
   canReadCustomers,
-  canPerformAction,
 } from '../permissions.js';
 import { partyAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
-import { invoiceCreditPortion } from '../services/customerCredit.js';
 
 export function registerCustomerRoutes(app, {
   attachUser,
   requireAction,
   customersRepository,
   customerCredit,
-  salesRepository,
   writeAudit,
-  isBusinessDateClosed,
-  toDateKeyInTz,
-  getShopTimezone,
 }) {
   // ===================== CUSTOMER ROUTES =====================
 

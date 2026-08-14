@@ -8,7 +8,6 @@ import { nowSqlText } from '../utils/nowSqlText.js';
 export function registerPriceListRoutes(app, {
   attachUser,
   requireAction,
-  canPerformAction,
   stockService,
   writeAudit,
 }) {

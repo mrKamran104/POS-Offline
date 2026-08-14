@@ -8,12 +8,10 @@ export function registerStockAdjustRoutes(app, {
   attachUser,
   requirePage,
   requireAction,
-  canPerformAction,
   stockRepository,
   stockService,
   writeAudit,
   getShopTimezone,
-  getTemplateConfig,
   isBusinessDateClosed,
   toDateKeyInTz,
 }) {

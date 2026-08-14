@@ -1,8 +1,6 @@
 /**
  * Supplier payables: balance, FIFO payment allocation to purchases, return credit.
  */
-import { toDateKeyInTz } from '../utils/dateKey.js';
-
 const PAY_METHODS = new Set(['cash', 'card', 'bank']);
 
 export function normalizeSupplierPayMethod(method) {

@@ -138,7 +138,7 @@ function buildColgroup(base) {
  * @param {Record<string, string>[]} rows
  * @param {Record<string, string> | null | undefined} totalsRow
  */
-export function enrichTableColumns(columns, rows, totalsRow) {
+export function enrichTableColumns(columns, _rows, _totalsRow) {
   if (!columns.length) {
     return { columns: [], colgroup: '', dense: false, crowded: false, headerWrap: false, hug: false };
   }

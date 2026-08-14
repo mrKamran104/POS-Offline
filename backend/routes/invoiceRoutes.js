@@ -6,29 +6,26 @@ import { validateSaleItemExpiry, describeExpiryOverrideItem } from '../saleExpir
 import {
   canReadInvoices,
   canPerformAction,
+  stripProduct,
 } from '../permissions.js';
 import {
   invoicePaymentSplit,
   invoiceCreditPortion,
-  normalizeCreditPayMethod,
 } from '../services/customerCredit.js';
 import { shopRangeUtcSql } from '../utils/dateKey.js';
-import { invoiceLineCogs, invoiceLineNetRevenue, prorateBillDiscount } from '../reportHelpers.js';
+import { invoiceLineCogs, invoiceLineNetRevenue } from '../reportHelpers.js';
 import { resolveLineDiscount, sumLineDiscounts } from '../lineDiscount.js';
 import {
   resolveUnitsPerPack,
-  isLooseCapableProduct,
   saleQtyToTablets,
-  productTabletsAvailable,
   pickSaleUnit,
 } from '../looseStock.js';
-import { isExpiredProduct, expiryBlockMessage, expiryMissingBlockMessage, isMissingExpiry } from '../expiry.js';
 import { attemptManagerPin } from '../managerPin.js';
 import { invoiceAuditMeta, linesAuditMeta } from '../auditMeta.js';
-import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { createSalesRepository } from '../repositories/salesRepository.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
 import { createInvoiceMapper } from '../mappers/invoiceMapper.js';
+import { mapProduct } from '../mappers/productMapper.js';
 
 export function registerInvoiceRoutes(app, {
   attachUser,
@@ -39,12 +36,12 @@ export function registerInvoiceRoutes(app, {
   productsRepository,
   stockService,
   customerCredit,
+  customersRepository,
   writeAudit,
   getTemplateConfig,
   getShopTimezone,
   isBusinessDateClosed,
   toDateKeyInTz,
-  prisma,
 }) {
   const mapInvoice = createInvoiceMapper(authRepository);
 
