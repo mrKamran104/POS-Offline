@@ -175,7 +175,7 @@ export default function AuditReport() {
       logoUrl: chrome.logoUrl,
       printedAt: chrome.printedAt,
       period: formatReportPeriod(from, to),
-      promo: getReceiptPromoLine(shopType),
+      promo: getReceiptPromoLine(shopType, 'report'),
       timezone,
       filters: reportAppliedFiltersLine([
         { label: 'Entity', on: entity },

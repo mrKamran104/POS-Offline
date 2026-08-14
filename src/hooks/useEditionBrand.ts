@@ -25,13 +25,15 @@ export function useEditionBrand(): EditionBrand & { edition: EditionId } {
     const shop = shopBrand.shop;
     if (!shop?.name) return { ...brand, edition };
     const tagline = shop.tagline || brand.tagline;
+    const short = shop.shortName || shop.name;
+    const shortTag = shop.shortTagline || tagline;
     return {
       ...brand,
       edition,
       name: shop.name,
-      shortName: shop.name,
+      shortName: short,
       tagline,
-      windowTitle: `${shop.name} | ${tagline}`,
+      windowTitle: `${short} | ${shortTag}`,
     };
   }, [info?.shopType, info?.shopTypeMode, shopBrand.shop]);
 }

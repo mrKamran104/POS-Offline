@@ -4,7 +4,7 @@ import { PageShell, PageScroll } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { DEVELOPER, PAYILO_LOGO, SOFTWARE_FEATURES, SOFTWARE_HIGHLIGHTS } from '@/lib/aboutMeta';
 import { useEditionBrand } from '@/hooks/useEditionBrand';
-import { useShopBrand } from '@/contexts/ShopBrandContext';
+import { getEditionBrand } from '@/lib/branding';
 import {
   ShoppingCart,
   Package,
@@ -40,9 +40,9 @@ function Panel({
 }
 
 export default function About() {
-  const brand = useEditionBrand();
-  const shopBrand = useShopBrand();
-  const logoSrc = shopBrand.iconDataUrl || PAYILO_LOGO;
+  const { edition } = useEditionBrand();
+  const brand = getEditionBrand(edition);
+  const logoSrc = PAYILO_LOGO;
 
   return (
     <div className="relative min-h-0 flex-1 flex flex-col pb-14">

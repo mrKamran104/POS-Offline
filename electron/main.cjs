@@ -428,9 +428,9 @@ async function createWindow() {
 
   void shopBrand.loadShopBrand(getUserDataDir()).then((brand) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    const name = brand?.shop?.name;
+    const name = brand?.shop?.shortName || brand?.shop?.name;
     if (name) {
-      const tagline = brand.shop.tagline || '';
+      const tagline = brand.shop.shortTagline || brand.shop.tagline || '';
       mainWindow.setTitle(tagline ? `${name} | ${tagline}` : name);
     }
   });

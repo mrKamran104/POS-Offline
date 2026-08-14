@@ -338,7 +338,7 @@ export function renderThermalReceiptHtml(
     lines.push(`<div class="thank">${multilineHtml(settings.footerText.trim())}</div>`);
   }
 
-  lines.push(`<div class="branding">${escapeHtml(getReceiptPromoLine(tpl.shopType))}</div>`);
+  lines.push(`<div class="branding">${escapeHtml(getReceiptPromoLine(tpl.shopType, 'thermal'))}</div>`);
 
   const fileTitle = buildPrintFileTitle(PRINT_FILE_STEMS.saleReceipt, {
     id: invoice.invoiceNumber,

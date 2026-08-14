@@ -1,11 +1,14 @@
 export type LockedShopFields = {
   name: string;
+  shortName: string;
   tagline: string;
+  shortTagline: string;
   phone: string;
   email: string;
   address: string;
-  /** Receipt / A4 / report page footer (empty = no Payilo line). */
-  promo: string;
+  promoThermal: string;
+  promoA4: string;
+  promoReport: string;
 };
 
 export type ShopBrandState = {
@@ -30,4 +33,14 @@ export function getCachedShopBrand(): ShopBrandState {
 
 export function setCachedShopBrand(next: ShopBrandState | null | undefined) {
   cached = next && typeof next === 'object' ? next : EMPTY_SHOP_BRAND;
+}
+
+/** JWT locks a field only when that value is non-empty. Omit or blank in JSON → editable in the app. `name` is always locked when branding is valid. */
+export function isLockedShopField(
+  shop: LockedShopFields | null | undefined,
+  key: keyof LockedShopFields
+): boolean {
+  if (!shop?.name) return false;
+  if (key === 'name') return true;
+  return Boolean(String(shop[key] || '').trim());
 }

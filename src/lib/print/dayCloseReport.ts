@@ -425,7 +425,7 @@ export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
         }.
         Mixed bill gross is info only. Printed ${escapeHtml(new Date().toLocaleString())}.
       </p>
-      ${a4FooterPromoMetaHtml()}
+      ${a4FooterPromoMetaHtml(undefined, 'report')}
     </div>
   `;
 

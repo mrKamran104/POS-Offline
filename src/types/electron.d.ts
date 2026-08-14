@@ -83,11 +83,15 @@ export interface ElectronAPI {
     locked: boolean;
     shop: {
       name: string;
+      shortName: string;
       tagline: string;
+      shortTagline: string;
       phone: string;
       email: string;
-      promo: string;
       address: string;
+      promoThermal: string;
+      promoA4: string;
+      promoReport: string;
     } | null;
     iconDataUrl: string | null;
     error: string | null;

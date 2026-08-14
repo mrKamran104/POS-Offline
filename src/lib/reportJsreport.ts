@@ -101,7 +101,7 @@ export function buildReportPayload(opts: SimpleA4TableOpts): JsreportTablePayloa
     shopPhone: opts.shopPhone,
     shopEmail: opts.shopEmail,
     logoUrl: opts.logoUrl,
-    promo: getReceiptPromoLine(opts.edition),
+    promo: getReceiptPromoLine(opts.edition, 'report'),
     printedAt: opts.printedAt === false || opts.printedAt == null ? undefined : opts.printedAt,
     tableTitle: opts.tableTitle,
     footerNote: opts.footerNote,

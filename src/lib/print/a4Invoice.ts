@@ -289,7 +289,7 @@ export function renderA4InvoiceHtml(
           ? `<div class="footer">${multilineHtml(settings.footerText.trim())}</div>`
           : ''
       }
-      <div class="branding">${escapeHtml(getReceiptPromoLine(tpl.shopType))}</div>
+      <div class="branding">${escapeHtml(getReceiptPromoLine(tpl.shopType, 'a4'))}</div>
     </div>
   `;
 

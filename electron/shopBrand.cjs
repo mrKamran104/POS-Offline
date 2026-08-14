@@ -27,15 +27,20 @@ function clamp(value, max) {
 
 function normalizeShop(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const name = clamp(raw.name, 48);
+  const name = clamp(raw.name, 80);
   if (!name) return null;
+  const legacyPromo = typeof raw.promo === 'string' ? clamp(raw.promo, 80) : '';
   return {
     name,
+    shortName: clamp(raw.shortName, 24),
     tagline: clamp(raw.tagline, 80),
+    shortTagline: clamp(raw.shortTagline, 40),
     phone: clamp(raw.phone, 30),
     email: clamp(raw.email, 60),
     address: clamp(raw.address, 120),
-    promo: typeof raw.promo === 'string' ? String(raw.promo).trim().slice(0, 80) : '',
+    promoThermal: clamp(raw.promoThermal, 80) || legacyPromo,
+    promoA4: clamp(raw.promoA4, 80) || legacyPromo,
+    promoReport: clamp(raw.promoReport, 80) || legacyPromo,
   };
 }
 

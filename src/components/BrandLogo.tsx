@@ -60,8 +60,8 @@ export function BrandHeader({
 }: BrandHeaderProps) {
   const shop = useShopBrand();
   const brand = getEditionBrand(edition ?? resolveBuildEdition());
-  const title = shop.shop?.name || brand.name;
-  const tagline = shop.shop?.tagline || brand.tagline;
+  const title = shop.shop?.shortName || shop.shop?.name || brand.name;
+  const tagline = shop.shop?.shortTagline || shop.shop?.tagline || brand.tagline;
 
   if (layout === 'wordmark') {
     return (

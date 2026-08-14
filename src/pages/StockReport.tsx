@@ -1069,7 +1069,7 @@ export default function StockReport() {
       shopPhone: reportBase.shopPhone,
       shopEmail: reportBase.shopEmail,
       logoUrl: reportBase.logoUrl,
-      promo: getReceiptPromoLine(reportBase.edition),
+      promo: getReceiptPromoLine(reportBase.edition, 'report'),
       printedAt: reportBase.printedAt,
       timezone,
       kpis: [

@@ -39,8 +39,41 @@ function readPrivateKeyPem() {
   return fs.readFileSync(resolved, 'utf8');
 }
 
+const SHOP_LIMITS = {
+  name: 80,
+  shortName: 24,
+  tagline: 80,
+  shortTagline: 40,
+  phone: 30,
+  email: 60,
+  address: 120,
+  promoThermal: 80,
+  promoA4: 80,
+  promoReport: 80,
+};
+
 function clamp(value, max) {
   return String(value || '').trim().slice(0, max);
+}
+
+function clampField(spec, key) {
+  const max = SHOP_LIMITS[key];
+  const raw = String(spec[key] || '').trim();
+  if (raw.length > max) {
+    console.warn(`${key}: ${raw.length} chars → truncated to ${max}`);
+  } else {
+    console.log(`${key}: ${raw.length} / ${max}`);
+  }
+  return raw.slice(0, max);
+}
+
+/** Missing or blank optional keys are left out of the JWT so the shop can edit them in the app. */
+function optionalField(spec, key) {
+  if (!Object.prototype.hasOwnProperty.call(spec, key) || !String(spec[key] || '').trim()) {
+    console.log(`${key}: omitted (editable in app)`);
+    return undefined;
+  }
+  return clampField(spec, key);
 }
 
 async function prepareIcon(iconPath, baseDir) {
@@ -83,14 +116,16 @@ if (!fs.existsSync(inputPath)) {
 }
 
 const spec = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
-const shop = {
-  name: clamp(spec.name, 48),
-  tagline: clamp(spec.tagline, 80),
-  phone: clamp(spec.phone, 30),
-  email: clamp(spec.email, 60),
-  address: clamp(spec.address, 120),
-  promo: clamp(spec.promo, 80),
-};
+const shop = { name: clampField(spec, 'name') };
+for (const key of Object.keys(SHOP_LIMITS)) {
+  if (key === 'name') continue;
+  const value = optionalField(spec, key);
+  if (value) shop[key] = value;
+}
+if (!shop.promoThermal && !shop.promoA4 && !shop.promoReport && spec.promo) {
+  const legacy = clamp(spec.promo, 80);
+  shop.promoThermal = shop.promoA4 = shop.promoReport = legacy;
+}
 if (!shop.name) {
   console.error('JSON must include "name"');
   process.exit(1);

@@ -111,10 +111,19 @@ export function getEditionReceiptLine(edition?: unknown): string {
   return getEditionBrand(edition).receiptLine;
 }
 
-/** Report / thermal / A4 footer: locked `shop.promo`, else Payilo line. */
-export function getReceiptPromoLine(edition?: unknown): string {
+export type PrintPromoKind = 'thermal' | 'a4' | 'report';
+
+/** Locked shop footer for that surface; empty hides Payilo. No lock → Payilo line. */
+export function getReceiptPromoLine(
+  edition?: unknown,
+  kind: PrintPromoKind = 'report'
+): string {
   const shop = getCachedShopBrand()?.shop;
-  if (shop?.name) return shop.promo || '';
+  if (shop?.name) {
+    if (kind === 'thermal') return shop.promoThermal || '';
+    if (kind === 'a4') return shop.promoA4 || '';
+    return shop.promoReport || '';
+  }
   return getEditionReceiptLine(edition);
 }
 

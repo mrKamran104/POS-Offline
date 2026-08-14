@@ -49,6 +49,7 @@ import { PrintPreviewFrame } from '@/components/PrintPreviewFrame';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopBrand } from '@/contexts/ShopBrandContext';
+import { isLockedShopField } from '@/lib/shopBrand';
 import { cn } from '@/lib/utils';
 import { type ShopType } from '@/lib/shopType';
 
@@ -211,7 +212,12 @@ export default function TemplatesPage() {
     refetch: refetchAbout,
   } = useAboutSettings();
   const shopBrand = useShopBrand();
-  const brandLocked = Boolean(shopBrand.locked && shopBrand.shop?.name);
+  const shop = shopBrand.shop;
+  const brandLocked = Boolean(shopBrand.locked && shop?.name);
+  const nameLocked = isLockedShopField(shop, 'name');
+  const phoneLocked = isLockedShopField(shop, 'phone');
+  const emailLocked = isLockedShopField(shop, 'email');
+  const addressLocked = isLockedShopField(shop, 'address');
 
   const [companyForm, setCompanyForm] = useState({
     companyName: '',
@@ -272,19 +278,29 @@ export default function TemplatesPage() {
 
   const isDirty = useMemo(() => {
     if (!savedSnapshot) return false;
-    const companyDirty = brandLocked
-      ? companyForm.footerText !== savedSnapshot.company.footerText
-      : companyForm.companyName !== savedSnapshot.company.companyName ||
-        companyForm.address !== savedSnapshot.company.address ||
-        companyForm.phone !== savedSnapshot.company.phone ||
-        companyForm.email !== savedSnapshot.company.email ||
-        companyForm.footerText !== savedSnapshot.company.footerText;
+    const companyDirty =
+      (!nameLocked && companyForm.companyName !== savedSnapshot.company.companyName) ||
+      (!addressLocked && companyForm.address !== savedSnapshot.company.address) ||
+      (!phoneLocked && companyForm.phone !== savedSnapshot.company.phone) ||
+      (!emailLocked && companyForm.email !== savedSnapshot.company.email) ||
+      companyForm.footerText !== savedSnapshot.company.footerText;
     return (
       companyDirty ||
       JSON.stringify(templateForm) !== JSON.stringify(savedSnapshot.template) ||
       (brandLocked && shopBrand.iconDataUrl ? false : logoDirty)
     );
-  }, [savedSnapshot, companyForm, templateForm, logoDirty, brandLocked, shopBrand.iconDataUrl]);
+  }, [
+    savedSnapshot,
+    companyForm,
+    templateForm,
+    logoDirty,
+    brandLocked,
+    shopBrand.iconDataUrl,
+    nameLocked,
+    addressLocked,
+    phoneLocked,
+    emailLocked,
+  ]);
 
   const syncFormFromServer = useCallback(() => {
     const shop = shopBrand.shop;
@@ -475,18 +491,13 @@ export default function TemplatesPage() {
       const savedLogo = savedSnapshot?.logoUrl || '';
       const savedIsUpload = isUploadedLogoRef(savedLogo);
 
-      const shop = shopBrand.shop;
-      const companyPayload = clampCompanyFields(
-        brandLocked && shop
-          ? {
-              ...companyForm,
-              companyName: shop.name,
-              address: shop.address,
-              phone: shop.phone,
-              email: shop.email,
-            }
-          : companyForm
-      );
+      const companyPayload = clampCompanyFields({
+        ...companyForm,
+        ...(nameLocked && shop ? { companyName: shop.name } : {}),
+        ...(addressLocked && shop ? { address: shop.address } : {}),
+        ...(phoneLocked && shop ? { phone: shop.phone } : {}),
+        ...(emailLocked && shop ? { email: shop.email } : {}),
+      });
 
       if (aboutSettings.id && logoDirty && !(brandLocked && shopBrand.iconDataUrl)) {
         if (logoPendingDataUrl) {
@@ -631,7 +642,7 @@ export default function TemplatesPage() {
               title="Shop details"
               description={
                 brandLocked
-                  ? 'Shop name, contact and logo are locked by branding.jwt. Footer and receipt layout can still be edited.'
+                  ? 'Fields present in branding.jwt are locked. Delete a field from the JSON (e.g. email) to let the shop edit it here. Footer and receipt layout can always be edited.'
                   : 'Name, contact and logo print on every bill.'
               }
             >
@@ -643,7 +654,7 @@ export default function TemplatesPage() {
                 >
                   <Input
                     value={companyForm.companyName}
-                    disabled={brandLocked}
+                    disabled={nameLocked}
                     onChange={(e) =>
                       setCompanyForm((prev) => ({
                         ...prev,
@@ -657,7 +668,7 @@ export default function TemplatesPage() {
                 <SetupField label="Phone" {...getTextCountProps('phone', companyForm.phone.length)}>
                   <Input
                     value={companyForm.phone}
-                    disabled={brandLocked}
+                    disabled={phoneLocked}
                     onChange={(e) =>
                       setCompanyForm((prev) => ({
                         ...prev,
@@ -673,7 +684,7 @@ export default function TemplatesPage() {
                   <Input
                     type="email"
                     value={companyForm.email}
-                    disabled={brandLocked}
+                    disabled={emailLocked}
                     onChange={(e) =>
                       setCompanyForm((prev) => ({
                         ...prev,
@@ -692,7 +703,7 @@ export default function TemplatesPage() {
                   <Textarea
                     rows={2}
                     value={companyForm.address}
-                    disabled={brandLocked}
+                    disabled={addressLocked}
                     onChange={(e) =>
                       setCompanyForm((prev) => ({
                         ...prev,
