@@ -4,7 +4,20 @@
 import { moveCursor, moveCursorToLocator } from './promo-recorder.mjs';
 
 export async function go(page, ctx, route, waitMs = 1200) {
-  await page.goto(`${ctx.uiBase}${route}`, { waitUntil: 'networkidle', timeout: 90000 });
+  const target = `${ctx.uiBase}${route}`;
+  let already = false;
+  try {
+    const cur = new URL(page.url());
+    const dest = new URL(target);
+    already =
+      cur.origin === dest.origin &&
+      cur.pathname.replace(/\/$/, '') === dest.pathname.replace(/\/$/, '');
+  } catch {
+    already = false;
+  }
+  if (!already) {
+    await page.goto(target, { waitUntil: 'networkidle', timeout: 90000 });
+  }
   await moveCursor(ctx, page, ctx.cursor.x + 40, ctx.cursor.y + 22, 14);
   await ctx.sleep(Math.min(waitMs, 550));
   await moveCursor(ctx, page, ctx.cursor.x - 18, ctx.cursor.y + 12, 10);

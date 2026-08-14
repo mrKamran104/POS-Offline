@@ -622,7 +622,7 @@ function retailInvoiceAndPosAndProducts() {
     bullet('Sales — POS, Sales, Day Close'),
     bullet('Masters — Customers, Suppliers, Purchases, Products, Quotations, Stock Adjust'),
     bullet('Reports — Sales, Stock, Purchase, Profit, Audit'),
-    bullet('System — Expenses, Users, Settings, About'),
+    bullet('System — Expenses, Users, Settings, Invoice Setup, About'),
     tip('Some menus hide if turned off in Settings or blocked for the cashier.'),
 
     pageBreak(),
@@ -722,27 +722,66 @@ function retailInvoiceAndPosAndProducts() {
     h2('Purchases'),
     numbered('Purchases → New → select supplier → add items at cost → Save.'),
     numbered('Stock increases automatically.'),
-    tip('Use purchase returns when goods go back to the supplier.'),
+    tip('Use Purchase Orders when you order stock in advance, then receive against the order. Use purchase returns when goods go back to the supplier.'),
 
+    ...invoiceSetupChapter(id, false),
+  ];
+}
+
+function invoiceSetupChapter(id, isPharmacy) {
+  return [
     pageBreak(),
     h1('Invoice Setup'),
     ...overviewBlock({
-      what: 'Invoice Setup sets shop name, logo, paper width, printer, and drawer.',
-      why: 'The receipt is your shop’s face — wrong width looks bad at the counter.',
+      what: isPharmacy
+        ? 'Invoice Setup controls pharmacy name, logo, thermal receipts, A4 invoices, and the printer.'
+        : 'Invoice Setup sets shop name, logo, thermal receipts, A4 invoices, printer, and drawer.',
+      why: isPharmacy
+        ? 'Receipts and invoices can show batch and expiry — wrong paper width cuts them off.'
+        : 'The receipt is your shop’s face — wrong width looks bad at the counter.',
       when: 'Before first live sale, and after changing printer or branding.',
     }),
-    p('Settings → Invoice Setup.'),
+    p(
+      'Open Invoice Setup from Settings. Two tabs: Receipt and A4 Invoice. Table reports print from each report screen, not from this page.'
+    ),
     ...screenshot(`${id}/invoice-setup.png`, 'Figure — Invoice Setup'),
-    h2('What to set'),
-    bullet('Shop name, address, phone, logo, footer text'),
-    bullet('Paper width: 80mm (most shops) or 58mm — must match your roll'),
-    bullet('Test print after every change'),
+    h2('Letterhead'),
+    bullet('Shop name, address, phone, email, and logo'),
+    bullet('One footer for both thermal receipts and A4 invoices'),
+    h2('Receipt (thermal)'),
+    bullet(
+      isPharmacy
+        ? 'Paper width: 80mm recommended (batch lines need space); 58mm also works'
+        : 'Paper width: 80mm (most shops) or 58mm — must match your roll'
+    ),
+    bullet(
+      'Show on receipt: Logo, Address, Phone, Email, Customer name, Cashier / salesman, Payment details, Batch & expiry'
+    ),
+    bullet('Preview updates as you type — test print before go-live'),
+    h2('A4 Invoice'),
+    bullet('Document title (default SALE INVOICE)'),
+    bullet(
+      'Show on invoice: Logo, Address, Phone, Email, Customer name, Salesman, Payment details, Batch & expiry'
+    ),
+    bullet('Print A4 invoices from Sales — same branding as the receipt'),
+    h2('Printer (desktop)'),
+    bullet('Select the Windows thermal printer'),
     bullet('Cash drawer: enable open-on-sale if wired to the printer kick port'),
     warn('Wrong paper width cuts text or leaves huge empty margins.'),
     h2('Hardware quick check'),
     numbered('Windows printer driver → Windows test page OK.'),
     numbered('Select that printer in Invoice Setup → test receipt.'),
-    numbered('Scanner should type into Notepad + Enter, then use in POS search.'),
+    numbered(
+      isPharmacy
+        ? 'Test print — confirm batch and expiry are fully visible.'
+        : 'Scanner should type into Notepad + Enter, then use in POS search.'
+    ),
+    ...(isPharmacy
+      ? [
+          numbered('Scanner: keyboard-wedge into POS search.'),
+          numbered('Cash drawer on printer kick port; enable open-on-sale if available.'),
+        ]
+      : []),
   ];
 }
 
@@ -767,7 +806,7 @@ function pharmacyInvoiceAndPosAndProducts() {
         ['2', 'Test receipt shows batch & expiry', 'Invoice Setup'],
         ['3', 'Set Manager PIN', 'Settings'],
         ['4', 'Add medicines with batch + expiry', 'Products'],
-        ['5', 'Test Strip and Tab sale', 'POS'],
+        ['5', 'Test Pack and Loose sale', 'POS'],
         ['6', 'Test Ctrl+G generic search', 'POS'],
         ['7', 'Add cashiers if needed', 'Users'],
       ],
@@ -780,12 +819,12 @@ function pharmacyInvoiceAndPosAndProducts() {
     bullet('Sales — POS, Sales, Day Close'),
     bullet('Masters — Products, Stock Adjust, Quotations (+ Customers / Suppliers / Purchases if enabled)'),
     bullet('Reports — Sales, Stock, Purchase, Profit, Audit'),
-    bullet('System — Expenses, Users, Settings, About'),
+    bullet('System — Expenses, Users, Settings, Invoice Setup, About'),
 
     pageBreak(),
     h1('POS — Pharmacy Sale'),
     ...overviewBlock({
-      what: 'POS bills medicines with batch, expiry, and Strip/Tab units.',
+      what: 'POS bills medicines with batch, expiry, and Pack / Loose units.',
       why: 'Almost every sale is recorded here — correct batch and unit keep stock honest.',
       when: 'Every customer sale during shop hours.',
     }),
@@ -793,20 +832,20 @@ function pharmacyInvoiceAndPosAndProducts() {
     h2('Make a sale'),
     numbered('F2 → scan or type brand → Enter.'),
     numbered('Pick batch / expiry if more than one exists.'),
-    numbered('Choose Strip or Tab → set quantity.'),
+    numbered('Choose Pack or Loose → set quantity.'),
     numbered('Choose payment → for Cash enter amount received.'),
     numbered('F9 Save Bill → confirm. Receipt shows batch and expiry.'),
 
-    h2('Strip vs Tab'),
+    h2('Pack vs Loose'),
     dataTable(
       ['Unit', 'Meaning'],
       [
-        ['Strip', 'Whole strip (set tablets-per-strip on the product)'],
-        ['Tab', 'Single tablet — price scales from strip price'],
+        ['Pack', 'Full sealed pack (set pieces per pack on the product)'],
+        ['Loose', 'Open pieces — price scales from pack price'],
       ],
       [0.22, 0.78]
     ),
-    tip('Example: strip of 10 at Rs 100 → one Tab = Rs 10.'),
+    tip('Example: pack of 10 at Rs 100 → one Loose piece = Rs 10.'),
 
     h2('Search & expiry'),
     bullet('Brand — type or scan in search'),
@@ -855,8 +894,8 @@ function pharmacyInvoiceAndPosAndProducts() {
         ['Name', 'Brand on receipt'],
         ['Generic name', 'Salt — used with Ctrl+G'],
         ['SKU / barcode', 'Codes and scanner'],
-        ['Tablets per strip', 'Needed for Strip/Tab sales'],
-        ['Selling / cost price', 'Usually per strip'],
+        ['Pieces per pack', 'Needed for Pack / Loose sales'],
+        ['Selling / cost price', 'Usually per pack'],
         ['Batch + Expiry', 'Required with stock'],
         ['Stock', 'Opening quantity'],
       ],
@@ -880,21 +919,7 @@ function pharmacyInvoiceAndPosAndProducts() {
     bullet('Suppliers — distributor list + payables'),
     bullet('Purchases — stock-in with batch/expiry → stock increases on save'),
 
-    pageBreak(),
-    h1('Invoice Setup'),
-    ...overviewBlock({
-      what: 'Invoice Setup controls pharmacy name, logo, paper width, and printer.',
-      why: 'Receipts always show batch and expiry — wrong width cuts them off.',
-      when: 'Day one, and when you change printer or logo.',
-    }),
-    p('Settings → Invoice Setup. Test with a real medicine before go-live.'),
-    ...screenshot(`${id}/invoice-setup.png`, 'Figure — Invoice Setup'),
-    bullet('80mm paper recommended (batch lines need space); 58mm also works'),
-    bullet('Company name, address, phone, logo, footer'),
-    bullet('Test print — confirm batch and expiry are fully visible'),
-    numbered('Windows printer OK → select it in Invoice Setup → test receipt.'),
-    numbered('Scanner: keyboard type into POS search.'),
-    numbered('Cash drawer on printer kick port; enable open-on-sale if available.'),
+    ...invoiceSetupChapter(id, true),
   ];
 }
 
@@ -912,7 +937,7 @@ function counterCardChapter(isPharmacy) {
       ? [
           numbered('Search / scan medicine → Enter.'),
           numbered('Pick batch / expiry if asked.'),
-          numbered('Choose Strip or Tab → set quantity.'),
+          numbered('Choose Pack or Loose → set quantity.'),
           numbered('Payment → F9 Save → give receipt.'),
         ]
       : [

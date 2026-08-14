@@ -112,11 +112,26 @@ export async function captureFrameWithCursor(page, ctx, framesDir, index) {
   await page.screenshot({ path: file, fullPage: false, type: 'png' });
 }
 
+async function waitForPaintedPage(page) {
+  try {
+    await page.waitForFunction(
+      () =>
+        location.href !== 'about:blank' &&
+        document.body &&
+        document.body.childElementCount > 0,
+      { timeout: 20000 }
+    );
+  } catch {
+    // Still capture — better a late blank than a hung recorder.
+  }
+}
+
 /**
  * Capture at PROMO_FPS while action runs; pad to durationSec if narration is longer.
  */
 export async function recordScene(page, ctx, durationSec, actionFn, framesDir) {
   fs.mkdirSync(framesDir, { recursive: true });
+  await waitForPaintedPage(page);
 
   const frameInterval = 1000 / PROMO_FPS;
   const totalFrames = Math.max(1, Math.ceil(durationSec * PROMO_FPS));

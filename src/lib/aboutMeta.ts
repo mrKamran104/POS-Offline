@@ -34,7 +34,7 @@ export const SOFTWARE_FEATURES = [
   {
     title: 'Sales & checkout',
     description:
-      'Barcode-assisted invoicing, retail and wholesale pricing, held bills, and receipt printing after sale.',
+      'Barcode-assisted invoicing, retail and wholesale pricing, held bills, and thermal / A4 printing after sale.',
   },
   {
     title: 'Inventory management',
@@ -59,6 +59,6 @@ export const SOFTWARE_FEATURES = [
   {
     title: 'Desktop operations',
     description:
-      'Windows desktop installation, print templates, and licensed distribution.',
+      'Windows desktop installation, Invoice Setup (thermal + A4), and licensed distribution.',
   },
 ] as const;

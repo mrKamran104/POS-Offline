@@ -30,8 +30,8 @@ Optional: second display, UPS, USB hub.
 
 ## Payilo Pharmacy (extra)
 
-- Receipts include batch & expiry — use reliable 80mm printer
-- **Strip / Tab** toggle on POS — scanner works as usual
+- Receipts include batch & expiry — use a reliable **80mm** printer
+- **Pack / Loose** toggle on POS — scanner works as usual
 - Set **Manager PIN** in Settings before go-live
 - Expired stock blocked at POS unless PIN override
 

@@ -368,6 +368,11 @@ async function main() {
   };
   initPromoCursor(ctx, VIEWPORT_W / 2, VIEWPORT_H / 2);
 
+  console.log('Opening login screen…');
+  await page.goto(`${env.uiBase}/auth`, { waitUntil: 'networkidle', timeout: 90000 });
+  await page.locator('#email').first().waitFor({ state: 'visible', timeout: 20000 });
+  await sleep(400);
+
   try {
     const segments = [];
 

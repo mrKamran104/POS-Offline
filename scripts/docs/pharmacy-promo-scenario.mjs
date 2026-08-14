@@ -12,7 +12,7 @@ const T_EN = {
   intro:
     'Payilo Pharmacy — offline desktop billing for medical stores, with batch and expiry on every receipt.',
   products:
-    'Add medicines in Products — brand, generic name, tablets per strip, batch, and expiry date.',
+    'Add medicines in Products — brand, generic name, pieces per pack, batch, and expiry date.',
   pos: 'Open POS at the counter. Search by brand name or scan a barcode.',
   'pos-sale':
     'Type a medicine name — for example Panadol — and press Enter. It joins the bill with the correct batch.',
@@ -26,7 +26,7 @@ const T_EN = {
     'Stock Report shows quantity, batch, expiry, and low-stock status together.',
   'sales-report': 'Sales Report gives day-wise totals, top items, and a full bill list.',
   'invoice-setup':
-    'Invoice Setup controls your shop name, logo, and thermal receipt layout.',
+    'Invoice Setup controls shop name, logo, footer, thermal receipts, and A4 invoices.',
   settings: 'Settings turns modules on or off and manages tax, PIN, and license check-in.',
   expenses: 'Record rent, salary, and running costs in Expenses.',
   about: 'Payilo Pharmacy — install once, bill every day. Visit payilo dot vercel dot app.',
@@ -36,7 +36,7 @@ const T_UR_ROMAN = {
   intro:
     'Payilo Pharmacy — medical store ke liye offline desktop billing. Har bill par batch aur expiry ke saath.',
   products:
-    'Products screen par medicines add karein — brand, generic, tablets per strip, batch aur expiry ke saath.',
+    'Products screen par medicines add karein — brand, generic, pieces per pack, batch aur expiry ke saath.',
   pos: 'Counter par POS kholen. Brand name se search karein ya barcode scan karein.',
   'pos-sale':
     'Medicine ka naam likhein — jaise Panadol — aur Enter dabayein. Item batch ke saath bill mein add ho jata hai.',
@@ -50,7 +50,7 @@ const T_UR_ROMAN = {
     'Stock Report par quantity, batch, expiry aur low stock alerts dekhein.',
   'sales-report': 'Sales Report se din, top items aur bill list dekh sakte hain.',
   'invoice-setup':
-    'Invoice Setup par shop name, logo aur thermal receipt layout set karein.',
+    'Invoice Setup par shop name, logo, footer, thermal receipt aur A4 invoice set karein.',
   settings:
     'Settings se modules, tax, Manager PIN aur license check-in manage karein.',
   expenses: 'Expenses mein rent, salary aur shop ke kharch record karein.',
@@ -62,7 +62,7 @@ const T_UR_SCRIPT = {
   intro:
     'پےیلو فارمیسی — میڈیکل اسٹور کے لیے آف لائن ڈیسک ٹاپ بلنگ۔ ہر بل پر بیچ نمبر اور ایکسپائری کے ساتھ۔',
   products:
-    'پروڈکٹس میں دوائیں شامل کریں — برانڈ، جنریک نام، سٹریپ میں ٹیبلٹس، بیچ اور ایکسپائری۔',
+    'پروڈکٹس میں دوائیں شامل کریں — برانڈ، جنریک نام، پیک میں پیسز، بیچ اور ایکسپائری۔',
   pos: 'کاؤنٹر پر POS کھولیں۔ برانڈ نام سے تلاش کریں یا بارکوڈ اسکین کریں۔',
   'pos-sale':
     'دوا کا نام لکھیں — جیسے Panadol — اور Enter دبائیں۔ آئٹم صحیح بیچ کے ساتھ بل میں شامل ہو جاتا ہے۔',
@@ -76,7 +76,7 @@ const T_UR_SCRIPT = {
     'اسٹاک رپورٹ میں مقدار، بیچ، ایکسپائری اور کم اسٹاک کی اطلاع دیکھیں۔',
   'sales-report': 'سیلز رپورٹ سے روزانہ کل، ٹاپ آئٹمز اور بل کی فہرست دیکھیں۔',
   'invoice-setup':
-    'انوائس سیٹ اپ میں دکان کا نام، لوگو اور تھرمل رسید کا انداز مقرر کریں۔',
+    'انوائس سیٹ اپ میں دکان کا نام، لوگو، فوٹر، تھرمل رسید اور A4 انوائس مقرر کریں۔',
   settings:
     'سیٹنگز سے ماڈیولز، ٹیکس، مینیجر PIN اور لائسنس چیک اِن منظم کریں۔',
   expenses: 'اخراجات میں rent، salary اور دکان کے خرچ ریکارڈ کریں۔',

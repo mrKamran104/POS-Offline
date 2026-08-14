@@ -22,7 +22,7 @@ const T_EN = {
   'stock-report': 'Stock Report shows quantities and low-stock items.',
   'sales-report': 'Sales Report gives day-wise totals, top items, and a bill list.',
   'invoice-setup':
-    'Invoice Setup controls your shop name, logo, and thermal receipt layout.',
+    'Invoice Setup controls shop name, logo, footer, thermal receipts, and A4 invoices.',
   settings: 'Settings turns modules on or off and manages tax and license check-in.',
   expenses: 'Record rent, salary, and running costs in Expenses.',
   about: 'Payilo Retail — install once, bill every day. Visit payilo dot vercel dot app.',
@@ -44,7 +44,7 @@ const T_UR_ROMAN = {
   'stock-report': 'Stock Report par quantity aur low-stock items dekhein.',
   'sales-report': 'Sales Report se din, top items aur bill list dekh sakte hain.',
   'invoice-setup':
-    'Invoice Setup par shop name, logo aur thermal receipt layout set karein.',
+    'Invoice Setup par shop name, logo, footer, thermal receipt aur A4 invoice set karein.',
   settings: 'Settings se modules, tax aur license check-in manage karein.',
   expenses: 'Expenses mein rent, salary aur shop ke kharch record karein.',
   about:
@@ -67,7 +67,7 @@ const T_UR_SCRIPT = {
   'stock-report': 'اسٹاک رپورٹ میں مقدار اور کم اسٹاک والے آئٹمز دیکھیں۔',
   'sales-report': 'سیلز رپورٹ سے روزانہ کل، ٹاپ آئٹمز اور بل کی فہرست دیکھیں۔',
   'invoice-setup':
-    'انوائس سیٹ اپ میں دکان کا نام، لوگو اور تھرمل رسید کا انداز مقرر کریں۔',
+    'انوائس سیٹ اپ میں دکان کا نام، لوگو، فوٹر، تھرمل رسید اور A4 انوائس مقرر کریں۔',
   settings: 'سیٹنگز سے ماڈیولز، ٹیکس اور لائسنس چیک اِن منظم کریں۔',
   expenses: 'اخراجات میں rent، salary اور دکان کے خرچ ریکارڈ کریں۔',
   about:

@@ -52,17 +52,17 @@ npm run dev
 
 ## Features (product)
 
-- **POS** — barcode search, retail/wholesale, held bills (F6), customer on bill (F7), **Save Bill (F9)**, reprint (F10), duplicate (Ctrl+D)
-- **Pharmacy** — strip/tab stock, batch & expiry, FEFO batch pick, manager PIN override on expired stock
+- **POS** — barcode search, retail/wholesale, held bills (F6), customer on bill (F7), **Save Bill (F9)**, reprint (F10), duplicate last bill (Ctrl+D)
+- **Pharmacy** — Pack / Loose stock, batch & expiry, FEFO batch pick, manager PIN override on expired stock
 - **Products** — master, CSV import, price list, barcode labels
-- **Purchases & suppliers** — purchase register, purchase returns, supplier payments
+- **Purchases & suppliers** — purchase orders, purchase register, purchase returns, supplier payments
 - **Stock** — adjustments, physical count, expired disposal, low-stock alerts
 - **Customers & credit** — credit sales, ledger, aging
 - **Sales & returns** — invoice history, sale returns
 - **Reports** — sales, stock, purchase, item profit, P&L, **audit log** (timestamps to the second; detail panel shows field changes, sale/purchase snapshots, day-close totals)
 - **Day close** — end-of-day cash reconciliation (close/reopen recorded in audit)
 - **Expenses**, **quotations**, **users & permissions** (1 admin + up to 4 cashiers)
-- **Printing** — thermal (58/80 mm) and A4 templates via **Invoice Setup**
+- **Printing** — thermal receipts (58/80 mm) and A4 invoices via **Invoice Setup**; table reports print from each report screen
 - **Password fields** — show/hide eye toggle on login, setup, profile, users, and manager PIN
 - **Desktop only** — license activation, auto-updates, data folder in user profile
 

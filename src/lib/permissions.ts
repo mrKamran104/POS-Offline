@@ -200,7 +200,7 @@ export const PERMISSION_SECTIONS: {
       { id: 'about', label: 'About', hint: 'Software information' },
       { id: 'profile', label: 'Profile', hint: 'Own account settings' },
       { id: 'users', label: 'Users', hint: 'Admin setup · create cashiers & page access' },
-      { id: 'templates', label: 'Invoice Setup', hint: 'Receipt / invoice / report layouts (from Settings)' },
+      { id: 'templates', label: 'Invoice Setup', hint: 'Thermal receipts and A4 invoices (from Settings)' },
       { id: 'settings', label: 'Settings', hint: 'Admin setup · currency, tax, day close, stock alerts' },
     ],
   },

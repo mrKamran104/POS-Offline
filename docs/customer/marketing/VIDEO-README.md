@@ -101,7 +101,7 @@ npm run docs:video -- --only=intro,products,pos-sale,stock-report,about
 | `suppliers` | Suppliers |
 | `stock-report` | Stock report |
 | `sales-report` | Sales report |
-| `invoice-setup` | Invoice setup |
+| `invoice-setup` | Invoice Setup — Receipt + A4 Invoice |
 | `settings` | Settings |
 | `expenses` | Expenses |
 | `about` | About / outro |
@@ -133,9 +133,9 @@ Script index: [scripts/README.md](../../../scripts/README.md)
 
 Uses an **isolated temp database** (not your real shop).
 
-**Pharmacy:** batch + expiry, Panadol stock kept for POS demo, Augmentin +5 from purchase.
+**Pharmacy:** ~20 medicines (batch + expiry). Panadol kept for POS demo, Augmentin +5 from purchase, Disprin −1 sample sale. Mix includes low stock and one near-expiry item.
 
-**Retail:** Basmati Rice kept for POS demo, Cooking Oil +10 from purchase, Milk −1 sample sale.
+**Retail:** ~20 shop items. Basmati Rice kept for POS demo, Cooking Oil +10 from purchase, Milk −1 sample sale. Mix includes grocery, dairy, household, and one low-stock item.
 
 Seed is validated against the API before recording starts.
 

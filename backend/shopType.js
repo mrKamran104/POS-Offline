@@ -137,13 +137,13 @@ export function getShopTypeSeedIdentity(shopType = DEFAULT_SHOP_TYPE) {
     return {
       companyName: 'My Pharmacy',
       footerText:
-        '1. Refunds are accepted only with the original receipt, within 7 days of purchase.\n2. No returns on sugar strips, unsealed syrups, inhalers, or fridge items.\n\nThank you for trusting us with your health.',
+        '1. Refund are possible only with the receipt within 7 days.\n2. Sugar Strips, unsealed Syrup, inhalers, fridge item are not refundable.\n\nThank you for trusting us with your health.',
     };
   }
   return {
     companyName: 'My Shop',
     footerText:
-      '1. Returns are accepted only with the original receipt, within 7 days of purchase.\n2. Opened, used, or perishable goods cannot be returned.\n\nThank you for shopping with us.',
+      '1. Refund are possible only with the receipt within 7 days.\n2. Opened, used, or perishable goods cannot be returned.\n\nThank you for shopping with us.',
   };
 }
 
@@ -164,8 +164,14 @@ export function getShopTypePrintSeed(shopType = DEFAULT_SHOP_TYPE) {
 
 const GENERAL_FOOTER = getShopTypeSeedIdentity('general').footerText;
 const PHARMACY_FOOTER = getShopTypeSeedIdentity('pharmacy').footerText;
-const STALE_PHARMACY_FOOTERS = ['Thank you for trusting us with your health!'];
-const STALE_GENERAL_FOOTERS = ['Thank you for your business!'];
+const STALE_PHARMACY_FOOTERS = [
+  'Thank you for trusting us with your health!',
+  '1. Refunds are accepted only with the original receipt, within 7 days of purchase.\n2. No returns on sugar strips, unsealed syrups, inhalers, or fridge items.\n\nThank you for trusting us with your health.',
+];
+const STALE_GENERAL_FOOTERS = [
+  'Thank you for your business!',
+  '1. Returns are accepted only with the original receipt, within 7 days of purchase.\n2. Opened, used, or perishable goods cannot be returned.\n\nThank you for shopping with us.',
+];
 
 /**
  * If footer is empty or still a stock default, swap to this edition's copy.

@@ -55,7 +55,7 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       max-width: 100%;
     }
     .brand-row {
-      text-align: left;
+      text-align: center;
       margin-bottom: 2px;
     }
     .brand-row.has-logo {
@@ -63,6 +63,7 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       align-items: stretch;
       justify-content: flex-start;
       gap: 6px;
+      text-align: left;
     }
     .logo-slot {
       position: relative;
@@ -80,8 +81,8 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       object-fit: contain;
       object-position: center center;
     }
-    .brand-copy { min-width: 0; text-align: left; }
-    .brand-row.has-logo .brand-copy { flex: 1; }
+    .brand-copy { min-width: 0; text-align: center; }
+    .brand-row.has-logo .brand-copy { flex: 1; text-align: left; }
     .label {
       font-size: ${small}px;
       font-weight: 700;
@@ -93,7 +94,7 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       font-size: ${small}px;
       line-height: 1.2;
       margin-bottom: 1px;
-      text-align: left;
+      text-align: inherit;
       overflow-wrap: anywhere;
       word-break: break-word;
       max-width: 100%;
