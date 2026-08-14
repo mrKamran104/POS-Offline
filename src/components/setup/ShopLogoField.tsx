@@ -9,6 +9,7 @@ type ShopLogoFieldProps = {
   onPickFile: (dataUrl: string) => void;
   onRemove: () => void;
   onFileError?: (message: string) => void;
+  disabled?: boolean;
 };
 
 export function ShopLogoField({
@@ -16,6 +17,7 @@ export function ShopLogoField({
   onPickFile,
   onRemove,
   onFileError,
+  disabled = false,
 }: ShopLogoFieldProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -41,7 +43,11 @@ export function ShopLogoField({
   return (
     <SetupField
       label="Shop logo"
-      hint={`${logoUploadHint()} — enable Logo under Show on receipt`}
+      hint={
+        disabled
+          ? 'Logo is locked by branding.jwt'
+          : `${logoUploadHint()} — enable Logo under Show on receipt`
+      }
       className="sm:col-span-2"
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -57,6 +63,7 @@ export function ShopLogoField({
           variant="outline"
           size="sm"
           className="h-9"
+          disabled={disabled}
           onClick={() => fileInputRef.current?.click()}
         >
           <Upload className="mr-1.5 h-3.5 w-3.5" />
@@ -72,6 +79,7 @@ export function ShopLogoField({
               variant="ghost"
               size="sm"
               className="h-9 text-destructive hover:text-destructive"
+              disabled={disabled}
               onClick={onRemove}
             >
               <X className="mr-1 h-3.5 w-3.5" />

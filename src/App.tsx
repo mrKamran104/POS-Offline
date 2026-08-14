@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { InvoiceSettingsProvider } from "@/hooks/useInvoiceSettings";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { LicenseProvider } from "./contexts/LicenseContext";
+import { ShopBrandProvider } from "./contexts/ShopBrandContext";
 import { LicenseGate } from "./components/LicenseGate";
 import { Layout } from "./components/Layout";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -315,6 +316,7 @@ const App = () => (
             <Toaster />
             <BrowserRouter>
               <LicenseProvider>
+                <ShopBrandProvider>
                 <BrandDocumentTitle />
                 {isDesktop ? (
                   <LicenseGate>
@@ -323,6 +325,7 @@ const App = () => (
                 ) : (
                   <AppRoutes />
                 )}
+                </ShopBrandProvider>
               </LicenseProvider>
             </BrowserRouter>
           </TooltipProvider>

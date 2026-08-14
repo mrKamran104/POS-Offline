@@ -18,6 +18,7 @@ import { DEFAULT_CURRENCY, DEFAULT_TIMEZONE } from '@/lib/shopLocale';
 import { normalizeShopType, type ShopType } from '@/lib/shopType';
 import { resolveBuildEdition } from '@/lib/branding';
 import { useEditionBrand } from '@/hooks/useEditionBrand';
+import { useShopBrand } from '@/contexts/ShopBrandContext';
 import { PRINT_FIELD_LIMITS, clampText } from '@/lib/fieldLimits';
 import { z } from 'zod';
 import { cn } from '@/lib/utils';
@@ -179,6 +180,17 @@ export default function Auth() {
   const [adminExists, setAdminExists] = useState<boolean | null>(null);
   const [showSetup, setShowSetup] = useState(false);
   const editionBrand = useEditionBrand();
+  const shopBrand = useShopBrand();
+  const brandLocked = Boolean(shopBrand.locked && shopBrand.shop?.name);
+
+  useEffect(() => {
+    const shop = shopBrand.shop;
+    if (!shop?.name) return;
+    setCompanyName(shop.name);
+    setShopPhone(shop.phone || '');
+    setShopEmail(shop.email || '');
+    setShopAddress(shop.address || '');
+  }, [shopBrand.shop]);
 
   useEffect(() => {
     let cancelled = false;
@@ -409,6 +421,7 @@ export default function Auth() {
                     type="text"
                     placeholder="e.g. Your Shop Name"
                     value={companyName}
+                    disabled={brandLocked}
                     onChange={(e) => setCompanyName(clampText('companyName', e.target.value))}
                     required
                     maxLength={PRINT_FIELD_LIMITS.companyName}
@@ -421,6 +434,7 @@ export default function Auth() {
                     type="text"
                     placeholder="Optional"
                     value={shopPhone}
+                    disabled={brandLocked}
                     onChange={(e) => setShopPhone(clampText('phone', e.target.value))}
                     maxLength={PRINT_FIELD_LIMITS.phone}
                     className="h-8 text-sm"
@@ -436,6 +450,7 @@ export default function Auth() {
                     spellCheck={false}
                     placeholder="Optional — shop@email.com"
                     value={shopEmail}
+                    disabled={brandLocked}
                     onChange={(e) => setShopEmail(clampText('email', e.target.value))}
                     maxLength={PRINT_FIELD_LIMITS.email}
                     autoComplete="off"
@@ -448,6 +463,7 @@ export default function Auth() {
                     rows={2}
                     placeholder="Optional — shop address"
                     value={shopAddress}
+                    disabled={brandLocked}
                     onChange={(e) => setShopAddress(clampText('address', e.target.value))}
                     maxLength={PRINT_FIELD_LIMITS.address}
                     className="min-h-[56px] resize-none text-sm"

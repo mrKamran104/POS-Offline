@@ -49,7 +49,7 @@ import {
 } from '@/components/stock/ExpiryLossReportPanel';
 import type { StockInsights } from '@/lib/stockInsights';
 import { cn } from '@/lib/utils';
-import { getEditionReceiptLine, getEditionShopFallback } from '@/lib/branding';
+import { getReceiptPromoLine, getEditionShopFallback } from '@/lib/branding';
 import { formatAmount } from '@/lib/shopLocale';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -1069,7 +1069,7 @@ export default function StockReport() {
       shopPhone: reportBase.shopPhone,
       shopEmail: reportBase.shopEmail,
       logoUrl: reportBase.logoUrl,
-      promo: getEditionReceiptLine(reportBase.edition),
+      promo: getReceiptPromoLine(reportBase.edition),
       printedAt: reportBase.printedAt,
       timezone,
       kpis: [

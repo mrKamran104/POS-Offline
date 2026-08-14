@@ -31,7 +31,7 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { type PrintPageOrientation } from '@/lib/print';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { cn } from '@/lib/utils';
-import { getEditionReceiptLine } from '@/lib/branding';
+import { getReceiptPromoLine } from '@/lib/branding';
 import {
   reportSnColMeta,
   reportDateTimeColMeta,
@@ -175,7 +175,7 @@ export default function AuditReport() {
       logoUrl: chrome.logoUrl,
       printedAt: chrome.printedAt,
       period: formatReportPeriod(from, to),
-      promo: getEditionReceiptLine(shopType),
+      promo: getReceiptPromoLine(shopType),
       timezone,
       filters: reportAppliedFiltersLine([
         { label: 'Entity', on: entity },

@@ -52,6 +52,7 @@ loadLicenseEnv({
 process.env.SHOP_TYPE = EDITION_ID;
 
 const license = require('./license/index.cjs');
+const shopBrand = require('./shopBrand.cjs');
 license.config.setPackaged(app.isPackaged);
 
 // Dev must match vite.config.ts proxy (3001). Ignore stray PORT=4000 from the shell —
@@ -425,6 +426,15 @@ async function createWindow() {
 
   mainWindow.loadURL(url);
 
+  void shopBrand.loadShopBrand(getUserDataDir()).then((brand) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const name = brand?.shop?.name;
+    if (name) {
+      const tagline = brand.shop.tagline || '';
+      mainWindow.setTitle(tagline ? `${name} | ${tagline}` : name);
+    }
+  });
+
   // Allow renderer window.open (print / external) — never treat as blocked.
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'allow' }));
 
@@ -611,6 +621,10 @@ ipcMain.handle('open-data-folder', async () => {
 
 ipcMain.handle('get-license-status', async () => {
   return license.getLicenseStatus(getUserDataDir());
+});
+
+ipcMain.handle('get-shop-brand', async () => {
+  return shopBrand.loadShopBrand(getUserDataDir());
 });
 
 ipcMain.handle('get-device-info', async () => {

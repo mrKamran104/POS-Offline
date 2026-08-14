@@ -1,0 +1,9 @@
+{
+  "name": "Ali Medical Store",
+  "tagline": "Your health, our care",
+  "phone": "0300-1234567",
+  "email": "shop@ali.pk",
+  "address": "Shop 12, Main Bazaar, Lahore",
+  "promo": "Ali Medical Store · 0300-1234567",
+  "icon": "./example-icon.png"
+}

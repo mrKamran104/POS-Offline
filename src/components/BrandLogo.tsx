@@ -6,6 +6,7 @@ import {
   type BrandLogoVariant,
   type EditionId,
 } from '@/lib/branding';
+import { useShopBrand } from '@/contexts/ShopBrandContext';
 
 interface BrandLogoProps {
   variant?: BrandLogoVariant;
@@ -13,6 +14,7 @@ interface BrandLogoProps {
   alt?: string;
   /** Override edition (defaults to build / env edition). */
   edition?: EditionId | string;
+  src?: string | null;
 }
 
 export function BrandLogo({
@@ -20,12 +22,15 @@ export function BrandLogo({
   className,
   alt,
   edition,
+  src,
 }: BrandLogoProps) {
+  const shop = useShopBrand();
   const brand = getEditionBrand(edition ?? resolveBuildEdition());
+  const imageSrc = src || shop.iconDataUrl || BRAND_LOGO_SRC[variant];
   return (
     <img
-      src={BRAND_LOGO_SRC[variant]}
-      alt={alt ?? brand.name}
+      src={imageSrc}
+      alt={alt ?? shop.shop?.name ?? brand.name}
       className={cn('object-contain', className)}
       decoding="async"
     />
@@ -53,7 +58,10 @@ export function BrandHeader({
   showTagline = false,
   edition,
 }: BrandHeaderProps) {
+  const shop = useShopBrand();
   const brand = getEditionBrand(edition ?? resolveBuildEdition());
+  const title = shop.shop?.name || brand.name;
+  const tagline = shop.shop?.tagline || brand.tagline;
 
   if (layout === 'wordmark') {
     return (
@@ -74,7 +82,7 @@ export function BrandHeader({
               titleClassName
             )}
           >
-            {brand.name}
+            {title}
           </p>
           {showTagline && (
             <p
@@ -83,7 +91,7 @@ export function BrandHeader({
                 taglineClassName
               )}
             >
-              {brand.tagline}
+              {tagline}
             </p>
           )}
         </div>

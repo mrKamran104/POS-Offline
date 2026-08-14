@@ -1,6 +1,6 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
-import { getEditionReceiptLine } from '@/lib/branding';
+import { getReceiptPromoLine } from '@/lib/branding';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { escapeHtml, formatPlainAmount, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
@@ -338,7 +338,7 @@ export function renderThermalReceiptHtml(
     lines.push(`<div class="thank">${multilineHtml(settings.footerText.trim())}</div>`);
   }
 
-  lines.push(`<div class="branding">${escapeHtml(getEditionReceiptLine(tpl.shopType))}</div>`);
+  lines.push(`<div class="branding">${escapeHtml(getReceiptPromoLine(tpl.shopType))}</div>`);
 
   const fileTitle = buildPrintFileTitle(PRINT_FILE_STEMS.saleReceipt, {
     id: invoice.invoiceNumber,

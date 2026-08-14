@@ -54,7 +54,8 @@ docs/customer/marketing/.video-build*/
 docs/customer/marketing/*/.video-build*/
 
 # Local ffmpeg frame dumps when reviewing a promo mp4
-.tmp-video-review/
+# Signed shop branding output (JWT + optional icon)
+shops/out/
 
 # SQLite auto-backups from schema migrations (any folder)
 **/*.backup-pre-v*

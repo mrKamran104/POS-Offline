@@ -6,6 +6,7 @@ Central map for Payilo POS docs. Keep this file updated when adding new guides o
 |----------|----------|---------|
 | Shop owner / buyer | [customer/README.md](./customer/README.md) | Word guides, PDF delivery, promo videos |
 | Desktop build & license | [../DESKTOP.md](../DESKTOP.md) | Electron packaging, editions, `release/pharmacy/` & `release/retail/` |
+| Locked shop branding | [../shops/README.md](../shops/README.md) | `branding.jwt` — shop name/logo inside the app, same `appId` |
 | Backend developers | [../README-BACKEND.md](../README-BACKEND.md) | API, route modules, Prisma, DB providers |
 | Scripts & npm commands | [../scripts/README.md](../scripts/README.md) | Dev, docs, backend, electron scripts |
 | Project overview | [../README.md](../README.md) | Architecture, quick start, features |

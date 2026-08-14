@@ -6,7 +6,7 @@ import type {
   SimpleReportColumn,
   SimpleReportSection,
 } from '@/lib/print/tableReport';
-import { getEditionReceiptLine } from '@/lib/branding';
+import { getReceiptPromoLine } from '@/lib/branding';
 
 export type ReportColumnKind = 'text' | 'number' | 'date' | 'serial';
 
@@ -101,7 +101,7 @@ export function buildReportPayload(opts: SimpleA4TableOpts): JsreportTablePayloa
     shopPhone: opts.shopPhone,
     shopEmail: opts.shopEmail,
     logoUrl: opts.logoUrl,
-    promo: getEditionReceiptLine(opts.edition),
+    promo: getReceiptPromoLine(opts.edition),
     printedAt: opts.printedAt === false || opts.printedAt == null ? undefined : opts.printedAt,
     tableTitle: opts.tableTitle,
     footerNote: opts.footerNote,

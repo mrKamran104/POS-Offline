@@ -73,6 +73,7 @@ Also: `backend/generate-postgresql-bootstrap.mjs`, `backend/db-smoke-test.mjs`
 | `npm run electron:build` | `electron/build-edition.mjs` → `release/pharmacy/` or `release/retail/` |
 | `npm run electron:build:dir` | same (unpacked dir inside edition folder) |
 | `npm run electron:publish` | `electron/build-and-publish.mjs` |
+| `npm run shop-brand:sign` | `sign-shop-brand.mjs` — JWT for `shops/` (see [shops/README.md](../shops/README.md)) |
 | `npm run icons:prepare` | `electron/prepare-icons.mjs` |
 | `npm run license:copy-public-key` | `electron/copy-license-public-key.cjs` |
 | `npm run license:assert-no-skip` | `electron/assert-no-license-skip.cjs` |

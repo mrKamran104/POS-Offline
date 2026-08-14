@@ -79,6 +79,19 @@ export interface ElectronAPI {
   isDesktop: boolean;
   getAppInfo: () => Promise<AppInfo>;
   getLicenseStatus: () => Promise<LicenseStatus>;
+  getShopBrand: () => Promise<{
+    locked: boolean;
+    shop: {
+      name: string;
+      tagline: string;
+      phone: string;
+      email: string;
+      promo: string;
+      address: string;
+    } | null;
+    iconDataUrl: string | null;
+    error: string | null;
+  }>;
   getDeviceInfo: () => Promise<DeviceInfo>;
   activateLicense: (licenseKey: string, deviceLabel?: string) => Promise<LicenseStatus>;
   validateLicenseOnline: () => Promise<LicenseStatus>;

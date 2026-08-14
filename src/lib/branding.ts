@@ -1,3 +1,5 @@
+import { getCachedShopBrand } from '@/lib/shopBrand';
+
 /**
  * Single source of truth for product branding.
  * Change names/taglines here — UI, receipts, and About pick up the edition.
@@ -6,7 +8,6 @@
  *   pharmacy → Payilo Pharmacy  (default)
  *   general  → Payilo Retail
  */
-
 export type EditionId = 'pharmacy' | 'general';
 
 /** Default when env / metadata missing. */
@@ -108,6 +109,13 @@ export function getEditionShopFallback(edition?: unknown): string {
 
 export function getEditionReceiptLine(edition?: unknown): string {
   return getEditionBrand(edition).receiptLine;
+}
+
+/** Report / thermal / A4 footer: locked `shop.promo`, else Payilo line. */
+export function getReceiptPromoLine(edition?: unknown): string {
+  const shop = getCachedShopBrand()?.shop;
+  if (shop?.name) return shop.promo || '';
+  return getEditionReceiptLine(edition);
 }
 
 /**

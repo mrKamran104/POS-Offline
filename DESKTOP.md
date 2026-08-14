@@ -153,6 +153,8 @@ Get-FileHash .\release\retail\PayiloRetail-Setup-1.0.0.exe -Algorithm SHA256
 
 Customer guide: [docs/customer/shared/license-guide.md](./docs/customer/shared/license-guide.md).
 
+**Shop branding (inside the app):** signed `branding.jwt` in the data folder. Same `appId` / generic installer. Does not change Dock icon. See [shops/README.md](./shops/README.md).
+
 ---
 
 ## Build installers
