@@ -189,6 +189,7 @@ export type DayCloseReportOpts = {
   shopName?: string;
   address?: string;
   phone?: string;
+  email?: string;
   logoUrl?: string | null;
   /** Currency symbol for amounts (e.g. Rs) */
   currency: string;
@@ -216,6 +217,7 @@ export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
     shopName = getEditionShopFallback(),
     address,
     phone,
+    email,
     logoUrl,
     currency = 'Rs',
     summary,
@@ -286,9 +288,10 @@ export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
         )
       : `<p class="empty-pay">No tendered payments for this day</p>`;
 
-  const addressBlock = [address?.trim(), phone?.trim() ? `Tel: ${phone.trim()}` : '']
+  const contactLine = [phone?.trim() ? `Tel: ${phone.trim()}` : '', email?.trim() || '']
     .filter(Boolean)
-    .join('\n');
+    .join(' · ');
+  const addressBlock = [address?.trim(), contactLine].filter(Boolean).join('\n');
 
   const body = `
     <div class="page">

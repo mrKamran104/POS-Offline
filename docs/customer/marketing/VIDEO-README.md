@@ -47,7 +47,20 @@ npm run docs:video -- --lang=ur-roman
 npm run docs:video:retail -- --lang=ur
 ```
 
-Wait ~3–6 minutes (depends on enabled scenes).
+Wait ~3–6 minutes (depends on enabled scenes). Microsoft Edge TTS can pause; the recorder retries (40s timeout). If it stops mid-way: `npm run docs:video -- --resume`.
+
+Demo seed (typed on camera):
+
+| Field | Value |
+|-------|--------|
+| Email | `admin@payilo.local` |
+| Password | `Payilo123` |
+| User ID | `1` |
+| Bill PIN | `1234` |
+
+Capture size (video + Word screenshots): **1920 × 1080**.
+
+Each scene navigates **before** recording, then voice starts ~0.55s after the new screen is already visible.
 
 ---
 

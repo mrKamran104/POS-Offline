@@ -9,7 +9,8 @@
 import fs from 'node:fs';
 import { chromium } from 'playwright';
 
-const DEFAULT_VIEWPORT = { width: 1366, height: 900 };
+/** Shared capture size for Word screenshots and promo video (1080p). */
+const DEFAULT_VIEWPORT = { width: 1920, height: 1080 };
 
 function resolveExecutablePath() {
   for (const key of ['PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH', 'CHROME_PATH']) {

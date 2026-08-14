@@ -1067,6 +1067,7 @@ export default function StockReport() {
       shopName: reportBase.shopName,
       shopAddress: reportBase.shopAddress,
       shopPhone: reportBase.shopPhone,
+      shopEmail: reportBase.shopEmail,
       logoUrl: reportBase.logoUrl,
       promo: getEditionReceiptLine(reportBase.edition),
       printedAt: reportBase.printedAt,

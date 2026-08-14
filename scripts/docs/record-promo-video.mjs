@@ -32,7 +32,13 @@ import {
   startDemoEnvironment,
 } from './docs-demo-env.mjs';
 import { launchDocsBrowser } from './playwright-browser.mjs';
-import { initPromoCursor, installPromoRecorder, PROMO_FPS, recordScene } from './promo-recorder.mjs';
+import {
+  initPromoCursor,
+  installPromoRecorder,
+  PROMO_FPS,
+  recordScene,
+  waitForPaintedPage,
+} from './promo-recorder.mjs';
 import {
   PHARMACY_VIDEO_SCENES,
   defaultEnabledSceneIds as defaultPharmacyScenes,
@@ -58,10 +64,12 @@ function videoOutputDir(lang) {
 
 const FPS = PROMO_FPS;
 const VISUAL_PAD_SEC = 0.45;
+/** Voice starts after the settled screen is already on camera. */
+const AUDIO_LEAD_SEC = 0.55;
 /** Very short scene blend — long crossfades are hard on the eyes. */
 const SCENE_CROSSFADE_SEC = 0.08;
-const VIEWPORT_W = 1366;
-const VIEWPORT_H = 900;
+const VIEWPORT_W = 1920;
+const VIEWPORT_H = 1080;
 const ffprobe = ffprobeStatic.path;
 
 const EDITIONS = {
@@ -170,11 +178,17 @@ function ensureFfmpeg() {
   }
 }
 
-function runFfmpeg(args) {
-  execFileSync(ffmpegPath, args, { stdio: 'inherit' });
+function runFfmpeg(args, tmpDir, cwd) {
+  execFileSync(ffmpegPath, args, {
+    stdio: 'inherit',
+    cwd: cwd || undefined,
+    env: tmpDir
+      ? { ...process.env, TMPDIR: tmpDir, TMP: tmpDir, TEMP: tmpDir }
+      : process.env,
+  });
 }
 
-function audioDurationSec(file) {
+function probeDurationSec(file) {
   const out = execFileSync(
     ffprobe,
     [
@@ -188,65 +202,133 @@ function audioDurationSec(file) {
     ],
     { encoding: 'utf8' }
   );
-  return Math.max(0.5, parseFloat(out.trim()) || 1);
+  return Math.max(0.05, parseFloat(out.trim()) || 1);
+}
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms / 1000}s`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 async function synthesizeSpeech(text, outFile, voice) {
-  const client = new EdgeTTS(text, voice, { rate: TTS_RATE });
-  const { audio } = await client.synthesize();
-  const buf = Buffer.from(await audio.arrayBuffer());
-  fs.writeFileSync(outFile, buf);
+  const attempts = 4;
+  let lastErr;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      console.log(`     Edge TTS ${i}/${attempts}…`);
+      const client = new EdgeTTS(text, voice, { rate: TTS_RATE });
+      const { audio } = await withTimeout(client.synthesize(), 40000, 'Edge TTS');
+      const buf = Buffer.from(await audio.arrayBuffer());
+      if (!buf.length) throw new Error('Empty TTS audio');
+      fs.writeFileSync(outFile, buf);
+      return;
+    } catch (err) {
+      lastErr = err;
+      console.warn(`     TTS failed: ${err instanceof Error ? err.message : err}`);
+      await sleep(1200 * i);
+    }
+  }
+  throw lastErr;
 }
 
-function encodeSilentVideo(framesDir, outFile) {
-  runFfmpeg([
-    '-y',
-    '-framerate',
-    String(FPS),
-    '-i',
-    path.join(framesDir, 'frame_%05d.png'),
-    '-c:v',
-    'libx264',
-    '-preset',
-    'medium',
-    '-crf',
-    '22',
-    '-pix_fmt',
-    'yuv420p',
-    '-movflags',
-    '+faststart',
-    outFile,
-  ]);
+function writeFrameConcatList(framesDir, listFile, meta) {
+  const { start, end, stamps } = meta;
+  const lines = ['ffconcat version 1.0'];
+  for (let i = 0; i < stamps.length; i++) {
+    const t0 = stamps[i];
+    const t1 = i + 1 < stamps.length ? stamps[i + 1] : end;
+    const dur = Math.max(1 / FPS, (t1 - t0) / 1000);
+    const name = `frame_${String(i).padStart(5, '0')}.png`;
+    lines.push(`file ${name}`);
+    lines.push(`duration ${dur.toFixed(4)}`);
+  }
+  const last = `frame_${String(stamps.length - 1).padStart(5, '0')}.png`;
+  lines.push(`file ${last}`);
+  fs.writeFileSync(listFile, `${lines.join('\n')}\n`);
 }
 
-function mergeVideoAudio(videoFile, audioFile, outFile) {
-  runFfmpeg([
-    '-y',
-    '-i',
-    videoFile,
-    '-i',
-    audioFile,
-    '-c:v',
-    'libx264',
-    '-preset',
-    'medium',
-    '-crf',
-    '22',
-    '-c:a',
-    'aac',
-    '-b:a',
-    '192k',
-    '-shortest',
-    '-pix_fmt',
-    'yuv420p',
-    '-movflags',
-    '+faststart',
-    outFile,
-  ]);
+function encodeSilentVideo(framesDir, outFile, tmpDir) {
+  const meta = JSON.parse(fs.readFileSync(path.join(framesDir, 'timestamps.json'), 'utf8'));
+  const listFile = path.join(framesDir, 'concat.txt');
+  writeFrameConcatList(framesDir, listFile, meta);
+  runFfmpeg(
+    [
+      '-y',
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-i',
+      'concat.txt',
+      '-r',
+      String(FPS),
+      '-c:v',
+      'libx264',
+      '-preset',
+      'medium',
+      '-crf',
+      '22',
+      '-pix_fmt',
+      'yuv420p',
+      '-movflags',
+      '+faststart',
+      outFile,
+    ],
+    tmpDir,
+    framesDir
+  );
+}
+
+function mergeVideoAudio(videoFile, audioFile, outFile, audioLeadSec = AUDIO_LEAD_SEC, tmpDir) {
+  const delayMs = Math.max(0, Math.round(audioLeadSec * 1000));
+  const voiceSec = probeDurationSec(audioFile);
+  const videoSec = probeDurationSec(videoFile);
+  const outSec = Math.max(videoSec, voiceSec + audioLeadSec + 0.08);
+  const videoPad = Math.max(0, outSec - videoSec);
+  const vFilter =
+    videoPad > 0.02
+      ? `[0:v]tpad=stop_mode=clone:stop_duration=${videoPad.toFixed(3)}[v]`
+      : `[0:v]setpts=PTS-STARTPTS[v]`;
+  runFfmpeg(
+    [
+      '-y',
+      '-i',
+      videoFile,
+      '-i',
+      audioFile,
+      '-filter_complex',
+      `${vFilter};[1:a]adelay=${delayMs}:all=1,apad=whole_dur=${outSec.toFixed(3)}[a]`,
+      '-map',
+      '[v]',
+      '-map',
+      '[a]',
+      '-t',
+      outSec.toFixed(3),
+      '-c:v',
+      'libx264',
+      '-preset',
+      'medium',
+      '-crf',
+      '22',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-pix_fmt',
+      'yuv420p',
+      '-movflags',
+      '+faststart',
+      outFile,
+    ],
+    tmpDir
+  );
 }
 
 function segmentDurationSec(file) {
-  return audioDurationSec(file);
+  return probeDurationSec(file);
 }
 
 function concatSegments(segmentFiles, workDir, outFile) {
@@ -303,7 +385,7 @@ function concatSegments(segmentFiles, workDir, outFile) {
     '-movflags',
     '+faststart',
     outFile,
-  ]);
+  ], workDir);
 }
 
 async function renderStep(page, step, voice, ctx, workDir) {
@@ -315,16 +397,46 @@ async function renderStep(page, step, voice, ctx, workDir) {
 
   fs.mkdirSync(stepDir, { recursive: true });
 
+  if (fs.existsSync(merged)) {
+    try {
+      if (probeDurationSec(merged) > 1) {
+        console.log(`  → Reuse ${step.id}`);
+        return merged;
+      }
+    } catch {
+      /* re-encode */
+    }
+  }
+
   console.log(`  → TTS: ${step.id}`);
+  await sleep(400);
   await synthesizeSpeech(step.text, audioFile, voice);
-  const durationSec = audioDurationSec(audioFile) + VISUAL_PAD_SEC;
+  const audioLeadSec = step.audioLeadSec ?? AUDIO_LEAD_SEC;
+  const durationSec = probeDurationSec(audioFile) + audioLeadSec + VISUAL_PAD_SEC;
+
+  if (typeof step.prepare === 'function') {
+    console.log(`  → Prep: ${step.id}`);
+    await step.prepare(page, ctx);
+    await waitForPaintedPage(page);
+    await sleep(220);
+  }
 
   console.log(`  → UI:  ${step.id} (${durationSec.toFixed(1)}s, live capture)`);
-  await recordScene(page, ctx, durationSec, () => step.run(page, ctx), framesDir);
+  await recordScene(
+    page,
+    ctx,
+    durationSec,
+    async () => {
+      if (audioLeadSec > 0) await sleep(Math.round(audioLeadSec * 1000));
+      await step.run(page, ctx);
+    },
+    framesDir
+  );
 
   console.log(`  → Encode ${step.id}`);
-  encodeSilentVideo(framesDir, silentVideo);
-  mergeVideoAudio(silentVideo, audioFile, merged);
+  encodeSilentVideo(framesDir, silentVideo, workDir);
+  fs.rmSync(framesDir, { recursive: true, force: true });
+  mergeVideoAudio(silentVideo, audioFile, merged, audioLeadSec, workDir);
   return merged;
 }
 
@@ -345,7 +457,12 @@ async function main() {
   }
 
   fs.mkdirSync(videoOutDir, { recursive: true });
-  fs.rmSync(workDir, { recursive: true, force: true });
+  const resume = process.argv.includes('--resume');
+  if (!resume) {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  } else {
+    fs.rmSync(path.join(workDir, 'demo-data'), { recursive: true, force: true });
+  }
   fs.mkdirSync(workDir, { recursive: true });
 
   console.log(`\nPayilo ${editionKey} promo video`);
@@ -360,10 +477,16 @@ async function main() {
     sleep,
     posSearchSelector,
     _posCartReady: false,
+    _loggedIn: false,
     ensureAuth: async (p) => {
       if (authed) return;
       await injectSession(p, env.uiBase, env.session);
       authed = true;
+      ctx._loggedIn = true;
+    },
+    markAuthed: () => {
+      authed = true;
+      ctx._loggedIn = true;
     },
   };
   initPromoCursor(ctx, VIEWPORT_W / 2, VIEWPORT_H / 2);

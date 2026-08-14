@@ -272,6 +272,9 @@ rmRetry(outDir);
 fs.mkdirSync(outDir, { recursive: true });
 
 console.log('Bundling backend (esbuild ESM; @prisma/client external) …');
+const reportHbs = fs.readFileSync(path.join(srcDir, 'reports', 'templates', 'table-report.hbs'), 'utf8');
+const reportBaseCss = fs.readFileSync(path.join(srcDir, 'reports', 'reportBase.css'), 'utf8');
+const reportTableCss = fs.readFileSync(path.join(srcDir, 'reports', 'reportTable.css'), 'utf8');
 await esbuild.build({
   entryPoints: [entry],
   bundle: true,
@@ -292,6 +295,9 @@ await esbuild.build({
       'const require=__payiloCreateRequire(import.meta.url);',
       'const __filename=__payiloFileURLToPath(import.meta.url);',
       'const __dirname=__payiloDirname(__filename);',
+      `globalThis.__PAYILO_REPORT_TABLE_HBS__=${JSON.stringify(reportHbs)};`,
+      `globalThis.__PAYILO_REPORT_BASE_CSS__=${JSON.stringify(reportBaseCss)};`,
+      `globalThis.__PAYILO_REPORT_TABLE_CSS__=${JSON.stringify(reportTableCss)};`,
     ].join(''),
   },
   // Prisma + jsreport must load from node_modules at runtime (workers, chrome-pdf).
@@ -325,6 +331,9 @@ const obfuscated = JavaScriptObfuscator.obfuscate(rawCode, {
     '__payiloDirname',
     '__filename',
     '__dirname',
+    '__PAYILO_REPORT_TABLE_HBS__',
+    '__PAYILO_REPORT_BASE_CSS__',
+    '__PAYILO_REPORT_TABLE_CSS__',
   ],
   reservedStrings: ['node:module', 'node:url', 'node:path'],
   // Slightly lighter than before — still breaks readable markers for assert-backend-dist

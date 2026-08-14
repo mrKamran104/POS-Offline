@@ -9,8 +9,9 @@ import { spawn, execFileSync } from 'node:child_process';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const root = path.join(__dirname, '..', '..');
 
-export const DOC_EMAIL = 'docs@payilo.local';
-export const DOC_PASSWORD = 'docs123456';
+export const DOC_EMAIL = 'admin@payilo.local';
+export const DOC_PASSWORD = 'Payilo123';
+export const DOC_BILL_PIN = '1234';
 
 export const PHARMACY_EDITION = {
   id: 'pharmacy',
@@ -129,6 +130,7 @@ export async function setupEdition(edition) {
       address: '12 Mall Road, Lahore',
       shopType: edition.shopType,
     });
+    await ensureDemoBillPin(edition, json.token, json.user);
     return { token: json.token, user: json.user, loginAt: json.loginAt ?? null };
   } catch (err) {
     if (!String(err.message).includes('Setup already completed')) throw err;
@@ -136,8 +138,16 @@ export async function setupEdition(edition) {
       email: DOC_EMAIL,
       password: DOC_PASSWORD,
     });
+    await ensureDemoBillPin(edition, json.token, json.user);
     return { token: json.token, user: json.user, loginAt: json.loginAt ?? null };
   }
+}
+
+async function ensureDemoBillPin(edition, token, user) {
+  if (!user?.id) return;
+  await api(edition.apiPort, token, 'PUT', `/api/users/${user.id}`, {
+    billPin: DOC_BILL_PIN,
+  });
 }
 
 async function enableAllModules(edition, token) {
@@ -157,6 +167,15 @@ async function enableAllModules(edition, token) {
       enablePurchases: true,
       enableQuotations: true,
       enableDayClose: true,
+      showBatchExpiry: edition.id === 'pharmacy',
+      thermal: {
+        ...(tpl.thermal && typeof tpl.thermal === 'object' ? tpl.thermal : {}),
+        showBatchExpiry: edition.id === 'pharmacy',
+      },
+      a4: {
+        ...(tpl.a4 && typeof tpl.a4 === 'object' ? tpl.a4 : {}),
+        showBatchExpiry: edition.id === 'pharmacy',
+      },
     },
   });
 }

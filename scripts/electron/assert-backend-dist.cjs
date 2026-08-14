@@ -130,4 +130,6 @@ for (const name of forbiddenSiblings) {
   }
 }
 
-console.log(`OK: backend-dist looks packaged (${builtProvider}, bundled + obfuscated).`);
+if (!fs.existsSync(path.join(outDir, 'reports', 'templates', 'table-report.hbs'))) {
+  fail('backend-dist/reports/templates/table-report.hbs missing — obfuscate must copy backend/reports');
+}

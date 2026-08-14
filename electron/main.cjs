@@ -221,6 +221,7 @@ function startBackend() {
       APP_VERSION,
       IS_DESKTOP: '1',
       DIST_PATH: distDir,
+      POS_REPORTS_DIR: path.join(backendDir, 'reports'),
       ELECTRON_IS_PACKAGED: app.isPackaged ? '1' : '0',
       SHOP_TYPE: EDITION_ID,
       LICENSE_APP_PEPPER: process.env.LICENSE_APP_PEPPER || license.config.appPepper,

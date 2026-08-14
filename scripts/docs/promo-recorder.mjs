@@ -112,7 +112,7 @@ export async function captureFrameWithCursor(page, ctx, framesDir, index) {
   await page.screenshot({ path: file, fullPage: false, type: 'png' });
 }
 
-async function waitForPaintedPage(page) {
+export async function waitForPaintedPage(page) {
   try {
     await page.waitForFunction(
       () =>
@@ -127,28 +127,44 @@ async function waitForPaintedPage(page) {
 }
 
 /**
- * Capture at PROMO_FPS while action runs; pad to durationSec if narration is longer.
+ * Capture until the *wall-clock* scene length is met (and the UI action finishes).
+ * Each frame keeps its real capture duration so 1080p screenshots are not played fast.
  */
 export async function recordScene(page, ctx, durationSec, actionFn, framesDir) {
   fs.mkdirSync(framesDir, { recursive: true });
   await waitForPaintedPage(page);
 
   const frameInterval = 1000 / PROMO_FPS;
-  const totalFrames = Math.max(1, Math.ceil(durationSec * PROMO_FPS));
+  const minMs = Math.max(1, durationSec) * 1000;
+  const maxMs = minMs + 25000;
+  const start = Date.now();
+  const stamps = [];
+  let actionDone = false;
   let actionError = null;
-  const actionPromise = actionFn().catch((err) => {
-    actionError = err;
-  });
+  const actionPromise = actionFn()
+    .catch((err) => {
+      actionError = err;
+    })
+    .finally(() => {
+      actionDone = true;
+    });
 
-  for (let i = 0; i < totalFrames; i++) {
+  let i = 0;
+  while (true) {
     const t0 = Date.now();
+    stamps.push(t0);
     await captureFrameWithCursor(page, ctx, framesDir, i);
-    const elapsed = Date.now() - t0;
-    const wait = frameInterval - elapsed;
+    i += 1;
+    const elapsed = Date.now() - start;
+    if ((actionDone && elapsed >= minMs) || elapsed >= maxMs) break;
+    const wait = frameInterval - (Date.now() - t0);
     if (wait > 0) await sleep(wait);
   }
 
   await actionPromise;
   if (actionError) throw actionError;
-  return totalFrames;
+
+  const end = Math.max(Date.now(), start + minMs);
+  fs.writeFileSync(path.join(framesDir, 'timestamps.json'), JSON.stringify({ start, end, stamps }));
+  return i;
 }

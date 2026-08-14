@@ -3,21 +3,33 @@
  * Scene list / enable-disable: scripts/docs/pharmacy-promo-config.mjs
  * Voices: scripts/docs/promo-voices.mjs
  */
-import { ensurePosWithItem, go, pressKeyWithCursor } from './promo-scenario-utils.mjs';
+import {
+  addPosDemoItem,
+  clickRowWithText,
+  confirmBillPin,
+  go,
+  idleOnPage,
+  loginDemoUser,
+  openLogin,
+  openPos,
+  pressKeyWithCursor,
+  routeScene,
+  switchInvoiceSetupTabs,
+} from './promo-scenario-utils.mjs';
 import { pickNarration } from './promo-narration.mjs';
 
 const POS_DEMO_SEARCH = 'Panadol';
 
 const T_EN = {
   intro:
-    'Payilo Pharmacy — offline desktop billing for medical stores, with batch and expiry on every receipt.',
+    'Payilo Pharmacy — offline desktop billing for medical stores. Sign in with email and password, then you are ready to bill with batch and expiry on every receipt.',
   products:
     'Add medicines in Products — brand, generic name, pieces per pack, batch, and expiry date.',
   pos: 'Open POS at the counter. Search by brand name or scan a barcode.',
   'pos-sale':
     'Type a medicine name — for example Panadol — and press Enter. It joins the bill with the correct batch.',
   'pos-save':
-    'With cash selected, press F9 to save. The receipt prints batch and expiry lines.',
+    'With cash selected, press F9 to save. Confirm with the cashier PIN, then the receipt prints batch and expiry lines.',
   sales: 'Use Sales to find past bills and reprint receipts anytime.',
   purchases: 'Record stock-in from suppliers with batch numbers and expiry on each line.',
   customers: 'Manage patient accounts and credit balances under Customers.',
@@ -34,14 +46,14 @@ const T_EN = {
 
 const T_UR_ROMAN = {
   intro:
-    'Payilo Pharmacy — medical store ke liye offline desktop billing. Har bill par batch aur expiry ke saath.',
+    'Payilo Pharmacy — medical store ke liye offline desktop billing. Email aur password se sign in karein, phir har bill par batch aur expiry ke saath billing shuru.',
   products:
     'Products screen par medicines add karein — brand, generic, pieces per pack, batch aur expiry ke saath.',
   pos: 'Counter par POS kholen. Brand name se search karein ya barcode scan karein.',
   'pos-sale':
     'Medicine ka naam likhein — jaise Panadol — aur Enter dabayein. Item batch ke saath bill mein add ho jata hai.',
   'pos-save':
-    'Cash payment par F9 se bill save karein. Receipt par batch aur expiry print hoti hai.',
+    'Cash par F9 se bill save karein, cashier PIN se confirm karein. Receipt par batch aur expiry print hoti hai.',
   sales: 'Sales screen par purani bills dhundhein aur dubara print karein.',
   purchases: 'Purchases se supplier se aaya maal batch aur expiry ke saath record karein.',
   customers: 'Customers par udhaar accounts aur patient details manage karein.',
@@ -60,14 +72,14 @@ const T_UR_ROMAN = {
 
 const T_UR_SCRIPT = {
   intro:
-    'پےیلو فارمیسی — میڈیکل اسٹور کے لیے آف لائن ڈیسک ٹاپ بلنگ۔ ہر بل پر بیچ نمبر اور ایکسپائری کے ساتھ۔',
+    'پےیلو فارمیسی — میڈیکل اسٹور کے لیے آف لائن ڈیسک ٹاپ بلنگ۔ ای میل اور پاس ورڈ سے سائن ان کریں، پھر ہر بل پر بیچ اور ایکسپائری کے ساتھ بلنگ شروع کریں۔',
   products:
     'پروڈکٹس میں دوائیں شامل کریں — برانڈ، جنریک نام، پیک میں پیسز، بیچ اور ایکسپائری۔',
   pos: 'کاؤنٹر پر POS کھولیں۔ برانڈ نام سے تلاش کریں یا بارکوڈ اسکین کریں۔',
   'pos-sale':
     'دوا کا نام لکھیں — جیسے Panadol — اور Enter دبائیں۔ آئٹم صحیح بیچ کے ساتھ بل میں شامل ہو جاتا ہے۔',
   'pos-save':
-    'کیش منتخب کریں اور F9 سے بل محفوظ کریں۔ رسید پر بیچ اور ایکسپائری پرنٹ ہوتی ہے۔',
+    'کیش پر F9 سے بل محفوظ کریں، کیشیر PIN سے تصدیق کریں۔ رسید پر بیچ اور ایکسپائری پرنٹ ہوتی ہے۔',
   sales: 'سیلز اسکرین سے پرانے بل تلاش کریں اور دوبارہ پرنٹ کریں۔',
   purchases: 'پرچیزز میں سپلائر سے آیا مال بیچ اور ایکسپائری کے ساتھ ریکارڈ کریں۔',
   customers: 'کسٹمرز میں ادھار اکاؤنٹس اور مریض کی تفصیلات منظم کریں۔',
@@ -91,124 +103,58 @@ export function getPharmacyPromoSteps(lang = 'en') {
     {
       id: 'intro',
       text: t.intro,
+      async prepare(page, ctx) {
+        await openLogin(page, ctx);
+      },
       async run(page, ctx) {
-        await go(page, ctx, '/auth', 800);
+        await loginDemoUser(page, ctx);
       },
     },
-    {
-      id: 'products',
-      text: t.products,
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/products', 1400);
-      },
-    },
+    routeScene('products', t.products, '/products'),
     {
       id: 'pos',
       text: t.pos,
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/pos', 1200);
+      async prepare(page, ctx) {
+        await openPos(page, ctx);
         ctx._posCartReady = false;
+      },
+      async run(page, ctx) {
+        await idleOnPage(page, ctx);
       },
     },
     {
       id: 'pos-sale',
       text: t['pos-sale'],
+      async prepare(page, ctx) {
+        await openPos(page, ctx);
+      },
       async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await ensurePosWithItem(page, ctx, POS_DEMO_SEARCH);
+        await addPosDemoItem(page, ctx, POS_DEMO_SEARCH);
       },
     },
     {
       id: 'pos-save',
       text: t['pos-save'],
+      async prepare(page, ctx) {
+        await openPos(page, ctx);
+        if (!ctx._posCartReady) {
+          await addPosDemoItem(page, ctx, POS_DEMO_SEARCH);
+        }
+      },
       async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await ensurePosWithItem(page, ctx, POS_DEMO_SEARCH);
         await pressKeyWithCursor(page, ctx, 'F9');
-        await ctx.sleep(2000);
+        await confirmBillPin(page, ctx);
       },
     },
-    {
-      id: 'sales',
-      text: t.sales,
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/sales', 1400);
-      },
-    },
-    {
-      id: 'purchases',
-      text: t.purchases,
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/purchases', 1400);
-      },
-    },
-    {
-      id: 'customers',
-      text: t.customers,
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/customers', 1400);
-      },
-    },
-    {
-      id: 'suppliers',
-      text: t.suppliers,
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/suppliers', 1400);
-      },
-    },
-    {
-      id: 'stock-report',
-      text: t['stock-report'],
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/stock-report', 1600);
-      },
-    },
-    {
-      id: 'sales-report',
-      text: t['sales-report'],
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/sales-report', 1400);
-      },
-    },
-    {
-      id: 'invoice-setup',
-      text: t['invoice-setup'],
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/templates', 1400);
-      },
-    },
-    {
-      id: 'settings',
-      text: t.settings,
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/settings', 1400);
-      },
-    },
-    {
-      id: 'expenses',
-      text: t.expenses,
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/expenses', 1400);
-      },
-    },
-    {
-      id: 'about',
-      text: t.about,
-      async run(page, ctx) {
-        await ctx.ensureAuth(page);
-        await go(page, ctx, '/about', 1000);
-      },
-    },
+    routeScene('sales', t.sales, '/sales'),
+    routeScene('purchases', t.purchases, '/purchases'),
+    routeScene('customers', t.customers, '/customers'),
+    routeScene('suppliers', t.suppliers, '/suppliers'),
+    routeScene('stock-report', t['stock-report'], '/stock-report', 550),
+    routeScene('sales-report', t['sales-report'], '/sales-report'),
+    routeScene('invoice-setup', t['invoice-setup'], '/templates'),
+    routeScene('settings', t.settings, '/settings'),
+    routeScene('expenses', t.expenses, '/expenses'),
+    routeScene('about', t.about, '/about', 400),
   ];
 }

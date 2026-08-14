@@ -112,7 +112,7 @@
     "productName": "Payilo Pharmacy",
     "copyright": "Copyright © 2026 Payilo. All rights reserved.",
     "directories": {
-      "output": "release",
+      "output": "release/pharmacy",
       "buildResources": "build"
     },
     "compression": "maximum",

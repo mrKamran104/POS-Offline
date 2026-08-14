@@ -47,8 +47,7 @@
   line-height: 1.2;
 }
 .rpt-shop-address,
-.rpt-shop-phone,
-.rpt-shop-email {
+.rpt-shop-contact {
   display: block;
   font-size: 9.5px;
   line-height: 1.35;
@@ -58,9 +57,14 @@
   margin-top: 2px;
   white-space: pre-line;
 }
+.rpt-shop-contact {
+  margin-top: 1px;
+  white-space: nowrap;
+}
 .rpt-shop-phone,
 .rpt-shop-email {
-  margin-top: 1px;
+  font-size: inherit;
+  color: inherit;
 }
 .rpt-head-right {
   flex-shrink: 0;

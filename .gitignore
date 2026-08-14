@@ -53,6 +53,9 @@ scripts/.test-output/
 docs/customer/marketing/.video-build*/
 docs/customer/marketing/*/.video-build*/
 
+# Local ffmpeg frame dumps when reviewing a promo mp4
+.tmp-video-review/
+
 # SQLite auto-backups from schema migrations (any folder)
 **/*.backup-pre-v*
 

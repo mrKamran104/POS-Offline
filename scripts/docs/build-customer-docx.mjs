@@ -61,9 +61,9 @@ const PLACEHOLDER = {
 const WEBSITE = 'https://payilo.vercel.app/';
 const WEBSITE_LABEL = 'payilo.vercel.app';
 
-/** Screenshots: same display size (source 1366×900). */
+/** Screenshots: same capture as promo video (source 1920×1080). */
 const SHOT_W = 560;
-const SHOT_H = Math.round(SHOT_W * (900 / 1366));
+const SHOT_H = Math.round(SHOT_W * (1080 / 1920));
 
 /** A4 content width with 720 DXA side margins. */
 const PAGE_W = 10466;

@@ -20,10 +20,15 @@
             <div class="rpt-shop-address">{{shopAddress}}</div>
             {{/if}}
             {{#if shopPhone}}
-            <div class="rpt-shop-phone">Tel: {{shopPhone}}</div>
-            {{/if}}
-            {{#if shopEmail}}
-            <div class="rpt-shop-email">{{shopEmail}}</div>
+              {{#if shopEmail}}
+            <div class="rpt-shop-contact"><span class="rpt-shop-phone">Tel: {{shopPhone}}</span><span class="rpt-shop-contact-sep"> · </span><span class="rpt-shop-email">{{shopEmail}}</span></div>
+              {{else}}
+            <div class="rpt-shop-contact"><span class="rpt-shop-phone">Tel: {{shopPhone}}</span></div>
+              {{/if}}
+            {{else}}
+              {{#if shopEmail}}
+            <div class="rpt-shop-contact"><span class="rpt-shop-email">{{shopEmail}}</span></div>
+              {{/if}}
             {{/if}}
           </div>
         </div>

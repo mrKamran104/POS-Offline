@@ -1,6 +1,6 @@
-import { fetchAPI } from '@/lib/api/client';
 import type { PrintPageOrientation } from '@/lib/print';
 import { ensurePrintFileTitle } from '@/lib/print/printFileTitle';
+import { renderTableReportHtml } from '@/lib/print/renderTableReportHtml';
 import type {
   SimpleA4TableOpts,
   SimpleReportColumn,
@@ -134,15 +134,5 @@ export async function renderJsreportHtml(
   data: JsreportTablePayload,
   orientation: PrintPageOrientation = 'portrait'
 ): Promise<string> {
-  const payload = withPrintFileTitle(data);
-  const res = (await fetchAPI('/reports/jsreport/render', {
-    method: 'POST',
-    body: JSON.stringify({
-      template: 'table-report',
-      recipe: 'html',
-      orientation,
-      data: payload,
-    }),
-  })) as { html: string };
-  return res.html || '';
+  return renderTableReportHtml(withPrintFileTitle(data), orientation);
 }
