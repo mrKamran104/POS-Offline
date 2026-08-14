@@ -34,16 +34,6 @@ export function formatPlainAmount(amount: number): string {
   return `${prefix}${formatted}`;
 }
 
-export function sumItemsQty(items: { quantity: number }[]): number {
-  return items.reduce((sum, item) => sum + item.quantity, 0);
-}
-
-export function padLine(left: string, right: string, width = 32): string {
-  const maxLeft = width - right.length - 1;
-  const trimmed = left.length > maxLeft ? `${left.slice(0, maxLeft - 1)}…` : left;
-  return `${trimmed}${' '.repeat(Math.max(1, width - trimmed.length - right.length))}${right}`;
-}
-
 /**
  * Opens the system print dialog without a popup window (hidden iframe).
  * Sets the main window document.title so Electron/Chrome "Save as PDF"

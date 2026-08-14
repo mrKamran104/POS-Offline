@@ -171,6 +171,7 @@ export default function AuditReport() {
       shopName: chrome.shopName,
       shopAddress: chrome.shopAddress,
       shopPhone: chrome.shopPhone,
+      shopEmail: chrome.shopEmail,
       logoUrl: chrome.logoUrl,
       printedAt: chrome.printedAt,
       period: formatReportPeriod(from, to),

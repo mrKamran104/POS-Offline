@@ -34,7 +34,7 @@ type Token =
   | { kind: 'rparen' };
 
 /** Stock inventory fields available in formulas. */
-export const STOCK_FORMULA_FIELDS = [
+const STOCK_FORMULA_FIELDS = [
   'qty',
   'stock',
   'packs',
@@ -583,12 +583,4 @@ export function stockRowToFormulaContext(row: {
     expiring: Boolean(row.expiring),
     missingexpiry: Boolean(row.missingExpiry),
   };
-}
-
-export const STOCK_FORMULA_EXAMPLES = STOCK_FORMULA_PRESETS.map((p) => p.formula);
-export const STOCK_FORMULA_QUICK = STOCK_FORMULA_EXAMPLES;
-
-export function getStockFormulaFieldDef(id: string): FormulaFieldDef | undefined {
-  const key = id.replace(/^\{|\}$/g, '').trim().toLowerCase();
-  return STOCK_FORMULA_FIELD_DEFS.find((f) => f.id === key);
 }

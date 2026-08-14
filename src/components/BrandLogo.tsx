@@ -1,6 +1,5 @@
 import { cn } from '@/lib/utils';
 import {
-  BRAND,
   BRAND_LOGO_SRC,
   getEditionBrand,
   resolveBuildEdition,
@@ -92,6 +91,3 @@ export function BrandHeader({
     </div>
   );
 }
-
-/** @deprecated Prefer getEditionBrand — kept for rare static asset refs. */
-export { BRAND };

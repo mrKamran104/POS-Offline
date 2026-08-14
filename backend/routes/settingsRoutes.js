@@ -19,7 +19,6 @@ import {
   DEFAULT_SHOP_TYPE,
   resolveSetupShopType,
   enforceEditionShopType,
-  upgradeStaleGeneralPrintCopy,
   resolveEditionFooterText,
 } from '../shopType.js';
 import { publicTemplateConfig, applyManagerPinToTemplate } from '../managerPin.js';
@@ -77,14 +76,13 @@ export function registerSettingsRoutes(app, {
           templateConfig = {};
         }
       }
-      // Pharmacy/general: heal edition shopType + default footer / thank-you lines.
+      // Pharmacy/general: heal edition shopType + default footer.
       const beforeJson = JSON.stringify(templateConfig);
       const beforeFooter = settings.footer_text || '';
       if (shopTypeLocked) enforceEditionShopType(templateConfig, shopTypeMode);
       const effectiveType = shopTypeLocked
         ? shopTypeMode
         : normalizeShopType(templateConfig.shopType);
-      upgradeStaleGeneralPrintCopy(templateConfig, effectiveType);
       const footerHealed = resolveEditionFooterText(effectiveType, beforeFooter);
       const tplChanged = JSON.stringify(templateConfig) !== beforeJson;
       const footerChanged = footerHealed !== beforeFooter;

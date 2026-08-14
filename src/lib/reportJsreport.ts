@@ -1,4 +1,4 @@
-import { fetchAPI, getAuthHeaders } from '@/lib/api/client';
+import { fetchAPI } from '@/lib/api/client';
 import type { PrintPageOrientation } from '@/lib/print';
 import { ensurePrintFileTitle } from '@/lib/print/printFileTitle';
 import type {
@@ -47,6 +47,7 @@ export type JsreportTablePayload = {
   shopName: string;
   shopAddress?: string | null;
   shopPhone?: string | null;
+  shopEmail?: string | null;
   logoUrl?: string | null;
   promo?: string;
   /** Compact print timestamp in the document header (Crystal-style). */
@@ -98,6 +99,7 @@ export function buildReportPayload(opts: SimpleA4TableOpts): JsreportTablePayloa
     shopName: opts.shopName || 'Shop',
     shopAddress: opts.shopAddress,
     shopPhone: opts.shopPhone,
+    shopEmail: opts.shopEmail,
     logoUrl: opts.logoUrl,
     promo: getEditionReceiptLine(opts.edition),
     printedAt: opts.printedAt === false || opts.printedAt == null ? undefined : opts.printedAt,
@@ -126,7 +128,6 @@ function withPrintFileTitle(data: JsreportTablePayload): JsreportTablePayload {
   };
 }
 
-/** @deprecated Use buildReportPayload */
 export const simpleA4ToJsreport = buildReportPayload;
 
 export async function renderJsreportHtml(
@@ -144,30 +145,4 @@ export async function renderJsreportHtml(
     }),
   })) as { html: string };
   return res.html || '';
-}
-
-export async function renderJsreportPdf(
-  data: JsreportTablePayload,
-  orientation: PrintPageOrientation = 'portrait'
-): Promise<Blob> {
-  const payload = withPrintFileTitle(data);
-  const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
-  const response = await fetch(`${API_BASE_URL.replace(/\/$/, '')}/reports/jsreport/render`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...getAuthHeaders(),
-    },
-    body: JSON.stringify({
-      template: 'table-report',
-      recipe: 'chrome-pdf',
-      orientation,
-      data: payload,
-    }),
-  });
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(typeof err?.error === 'string' ? err.error : 'PDF render failed');
-  }
-  return response.blob();
 }

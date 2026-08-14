@@ -845,6 +845,7 @@ export default function Analytics() {
   const shopName = settings?.companyName || getEditionShopFallback(shopType);
   const shopAddress = settings?.address || null;
   const shopPhone = settings?.phone || null;
+  const shopEmail = settings?.email || null;
   const vsPriorHint =
     metrics.revenueChange === 0
       ? 'vs prior period'
@@ -855,13 +856,14 @@ export default function Analytics() {
       shopName,
       shopAddress,
       shopPhone,
+      shopEmail,
       logoUrl,
       edition: shopType,
       period: periodLabelCompact,
       printedAt: formatReportDateTime(new Date()),
       orientation: pageOrientation,
     }),
-    [shopName, shopAddress, shopPhone, logoUrl, shopType, periodLabelCompact, pageOrientation]
+    [shopName, shopAddress, shopPhone, shopEmail, logoUrl, shopType, periodLabelCompact, pageOrientation]
   );
 
   const toggleDayCol = (key: DaywiseColKey) =>

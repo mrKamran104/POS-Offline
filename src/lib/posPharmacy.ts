@@ -132,20 +132,6 @@ export function pharmacySearchPlaceholder(pharmacyUx: boolean): string {
     : 'Scan barcode or type code / name, then Enter';
 }
 
-export function summarizeCartExpiry(
-  lines: { lineExpiryDate?: string | null }[],
-  warnDays: number
-): { soon: number; missing: number } {
-  let soon = 0;
-  let missing = 0;
-  for (const line of lines) {
-    const { status } = getExpiryStatus(line.lineExpiryDate, warnDays);
-    if (status === 'soon') soon += 1;
-    if (status === 'none') missing += 1;
-  }
-  return { soon, missing };
-}
-
 export function filterGenericOnly<T extends { genericName?: string }>(
   products: T[],
   query: string

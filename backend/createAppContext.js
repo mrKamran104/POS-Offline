@@ -22,7 +22,6 @@ import { toDateKeyInTz as toDateKeyInTzShared } from './utils/dateKey.js';
 import {
   normalizeShopType,
   enforceEditionShopType,
-  upgradeStaleGeneralPrintCopy,
   resolveEditionFooterText,
 } from './shopType.js';
 import { parseTemplateConfig, templateShopTimezone } from './templateConfig.js';
@@ -68,7 +67,6 @@ export function createAppContext({ prisma, shopTypeMode, shopTypeLocked, dataDir
       const effectiveType = shopTypeLocked
         ? shopTypeMode
         : normalizeShopType(tpl?.shopType);
-      upgradeStaleGeneralPrintCopy(tpl, effectiveType);
       const footerHealed = resolveEditionFooterText(effectiveType, beforeFooter);
       const tplChanged = JSON.stringify(tpl) !== beforeJson;
       const footerChanged = footerHealed !== beforeFooter;

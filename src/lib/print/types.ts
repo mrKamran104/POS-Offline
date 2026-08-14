@@ -9,9 +9,6 @@ export type ThermalPaperWidth = '58mm' | '80mm';
 export interface ThermalTemplateConfig {
   paperWidth: ThermalPaperWidth;
   receiptLabel: string;
-  headerLine: string;
-  thankYouLine: string;
-  footerLine: string;
   showLogo: boolean;
   showAddress: boolean;
   showPhone: boolean;
@@ -32,11 +29,7 @@ export interface ThermalTemplateConfig {
 
 export interface A4TemplateConfig {
   invoiceTitle: string;
-  reportTitle: string;
-  reportFooter: string;
   showLogo: boolean;
-  /** Independent of invoice `showLogo` — A4 sales report header. */
-  reportShowLogo: boolean;
   showAddress: boolean;
   showPhone: boolean;
   showEmail: boolean;
@@ -122,9 +115,6 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   thermal: {
     paperWidth: '80mm',
     receiptLabel: 'SALE RECEIPT',
-    headerLine: '',
-    thankYouLine: 'Thank you for shopping with us!',
-    footerLine: '',
     showLogo: false,
     showAddress: true,
     showPhone: true,
@@ -140,10 +130,7 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   },
   a4: {
     invoiceTitle: 'SALE INVOICE',
-    reportTitle: 'SALES REPORT',
-    reportFooter: 'This is a computer-generated report.',
     showLogo: true,
-    reportShowLogo: true,
     showAddress: true,
     showPhone: true,
     showEmail: true,
@@ -153,6 +140,20 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
     showBatchExpiry: false,
   },
 };
+
+function omitDeadThermalFields(
+  thermal: Partial<ThermalTemplateConfig> & Record<string, unknown>
+): Partial<ThermalTemplateConfig> {
+  const { headerLine: _h, thankYouLine: _t, footerLine: _f, ...rest } = thermal;
+  return rest;
+}
+
+function omitDeadA4Fields(
+  a4: Partial<A4TemplateConfig> & Record<string, unknown>
+): Partial<A4TemplateConfig> {
+  const { reportTitle: _rt, reportFooter: _rf, reportShowLogo: _rs, ...rest } = a4;
+  return rest;
+}
 
 function asFiniteNumber(v: unknown): number | null {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -192,13 +193,7 @@ export function mergePrintTemplate(
       ? Math.min(365, Math.floor(expiryRaw))
       : DEFAULT_PRINT_TEMPLATE.expiryWarnDays;
 
-  const a4Partial = partial.a4 || {};
-  const reportShowLogo =
-    typeof a4Partial.reportShowLogo === 'boolean'
-      ? a4Partial.reportShowLogo
-      : typeof a4Partial.showLogo === 'boolean'
-        ? a4Partial.showLogo
-        : DEFAULT_PRINT_TEMPLATE.a4.reportShowLogo;
+  const a4Partial = omitDeadA4Fields((partial.a4 || {}) as Partial<A4TemplateConfig> & Record<string, unknown>);
 
   const shopType = normalizeShopType(partial.shopType);
   const showBatchExpiry =
@@ -260,7 +255,7 @@ export function mergePrintTemplate(
     managerPinConfigured: Boolean(partial.managerPinConfigured),
     thermal: {
       ...DEFAULT_PRINT_TEMPLATE.thermal,
-      ...partial.thermal,
+      ...omitDeadThermalFields((partial.thermal || {}) as Partial<ThermalTemplateConfig> & Record<string, unknown>),
       showBatchExpiry:
         typeof partial.thermal?.showBatchExpiry === 'boolean'
           ? partial.thermal.showBatchExpiry
@@ -271,38 +266,13 @@ export function mergePrintTemplate(
       ...a4Partial,
       invoiceTitle:
         !String(a4Partial.invoiceTitle || '').trim() ||
-        String(a4Partial.invoiceTitle).trim().toUpperCase() === 'TAX INVOICE'
+        String(a4Partial.invoiceTitle || '').trim().toUpperCase() === 'TAX INVOICE'
           ? DEFAULT_PRINT_TEMPLATE.a4.invoiceTitle
-          : a4Partial.invoiceTitle,
-      reportShowLogo,
+          : a4Partial.invoiceTitle || DEFAULT_PRINT_TEMPLATE.a4.invoiceTitle,
       showBatchExpiry:
         typeof a4Partial.showBatchExpiry === 'boolean'
           ? a4Partial.showBatchExpiry
           : DEFAULT_PRINT_TEMPLATE.a4.showBatchExpiry,
     },
   };
-}
-
-export interface SalesReportRow {
-  invoiceNumber: string;
-  date: string;
-  customerName: string;
-  itemCount: number;
-  total: number;
-}
-
-export interface SalesReportData {
-  periodLabel: string;
-  generatedAt: string;
-  grossRevenue: number;
-  totalRevenue: number;
-  totalProfit: number;
-  totalRefunds: number;
-  totalTransactions: number;
-  totalReturns: number;
-  itemsSold: number;
-  invoices: SalesReportRow[];
-  topProducts: { name: string; quantity: number | string; revenue: number }[];
-  showProfit?: boolean;
-  billsNote?: string;
 }

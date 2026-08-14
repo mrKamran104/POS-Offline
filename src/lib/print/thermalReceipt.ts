@@ -1,6 +1,5 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
-import { isTaxInvoice } from '@/lib/tax';
 import { getEditionReceiptLine } from '@/lib/branding';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
@@ -83,13 +82,6 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
     }
     .brand-copy { min-width: 0; text-align: left; }
     .brand-row.has-logo .brand-copy { flex: 1; }
-    .tagline {
-      font-size: ${small}px;
-      margin-bottom: 2px;
-      overflow-wrap: anywhere;
-      word-break: break-word;
-      max-width: 100%;
-    }
     .label {
       font-size: ${small}px;
       font-weight: 700;
@@ -199,16 +191,6 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       word-break: break-word;
       max-width: 100%;
     }
-    .footer {
-      text-align: left;
-      font-size: ${small}px;
-      font-weight: normal;
-      margin-top: 4px;
-      line-height: 1.25;
-      overflow-wrap: anywhere;
-      word-break: break-word;
-      max-width: 100%;
-    }
     .branding {
       text-align: center;
       font-size: ${Math.max(7, small - 1)}px;
@@ -232,11 +214,9 @@ export function renderThermalReceiptHtml(
   logoUrl?: string | null
 ): string {
   const tpl = mergePrintTemplate(settings.templateConfig);
-  const sym = tpl.currencySymbol;
   const w = tpl.thermal.paperWidth;
   const taxAmt = Number(invoice.tax) || 0;
-  const taxDoc = isTaxInvoice(taxAmt, tpl.taxEnabled && taxAmt > 0);
-  const docLabel = taxDoc ? 'TAX INVOICE' : tpl.thermal.receiptLabel;
+  const docLabel = tpl.thermal.receiptLabel;
   const taxLabel = tpl.taxLabel || 'VAT';
 
   const lines: string[] = [];
@@ -349,7 +329,7 @@ export function renderThermalReceiptHtml(
   lines.push('<div class="divider-bold"></div>');
 
   if (tpl.thermal.showPayment) {
-    lines.push(paymentRowsHtml(invoice, sym, 'thermal'));
+    lines.push(paymentRowsHtml(invoice, 'thermal'));
     lines.push('<div class="divider"></div>');
   }
 

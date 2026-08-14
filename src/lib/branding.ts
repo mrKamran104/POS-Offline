@@ -10,7 +10,7 @@
 export type EditionId = 'pharmacy' | 'general';
 
 /** Default when env / metadata missing. */
-export const DEFAULT_EDITION: EditionId = 'pharmacy';
+const DEFAULT_EDITION: EditionId = 'pharmacy';
 
 export const BRAND_WEBSITE = 'https://payilo.vercel.app/';
 export const BRAND_WEBSITE_LABEL = 'payilo.vercel.app';
@@ -43,7 +43,7 @@ function withWindowTitle<T extends Omit<EditionBrand, 'windowTitle'>>(brand: T):
 /**
  * Edit edition copy here only.
  */
-export const EDITION_BRANDS: Record<EditionId, EditionBrand> = {
+const EDITION_BRANDS: Record<EditionId, EditionBrand> = {
   pharmacy: withWindowTitle({
     id: 'pharmacy',
     name: 'Payilo Pharmacy',
@@ -73,7 +73,7 @@ export const EDITION_BRANDS: Record<EditionId, EditionBrand> = {
 };
 
 /** Assets shared by both editions (`/public`). */
-export const BRAND_ASSETS = {
+const BRAND_ASSETS = {
   mark: '/PayiloLogo_1.png',
   wordmark: '/PayiloLogo.png',
   ogImage: '/PayiloLogo.jpg',

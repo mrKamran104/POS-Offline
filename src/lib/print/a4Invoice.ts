@@ -202,7 +202,7 @@ export function renderA4InvoiceHtml(
               ? `<p><strong>Salesman:</strong> ${escapeHtml(salesman)}</p>`
               : ''
           }
-          ${a4.showPayment ? paymentRowsHtml(invoice, '', 'a4') : ''}
+          ${a4.showPayment ? paymentRowsHtml(invoice, 'a4') : ''}
         </div>
         <div>
           <h3>Bill To</h3>

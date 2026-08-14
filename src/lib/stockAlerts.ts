@@ -15,7 +15,7 @@ export function resolveReorderLevel(
   return Math.max(1, Number.isFinite(fallback) ? fallback : DEFAULT_LOW_STOCK_THRESHOLD);
 }
 
-export function productOnHandUnits(product: {
+function productOnHandUnits(product: {
   stock?: number;
   looseQty?: number;
   reorderLevel?: number | null;
@@ -46,8 +46,4 @@ export function isProductLowStock(
   const reorder = resolveReorderLevel(product, defaultReorder);
   if (reorder <= 0) return false;
   return onHand <= reorder;
-}
-
-export function emptyProductForm(defaultReorder = DEFAULT_LOW_STOCK_THRESHOLD) {
-  return String(Math.max(1, Math.floor(defaultReorder) || DEFAULT_LOW_STOCK_THRESHOLD));
 }

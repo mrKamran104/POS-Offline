@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { parseStoredTimestamp } from '@/lib/shopLocale';
 
-export function formatSessionDuration(ms: number): string {
+function formatSessionDuration(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(totalSec / 3600);
   const m = Math.floor((totalSec % 3600) / 60);

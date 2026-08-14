@@ -9,8 +9,6 @@ import {
 import { cn } from '@/lib/utils';
 import {
   a4PageSizePx,
-  A4_LONG_PX,
-  A4_SHORT_PX,
   type PrintPageOrientation,
 } from '@/lib/print/styles';
 import {
@@ -19,11 +17,6 @@ import {
   previewPageStepPx,
   clearA4SourceMarkup,
 } from '@/lib/print/pageFeet';
-
-/** @deprecated Prefer a4PageSizePx — kept for callers expecting portrait width. */
-export const A4_WIDTH_PX = A4_SHORT_PX;
-/** @deprecated Prefer a4PageSizePx — kept for callers expecting portrait height. */
-export const A4_HEIGHT_PX = A4_LONG_PX;
 
 function thermalPaperWidthPx(paper: '58mm' | '80mm') {
   return Math.round(((paper === '58mm' ? 58 : 80) / 25.4) * 96);

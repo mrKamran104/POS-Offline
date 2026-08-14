@@ -11,9 +11,9 @@ const TOP_MARGIN_MM = 12;
 const BOTTOM_MARGIN_MM = 6;
 
 /** Gray gap between preview page sheets (screen only). */
-export const A4_PREVIEW_GAP_PX = 14;
-export const A4_PREVIEW_SHEET_CLASS = 'a4-preview-sheet';
-export const A4_PREVIEW_GAP_CLASS = 'a4-preview-gap';
+const A4_PREVIEW_GAP_PX = 14;
+const A4_PREVIEW_SHEET_CLASS = 'a4-preview-sheet';
+const A4_PREVIEW_GAP_CLASS = 'a4-preview-gap';
 
 function marginPx(mm: number): number {
   return Math.round((mm / 25.4) * 96);
@@ -23,7 +23,7 @@ const TOP_PADDING_PX = marginPx(TOP_MARGIN_MM);
 const BOTTOM_PADDING_PX = marginPx(BOTTOM_MARGIN_MM);
 const DEFAULT_ROW_PX = 26;
 
-export function estimatePagesFromNaturalHeight(
+function estimatePagesFromNaturalHeight(
   naturalHeightPx: number,
   pageHeightPx: number
 ): number {
@@ -33,13 +33,13 @@ export function estimatePagesFromNaturalHeight(
 }
 
 /** Printable area — matches @page margins (12mm top/sides, 6mm bottom). */
-export function printablePageHeightPx(orientation: PrintPageOrientation = 'portrait'): number {
+function printablePageHeightPx(orientation: PrintPageOrientation = 'portrait'): number {
   const { heightPx } = a4PageSizePx(orientation);
   return Math.max(1, heightPx - marginPx(TOP_MARGIN_MM) - marginPx(BOTTOM_MARGIN_MM));
 }
 
 /** Content area inside a preview page sheet (below top pad, above footer). */
-export function previewContentPageHeightPx(orientation: PrintPageOrientation = 'portrait'): number {
+function previewContentPageHeightPx(orientation: PrintPageOrientation = 'portrait'): number {
   const { heightPx } = a4PageSizePx(orientation);
   return Math.max(
     1,
@@ -48,7 +48,6 @@ export function previewContentPageHeightPx(orientation: PrintPageOrientation = '
 }
 
 const SOURCE_HTML_ATTR = 'data-a4-source-html';
-export { SOURCE_HTML_ATTR as A4_SOURCE_HTML_ATTR };
 
 /** In-memory original body HTML — attributes truncate large audit reports. */
 const sourceHtmlByBody = new WeakMap<HTMLElement, string>();
@@ -586,13 +585,6 @@ function measureContentHeight(doc: Document): number {
   return h;
 }
 
-/** Remove injected preview chrome. */
-export function stripA4PreviewChrome(doc: Document | null | undefined) {
-  if (!doc?.body) return;
-  clearPreviewLayout(doc);
-  clearPageFeet(doc);
-}
-
 function injectPageFeet(
   doc: Document,
   orientation: PrintPageOrientation,
@@ -818,12 +810,4 @@ export function injectA4PrintFoot(
   }
   clearPreviewLayout(doc);
   injectPageFeet(doc, orientation, 'print');
-}
-
-/** @deprecated */
-export function injectA4PageFeet(
-  doc: Document | null | undefined,
-  orientation: PrintPageOrientation = 'portrait'
-): number {
-  return injectA4PreviewFeet(doc, orientation);
 }

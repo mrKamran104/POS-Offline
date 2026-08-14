@@ -291,6 +291,7 @@ export default function ItemProfit() {
       shopName: settings?.companyName || getEditionShopFallback(shopType),
       shopAddress: settings?.address || null,
       shopPhone: settings?.phone || null,
+      shopEmail: settings?.email || null,
       logoUrl,
       kpis: [
         { label: 'Items', value: String(displayRows.length) },

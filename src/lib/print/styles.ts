@@ -3,14 +3,14 @@
 export type PrintPageOrientation = 'portrait' | 'landscape';
 
 /** Side / top page margin — screen body padding + @page. */
-export const A4_PAGE_MARGIN = '12mm';
+const A4_PAGE_MARGIN = '12mm';
 /** Space from sheet bottom to footer (preview + PDF must match). */
-export const A4_FOOTER_BOTTOM = '6mm';
+const A4_FOOTER_BOTTOM = '6mm';
 
 /** CSS px at 96dpi ≈ A4 short side (210mm) */
-export const A4_SHORT_PX = 794;
+const A4_SHORT_PX = 794;
 /** CSS px at 96dpi ≈ A4 long side (297mm) */
-export const A4_LONG_PX = Math.round((297 / 25.4) * 96);
+const A4_LONG_PX = Math.round((297 / 25.4) * 96);
 
 export function a4PageSizePx(orientation: PrintPageOrientation = 'portrait') {
   if (orientation === 'landscape') {
@@ -21,7 +21,7 @@ export function a4PageSizePx(orientation: PrintPageOrientation = 'portrait') {
 
 export const A4_PAGE_FOOT_CLASS = 'a4-page-foot';
 
-export function a4PageFootCss(): string {
+function a4PageFootCss(): string {
   return `
   body { position: relative; }
   .a4-footer-meta { display: none !important; }
@@ -54,7 +54,7 @@ export function a4PageFootCss(): string {
 `;
 }
 
-export function buildA4BaseCss(orientation: PrintPageOrientation = 'portrait'): string {
+function buildA4BaseCss(orientation: PrintPageOrientation = 'portrait'): string {
   const landscape = orientation === 'landscape';
   const widthMm = landscape ? '297mm' : '210mm';
   const minHeightMm = landscape ? '210mm' : '297mm';

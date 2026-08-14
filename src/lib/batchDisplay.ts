@@ -1,12 +1,12 @@
 import type { BatchAllocation } from '@/types/pos';
 
-export function formatBatchExpiry(expiryDate?: string | null, formatDate?: (v: string, mode?: string) => string): string {
+function formatBatchExpiry(expiryDate?: string | null, formatDate?: (v: string, mode?: string) => string): string {
   if (!expiryDate) return '—';
   const key = String(expiryDate).slice(0, 10);
   return formatDate ? formatDate(key, 'date') : key;
 }
 
-export function formatBatchAllocation(
+function formatBatchAllocation(
   alloc: BatchAllocation,
   formatDate?: (v: string, mode?: string) => string
 ): string {
@@ -65,7 +65,7 @@ export function sliceBatchAllocationsForReturn(
   return out;
 }
 
-export const STOCK_ADJUST_BATCH_NOTE = /\[batch:([^\]]+)\]/;
+const STOCK_ADJUST_BATCH_NOTE = /\[batch:([^\]]+)\]/;
 
 export function stripBatchNoteToken(notes?: string): string {
   if (!notes) return '';

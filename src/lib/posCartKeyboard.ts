@@ -2,8 +2,6 @@
 
 export type PosCartField = 'qty' | 'rate' | 'disc';
 
-export { qtyAdjustDirection, applyQtyAdjustKey } from '@/lib/qtyKeyboard';
-
 export function focusPosCartCell(lineKey: string, field: PosCartField): boolean {
   if (typeof document === 'undefined') return false;
   const el = document.querySelector(

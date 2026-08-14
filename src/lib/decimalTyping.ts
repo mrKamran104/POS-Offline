@@ -41,8 +41,3 @@ export function parseDecimalTyping(
   if (!Number.isFinite(n)) return null;
   return roundDecimal(n, maxFractionDigits);
 }
-
-/** Display helper: up to 2 decimals, trim trailing zeros optional — keep 2dp for money-like. */
-export function formatDecimalPlaceholder(): string {
-  return '0.00';
-}

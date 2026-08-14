@@ -1,8 +1,8 @@
 import type { SimpleReportColumn } from '@/lib/print/tableReport';
 import { getEditionShopFallback } from '@/lib/branding';
 
-export const REPORT_SN_KEY = 'sn' as const;
-export const REPORT_SN_LABEL = 'S.#' as const;
+const REPORT_SN_KEY = 'sn' as const;
+const REPORT_SN_LABEL = 'S.#' as const;
 export const REPORT_COLUMN_FILTER_LABEL = 'Columns';
 
 export type ReportSnKey = typeof REPORT_SN_KEY;
@@ -59,8 +59,8 @@ export function withReportSerial<T extends Record<string, string | number>>(
   return rows.map((row, i) => ({ sn: i + 1, ...row }));
 }
 
-export const REPORT_DATE_LABEL = 'Date';
-export const REPORT_DATETIME_LABEL = 'Date & Time';
+const REPORT_DATE_LABEL = 'Date';
+const REPORT_DATETIME_LABEL = 'Date & Time';
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -102,7 +102,7 @@ export function formatReportPeriod(
 }
 
 /** Print filter line: "Cash · Salesman Kamran · Entered by Ali" */
-export function joinReportFilterLine(
+function joinReportFilterLine(
   parts: Array<string | null | undefined | false>
 ): string | undefined {
   const bits = parts
@@ -142,17 +142,6 @@ export function reportSectionHeading(
   };
 }
 
-/** One or more values with a role word: "Salesman Kamran" / "Salesman Ali, Sara". */
-export function reportFilterRolePhrase(role: string, values: string[]): string | null {
-  if (!values.length) return null;
-  return `${role} ${values.join(', ')}`;
-}
-
-export function reportFilterValuesPhrase(values: string[]): string | null {
-  if (!values.length) return null;
-  return values.join(', ');
-}
-
 /** Row cells for reports that expose both Date and Date & Time columns. */
 export function reportTimestampCells(raw: string | Date | null | undefined): {
   date: string;
@@ -182,20 +171,13 @@ export function reportDateTimeColMeta<K extends string = 'dateTime'>(
   return { key, label: REPORT_DATETIME_LABEL, align: 'left' };
 }
 
-export function reportDateColEntry(key = 'date'): { key: string; label: string } {
-  return { key, label: REPORT_DATE_LABEL };
-}
-
-export function reportDateTimeColEntry(key = 'dateTime'): { key: string; label: string } {
-  return { key, label: REPORT_DATETIME_LABEL };
-}
-
 /** Shared letterhead fields for jsreport table prints (logo, address, print time). */
 export function reportShopChrome(
   settings: {
     companyName?: string | null;
     address?: string | null;
     phone?: string | null;
+    email?: string | null;
   } | null | undefined,
   shopType: string,
   logoUrl?: string | null
@@ -204,6 +186,7 @@ export function reportShopChrome(
     shopName: settings?.companyName?.trim() || getEditionShopFallback(shopType),
     shopAddress: settings?.address || null,
     shopPhone: settings?.phone || null,
+    shopEmail: settings?.email || null,
     logoUrl: logoUrl ?? null,
     edition: shopType,
     printedAt: formatReportDateTime(new Date()),

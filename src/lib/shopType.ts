@@ -4,15 +4,15 @@ import { getEditionBrand, getEditionProductName, type EditionId } from '@/lib/br
 /** Shop edition — locked by SHOP_TYPE (pharmacy | general). */
 export type ShopType = EditionId;
 
-export const DEFAULT_SHOP_TYPE: ShopType = 'pharmacy';
+const DEFAULT_SHOP_TYPE: ShopType = 'pharmacy';
 
-export type ShopTypeOption = {
+type ShopTypeOption = {
   value: ShopType;
   label: string;
   description: string;
 };
 
-export const SHOP_TYPE_OPTIONS: ShopTypeOption[] = [
+const SHOP_TYPE_OPTIONS: ShopTypeOption[] = [
   {
     value: 'pharmacy',
     label: getEditionBrand('pharmacy').name,
@@ -37,19 +37,8 @@ export function normalizeShopType(raw: unknown): ShopType {
   return SHOP_TYPES.has(v as ShopType) ? (v as ShopType) : DEFAULT_SHOP_TYPE;
 }
 
-export function getEditionMeta(shopType: ShopType): ShopTypeOption {
-  return SHOP_TYPE_OPTIONS.find((o) => o.value === normalizeShopType(shopType)) ?? SHOP_TYPE_OPTIONS[0];
-}
-
 export function defaultShowBatchExpiry(shopType: ShopType): boolean {
   return shopType === 'pharmacy';
-}
-
-export function resolveShowBatchExpiry(tpl: Pick<PrintTemplateConfig, 'shopType' | 'showBatchExpiry'>): boolean {
-  const shopType = normalizeShopType(tpl.shopType);
-  if (shopType === 'pharmacy') return true;
-  if (typeof tpl.showBatchExpiry === 'boolean') return tpl.showBatchExpiry;
-  return defaultShowBatchExpiry(shopType);
 }
 
 export function getShopTypeDefaults(shopType: ShopType = DEFAULT_SHOP_TYPE): Pick<

@@ -73,7 +73,7 @@ function shopStampParts(
 }
 
 /** Strip characters unsafe in Windows filenames. */
-export function sanitizePrintFilePart(raw: string, fallback = 'Doc'): string {
+function sanitizePrintFilePart(raw: string, fallback = 'Doc'): string {
   const cleaned = String(raw || '')
     .trim()
     // eslint-disable-next-line no-control-regex -- strip C0 controls unsafe in filenames
@@ -85,7 +85,7 @@ export function sanitizePrintFilePart(raw: string, fallback = 'Doc'): string {
 }
 
 /** Convert a human report title to Pascal-hyphen stem. */
-export function humanTitleToFileStem(title: string): string {
+function humanTitleToFileStem(title: string): string {
   const key = String(title || '')
     .trim()
     .toLowerCase()
@@ -128,7 +128,7 @@ export function buildPrintFileTitle(
 const PRINT_STAMP_RE = /_\d{2}-\d{2}-\d{2}_\d{4}$/;
 
 /** True when title is already `Stem_DD-MM-YY_HHMM` (optionally with an id segment). */
-export function isPrintFileTitle(title: string): boolean {
+function isPrintFileTitle(title: string): boolean {
   return PRINT_STAMP_RE.test(String(title || '').trim());
 }
 

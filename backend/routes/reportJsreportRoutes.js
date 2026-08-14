@@ -59,20 +59,6 @@ function collectTotalsRows(source, columns) {
   return [];
 }
 
-function formatShopTel(phone) {
-  const p = String(phone == null ? '' : phone).trim();
-  if (!p) return '';
-  if (/^tel\s*:/i.test(p)) return `Tel: ${p.replace(/^tel\s*:\s*/i, '')}`;
-  return `Tel: ${p}`;
-}
-
-function buildShopMeta(address, phone) {
-  const parts = [address, formatShopTel(phone)]
-    .map((x) => (x == null ? '' : String(x).trim()))
-    .filter(Boolean);
-  return parts.length ? parts.join('\n') : '';
-}
-
 function layoutSection(section) {
   const rawColumns = normalizeColumns(section?.columns);
   const rows = normalizeRows(section?.rows, rawColumns);
@@ -119,7 +105,7 @@ export function registerReportJsreportRoutes(app, { attachUser }) {
         shopName: String(data.shopName || 'Shop'),
         shopAddress: data.shopAddress ? String(data.shopAddress).trim() : '',
         shopPhone: data.shopPhone ? String(data.shopPhone).trim() : '',
-        shopMeta: buildShopMeta(data.shopAddress, data.shopPhone),
+        shopEmail: data.shopEmail ? String(data.shopEmail).trim() : '',
         logoUrl: data.logoUrl ? String(data.logoUrl) : '',
         promo: data.promo ? String(data.promo) : '',
         printedAt: data.printedAt ? String(data.printedAt) : '',

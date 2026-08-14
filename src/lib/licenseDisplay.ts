@@ -1,6 +1,6 @@
 import type { LicenseStatus } from '@/types/electron';
 
-export function formatLicenseDate(iso?: string): string {
+function formatLicenseDate(iso?: string): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
@@ -80,7 +80,7 @@ export function needsDeveloperContact(status: LicenseStatus['status']): boolean 
 }
 
 /** POS can fix by going online (validate endpoint). */
-export function needsOnlineValidation(status: LicenseStatus['status']): boolean {
+function needsOnlineValidation(status: LicenseStatus['status']): boolean {
   return status === 'validation_required' || status === 'clock_tamper' || status === 'grace';
 }
 

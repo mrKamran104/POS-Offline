@@ -6,22 +6,8 @@ import {
   BRAND_WEBSITE,
   BRAND_WEBSITE_LABEL,
   getEditionBrand,
-  getEditionReceiptLine,
   resolveBuildEdition,
-  type EditionId,
 } from '@/lib/branding';
-
-export function getProductMeta(edition?: unknown) {
-  const b = getEditionBrand(edition ?? resolveBuildEdition());
-  return {
-    name: b.name,
-    tagline: b.aboutTagline,
-    website: BRAND_WEBSITE,
-  };
-}
-
-/** @deprecated Prefer getProductMeta(edition) — defaults to build edition. */
-export const PRODUCT = getProductMeta();
 
 export const DEVELOPER = {
   name: BRAND.shortName,
@@ -35,17 +21,7 @@ export const DEVELOPER = {
   ctaLabel: 'Contact & support',
 };
 
-/** @deprecated Prefer getEditionReceiptLine(shopType). */
-export const RECEIPT_BRANDING_LINE = getEditionReceiptLine(resolveBuildEdition());
-
 export const PAYILO_LOGO = BRAND.wordmark;
-
-export function getSoftwareAbout(edition?: unknown): string {
-  return getEditionBrand(edition ?? resolveBuildEdition()).aboutBlurb;
-}
-
-/** @deprecated Prefer getSoftwareAbout(edition). */
-export const SOFTWARE_ABOUT = getSoftwareAbout();
 
 export const SOFTWARE_HIGHLIGHTS = [
   'Offline capable',
@@ -86,5 +62,3 @@ export const SOFTWARE_FEATURES = [
       'Windows desktop installation, print templates, and licensed distribution.',
   },
 ] as const;
-
-export type { EditionId };

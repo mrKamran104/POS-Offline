@@ -788,13 +788,13 @@ export default function TemplatesPage() {
                     onCheckedChange={(c) => updateThermal({ showCashierLine: c, showSalesman: c })}
                   />
                   <SetupToggleRow
-                    label="Payment & change"
+                    label="Payment details"
                     checked={templateForm.thermal.showPayment}
                     onCheckedChange={(c) => updateThermal({ showPayment: c })}
                   />
                   {templateForm.showBatchExpiry && (
                     <SetupToggleRow
-                      label="Batch & expiry lines"
+                      label="Batch & expiry"
                       hint="Show batch/expiry under each item on thermal"
                       checked={templateForm.thermal.showBatchExpiry}
                       onCheckedChange={(c) => updateThermal({ showBatchExpiry: c })}
@@ -861,7 +861,7 @@ export default function TemplatesPage() {
                     />
                     {templateForm.showBatchExpiry && (
                       <SetupToggleRow
-                        label="Batch & expiry columns"
+                        label="Batch & expiry"
                         hint="Batch and expiry next to each item"
                         checked={templateForm.a4.showBatchExpiry}
                         onCheckedChange={(c) => updateA4({ showBatchExpiry: c })}

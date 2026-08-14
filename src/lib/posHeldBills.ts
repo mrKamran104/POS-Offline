@@ -60,13 +60,6 @@ export function writeLegacyLocalHeldBills(bills: HeldBill[]) {
   }
 }
 
-/** @deprecated Prefer peek + write after successful migrate. */
-export function drainLegacyLocalHeldBills(): HeldBill[] {
-  const bills = peekLegacyLocalHeldBills();
-  writeLegacyLocalHeldBills([]);
-  return bills;
-}
-
 /** Strip POS-only fields before saving a final invoice. */
 export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
   return lines.map(

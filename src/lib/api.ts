@@ -1,1 +1,1 @@
-export { api, getApiBaseUrl } from './api/index';
+export { api } from './api/index';

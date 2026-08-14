@@ -8,13 +8,8 @@ export const PRINT_FIELD_LIMITS = {
   phone: 30,
   email: 60,
   footerText: 500,
-  thermalHeaderLine: 60,
-  thermalThankYouLine: 60,
-  thermalFooterLine: 60,
   thermalReceiptLabel: 28,
   a4InvoiceTitle: 40,
-  reportTitle: 60,
-  reportFooter: 120,
 };
 
 export const SETTINGS_FIELD_LIMITS = {
@@ -108,22 +103,19 @@ export function sanitizeTemplateConfig(raw) {
   }
 
   if (tpl.thermal && typeof tpl.thermal === 'object') {
+    const { headerLine, thankYouLine, footerLine, ...thermalRest } = tpl.thermal;
     tpl.thermal = {
-      ...tpl.thermal,
-      receiptLabel: clampField('thermalReceiptLabel', tpl.thermal.receiptLabel),
-      headerLine: clampField('thermalHeaderLine', tpl.thermal.headerLine),
-      thankYouLine: clampField('thermalThankYouLine', tpl.thermal.thankYouLine),
-      footerLine: clampField('thermalFooterLine', tpl.thermal.footerLine),
-      showBatchExpiry: Boolean(tpl.thermal.showBatchExpiry),
+      ...thermalRest,
+      receiptLabel: clampField('thermalReceiptLabel', thermalRest.receiptLabel),
+      showBatchExpiry: Boolean(thermalRest.showBatchExpiry),
     };
   }
   if (tpl.a4 && typeof tpl.a4 === 'object') {
+    const { reportTitle, reportFooter, reportShowLogo, ...a4Rest } = tpl.a4;
     tpl.a4 = {
-      ...tpl.a4,
-      invoiceTitle: clampField('a4InvoiceTitle', tpl.a4.invoiceTitle),
-      reportTitle: clampField('reportTitle', tpl.a4.reportTitle),
-      reportFooter: clampField('reportFooter', tpl.a4.reportFooter),
-      showBatchExpiry: Boolean(tpl.a4.showBatchExpiry),
+      ...a4Rest,
+      invoiceTitle: clampField('a4InvoiceTitle', a4Rest.invoiceTitle),
+      showBatchExpiry: Boolean(a4Rest.showBatchExpiry),
     };
   }
   return tpl;

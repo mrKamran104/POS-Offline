@@ -1,23 +1,16 @@
 import { Invoice } from '@/types/pos';
 import { paymentMethodLabel } from '@/lib/paymentSplit';
-import { escapeHtml, formatMoney, formatPlainAmount } from './utils';
+import { escapeHtml, formatPlainAmount } from './utils';
 
-/** Rows for thermal / A4 payment section. */
-export function buildPaymentDetailRows(
-  invoice: Invoice,
-  currencySymbol: string,
-  plainAmount = false
-): { label: string; value: string }[] {
+/** Rows for thermal / A4 payment section (amounts only, no currency symbol). */
+function buildPaymentDetailRows(invoice: Invoice): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = [];
   const method = invoice.paymentMethod || 'cash';
   rows.push({ label: 'Payment', value: paymentMethodLabel(method) });
 
-  const fmt = (amount: number) =>
-    plainAmount ? formatPlainAmount(amount) : formatMoney(amount, currencySymbol);
-
   const pushIf = (label: string, amount?: number) => {
     if ((amount ?? 0) > 0) {
-      rows.push({ label, value: fmt(amount!) });
+      rows.push({ label, value: formatPlainAmount(amount!) });
     }
   };
 
@@ -30,10 +23,10 @@ export function buildPaymentDetailRows(
     pushIf('EasyPaisa', invoice.easypaisaAmount);
     pushIf('Credit', invoice.creditAmount);
   } else if (method === 'cash' && (invoice.cashAmount ?? 0) > invoice.total) {
-    rows.push({ label: 'Cash tendered', value: fmt(invoice.cashAmount!) });
+    rows.push({ label: 'Cash tendered', value: formatPlainAmount(invoice.cashAmount!) });
     const change = (invoice.cashAmount ?? 0) - invoice.total;
     if (change > 0.001) {
-      rows.push({ label: 'Change', value: fmt(change) });
+      rows.push({ label: 'Change', value: formatPlainAmount(change) });
     }
   } else if (method === 'credit') {
     pushIf('On credit', invoice.creditAmount ?? invoice.total);
@@ -52,12 +45,8 @@ export function buildPaymentDetailRows(
   return rows;
 }
 
-export function paymentRowsHtml(
-  invoice: Invoice,
-  currencySymbol: string,
-  mode: 'thermal' | 'a4'
-): string {
-  const rows = buildPaymentDetailRows(invoice, currencySymbol, true);
+export function paymentRowsHtml(invoice: Invoice, mode: 'thermal' | 'a4'): string {
+  const rows = buildPaymentDetailRows(invoice);
   if (mode === 'thermal') {
     return rows
       .map(

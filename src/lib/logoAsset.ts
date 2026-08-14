@@ -1,8 +1,8 @@
 import { api } from '@/lib/api';
 
 /** Keep in sync with backend/logoStorage.js */
-export const LOGO_MAX_BYTES = 512 * 1024;
-export const UPLOADED_LOGO_URL = '/api/settings/about/logo';
+const LOGO_MAX_BYTES = 512 * 1024;
+const UPLOADED_LOGO_URL = '/api/settings/about/logo';
 
 const ACCEPTED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 

@@ -1,5 +1,3 @@
-export { getApiBaseUrl } from './client';
-
 import { authApi } from './authApi';
 import { productsApi } from './productsApi';
 import { customersApi } from './customersApi';

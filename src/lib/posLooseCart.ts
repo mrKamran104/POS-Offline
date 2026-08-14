@@ -154,7 +154,4 @@ export {
   qtyStep,
   normalizePosQty,
   maxQtyForSaleUnit,
-  tabletsFromStripQty,
-  stripQtyFromTablets,
-  saleQtyToTablets,
 };

@@ -152,27 +152,12 @@ export function getShopTypeSeedIdentity(shopType = DEFAULT_SHOP_TYPE) {
  * Thank-you / footer lines differ (pharmacy vs general retail).
  */
 export function getShopTypePrintSeed(shopType = DEFAULT_SHOP_TYPE) {
-  const type = normalizeShopType(shopType);
-  if (type === 'pharmacy') {
-    return {
-      thermal: {
-        receiptLabel: 'SALE RECEIPT',
-        thankYouLine: 'Get well soon — thank you!',
-      },
-      a4: {
-        invoiceTitle: 'SALE INVOICE',
-        reportTitle: 'SALES REPORT',
-      },
-    };
-  }
   return {
     thermal: {
       receiptLabel: 'SALE RECEIPT',
-      thankYouLine: 'Thank you for shopping with us!',
     },
     a4: {
       invoiceTitle: 'SALE INVOICE',
-      reportTitle: 'SALES REPORT',
     },
   };
 }
@@ -181,8 +166,6 @@ const GENERAL_FOOTER = getShopTypeSeedIdentity('general').footerText;
 const PHARMACY_FOOTER = getShopTypeSeedIdentity('pharmacy').footerText;
 const STALE_PHARMACY_FOOTERS = ['Thank you for trusting us with your health!'];
 const STALE_GENERAL_FOOTERS = ['Thank you for your business!'];
-const GENERAL_THANK = getShopTypePrintSeed('general').thermal.thankYouLine;
-const PHARMACY_THANK = getShopTypePrintSeed('pharmacy').thermal.thankYouLine;
 
 /**
  * If footer is empty or still a stock default, swap to this edition's copy.
@@ -201,26 +184,6 @@ export function resolveEditionFooterText(shopType, currentFooter) {
     return wanted;
   }
   return raw;
-}
-
-/**
- * Swap stale thank-you line when it still matches the other edition's default.
- */
-export function upgradeStaleGeneralPrintCopy(tpl, shopType) {
-  if (!tpl || typeof tpl !== 'object') return tpl;
-  const type = normalizeShopType(shopType);
-  const wanted = getShopTypePrintSeed(type).thermal.thankYouLine;
-  const thermal = tpl.thermal && typeof tpl.thermal === 'object' ? { ...tpl.thermal } : {};
-  const current = String(thermal.thankYouLine || '').trim();
-  if (
-    !current ||
-    (type === 'pharmacy' && current === GENERAL_THANK) ||
-    (type === 'general' && current === PHARMACY_THANK)
-  ) {
-    thermal.thankYouLine = wanted;
-  }
-  tpl.thermal = thermal;
-  return tpl;
 }
 
 /** Always force the baked edition into template config. */

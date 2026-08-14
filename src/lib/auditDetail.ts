@@ -10,7 +10,7 @@ const HIDDEN_META_KEYS = new Set([
   'lines',
 ]);
 
-export const AUDIT_FIELD_LABELS: Record<string, string> = {
+const AUDIT_FIELD_LABELS: Record<string, string> = {
   fullName: 'Full name',
   avatarUrl: 'Avatar',
   role: 'Role',
@@ -227,12 +227,4 @@ export function itemRowLabel(row: AuditItemRow): string {
   return String(
     row.productName || row.name || row.sku || row.productId || row.field || 'Item'
   );
-}
-
-export function metaWithoutStructured(meta: unknown): unknown {
-  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return meta;
-  const copy = { ...(meta as Record<string, unknown>) };
-  for (const k of HIDDEN_META_KEYS) delete copy[k];
-  // Facts renderer already shows flat keys — only keep leftover nested oddities via empty check
-  return Object.keys(copy).length ? null : null;
 }

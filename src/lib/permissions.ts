@@ -76,7 +76,7 @@ export interface UserPermissions {
   actions: ActionId[];
 }
 
-export const ALL_PAGES: PageId[] = [
+const ALL_PAGES: PageId[] = [
   'pos',
   'products',
   'customers',
@@ -108,7 +108,7 @@ export const ALL_PAGES: PageId[] = [
   'settings',
 ];
 
-export const ALL_ACTIONS: ActionId[] = [
+const ALL_ACTIONS: ActionId[] = [
   'products.create',
   'products.edit',
   'products.delete',
@@ -150,9 +150,9 @@ export const ALL_ACTIONS: ActionId[] = [
 ];
 
 /** Pages cashiers must never hold — mirrors backend/permissions.js ADMIN_ONLY_PAGES. */
-export const ADMIN_ONLY_PAGES: PageId[] = ['users', 'templates', 'settings'];
+const ADMIN_ONLY_PAGES: PageId[] = ['users', 'templates', 'settings'];
 
-export const ADMIN_PERMISSIONS: UserPermissions = {
+const ADMIN_PERMISSIONS: UserPermissions = {
   pages: [...ALL_PAGES],
   actions: [...ALL_ACTIONS],
 };
@@ -251,7 +251,7 @@ export const PERMISSION_SECTIONS: {
   },
 ];
 
-export const ROUTE_PAGES: Record<string, PageId> = {
+const ROUTE_PAGES: Record<string, PageId> = {
   '/pos': 'pos',
   '/products': 'products',
   '/customers': 'customers',
@@ -369,10 +369,6 @@ export function getDefaultRoute(
     if (PAGE_ROUTES[page]) return PAGE_ROUTES[page]!;
   }
   return '/profile';
-}
-
-export function getPageForPath(pathname: string): PageId | undefined {
-  return ROUTE_PAGES[pathname];
 }
 
 export function parseUserPermissions(raw: unknown): UserPermissions | null {

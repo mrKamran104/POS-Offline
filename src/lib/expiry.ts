@@ -1,10 +1,8 @@
 /** Product expiry helpers for POS FEFO warnings and stock reports. */
 
-import { isProductLowStock, resolveReorderLevel } from '@/lib/stockAlerts';
+import { isProductLowStock } from '@/lib/stockAlerts';
 
-export { isProductLowStock, resolveReorderLevel };
-
-export function toExpiryKey(expiryDate?: string | null): string | null {
+function toExpiryKey(expiryDate?: string | null): string | null {
   if (!expiryDate) return null;
   const m = String(expiryDate).trim().match(/^(\d{4}-\d{2}-\d{2})/);
   return m ? m[1] : null;
@@ -20,7 +18,7 @@ export function parseExpiryLocal(expiryDate?: string | null): Date | null {
 }
 
 /** Resolve "today" for expiry checks — prefer shop calendar key (YYYY-MM-DD). */
-export function resolveTodayDate(today?: Date | string): Date {
+function resolveTodayDate(today?: Date | string): Date {
   if (typeof today === 'string') {
     const fromKey = parseExpiryLocal(today);
     if (fromKey) return fromKey;
@@ -36,7 +34,7 @@ export function resolveTodayDate(today?: Date | string): Date {
 }
 
 /** Days until expiry (negative = already expired). Null if no date. */
-export function daysUntilExpiry(
+function daysUntilExpiry(
   expiryDate?: string | null,
   today: Date | string = new Date()
 ): number | null {
@@ -86,12 +84,12 @@ export function getPosExpiryBlockReason(
 }
 
 /** POS block copy when batch/expiry tracking is on. */
-export function expiryBlockMessage(productName: string, expiryDate?: string | null): string {
+function expiryBlockMessage(productName: string, expiryDate?: string | null): string {
   const key = toExpiryKey(expiryDate);
   return `${productName} is expired${key ? ` (${key})` : ''}. Remove from shelf — sale blocked.`;
 }
 
-export function expiryMissingBlockMessage(productName: string): string {
+function expiryMissingBlockMessage(productName: string): string {
   return `${productName} has no expiry date. Add it in Products before selling.`;
 }
 
@@ -109,7 +107,7 @@ export function posExpiryBlockTitle(reason: PosExpiryBlockReason): string {
 }
 
 /** Short POS toast copy for FEFO / expiry awareness (soon-to-expire only). */
-export function expiryWarnMessage(
+function expiryWarnMessage(
   productName: string,
   expiryDate?: string | null,
   warnDays = 30,
@@ -130,13 +128,6 @@ export type PosExpiryCheck = {
 };
 
 /** When batch/expiry is on: block expired or missing expiry; warn on soon-to-expire. */
-export function checkPosExpirySale(
-  product: { name: string; expiryDate?: string | null },
-  opts: { enforceExpiry: boolean; expiryWarnDays: number; today?: Date | string }
-): PosExpiryCheck {
-  return checkPosExpirySaleForDate(product.name, product.expiryDate, opts);
-}
-
 export function checkPosExpirySaleForDate(
   productName: string,
   expiryDate: string | null | undefined,

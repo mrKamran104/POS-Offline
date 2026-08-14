@@ -21,11 +21,6 @@ export function looseQtyInputTitle(action = 'enter'): string {
   return `Loose pieces to ${action} — less than pack size`;
 }
 
-/** POS / quotation toggle — Pack vs open piece. */
-export function saleUnitToggleLabel(saleUnit: SaleUnit): string {
-  return saleUnit === 'loose' ? 'Loose' : UNITS_COLUMN_LABEL;
-}
-
 /** Unit values that enable pack + loose stock / Pack↔Loose sale. */
 export function isPackSaleUnit(unit: string | null | undefined): boolean {
   const u = String(unit || '').toLowerCase();

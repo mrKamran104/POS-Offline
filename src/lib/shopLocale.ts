@@ -1,9 +1,5 @@
 /** Shop locale defaults (Pakistan) */
-export const DEFAULT_TIMEZONE = 'Asia/Karachi';
-export const DEFAULT_CURRENCY = 'Rs';
-
-/** Independent lists — timezone and currency are chosen separately. */
-export const TIMEZONE_OPTIONS = [
+const TIMEZONE_OPTIONS = [
   { value: 'Asia/Karachi', label: 'Pakistan' },
   { value: 'America/New_York', label: 'United States' },
   { value: 'Europe/London', label: 'United Kingdom' },
@@ -11,81 +7,16 @@ export const TIMEZONE_OPTIONS = [
   { value: 'Asia/Riyadh', label: 'Saudi Arabia' },
 ] as const;
 
-export type CurrencyOption = {
-  /** Stored on bills — currency sign */
-  value: string;
-  sign: string;
-  code: string;
-  country: string;
-};
-
-export const CURRENCY_OPTIONS: CurrencyOption[] = [
+const CURRENCY_OPTIONS = [
   { value: 'Rs', sign: 'Rs', code: 'PKR', country: 'Pakistan' },
   { value: '$', sign: '$', code: 'USD', country: 'United States' },
   { value: '£', sign: '£', code: 'GBP', country: 'United Kingdom' },
   { value: '₹', sign: '₹', code: 'INR', country: 'India' },
   { value: '﷼', sign: '﷼', code: 'SAR', country: 'Saudi Arabia' },
-];
+] as const;
 
-/** Map old code-only saves to receipt signs. */
-const LEGACY_CURRENCY_ALIASES: Record<string, string> = {
-  PKR: 'Rs',
-  USD: '$',
-  GBP: '£',
-  INR: '₹',
-  SAR: '﷼',
-};
-
-export function normalizeCurrencySymbol(raw: string | null | undefined): string {
-  const trimmed = (raw ?? '').trim();
-  if (!trimmed) return DEFAULT_CURRENCY;
-  return LEGACY_CURRENCY_ALIASES[trimmed] ?? trimmed;
-}
-
-export function getCurrencyMeta(symbol: string | null | undefined): {
-  sign: string;
-  code: string;
-  country?: string;
-} {
-  const sign = normalizeCurrencySymbol(symbol);
-  const found = CURRENCY_OPTIONS.find((o) => o.value === sign);
-  if (found) {
-    return { sign: found.sign, code: found.code, country: found.country };
-  }
-  return { sign, code: sign };
-}
-
-export function formatCurrencyChoice(symbol: string | null | undefined): string {
-  const { sign, code } = getCurrencyMeta(symbol);
-  return sign === code ? sign : `${sign} · ${code}`;
-}
-
-export function getCurrencySelectOptions(saved: string | null | undefined): CurrencyOption[] {
-  const sym = normalizeCurrencySymbol(saved);
-  if (!sym || CURRENCY_OPTIONS.some((o) => o.value === sym)) {
-    return [...CURRENCY_OPTIONS];
-  }
-  return [
-    ...CURRENCY_OPTIONS,
-    { value: sym, sign: sym, code: 'Custom', country: 'Saved value' },
-  ];
-}
-
-export type ShopTimezone = (typeof TIMEZONE_OPTIONS)[number]['value'];
-export type ShopCurrency = (typeof CURRENCY_OPTIONS)[number]['value'];
-
-/** Include saved value in dropdown if it is not in the preset list. */
-export function withSavedSelectOption<T extends { value: string; label: string }>(
-  options: readonly T[],
-  saved: string | null | undefined,
-  savedLabel = (v: string) => `${v} (saved)`
-): T[] {
-  const trimmed = saved?.trim();
-  if (!trimmed || options.some((o) => o.value === trimmed)) {
-    return [...options];
-  }
-  return [...options, { value: trimmed, label: savedLabel(trimmed) } as T];
-}
+export const DEFAULT_TIMEZONE = TIMEZONE_OPTIONS[0].value;
+export const DEFAULT_CURRENCY = CURRENCY_OPTIONS[0].value;
 
 export function formatMoney(amount: number, symbol: string = DEFAULT_CURRENCY): string {
   return `${symbol} ${amount.toFixed(2)}`;
@@ -119,10 +50,6 @@ export function parseStoredTimestamp(date: Date | string): Date {
 export function toShopDateKey(date: Date | string, timeZone: string = DEFAULT_TIMEZONE): string {
   const d = parseStoredTimestamp(date);
   return d.toLocaleDateString('en-CA', { timeZone });
-}
-
-export function toShopMonthKey(date: Date | string, timeZone: string = DEFAULT_TIMEZONE): string {
-  return toShopDateKey(date, timeZone).slice(0, 7);
 }
 
 export function isShopToday(date: Date | string, timeZone: string = DEFAULT_TIMEZONE): boolean {

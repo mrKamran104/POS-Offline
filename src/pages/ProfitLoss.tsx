@@ -275,6 +275,7 @@ export default function ProfitLoss() {
       shopName: settings?.companyName || getEditionShopFallback(shopType),
       shopAddress: settings?.address || null,
       shopPhone: settings?.phone || null,
+      shopEmail: settings?.email || null,
       logoUrl,
       kpis: [
         { label: 'Invoices', value: String(s.invoiceCount) },

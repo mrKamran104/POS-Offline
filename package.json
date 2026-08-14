@@ -25,6 +25,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:preview-pagination": "node scripts/test-preview-pagination.mjs",
+    "test:column-layout": "node scripts/test-column-layout.mjs",
+    "test:preview-frame-flow": "node scripts/test-preview-frame-flow.mjs",
     "test:watch": "vitest",
     "test:backend": "vitest run --config vitest.backend.config.ts",
     "test:all": "npm test && npm run test:backend",

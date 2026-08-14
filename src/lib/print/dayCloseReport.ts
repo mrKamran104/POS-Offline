@@ -1,8 +1,8 @@
-import { openPrintDocument, wrapPrintDocument, escapeHtml, formatMoney as fmt, multilineHtml } from './utils';
+import { wrapPrintDocument, escapeHtml, formatMoney as fmt, multilineHtml } from './utils';
 import { A4_BASE_CSS } from './styles';
 import { a4FooterPromoMetaHtml } from './brandingFooter';
 import type { DayCloseSummary } from '@/types/pos';
-import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
+import { buildPrintFileTitle, PRINT_FILE_STEMS } from './printFileTitle';
 import { DEFAULT_TIMEZONE } from '@/lib/shopLocale';
 import { getEditionShopFallback } from '@/lib/branding';
 
@@ -433,10 +433,4 @@ export function buildDayCloseReportHtml(opts: DayCloseReportOpts): string {
     body,
     DAY_CLOSE_CSS
   );
-}
-
-/** Print daily sheet / Z-report for Day Close. Prefer preview via buildDayCloseReportHtml in UI. */
-export function printDayCloseReport(opts: DayCloseReportOpts) {
-  const html = buildDayCloseReportHtml(opts);
-  openPrintDocument(html, titleFromPrintHtml(html, PRINT_FILE_STEMS.dayCloseReport));
 }

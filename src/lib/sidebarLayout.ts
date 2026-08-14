@@ -1,7 +1,7 @@
 /** Desktop sidebar widths — keep HotkeyBar / footers in sync via CSS var */
-export const SIDEBAR_WIDTH_EXPANDED = 220;
-export const SIDEBAR_WIDTH_COLLAPSED = 56;
-export const SIDEBAR_COLLAPSED_KEY = 'payilo_sidebar_collapsed';
+const SIDEBAR_WIDTH_EXPANDED = 220;
+const SIDEBAR_WIDTH_COLLAPSED = 56;
+const SIDEBAR_COLLAPSED_KEY = 'payilo_sidebar_collapsed';
 
 export function readSidebarCollapsed(): boolean {
   try {

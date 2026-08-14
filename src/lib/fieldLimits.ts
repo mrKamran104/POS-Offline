@@ -7,13 +7,8 @@ export const PRINT_FIELD_LIMITS = {
   phone: 30,
   email: 60,
   footerText: 500,
-  thermalHeaderLine: 60,
-  thermalThankYouLine: 60,
-  thermalFooterLine: 60,
   thermalReceiptLabel: 28,
   a4InvoiceTitle: 40,
-  reportTitle: 60,
-  reportFooter: 120,
 } as const;
 
 /** Settings page — locale, tax, inventory. */
@@ -75,17 +70,6 @@ export function getLowStockCounterProps(raw: string) {
   };
 }
 
-/** Expiry warning — show days ahead, not 3650. */
-export function getExpiryDaysCounterProps(raw: string) {
-  const n = parseDisplayNumber(raw);
-  const max = SETTINGS_FIELD_LIMITS.expiryMax;
-  const days = n != null ? Math.floor(n) : null;
-  return {
-    counter: days != null ? `${days} days` : '— days',
-    counterAtLimit: days != null && (days < SETTINGS_FIELD_LIMITS.expiryMin || days > max),
-  };
-}
-
 /** Tax rate — show as percentage. */
 export function getTaxRateCounterProps(raw: string) {
   const n = parseDisplayNumber(raw);
@@ -96,33 +80,16 @@ export function getTaxRateCounterProps(raw: string) {
   };
 }
 
-/** @deprecated Prefer getLowStockCounterProps / getExpiryDaysCounterProps / getTaxRateCounterProps */
-export function getNumericCountProps(raw: string, min: number, max: number) {
-  const trimmed = raw.trim();
-  const parsed = trimmed === '' ? null : Number(trimmed);
-  const valid = parsed != null && Number.isFinite(parsed);
-  const clamped = valid ? Math.min(max, Math.max(min, parsed!)) : null;
-  return {
-    counter: clamped == null ? `—/${max}` : `${clamped}/${max}`,
-    counterAtLimit: clamped != null && clamped >= max,
-  };
-}
-
 export function clampTemplateConfig(tpl: PrintTemplateConfig): PrintTemplateConfig {
   return {
     ...tpl,
     thermal: {
       ...tpl.thermal,
       receiptLabel: clampText('thermalReceiptLabel', tpl.thermal.receiptLabel || ''),
-      headerLine: clampText('thermalHeaderLine', tpl.thermal.headerLine || ''),
-      thankYouLine: clampText('thermalThankYouLine', tpl.thermal.thankYouLine || ''),
-      footerLine: clampText('thermalFooterLine', tpl.thermal.footerLine || ''),
     },
     a4: {
       ...tpl.a4,
       invoiceTitle: clampText('a4InvoiceTitle', tpl.a4.invoiceTitle || ''),
-      reportTitle: clampText('reportTitle', tpl.a4.reportTitle || ''),
-      reportFooter: clampText('reportFooter', tpl.a4.reportFooter || ''),
     },
   };
 }

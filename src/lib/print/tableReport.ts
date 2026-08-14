@@ -1,10 +1,9 @@
-import { openPrintDocument, wrapPrintDocument, escapeHtml } from './utils';
+import { wrapPrintDocument, escapeHtml } from './utils';
 import type { PrintPageOrientation } from './styles';
 import { renderBarcodeSvgMarkup } from './barcode';
 import {
   buildPrintFileTitle,
   PRINT_FILE_STEMS,
-  titleFromPrintHtml,
 } from './printFileTitle';
 import { DEFAULT_TIMEZONE } from '@/lib/shopLocale';
 
@@ -52,10 +51,9 @@ export type SimpleA4TableOpts = {
   shopName?: string;
   shopAddress?: string | null;
   shopPhone?: string | null;
+  shopEmail?: string | null;
   /** Optional shop logo (data URL or http). */
   logoUrl?: string | null;
-  /** Small document class label, e.g. Management report. */
-  documentLabel?: string;
   /** KPI strip under the header (professional summary). */
   kpis?: ReportKpi[];
   /** Optional heading above the primary table. */
@@ -159,13 +157,4 @@ export function buildThermalLabelsHtml(
     blocks,
     css
   );
-}
-
-export function printThermalLabels(
-  items: ThermalLabelItem[],
-  shopName: string,
-  paperWidth: '58mm' | '80mm' = '58mm'
-) {
-  const html = buildThermalLabelsHtml(items, shopName, paperWidth);
-  openPrintDocument(html, titleFromPrintHtml(html, PRINT_FILE_STEMS.shelfLabels));
 }
