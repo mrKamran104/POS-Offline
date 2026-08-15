@@ -251,18 +251,18 @@ export default function ItemProfit() {
     if (!data) return null;
     const rangeLabel = formatReportPeriod(from, to);
     const show = new Set(visibleCols);
-    const colMeta: { key: ItemColKey; label: string; align?: 'left' | 'right' }[] = [
+    const colMeta: { key: ItemColKey; label: string; align?: 'left' | 'right'; hug?: boolean }[] = [
       { key: 'productName', label: 'Item' },
-      { key: 'category', label: 'Category' },
-      { key: 'qtySold', label: 'Qty', align: 'right' },
+      { key: 'category', label: 'Category', hug: true },
+      { key: 'qtySold', label: 'Qty', align: 'right', hug: true },
       ...(showProfit
         ? [
-            { key: 'cost' as const, label: 'Cost', align: 'right' as const },
-            { key: 'profit' as const, label: 'Profit', align: 'right' as const },
-            { key: 'margin' as const, label: 'Margin %', align: 'right' as const },
+            { key: 'cost' as const, label: 'Cost', align: 'right' as const, hug: true },
+            { key: 'profit' as const, label: 'Profit', align: 'right' as const, hug: true },
+            { key: 'margin' as const, label: 'Margin %', align: 'right' as const, hug: true },
           ]
         : []),
-      { key: 'revenue', label: 'Revenue', align: 'right' },
+      { key: 'revenue', label: 'Revenue', align: 'right', hug: true },
     ];
     const columns = pickReportColumns(colMeta, show);
     const filters = reportAppliedFiltersLine([

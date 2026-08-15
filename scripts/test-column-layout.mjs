@@ -197,6 +197,31 @@ function showLayout(label, columns, rows) {
 {
   const columns = [
     { key: 'sn', label: 'S.#' },
+    { key: 'purchaseNumber', label: 'Bill #', hug: true },
+    { key: 'payMethod', label: 'Payment', hug: true },
+    { key: 'itemCount', label: 'Lines', align: 'right', hug: true },
+    { key: 'total', label: 'Total', align: 'right', hug: true },
+  ];
+  const { columns: enriched, colgroup } = showLayout('SUPPLIER DETAIL (no fill col)', columns, [
+    { sn: '1', purchaseNumber: 'PUR-001', payMethod: 'Cash', itemCount: '2', total: '100.00' },
+  ]);
+  if (!colClassAt(colgroup, enriched, 'sn').includes('col-shrink')) {
+    console.error('FAIL: S.# must stay content-width when all other cols hug');
+    process.exitCode = 1;
+  }
+  if (!colClassAt(colgroup, enriched, 'purchaseNumber').includes('col-shrink')) {
+    console.error('FAIL: Bill # must stay content-width; leftover should not land on codes');
+    process.exitCode = 1;
+  }
+  if (!colClassAt(colgroup, enriched, 'total').includes('col-equal')) {
+    console.error('FAIL: leftover should go to last non-S.# column (Total)');
+    process.exitCode = 1;
+  }
+}
+
+{
+  const columns = [
+    { key: 'sn', label: 'S.#' },
     { key: 'name', label: 'Item' },
     { key: 'stock', label: 'Qty', align: 'right' },
     { key: 'stockRequired', label: 'Required', align: 'right', hug: true, emphasis: 'danger' },

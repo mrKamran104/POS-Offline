@@ -15,8 +15,9 @@ export function reportSnColMeta(): {
   key: ReportSnKey;
   label: string;
   align: 'left';
+  hug: true;
 } {
-  return { key: REPORT_SN_KEY, label: REPORT_SN_LABEL, align: 'left' };
+  return { key: REPORT_SN_KEY, label: REPORT_SN_LABEL, align: 'left', hug: true };
 }
 
 /** Visible columns for preview/print — serial first when enabled in the picker. */
@@ -46,7 +47,7 @@ export function pickReportColumns<T extends string>(
       label: c.label,
       align: c.align,
       ...(typeof c.weight === 'number' ? { weight: c.weight } : {}),
-      ...(c.hug ? { hug: true } : {}),
+      ...(c.hug === true ? { hug: true } : c.hug === false ? { hug: false } : {}),
       ...(c.emphasis ? { emphasis: c.emphasis } : {}),
     });
   }

@@ -66,6 +66,7 @@ import { paymentMethodLabel } from '@/lib/paymentSplit';
 import {
   pickReportColumns,
   reportSnColDefEntry,
+  reportSnColMeta,
   formatReportDate,
   formatReportDateTime,
   formatReportPeriod,
@@ -317,14 +318,17 @@ function suggestionStockLabel(s: {
   looseQty?: number;
   unitsPerPack?: number;
 }) {
+  const strips = Math.max(0, Math.floor(Number(s.stock) || 0));
+  const loose = Math.max(0, Math.round((Number(s.looseQty) || 0) * 100) / 100);
   const pack = Number(s.unitsPerPack) || 0;
-  const loose = Number(s.looseQty) || 0;
-  if (pack > 1) return formatLooseStockDisplay(Number(s.stock) || 0, loose, pack, 'Pcs');
-  if (loose > 0) {
-    const strips = Number(s.stock) || 0;
-    return strips > 0 ? `${strips} Pack + ${loose} Loose` : `${loose} Loose`;
+  if (pack > 1) {
+    if (strips > 0 && loose > 0) return `${strips}P+${loose}L`;
+    if (strips > 0) return `${strips}P`;
+    if (loose > 0) return `${loose}L`;
+    return '0';
   }
-  return String(Number(s.stock) || 0);
+  if (loose > 0) return strips > 0 ? `${strips}P+${loose}L` : `${loose}L`;
+  return String(strips);
 }
 
 /** suggestQty is whole-strip PO qty — not tablet-level Str+Tab. */
@@ -683,14 +687,14 @@ export default function PurchaseReport() {
       const total = restockData.purchaseSuggestionsTotal ?? shown;
       const capped = total > shown;
       const show = new Set(visibleRestockCols);
-      const colMeta: { key: RestockColKey; label: string; align?: 'left' | 'right' }[] = [
+      const colMeta: { key: RestockColKey; label: string; align?: 'left' | 'right'; hug?: boolean }[] = [
         { key: 'name', label: 'Item' },
-        { key: 'sku', label: 'SKU' },
-        { key: 'stock', label: 'Stock', align: 'right' },
-        { key: 'reorderLevel', label: 'Reorder', align: 'right' },
-        { key: 'reason', label: 'Reason' },
-        ...(showBatchExpiry ? [{ key: 'expiryDate' as const, label: 'Expiry' }] : []),
-        { key: 'suggestQty', label: 'Suggest', align: 'right' },
+        { key: 'sku', label: 'SKU', hug: true },
+        { key: 'stock', label: 'Stock', align: 'right', hug: true },
+        { key: 'reorderLevel', label: 'Reorder', align: 'right', hug: true },
+        { key: 'reason', label: 'Reason', hug: true },
+        ...(showBatchExpiry ? [{ key: 'expiryDate' as const, label: 'Expiry', hug: true }] : []),
+        { key: 'suggestQty', label: 'Suggest', align: 'right', hug: true },
       ];
       return simpleA4ToJsreport({
         ...reportBase,
@@ -735,19 +739,19 @@ export default function PurchaseReport() {
       const billReturnAmount = (bill: PurchaseReportRow) =>
         returnAmountByBill.get((bill.purchaseNumber || '').trim().toLowerCase()) || 0;
       const show = new Set(visiblePurchaseCols);
-      const colMeta: { key: PurchaseColKey; label: string; align?: 'left' | 'right' }[] = [
-        { key: 'purchaseNumber', label: 'Bill #' },
+      const colMeta: { key: PurchaseColKey; label: string; align?: 'left' | 'right'; hug?: boolean }[] = [
+        { key: 'purchaseNumber', label: 'Bill #', hug: true },
         { key: 'supplierName', label: 'Supplier' },
-        { key: 'createdByName', label: 'User' },
-        { key: 'payMethod', label: 'Payment' },
-        { key: 'itemCount', label: 'Lines', align: 'right' },
-        { key: 'subtotal', label: 'Subtotal', align: 'right' },
-        { key: 'discount', label: 'Discount', align: 'right' },
-        ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const }] : []),
-        { key: 'returnAmount', label: 'Returns', align: 'right' },
-        reportDateColMeta(),
-        reportDateTimeColMeta(),
-        { key: 'total', label: 'Total', align: 'right' },
+        { key: 'createdByName', label: 'User', hug: tab !== 'supplierDetail' },
+        { key: 'payMethod', label: 'Payment', hug: true },
+        { key: 'itemCount', label: 'Lines', align: 'right', hug: true },
+        { key: 'subtotal', label: 'Subtotal', align: 'right', hug: true },
+        { key: 'discount', label: 'Discount', align: 'right', hug: true },
+        ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const, hug: true }] : []),
+        { key: 'returnAmount', label: 'Returns', align: 'right', hug: true },
+        { ...reportDateColMeta(), hug: true },
+        { ...reportDateTimeColMeta(), hug: true },
+        { key: 'total', label: 'Total', align: 'right', hug: true },
       ];
       const billCols = pickReportColumns(colMeta, show, (c) => {
         if (tab === 'userDetail' && c.key === 'createdByName') return false;
@@ -797,15 +801,15 @@ export default function PurchaseReport() {
           ? [{ label: 'Returns', value: formatMoney(listedReturnTotal) }]
           : [];
 
-      const lineColMeta: { key: PurchaseLineColKey; label: string; align?: 'left' | 'right' }[] = [
+      const lineColMeta: { key: PurchaseLineColKey; label: string; align?: 'left' | 'right'; hug?: boolean }[] = [
         { key: 'productName', label: 'Item' },
-        { key: 'quantity', label: 'Qty', align: 'right' },
-        { key: 'price', label: 'Rate', align: 'right' },
-        { key: 'subtotal', label: 'Subtotal', align: 'right' },
-        { key: 'discPct', label: 'Disc%', align: 'right' },
-        { key: 'discAmt', label: 'DiscAmt', align: 'right' },
-        { key: 'total', label: 'Total', align: 'right' },
-        { key: 'returnAmount', label: 'Returns', align: 'right' },
+        { key: 'quantity', label: 'Qty', align: 'right', hug: true },
+        { key: 'price', label: 'Rate', align: 'right', hug: true },
+        { key: 'subtotal', label: 'Subtotal', align: 'right', hug: true },
+        { key: 'discPct', label: 'Disc%', align: 'right', hug: true },
+        { key: 'discAmt', label: 'DiscAmt', align: 'right', hug: true },
+        { key: 'total', label: 'Total', align: 'right', hug: true },
+        { key: 'returnAmount', label: 'Returns', align: 'right', hug: true },
       ];
       const purchaseItemSections = (list: PurchaseReportRow[]) => {
         const lineCols = pickReportColumns(lineColMeta, new Set(visiblePurchaseLineCols));
@@ -897,10 +901,11 @@ export default function PurchaseReport() {
             { label: 'Total', value: formatMoney(totalSum) },
           ],
           columns: [
+            reportSnColMeta(),
             { key: 'supplierName', label: 'Supplier' },
-            { key: 'count', label: 'Bills', align: 'right' },
-            { key: 'returnAmount', label: 'Returns', align: 'right' },
-            { key: 'total', label: 'Total', align: 'right' },
+            { key: 'count', label: 'Bills', align: 'right', hug: true },
+            { key: 'returnAmount', label: 'Returns', align: 'right', hug: true },
+            { key: 'total', label: 'Total', align: 'right', hug: true },
           ],
           rows: withReportSerial(
             list.map((s) => ({
@@ -985,10 +990,11 @@ export default function PurchaseReport() {
             { label: 'Total', value: formatMoney(totalSum) },
           ],
           columns: [
-            { key: 'user', label: 'User' },
-            { key: 'bills', label: 'Bills', align: 'right' },
-            { key: 'returnAmount', label: 'Returns', align: 'right' },
-            { key: 'total', label: 'Total', align: 'right' },
+            reportSnColMeta(),
+            { key: 'user', label: 'User', hug: false },
+            { key: 'bills', label: 'Bills', align: 'right', hug: true },
+            { key: 'returnAmount', label: 'Returns', align: 'right', hug: true },
+            { key: 'total', label: 'Total', align: 'right', hug: true },
           ],
           rows: withReportSerial(list.map(({ _total, _bills, _returnAmount, ...row }) => row)),
           totalsRow: {
@@ -1060,9 +1066,10 @@ export default function PurchaseReport() {
             { label: 'Total', value: formatMoney(totalSum) },
           ],
           columns: [
+            reportSnColMeta(),
             { key: 'productName', label: 'Item' },
-            { key: 'quantity', label: 'Qty', align: 'right' },
-            { key: 'total', label: 'Total', align: 'right' },
+            { key: 'quantity', label: 'Qty', align: 'right', hug: true },
+            { key: 'total', label: 'Total', align: 'right', hug: true },
           ],
           rows: withReportSerial(productRows.map(({ _total, ...row }) => row)),
           totalsRow: {
@@ -1133,12 +1140,12 @@ export default function PurchaseReport() {
     const lineCols = pickReportColumns(
       [
         { key: 'productName' as const, label: 'Item' },
-        { key: 'quantity' as const, label: 'Qty', align: 'right' as const },
-        { key: 'price' as const, label: 'Rate', align: 'right' as const },
-        { key: 'subtotal' as const, label: 'Subtotal', align: 'right' as const },
-        { key: 'discPct' as const, label: 'Disc%', align: 'right' as const },
-        { key: 'discAmt' as const, label: 'DiscAmt', align: 'right' as const },
-        { key: 'total' as const, label: 'Total', align: 'right' as const },
+        { key: 'quantity' as const, label: 'Qty', align: 'right' as const, hug: true },
+        { key: 'price' as const, label: 'Rate', align: 'right' as const, hug: true },
+        { key: 'subtotal' as const, label: 'Subtotal', align: 'right' as const, hug: true },
+        { key: 'discPct' as const, label: 'Disc%', align: 'right' as const, hug: true },
+        { key: 'discAmt' as const, label: 'DiscAmt', align: 'right' as const, hug: true },
+        { key: 'total' as const, label: 'Total', align: 'right' as const, hug: true },
       ],
       new Set(visiblePurchaseLineCols)
     );
@@ -1281,12 +1288,13 @@ export default function PurchaseReport() {
       const n = downloadCsv(
         `purchase-supplier-summary-${from}_to_${to}.csv`,
         [
+          { key: 'sn', label: 'S.#' },
           { key: 'supplier', label: 'Supplier' },
           { key: 'count', label: 'Bills' },
           { key: 'returnAmount', label: 'Returns' },
           { key: 'total', label: 'Total' },
         ],
-        Array.from(map.entries()).map(([supplier, v]) => ({ supplier, ...v }))
+        Array.from(map.entries()).map(([supplier, v], i) => ({ sn: i + 1, supplier, ...v }))
       );
       toast({ title: 'CSV exported', description: `${n} row(s)` });
       return;
@@ -1304,12 +1312,13 @@ export default function PurchaseReport() {
       const n = downloadCsv(
         `purchase-user-summary-${from}_to_${to}.csv`,
         [
+          { key: 'sn', label: 'S.#' },
           { key: 'user', label: 'User' },
           { key: 'bills', label: 'Bills' },
           { key: 'returnAmount', label: 'Returns' },
           { key: 'total', label: 'Total' },
         ],
-        Array.from(map.entries()).map(([user, v]) => ({ user, ...v }))
+        Array.from(map.entries()).map(([user, v], i) => ({ sn: i + 1, user, ...v }))
       );
       toast({ title: 'CSV exported', description: `${n} row(s)` });
       return;
@@ -1328,11 +1337,13 @@ export default function PurchaseReport() {
       const n = downloadCsv(
         `purchase-products-${from}_to_${to}.csv`,
         [
+          { key: 'sn', label: 'S.#' },
           { key: 'productName', label: 'Item' },
           { key: 'qty', label: 'Qty' },
           { key: 'total', label: 'Total' },
         ],
-        Array.from(map.entries()).map(([productName, v]) => ({
+        Array.from(map.entries()).map(([productName, v], i) => ({
+          sn: i + 1,
           productName,
           qty: Math.round(v.qty * 1000) / 1000,
           total: v.total,

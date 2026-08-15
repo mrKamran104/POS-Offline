@@ -67,7 +67,7 @@ type ExpenseColKey = 'sn' | 'date' | 'dateTime' | 'category' | 'description' | '
 const EXPENSE_COL_DEFS: { key: ExpenseColKey; label: string; locked?: boolean }[] = [
   reportSnColDefEntry(),
   { key: 'category', label: 'Category' },
-  { key: 'description', label: 'Description' },
+  { key: 'description', label: 'Description', locked: true },
   { key: 'method', label: 'Method' },
   reportDateColMeta(),
   reportDateTimeColMeta(),
@@ -256,12 +256,13 @@ export default function ProfitLoss() {
     if (!data || !s) return null;
     const rangeLabel = formatReportPeriod(from, to);
     const showExpense = new Set(visibleExpenseCols);
+    showExpense.add('description');
     const expenseColMeta: { key: ExpenseColKey; label: string; align?: 'left' | 'right'; hug?: boolean }[] = [
       { key: 'category', label: 'Category', hug: true },
       { key: 'description', label: 'Description' },
-      { key: 'method', label: 'Method' },
-      reportDateColMeta(),
-      reportDateTimeColMeta(),
+      { key: 'method', label: 'Method', hug: true },
+      { ...reportDateColMeta(), hug: true },
+      { ...reportDateTimeColMeta(), hug: true },
       { key: 'amount', label: 'Amount', align: 'right', hug: true },
     ];
     return simpleA4ToJsreport({

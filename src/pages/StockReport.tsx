@@ -1007,25 +1007,25 @@ export default function StockReport() {
       emphasis?: 'danger';
     }[] = [
       { key: 'name', label: 'Item' },
-      { key: 'sku', label: 'SKU' },
-      { key: 'category', label: 'Category' },
-      { key: 'company', label: 'Company' },
-      { key: 'supplier', label: 'Supplier' },
-      { key: 'stock', label: 'Qty', align: 'right' },
+      { key: 'sku', label: 'SKU', hug: true },
+      { key: 'category', label: 'Category', hug: true },
+      { key: 'company', label: 'Company', hug: true },
+      { key: 'supplier', label: 'Supplier', hug: true },
+      { key: 'stock', label: 'Qty', align: 'right', hug: true },
       { key: 'reorderLevel', label: 'Min', align: 'right', hug: true },
       { key: 'stockRequired', label: 'Required', align: 'right', hug: true, emphasis: 'danger' },
-      { key: 'unit', label: 'Unit' },
-      { key: 'location', label: 'Loc' },
-      { key: 'batchNo', label: 'Batch' },
-      { key: 'expiry', label: 'Expiry' },
-      { key: 'costPrice', label: 'Cost', align: 'right' },
-      { key: 'stockValue', label: 'Stock val', align: 'right' },
-      { key: 'sellingPrice', label: 'Retail', align: 'right' },
-      { key: 'retailValue', label: 'Retail val', align: 'right' },
-      { key: 'barcode', label: 'Barcode' },
+      { key: 'unit', label: 'Unit', hug: true },
+      { key: 'location', label: 'Loc', hug: true },
+      { key: 'batchNo', label: 'Batch', hug: true },
+      { key: 'expiry', label: 'Expiry', hug: true },
+      { key: 'costPrice', label: 'Cost', align: 'right', hug: true },
+      { key: 'sellingPrice', label: 'Retail', align: 'right', hug: true },
+      { key: 'stockValue', label: 'Stock val', align: 'right', hug: true },
+      { key: 'retailValue', label: 'Retail val', align: 'right', hug: true },
+      { key: 'barcode', label: 'Barcode', hug: true },
       { key: 'lastSale', label: 'Last sale', hug: true },
       { key: 'idleDays', label: 'Idle days', align: 'right', hug: true, emphasis: 'danger' },
-      { key: 'status', label: 'Status' },
+      { key: 'status', label: 'Status', hug: true },
     ];
     const hideGroupKey: InventoryColKey | null =
       groupBy === 'none' ? null : groupBy === 'supplier' ? 'supplier' : groupBy;
@@ -1193,8 +1193,8 @@ export default function StockReport() {
       { key: 'qtyIn', label: 'In', align: 'right', hug: true },
       { key: 'qtyOut', label: 'Out', align: 'right', hug: true },
       { key: 'note', label: 'Note' },
-      reportDateColMeta(),
-      reportDateTimeColMeta(),
+      { ...reportDateColMeta(), hug: true },
+      { ...reportDateTimeColMeta(), hug: true },
       { key: 'balance', label: 'Balance', align: 'right', hug: true },
     ];
     const cols = pickReportColumns(colMeta, show);
@@ -1297,17 +1297,18 @@ export default function StockReport() {
       key: ExpiryLossColKey;
       label: string;
       align?: 'left' | 'right';
+      hug?: boolean;
     }[] = [
-      { key: 'type', label: 'Type' },
-      { key: 'ref', label: 'Ref' },
+      { key: 'type', label: 'Type', hug: true },
+      { key: 'ref', label: 'Ref', hug: true },
       { key: 'item', label: 'Item' },
-      { key: 'batch', label: 'Batch' },
-      { key: 'expiry', label: 'Expiry' },
-      { key: 'qty', label: 'Qty', align: 'right' },
-      { key: 'supplier', label: 'Supplier' },
-      reportDateColMeta(),
-      reportDateTimeColMeta(),
-      { key: 'value', label: 'Value', align: 'right' },
+      { key: 'batch', label: 'Batch', hug: true },
+      { key: 'expiry', label: 'Expiry', hug: true },
+      { key: 'qty', label: 'Qty', align: 'right', hug: true },
+      { key: 'supplier', label: 'Supplier', hug: true },
+      { ...reportDateColMeta(), hug: true },
+      { ...reportDateTimeColMeta(), hug: true },
+      { key: 'value', label: 'Value', align: 'right', hug: true },
     ];
     const cols = pickReportColumns(colMeta, show, (c) => {
       if (c.key === 'value' && !canViewCostPrice) return false;

@@ -168,10 +168,13 @@ const DEFAULT_BILL_COLS: BillColKey[] = [
   'dateTime',
   'total',
 ];
+const DEFAULT_SALESMAN_DETAIL_COLS: BillColKey[] = DEFAULT_BILL_COLS.filter(
+  (k) => k !== 'createdByName'
+);
 
 type ProductColKey = 'sn' | 'name' | 'qty' | 'revenue';
 const PRODUCT_COL_DEFS: { key: ProductColKey; label: string; locked?: boolean }[] = [
-  reportSnColDefEntry(),
+  { ...reportSnColDefEntry(), locked: true },
   { key: 'name', label: 'Item', locked: true },
   { key: 'qty', label: 'Qty' },
   { key: 'revenue', label: 'Sales', locked: true },
@@ -675,6 +678,9 @@ export default function Analytics() {
   const [visibleBillCols, setVisibleBillCols] = useState<BillColKey[]>(() => [
     ...DEFAULT_BILL_COLS,
   ]);
+  const [visibleSalesmanDetailCols, setVisibleSalesmanDetailCols] = useState<BillColKey[]>(() => [
+    ...DEFAULT_SALESMAN_DETAIL_COLS,
+  ]);
   const [visibleProductCols, setVisibleProductCols] = useState<ProductColKey[]>(() => [
     ...DEFAULT_PRODUCT_COLS,
   ]);
@@ -871,6 +877,8 @@ export default function Analytics() {
   const toggleDayCol = (key: DaywiseColKey) =>
     toggleColKey(key, DAYWISE_COL_DEFS, setVisibleDayCols);
   const toggleBillCol = (key: BillColKey) => toggleColKey(key, BILL_COL_DEFS, setVisibleBillCols);
+  const toggleSalesmanDetailCol = (key: BillColKey) =>
+    toggleColKey(key, BILL_COL_DEFS, setVisibleSalesmanDetailCols);
   const toggleProductCol = (key: ProductColKey) =>
     toggleColKey(key, PRODUCT_COL_DEFS, setVisibleProductCols);
   const toggleDetailCol = (key: DetailColKey) =>
@@ -898,17 +906,28 @@ export default function Analytics() {
         toggle: (k) => toggleDayCol(k as DaywiseColKey),
       };
     }
-    if (activeTab === 'bills' || activeTab === 'salesmanDetail' || activeTab === 'userDetail') {
+    if (activeTab === 'bills' || activeTab === 'userDetail') {
       return {
         defs: BILL_COL_DEFS.filter((c) => {
           if (c.key === 'tax' && !taxEnabled) return false;
           if (c.key === 'profit' && !showProfit) return false;
-          if (activeTab === 'salesmanDetail' && c.key === 'salesman') return false;
           if (activeTab === 'userDetail' && c.key === 'createdByName') return false;
           return true;
         }),
         visible: visibleBillCols,
         toggle: (k) => toggleBillCol(k as BillColKey),
+      };
+    }
+    if (activeTab === 'salesmanDetail') {
+      return {
+        defs: BILL_COL_DEFS.filter((c) => {
+          if (c.key === 'tax' && !taxEnabled) return false;
+          if (c.key === 'profit' && !showProfit) return false;
+          if (c.key === 'salesman') return false;
+          return true;
+        }),
+        visible: visibleSalesmanDetailCols,
+        toggle: (k) => toggleSalesmanDetailCol(k as BillColKey),
       };
     }
     if (activeTab === 'detail' || activeTab === 'invoice') {
@@ -959,6 +978,7 @@ export default function Analytics() {
     showProfit,
     visibleDayCols,
     visibleBillCols,
+    visibleSalesmanDetailCols,
     visibleProductCols,
     visibleDetailCols,
     visibleReturnCols,
@@ -1078,12 +1098,12 @@ export default function Analytics() {
       const lineCols = pickReportColumns(
         [
           { key: 'name' as const, label: 'Item' },
-          { key: 'qty' as const, label: 'Qty', align: 'right' as const },
-          { key: 'rate' as const, label: 'Rate', align: 'right' as const },
-          { key: 'subtotal' as const, label: 'Subtotal', align: 'right' as const },
-          { key: 'discPct' as const, label: 'Disc%', align: 'right' as const },
-          { key: 'discAmt' as const, label: 'DiscAmt', align: 'right' as const },
-          { key: 'total' as const, label: 'Total', align: 'right' as const },
+          { key: 'qty' as const, label: 'Qty', align: 'right' as const, hug: true },
+          { key: 'rate' as const, label: 'Rate', align: 'right' as const, hug: true },
+          { key: 'subtotal' as const, label: 'Subtotal', align: 'right' as const, hug: true },
+          { key: 'discPct' as const, label: 'Disc%', align: 'right' as const, hug: true },
+          { key: 'discAmt' as const, label: 'DiscAmt', align: 'right' as const, hug: true },
+          { key: 'total' as const, label: 'Total', align: 'right' as const, hug: true },
         ],
         new Set(visibleReturnCols)
       );
@@ -1177,10 +1197,11 @@ export default function Analytics() {
       if (!filteredProducts.length) return null;
       const revTotal = filteredProducts.reduce((s, p) => s + (Number(p.revenue) || 0), 0);
       const show = new Set(visibleProductCols);
-      const colMeta: { key: ProductColKey; label: string; align?: 'left' | 'right' }[] = [
+      show.add('sn');
+      const colMeta: { key: ProductColKey; label: string; align?: 'left' | 'right'; hug?: boolean }[] = [
         { key: 'name', label: 'Item' },
-        { key: 'qty', label: 'Qty', align: 'right' },
-        { key: 'revenue', label: 'Sales', align: 'right' },
+        { key: 'qty', label: 'Qty', align: 'right', hug: true },
+        { key: 'revenue', label: 'Sales', align: 'right', hug: true },
       ];
       return simpleA4ToJsreport({
         ...reportBase,
@@ -1229,7 +1250,9 @@ export default function Analytics() {
       }
       const billReturnAmount = (inv: AnalyticsBill) =>
         returnAmountByInvoice.get((inv.invoiceNumber || '').trim().toLowerCase()) || 0;
-      const showBills = new Set(visibleBillCols);
+      const showBills = new Set(
+        activeTab === 'salesmanDetail' ? visibleSalesmanDetailCols : visibleBillCols
+      );
       const billColMeta: { key: BillColKey; label: string; align?: 'left' | 'right' }[] = [
         { key: 'invoiceNumber', label: 'Invoice #' },
         { key: 'customerName', label: 'Customer' },
@@ -1310,15 +1333,16 @@ export default function Analytics() {
           ? [{ label: 'Returns', value: formatMoney(listedReturnTotal) }]
           : [];
 
-      const lineColMeta: { key: DetailColKey; label: string; align?: 'left' | 'right' }[] = [
+      const lineHug = activeTab === 'detail';
+      const lineColMeta: { key: DetailColKey; label: string; align?: 'left' | 'right'; hug?: boolean }[] = [
         { key: 'name', label: 'Item' },
-        { key: 'qty', label: 'Qty', align: 'right' },
-        { key: 'rate', label: 'Rate', align: 'right' },
-        { key: 'subtotal', label: 'Subtotal', align: 'right' },
-        { key: 'discPct', label: 'Disc%', align: 'right' },
-        { key: 'discAmt', label: 'DiscAmt', align: 'right' },
-        { key: 'total', label: 'Total', align: 'right' },
-        { key: 'returnAmount', label: 'Returns', align: 'right' },
+        { key: 'qty', label: 'Qty', align: 'right', ...(lineHug ? { hug: true } : {}) },
+        { key: 'rate', label: 'Rate', align: 'right', ...(lineHug ? { hug: true } : {}) },
+        { key: 'subtotal', label: 'Subtotal', align: 'right', ...(lineHug ? { hug: true } : {}) },
+        { key: 'discPct', label: 'Disc%', align: 'right', ...(lineHug ? { hug: true } : {}) },
+        { key: 'discAmt', label: 'DiscAmt', align: 'right', ...(lineHug ? { hug: true } : {}) },
+        { key: 'total', label: 'Total', align: 'right', ...(lineHug ? { hug: true } : {}) },
+        { key: 'returnAmount', label: 'Returns', align: 'right', ...(lineHug ? { hug: true } : {}) },
       ];
       const invoiceItemSections = (bills: AnalyticsBill[]) => {
         const lineCols = pickReportColumns(lineColMeta, new Set(visibleDetailCols));
@@ -1410,10 +1434,10 @@ export default function Analytics() {
           ],
           columns: pickReportColumns(
             [
-              { key: 'salesman' as const, label: 'Salesman' },
-              { key: 'bills' as const, label: 'Bills', align: 'right' as const },
-              { key: 'returnAmount' as const, label: 'Returns', align: 'right' as const },
-              { key: 'total' as const, label: 'Total', align: 'right' as const },
+              { key: 'salesman' as const, label: 'Salesman', hug: false },
+              { key: 'bills' as const, label: 'Bills', align: 'right' as const, hug: true },
+              { key: 'returnAmount' as const, label: 'Returns', align: 'right' as const, hug: true },
+              { key: 'total' as const, label: 'Total', align: 'right' as const, hug: true },
             ],
             show
           ),
@@ -1473,10 +1497,10 @@ export default function Analytics() {
           ],
           columns: pickReportColumns(
             [
-              { key: 'user' as const, label: 'User' },
-              { key: 'bills' as const, label: 'Bills', align: 'right' as const },
-              { key: 'returnAmount' as const, label: 'Returns', align: 'right' as const },
-              { key: 'total' as const, label: 'Total', align: 'right' as const },
+              { key: 'user' as const, label: 'User', hug: false },
+              { key: 'bills' as const, label: 'Bills', align: 'right' as const, hug: true },
+              { key: 'returnAmount' as const, label: 'Returns', align: 'right' as const, hug: true },
+              { key: 'total' as const, label: 'Total', align: 'right' as const, hug: true },
             ],
             show
           ),
@@ -1742,6 +1766,7 @@ export default function Analytics() {
     vsPriorHint,
     visibleDayCols,
     visibleBillCols,
+    visibleSalesmanDetailCols,
     visibleProductCols,
     visibleDetailCols,
     visibleReturnCols,
@@ -1919,11 +1944,13 @@ export default function Analytics() {
       const n = downloadCsv(
         `sales-products-${todayCsvStamp()}.csv`,
         [
+          { key: 'sn', label: 'S.#' },
           { key: 'name', label: 'Product' },
           { key: 'qty', label: 'Qty' },
           { key: 'revenue', label: 'Revenue' },
         ],
-        filteredProducts.map((p) => ({
+        filteredProducts.map((p, i) => ({
+          sn: i + 1,
           name: p.name,
           qty: formatTopProductQty(p),
           revenue: p.revenue,

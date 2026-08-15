@@ -115,13 +115,47 @@ function inferKind(col) {
   return 'text';
 }
 
+function isSerialCol(col) {
+  return col.kind === 'serial' || col.key === 'sn';
+}
+
+function resolveHug(c, kind) {
+  if (kind === 'serial' || c.key === 'sn') return true;
+  if (c.hug === false) return false;
+  return c.hug === true || HUG_KEYS.has(c.key);
+}
+
 function isHugCol(col) {
-  return col.hug === true || col.kind === 'serial' || HUG_KEYS.has(col.key);
+  return isSerialCol(col) || col.hug === true;
+}
+
+/** When every visible col hugs (e.g. Supplier hidden on Supplier Detail), leftover must not stretch S.#. */
+function pickFallbackFillIndex(base) {
+  const long = base.findIndex((c) => !isSerialCol(c) && LONG_TEXT_KEYS.has(c.key));
+  if (long >= 0) return long;
+  const preferred = ['notes', 'note', 'createdByName', 'user'];
+  for (const key of preferred) {
+    const i = base.findIndex((c) => c.key === key && !isSerialCol(c));
+    if (i >= 0) return i;
+  }
+  for (let i = base.length - 1; i >= 0; i--) {
+    if (!isSerialCol(base[i])) return i;
+  }
+  return -1;
+}
+
+function hugFlags(base) {
+  const hug = base.map((c) => isHugCol(c));
+  if (!hug.some((h) => !h)) {
+    const fill = pickFallbackFillIndex(base);
+    if (fill >= 0) hug[fill] = false;
+  }
+  return hug;
 }
 
 function buildColgroup(base) {
   if (!base.length) return '';
-  const hug = base.map((c) => isHugCol(c));
+  const hug = hugFlags(base);
   const growN = hug.filter((h) => !h).length;
   const pct = growN > 0 ? (100 / growN).toFixed(4) : null;
   const cols = base
@@ -145,7 +179,7 @@ export function enrichTableColumns(columns, _rows, _totalsRow) {
 
   const base = columns.map((c) => {
     const kind = inferKind(c);
-    const hug = c.hug === true || kind === 'serial' || HUG_KEYS.has(c.key);
+    const hug = resolveHug(c, kind);
     return {
       key: String(c.key || ''),
       label: String(c.label || ''),
