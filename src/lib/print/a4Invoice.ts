@@ -1,7 +1,7 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
-import { getReceiptPromoLine } from '@/lib/branding';
 import { paymentRowsHtml } from './paymentLines';
+import { a4FooterPromoMetaHtml } from './brandingFooter';
 import { mergePrintTemplate } from './types';
 import { A4_BASE_CSS } from './styles';
 import { escapeHtml, formatPlainAmount, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
@@ -127,8 +127,8 @@ const A4_INVOICE_CSS = `
     margin-top: 4px;
   }
   .footer {
-    margin-top: 32px;
-    padding-top: 12px;
+    margin-top: 20px;
+    padding-top: 10px;
     border-top: 1px solid #ddd;
     text-align: left;
     font-size: 11px;
@@ -136,12 +136,6 @@ const A4_INVOICE_CSS = `
     color: #666;
     line-height: 1.45;
     white-space: pre-line;
-  }
-  .branding {
-    margin-top: 16px;
-    text-align: center;
-    font-size: 10px;
-    color: #888;
   }
 `;
 
@@ -176,7 +170,7 @@ export function renderA4InvoiceHtml(
   );
 
   const body = `
-    <div class="page">
+    <div class="page rpt-doc">
       <div class="header">
         <div class="brand">
           ${logoUrl && a4.showLogo ? `<div class="logo-slot"><img class="logo" src="${escapeHtml(logoUrl)}" alt="" /></div>` : ''}
@@ -196,7 +190,7 @@ export function renderA4InvoiceHtml(
         <div>
           <h3>Invoice Details</h3>
           <p><strong>No:</strong> ${escapeHtml(invoice.invoiceNumber)}</p>
-          <p><strong>Date:</strong> ${formatShopDate(invoice.createdAt, tpl.timezone, 'date')}</p>
+          <p><strong>Date:</strong> ${formatShopDate(invoice.createdAt, tpl.timezone, 'long')}</p>
           ${
             a4.showSalesman && salesman
               ? `<p><strong>Salesman:</strong> ${escapeHtml(salesman)}</p>`
@@ -215,7 +209,7 @@ export function renderA4InvoiceHtml(
         </div>
       </div>
 
-      <table>
+      <table class="rpt">
         <thead>
           <tr>
             <th style="width:32px">#</th>
@@ -289,8 +283,8 @@ export function renderA4InvoiceHtml(
           ? `<div class="footer">${multilineHtml(settings.footerText.trim())}</div>`
           : ''
       }
-      <div class="branding">${escapeHtml(getReceiptPromoLine(tpl.shopType, 'a4'))}</div>
     </div>
+    ${a4FooterPromoMetaHtml(tpl.shopType, 'a4')}
   `;
 
   const fileTitle = buildPrintFileTitle(PRINT_FILE_STEMS.saleInvoice, {

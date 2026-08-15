@@ -135,7 +135,8 @@ const DATE_STYLE_PRESETS: Record<ShopDateStyle, Intl.DateTimeFormatOptions> = {
   /** Date only — expiry, due dates, list columns */
   short: { day: '2-digit', month: 'short', year: 'numeric' },
   medium: { dateStyle: 'medium', timeStyle: 'short' },
-  long: { dateStyle: 'full', timeStyle: 'medium' },
+  /** Built in formatShopDate — Wed, 12-Aug-2026 at 8:47:38 pm */
+  long: { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true },
   date: { day: '2-digit', month: 'short', year: 'numeric' },
   time: { hour: 'numeric', minute: '2-digit', hour12: true },
   datetime: { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true },
@@ -151,6 +152,24 @@ const DATE_STYLE_PRESETS: Record<ShopDateStyle, Intl.DateTimeFormatOptions> = {
   },
 };
 
+function formatLongShopDate(d: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    ...DATE_STYLE_PRESETS.long,
+    timeZone,
+  }).formatToParts(d);
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value || '';
+  const weekday = get('weekday');
+  const day = get('day');
+  const month = get('month');
+  const year = get('year');
+  const hour = get('hour');
+  const minute = get('minute');
+  const second = get('second');
+  const dayPeriod = get('dayPeriod').toLowerCase();
+  return `${weekday}, ${day}-${month}-${year} at ${hour}:${minute}:${second} ${dayPeriod}`;
+}
+
 export function formatShopDate(
   date: Date | string,
   timeZone: string = DEFAULT_TIMEZONE,
@@ -158,6 +177,7 @@ export function formatShopDate(
 ): string {
   const d = parseStoredTimestamp(date);
   if (Number.isNaN(d.getTime())) return '—';
+  if (style === 'long') return formatLongShopDate(d, timeZone);
   return new Intl.DateTimeFormat('en-PK', { ...DATE_STYLE_PRESETS[style], timeZone }).format(d);
 }
 

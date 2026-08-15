@@ -130,8 +130,8 @@ type ProfitLossData = {
 export default function ProfitLoss() {
   const { canViewProfit } = usePermissions();
   const {
-    formatMoney,
     formatAmount,
+    formatMoney,
     timezone,
     enablePurchases,
     taxEnabled,
@@ -206,43 +206,52 @@ export default function ProfitLoss() {
 
   const summaryRows = useMemo(() => {
     if (!s) return [];
+    const bills = s.invoiceCount;
+    const retBills = s.returnCount;
+    const expN = s.expenseCount;
+    const minus = (n: number) => -Math.abs(Number(n) || 0);
     return [
       {
         line: taxEnabled
-          ? 'Gross sales (ex-tax, after discounts)'
-          : 'Gross sales (after discounts)',
-        amount: formatAmount(s.grossSales),
+          ? `Sales — ${bills} bill${bills === 1 ? '' : 's'} (ex-tax)`
+          : `Sales — ${bills} bill${bills === 1 ? '' : 's'}`,
+        amount: s.grossSales,
       },
-      ...(taxEnabled
-        ? [{ line: 'Tax collected', amount: formatAmount(s.taxCollected || 0) }]
-        : []),
-      { line: 'Discounts given (informational)', amount: formatAmount(s.discountsTotal || 0) },
       {
-        line: taxEnabled ? 'Sale returns (ex-tax)' : 'Sale returns',
-        amount: formatAmount(s.saleReturnsTotal),
+        line: taxEnabled
+          ? `Sale returns — ${retBills} bill${retBills === 1 ? '' : 's'} (ex-tax)`
+          : `Sale returns — ${retBills} bill${retBills === 1 ? '' : 's'}`,
+        amount: minus(s.saleReturnsTotal),
       },
-      { line: 'Net sales (after returns)', amount: formatAmount(s.netSales) },
-      ...(enablePurchases
-        ? [{ line: 'Purchases (net stock-in)', amount: formatAmount(s.purchasesTotal) }]
-        : []),
-      { line: 'Expenses', amount: formatAmount(s.expensesTotal) },
+      { line: 'Net sales', amount: s.netSales },
+      {
+        line: `Expenses — ${expN} entr${expN === 1 ? 'y' : 'ies'}`,
+        amount: minus(s.expensesTotal),
+      },
       ...(showBatchExpiry
-        ? [{ line: 'Expiry loss (disposed)', amount: formatAmount(s.expiryLossTotal ?? 0) }]
+        ? [{ line: 'Expiry loss', amount: minus(s.expiryLossTotal ?? 0) }]
         : []),
       ...(showProfit
         ? [
-            { line: 'Gross profit', amount: formatAmount(s.grossProfit ?? 0) },
-            { line: 'Net profit', amount: formatAmount(s.netProfit ?? 0) },
+            { line: 'Gross profit (on sale bills)', amount: s.grossProfit ?? 0 },
+            {
+              line: `Profit reversed on returns — ${retBills} bill${retBills === 1 ? '' : 's'} (margin only, not sale value)`,
+              amount: minus((s.grossProfit ?? 0) - (s.netProfit ?? 0)),
+            },
+            { line: 'Profit after return margin', amount: s.netProfit ?? 0 },
             {
               line: showBatchExpiry
-                ? 'Net after expenses & expiry loss'
+                ? 'Net after expenses & expiry'
                 : 'Net after expenses',
-              amount: formatAmount(s.netAfterExpenses ?? 0),
+              amount: s.netAfterExpenses ?? 0,
             },
           ]
         : []),
+      ...(taxEnabled ? [{ line: 'Tax collected (not profit)', amount: s.taxCollected || 0 }] : []),
+      { line: 'Discounts given (already in sales)', amount: s.discountsTotal || 0 },
+      ...(enablePurchases ? [{ line: 'Purchases (stock-in, not COGS)', amount: s.purchasesTotal }] : []),
     ];
-  }, [s, taxEnabled, enablePurchases, showBatchExpiry, showProfit, formatAmount]);
+  }, [s, taxEnabled, enablePurchases, showBatchExpiry, showProfit]);
 
   const toggleExpenseCol = (key: ExpenseColKey) => {
     const def = EXPENSE_COL_DEFS.find((c) => c.key === key);
@@ -265,75 +274,134 @@ export default function ProfitLoss() {
       { ...reportDateTimeColMeta(), hug: true },
       { key: 'amount', label: 'Amount', align: 'right', hug: true },
     ];
+    const finalLine = showBatchExpiry ? 'Net after expenses & expiry' : 'Net after expenses';
+    const infoKeys = new Set([
+      'Tax collected (not profit)',
+      'Discounts given (already in sales)',
+      'Purchases (stock-in, not COGS)',
+    ]);
+    const stmtRows = summaryRows
+      .filter((r) => r.line !== finalLine && !infoKeys.has(r.line))
+      .map((r) => ({
+        particulars: r.line,
+        amount: formatAmount(r.amount),
+      }));
+    const netRow = summaryRows.find((r) => r.line === finalLine);
+    const infoRows = summaryRows.filter((r) => infoKeys.has(r.line));
+    const sections = [
+      ...(infoRows.length
+        ? [
+            {
+              title: 'Reference — not minus from profit',
+              columns: [
+                { key: 'particulars', label: 'Particulars' },
+                { key: 'amount', label: 'Amount', align: 'right' as const, hug: true },
+              ],
+              rows: infoRows.map((r) => ({
+                particulars: r.line,
+                amount: formatAmount(r.amount),
+              })),
+            },
+          ]
+        : []),
+      ...(data.expensesByCategory.length
+        ? [
+            {
+              title: 'Expenses by category',
+              columns: [
+                { key: 'category', label: 'Category' },
+                { key: 'total', label: 'Amount', align: 'right' as const, hug: true },
+              ],
+              rows: data.expensesByCategory.map((c) => ({
+                category: c.category,
+                total: formatAmount(c.total),
+              })),
+              totalsRow: {
+                category: 'Total expenses',
+                total: formatAmount(
+                  data.expensesByCategory.reduce((sum, c) => sum + (Number(c.total) || 0), 0)
+                ),
+              },
+            },
+          ]
+        : []),
+      ...(filteredExpenses.length
+        ? [
+            {
+              title: categoryFilter.length
+                ? `Expense list — ${categoryFilter.join(', ')}`
+                : 'Expense list',
+              columns: pickReportColumns(expenseColMeta, showExpense),
+              rows: withReportSerial(
+                filteredExpenses.map((e) => ({
+                  ...reportTimestampCells(e.date),
+                  category: e.category || '—',
+                  description: e.description || '—',
+                  method: e.method || '—',
+                  amount: formatAmount(e.amount),
+                }))
+              ),
+              totalsRow: {
+                sn: '',
+                category: 'Total',
+                description: '',
+                method: '',
+                date: '',
+                dateTime: '',
+                amount: formatAmount(
+                  filteredExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
+                ),
+              },
+            },
+          ]
+        : []),
+    ];
     return simpleA4ToJsreport({
       title: 'Profit & Loss',
       period: rangeLabel,
       filters: reportAppliedFiltersLine([{ label: 'Category', on: categoryFilter }]),
-      subtitle: enablePurchases ? 'Purchases = stock-in spend, not COGS' : undefined,
       shopName: settings?.companyName || getEditionShopFallback(shopType),
       shopAddress: settings?.address || null,
       shopPhone: settings?.phone || null,
       shopEmail: settings?.email || null,
       logoUrl,
+      subtitle: taxEnabled
+        ? 'Sales and returns are ex-tax. Minus amounts are deducted. Discount is already in sales. Tax is shown separately — not profit.'
+        : 'Minus amounts are deducted. Discount is already in sales.',
       kpis: [
-        { label: 'Invoices', value: String(s.invoiceCount) },
-        { label: 'Returns', value: String(s.returnCount) },
-        { label: 'Expenses', value: String(s.expenseCount) },
+        {
+          label: 'Sale bills',
+          value: String(s.invoiceCount),
+          hint: formatMoney(s.grossSales),
+        },
+        {
+          label: 'Return bills',
+          value: String(s.returnCount),
+          hint: formatMoney(s.saleReturnsTotal),
+        },
+        {
+          label: 'Expense entries',
+          value: String(s.expenseCount),
+          hint: formatMoney(s.expensesTotal),
+        },
         { label: 'Net sales', value: formatMoney(s.netSales) },
+        ...(taxEnabled
+          ? [{ label: 'Tax collected', value: formatMoney(s.taxCollected || 0) }]
+          : []),
         ...(showProfit
-          ? [{ label: 'Net after exp.', value: formatMoney(s.netAfterExpenses ?? 0) }]
+          ? [{ label: 'Net after expenses', value: formatMoney(s.netAfterExpenses ?? s.netProfit ?? 0) }]
           : []),
       ],
+      tableTitle: 'How the period adds up',
       columns: [
-        { key: 'line', label: 'Line' },
-        { key: 'amount', label: 'Amount', align: 'right' },
+        { key: 'particulars', label: 'Particulars' },
+        { key: 'amount', label: 'Amount', align: 'right', hug: true },
       ],
-      rows: summaryRows,
-      sections: [
-        {
-          title: 'Expenses by Category',
-          columns: [
-            { key: 'category', label: 'Category' },
-            { key: 'total', label: 'Total', align: 'right' },
-          ],
-          rows: data.expensesByCategory.map((c) => ({
-            category: c.category,
-            total: formatAmount(c.total),
-          })),
-          totalsRow: {
-            category: 'Total',
-            total: formatAmount(
-              data.expensesByCategory.reduce((sum, c) => sum + (Number(c.total) || 0), 0)
-            ),
-          },
-        },
-        {
-          title: categoryFilter.length
-            ? `Expense Detail (${categoryFilter.join(', ')})`
-            : 'Expense Detail',
-          columns: pickReportColumns(expenseColMeta, showExpense),
-          rows: withReportSerial(
-            filteredExpenses.map((e) => ({
-              ...reportTimestampCells(e.date),
-              category: e.category || '—',
-              description: e.description || '—',
-              method: e.method || '—',
-              amount: formatAmount(e.amount),
-            }))
-          ),
-          totalsRow: {
-            sn: '',
-            category: 'Total',
-            description: '',
-            method: '',
-            date: '',
-            dateTime: '',
-            amount: formatAmount(
-              filteredExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0)
-            ),
-          },
-        },
-      ],
+      rows: stmtRows,
+      totalsRow: netRow
+        ? { particulars: finalLine, amount: formatAmount(netRow.amount) }
+        : undefined,
+      sections,
       printedAt: formatReportDateTime(new Date()),
       orientation: pageOrientation,
     });
@@ -343,6 +411,8 @@ export default function ProfitLoss() {
     from,
     to,
     enablePurchases,
+    taxEnabled,
+    showBatchExpiry,
     categoryFilter,
     settings?.companyName,
     settings?.address,
@@ -381,45 +451,13 @@ export default function ProfitLoss() {
 
   const exportCsv = useCallback(() => {
     if (!data || !s) return;
-    const summaryCsv = [
-      {
-        line: taxEnabled
-          ? 'Gross sales (ex-tax, after discounts)'
-          : 'Gross sales (after discounts)',
-        amount: s.grossSales,
-      },
-      ...(taxEnabled ? [{ line: 'Tax collected', amount: s.taxCollected || 0 }] : []),
-      { line: 'Discounts given (informational)', amount: s.discountsTotal || 0 },
-      {
-        line: taxEnabled ? 'Sale returns (ex-tax)' : 'Sale returns',
-        amount: s.saleReturnsTotal,
-      },
-      { line: 'Net sales (after returns)', amount: s.netSales },
-      ...(enablePurchases ? [{ line: 'Purchases (stock-in)', amount: s.purchasesTotal }] : []),
-      { line: 'Expenses', amount: s.expensesTotal },
-      ...(showBatchExpiry
-        ? [{ line: 'Expiry loss (disposed)', amount: s.expiryLossTotal ?? 0 }]
-        : []),
-      ...(showProfit
-        ? [
-            { line: 'Gross profit', amount: s.grossProfit ?? 0 },
-            { line: 'Net profit', amount: s.netProfit ?? 0 },
-            {
-              line: showBatchExpiry
-                ? 'Net after expenses & expiry loss'
-                : 'Net after expenses',
-              amount: s.netAfterExpenses ?? 0,
-            },
-          ]
-        : []),
-    ];
     const n = downloadCsv(
       `profit-loss-${from}_to_${to}.csv`,
       [
-        { key: 'line', label: 'Line' },
+        { key: 'line', label: 'Particulars' },
         { key: 'amount', label: 'Amount' },
       ],
-      summaryCsv
+      summaryRows
     );
     downloadCsv(
       `profit-loss-expenses-${from}_to_${to}.csv`,
@@ -449,6 +487,7 @@ export default function ProfitLoss() {
     enablePurchases,
     showBatchExpiry,
     showProfit,
+    summaryRows,
     filteredExpenses,
     toast,
   ]);
