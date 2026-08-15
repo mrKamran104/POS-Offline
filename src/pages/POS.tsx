@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
@@ -21,6 +22,7 @@ import {
   peekLegacyLocalHeldBills,
   writeLegacyLocalHeldBills,
   toInvoiceItems,
+  toQuotationItems,
   type CartLine,
   type HeldBill,
 } from '@/lib/posHeldBills';
@@ -97,6 +99,7 @@ import {
   Search,
   ShoppingCart,
   Printer,
+  FileText,
   Eraser,
   PauseCircle,
   ListOrdered,
@@ -115,8 +118,8 @@ import { sanitizeDecimalTyping, parseDecimalTyping } from '@/lib/decimalTyping';
 import { focusPosCartCell, handlePosCartCellKeyDown, scheduleFocusPosCartCell, type PosCartField } from '@/lib/posCartKeyboard';
 import { applyQtyAdjustKey, qtyAdjustDirection } from '@/lib/qtyKeyboard';
 import { api } from '@/lib/api';
-import { Customer, Invoice, Product, type PaymentMethod, type ProductBatch } from '@/types/pos';
-import { buildSingleTenderAmounts, PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
+import { Customer, Invoice, Product, type PaymentMethod, type ProductBatch, type Quotation } from '@/types/pos';
+import { buildSingleTenderAmounts, PAYMENT_METHOD_OPTIONS, stripSaleNoteMeta } from '@/lib/paymentSplit';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 
@@ -231,6 +234,10 @@ type PendingAdd = {
 };
 
 export default function POS() {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const quoteQueryId = searchParams.get('quote');
+  const quoteSellMode = searchParams.get('sell') === '1';
   const {
     products,
     customers,
@@ -258,6 +265,7 @@ export default function POS() {
     discountMode,
     discountDefault,
     confirmCashierOnBill,
+    enableQuotations,
   } = useShopLocale();
   const pharmacyUx = isPharmacyPos(shopType);
   const { toast } = useToast();
@@ -266,6 +274,9 @@ export default function POS() {
   const canWholesale = can('pos.wholesale') || isAdmin;
   const canCreateCustomer = can('customers.create');
   const canEditCustomer = can('customers.edit');
+  const canCreateQuotation = can('quotations.create');
+  const canEditQuotation = can('quotations.edit');
+  const canConvertQuotation = can('quotations.convert');
 
   const [cart, setCart] = useState<CartLine[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState('walk-in');
@@ -313,6 +324,13 @@ export default function POS() {
   // an `if (checkingOut) return;` check and post the same bill twice.
   const checkingOutRef = useRef(false);
   const holdingRef = useRef(false);
+  const quotingRef = useRef(false);
+  const [quoting, setQuoting] = useState(false);
+  const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
+  const [editingQuoteNumber, setEditingQuoteNumber] = useState<string | null>(null);
+  const [sellingQuoteId, setSellingQuoteId] = useState<string | null>(null);
+  const [sellingQuoteNumber, setSellingQuoteNumber] = useState<string | null>(null);
+  const quoteLoadRef = useRef<string | null>(null);
   const [heldOpen, setHeldOpen] = useState(false);
   const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -1104,6 +1122,11 @@ export default function POS() {
     setCheckingOut(false);
     clearSyncStatus();
     checkoutPinRef.current = undefined;
+    setEditingQuoteId(null);
+    setEditingQuoteNumber(null);
+    setSellingQuoteId(null);
+    setSellingQuoteNumber(null);
+    quoteLoadRef.current = null;
     searchRef.current?.focus();
   };
 
@@ -1393,16 +1416,9 @@ export default function POS() {
       const netTotal = total;
       const netProfit = profit;
       const change = Math.max(0, changeDue);
-      const noteParts = [
-        priceMode === 'wholesale' ? 'Wholesale' : 'Retail',
-        `Paid: ${receivedValue}`,
-        change > 0 ? `Change: ${change}` : null,
-        remarks.trim() || null,
-      ].filter(Boolean);
-
       const invoiceSalesman = confirmedSalesmanRef.current || salesmanName || undefined;
       const invoiceItems = toInvoiceItems(cart);
-      const notes = noteParts.join(' · ');
+      const notes = remarks.trim() || undefined;
       const tender = buildSingleTenderAmounts(paymentMethod, netTotal, receivedValue);
 
       const { invoiceNumber, id, items: savedItems } = await addInvoice({
@@ -1442,7 +1458,23 @@ export default function POS() {
 
       saveLastInvoice(invoiceForPrint);
       setLastInvoice(invoiceForPrint);
+      const quoteIdToConvert = sellingQuoteId;
       clearBill();
+
+      if (quoteIdToConvert) {
+        try {
+          await api.updateQuotation(quoteIdToConvert, {
+            status: 'converted',
+            convertedInvoiceId: id,
+          });
+        } catch (linkErr) {
+          toast({
+            title: `Saved ${invoiceNumber}`,
+            description: getErrorMessage(linkErr, 'Sale saved — quote still open. Convert it from Quotations.'),
+            variant: 'destructive',
+          });
+        }
+      }
 
       if (printReceipt) {
         if (!settingsReady) {
@@ -1604,6 +1636,121 @@ export default function POS() {
     searchRef.current?.focus();
   };
 
+  useEffect(() => {
+    if (!quoteQueryId) {
+      quoteLoadRef.current = null;
+      return;
+    }
+    const loadKey = `${quoteQueryId}:${quoteSellMode ? 'sell' : 'edit'}`;
+    if (quoteLoadRef.current === loadKey) return;
+
+    const dropQuoteParams = () => {
+      const next = new URLSearchParams(searchParams);
+      next.delete('quote');
+      next.delete('sell');
+      setSearchParams(next, { replace: true });
+    };
+
+    if (cart.length > 0) {
+      toast({
+        title: 'Clear or save current bill first',
+        description: 'Then open the quotation again from Quotations.',
+        variant: 'destructive',
+      });
+      dropQuoteParams();
+      return;
+    }
+    if (quoteSellMode ? !canConvertQuotation : !canEditQuotation) {
+      toast({
+        title: 'Permission denied',
+        description: quoteSellMode ? 'Cannot convert quotations.' : 'Cannot edit quotations.',
+        variant: 'destructive',
+      });
+      dropQuoteParams();
+      return;
+    }
+    quoteLoadRef.current = loadKey;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const raw = (await api.getQuotation(quoteQueryId)) as Quotation;
+        if (cancelled) return;
+        if (!raw?.id || !raw.items?.length) {
+          toast({ title: 'Quotation not found', variant: 'destructive' });
+          return;
+        }
+        if (raw.status !== 'open') {
+          toast({
+            title: quoteSellMode ? 'Only open quotes can be converted' : 'Only open quotes can be edited',
+            variant: 'destructive',
+          });
+          return;
+        }
+        const lines: CartLine[] = raw.items.map((item) => ({
+          productId: item.productId,
+          productName: item.productName,
+          quantity: item.quantity,
+          sellingPrice: item.sellingPrice,
+          costPrice: Number(item.costPrice) || 0,
+          total: item.total,
+          discount: item.discount,
+          discountPercent: item.discountPercent,
+          saleUnit: item.saleUnit,
+          unitsPerPack: item.unitsPerPack,
+          lineId: item.lineId || newCartLineId(),
+          rateLocked: true,
+        }));
+        setCart(hydrateLineDiscounts(lines, raw.discount || 0, discountMode, canApplyDiscount));
+        if (quoteSellMode) {
+          setSellingQuoteId(raw.id);
+          setSellingQuoteNumber(raw.quotationNumber);
+          setEditingQuoteId(null);
+          setEditingQuoteNumber(null);
+        } else {
+          setEditingQuoteId(raw.id);
+          setEditingQuoteNumber(raw.quotationNumber);
+          setSellingQuoteId(null);
+          setSellingQuoteNumber(null);
+        }
+        if (raw.customerId) {
+          setSelectedCustomer(raw.customerId);
+          setPickedCustomer(customers.find((c) => c.id === raw.customerId) || null);
+          setGuestName('');
+        } else {
+          setSelectedCustomer('walk-in');
+          setPickedCustomer(null);
+          const name = (raw.customerName || '').trim();
+          setGuestName(
+            name && name !== 'Walk-in' && name !== 'Walk-in Customer' ? name : ''
+          );
+        }
+        const notes = stripSaleNoteMeta(raw.notes).trim();
+        setRemarks(notes);
+        setPaymentMethod('cash');
+        setAmountReceived('');
+        receivedDirtyRef.current = false;
+        toast({
+          title: quoteSellMode ? `Convert ${raw.quotationNumber}` : `Opened ${raw.quotationNumber}`,
+          description: quoteSellMode
+            ? 'Review the bill, then Save Bill (F9) to convert'
+            : 'F9 updates this quotation',
+        });
+      } catch (err) {
+        toast({
+          title: 'Could not open quotation',
+          description: getErrorMessage(err),
+          variant: 'destructive',
+        });
+      } finally {
+        dropQuoteParams();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quoteQueryId, quoteSellMode]);
+
   const handleHoldBill = async () => {
     if (holdingRef.current || checkingOutRef.current) return;
     if (cart.length === 0) {
@@ -1635,6 +1782,73 @@ export default function POS() {
       });
     } finally {
       holdingRef.current = false;
+    }
+  };
+
+  const handleSaveQuotation = async () => {
+    if (quotingRef.current || checkingOutRef.current || holdingRef.current) return;
+    if (sellingQuoteId) {
+      toast({
+        title: 'This quote is ready to sell',
+        description: 'Use Save Bill (F9) to convert. Clear the bill first to create a new quote.',
+      });
+      return;
+    }
+    const updating = Boolean(editingQuoteId);
+    if (!enableQuotations) return;
+    if (updating ? !canEditQuotation : !canCreateQuotation) return;
+    if (cart.length === 0) {
+      toast({ title: 'Nothing to quote', variant: 'destructive' });
+      return;
+    }
+    if (cart.some((item) => !Number.isFinite(item.sellingPrice) || item.sellingPrice < 0)) {
+      toast({
+        title: 'Invalid rate on a line',
+        description: 'Enter a rate on every line (blank is not allowed).',
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (discountValue > subtotal + 0.001) {
+      toast({ title: 'Discount cannot exceed subtotal', variant: 'destructive' });
+      return;
+    }
+
+    quotingRef.current = true;
+    setQuoting(true);
+    try {
+      const payload = {
+        customerId: selectedCustomer !== 'walk-in' ? selectedCustomer : undefined,
+        customerName,
+        items: toQuotationItems(cart),
+        subtotal,
+        discount: discountValue,
+        tax: taxAmount,
+        total,
+        notes: remarks.trim() || undefined,
+      };
+      const saved = updating
+        ? await api.updateQuotation(editingQuoteId as string, payload)
+        : await api.createQuotation(payload);
+      const number =
+        (saved as { quotationNumber?: string })?.quotationNumber || editingQuoteNumber;
+      const id = (saved as { id?: string })?.id || editingQuoteId;
+      toast({
+        title: number ? `Quotation ${number}` : updating ? 'Quotation updated' : 'Quotation saved',
+        description: 'Unpaid estimate — print or convert from Quotations.',
+      });
+      clearBill();
+      if (id) navigate(`/quotations?id=${encodeURIComponent(id)}`);
+      else navigate('/quotations');
+    } catch (err) {
+      toast({
+        title: updating ? 'Quote update failed' : 'Quote save failed',
+        description: getErrorMessage(err, 'Try again'),
+        variant: 'destructive',
+      });
+    } finally {
+      quotingRef.current = false;
+      setQuoting(false);
     }
   };
 
@@ -1845,6 +2059,11 @@ export default function POS() {
         if (enableCustomers) openNewCustomer();
         return;
       }
+      if (e.key === 'F4') {
+        e.preventDefault();
+        void handleSaveQuotation();
+        return;
+      }
       if (e.key === 'F5') {
         e.preventDefault();
         void handleHoldBill();
@@ -1873,7 +2092,8 @@ export default function POS() {
       }
       if (e.key === 'F9') {
         e.preventDefault();
-        requestSaveBill();
+        if (editingQuoteId) void handleSaveQuotation();
+        else requestSaveBill();
         return;
       }
       if (e.key === 'F10') {
@@ -1928,6 +2148,12 @@ export default function POS() {
     enableCustomers,
     guestName,
     printReceipt,
+    enableQuotations,
+    canCreateQuotation,
+    canEditQuotation,
+    editingQuoteId,
+    sellingQuoteId,
+    quoting,
   ]);
 
   const shopTime = new Date(nowTick).toLocaleString(undefined, {
@@ -1957,7 +2183,17 @@ export default function POS() {
         icon={ShoppingCart}
         subtitle={shopTime}
         notice={
-          dayClosed ? (
+          sellingQuoteNumber ? (
+            <p className="text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
+              <FileText className="h-3 w-3" />
+              Converting {sellingQuoteNumber} — Save Bill (F9) creates the sale
+            </p>
+          ) : editingQuoteNumber ? (
+            <p className="text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
+              <FileText className="h-3 w-3" />
+              Editing {editingQuoteNumber} — F9 updates the quote
+            </p>
+          ) : dayClosed ? (
             <p className="text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
               <AlertTriangle className="h-3 w-3" />
               Today is closed — sales still allowed; reopen from Day Close if correcting.
@@ -2746,6 +2982,7 @@ export default function POS() {
                     {formatMoney(total)}
                   </span>
                 </div>
+                {!editingQuoteId && (
                 <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
                   <Checkbox
                     checked={printReceipt}
@@ -2753,17 +2990,33 @@ export default function POS() {
                   />
                   Print receipt after save
                 </label>
+                )}
               </div>
-              <Button
-                type="button"
-                size="lg"
-                className="h-11 w-full text-base font-bold sm:w-auto sm:min-w-[200px]"
-                disabled={cart.length === 0 || checkingOut}
-                onClick={() => requestSaveBill()}
-              >
-                <Printer className="mr-2 h-4 w-4" />
-                {checkingOut ? 'Saving…' : 'Save Bill (F9)'}
-              </Button>
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+                {editingQuoteId ? (
+                  <Button
+                    type="button"
+                    size="lg"
+                    className="h-11 w-full text-base font-bold sm:w-auto sm:min-w-[200px]"
+                    disabled={cart.length === 0 || checkingOut || quoting || !canEditQuotation}
+                    onClick={() => void handleSaveQuotation()}
+                  >
+                    <FileText className="mr-2 h-4 w-4" />
+                    {quoting ? 'Saving…' : 'Update Quote (F9)'}
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="lg"
+                    className="h-11 w-full text-base font-bold sm:w-auto sm:min-w-[200px]"
+                    disabled={cart.length === 0 || checkingOut || quoting}
+                    onClick={() => requestSaveBill()}
+                  >
+                    <Printer className="mr-2 h-4 w-4" />
+                    {checkingOut ? 'Saving…' : 'Save Bill (F9)'}
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -2825,7 +3078,13 @@ export default function POS() {
         </div>
       </div>
 
-      <PosHotkeyBar pharmacyUx={pharmacyUx} canViewProfit={canViewProfit} />
+      <PosHotkeyBar
+        pharmacyUx={pharmacyUx}
+        canViewProfit={canViewProfit}
+        enableQuotations={enableQuotations && canCreateQuotation}
+        editingQuote={Boolean(editingQuoteId)}
+        sellingQuote={Boolean(sellingQuoteId)}
+      />
 
       {/* Abuzar-style temporary margin peek (Shift+V) */}
       <Dialog open={marginOpen} onOpenChange={setMarginOpen}>

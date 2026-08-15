@@ -9,16 +9,22 @@ export const returnsApi = {
   async getReturnsPage(params?: {
     q?: string;
     invoiceId?: string;
+    from?: string;
+    to?: string;
+    tz?: string;
     limit?: number;
     offset?: number;
   }): Promise<{
     items: ProductReturn[];
     total: number;
-    summary?: { count: number; refund: number; lines: number };
+    summary?: { count: number; refund: number; lines: number; qty?: number };
   }> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.invoiceId) qs.set('invoiceId', params.invoiceId);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.tz) qs.set('tz', params.tz);
     qs.set('paged', '1');
     qs.set('limit', String(params?.limit ?? 50));
     qs.set('offset', String(params?.offset ?? 0));

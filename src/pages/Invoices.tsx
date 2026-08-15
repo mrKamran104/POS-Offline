@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
-import { printThermalReceipt, printA4Invoice } from '@/lib/print';
-import { formatPaymentSplitLabel } from '@/lib/paymentSplit';
-import { formatSaleQtyLabel } from '@/lib/looseStock';
+import { renderThermalReceiptHtml, renderA4InvoiceHtml } from '@/lib/print';
+import { mergePrintTemplate } from '@/lib/print/types';
+import { formatPaymentSplitLabel, cashReceivedAndChange, stripSaleNoteMeta, PAYMENT_METHOD_OPTIONS, paymentMethodLabel } from '@/lib/paymentSplit';
 import { api } from '@/lib/api';
+import { BillDetailLines } from '@/components/sales/BillDetailLines';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -44,12 +45,9 @@ import {
   FileText,
   AlertTriangle,
   RefreshCw,
-  ShoppingCart,
   Eye,
-  Download,
   ChevronLeft,
   ChevronRight,
-  Loader2,
   RotateCcw,
   ArrowLeft,
 } from 'lucide-react';
@@ -59,6 +57,7 @@ import { PageTitleBar } from '@/components/PageTitleBar';
 import { SaleReturnsPanel, SaleReturnDialog } from '@/components/sales/SaleReturnsPanel';
 import { useInvoiceReturnStatus } from '@/hooks/useInvoiceReturnStatus';
 import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/list';
+import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import { Invoice } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
@@ -68,15 +67,17 @@ type DateRange = 'today' | 'week' | 'month' | 'custom';
 const PAGE_SIZE = 50;
 
 export default function Invoices() {
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { deleteInvoice } = usePOS();
-  const { can, canViewProfit, canAccessPage, isAdmin } = usePermissions();
+  const { can, canAccessPage, isAdmin } = usePermissions();
   const { settings, logoUrl, settingsReady } = usePrintAssets();
   const { formatMoney, formatAmount, formatDate, dateKey, todayKey, subDaysFromKey, nowParts, timezone } =
     useShopLocale();
   const { enableDayClose } = useDayClosedStatus();
   const { toast } = useToast();
+  const printTpl = mergePrintTemplate(settings?.templateConfig);
+  const taxLabel = printTpl.taxLabel || 'VAT';
+  const thermalWidth = printTpl.thermal.paperWidth === '58mm' ? '58mm' : '80mm';
 
   const showRegister = canAccessPage('invoices');
   const showReturns = canAccessPage('returns');
@@ -93,7 +94,8 @@ export default function Invoices() {
   const [createDialogInvoice, setCreateDialogInvoice] = useState<Invoice | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [datePreset, setDatePreset] = useState<DateRange>('month');
+  const [datePreset, setDatePreset] = useState<DateRange>('today');
+  const [payFilter, setPayFilter] = useState<string>('all');
   const [fromDate, setFromDate] = useState(() => subDaysFromKey(todayKey(), 30));
   const [toDate, setToDate] = useState(() => todayKey());
   const [page, setPage] = useState(0);
@@ -105,6 +107,7 @@ export default function Invoices() {
     discount: 0,
     profit: 0,
     items: 0,
+    returnTotal: 0,
   });
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -114,7 +117,11 @@ export default function Invoices() {
   const [deleting, setDeleting] = useState(false);
   const deletingRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [returnsRefreshTick, setReturnsRefreshTick] = useState(0);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewHtml, setPreviewHtml] = useState('');
+  const [previewTitle, setPreviewTitle] = useState('');
+  const [previewVariant, setPreviewVariant] = useState<'a4' | 'thermal'>('a4');
   const requestIdRef = useRef(0);
   const returnInvoiceIdRef = useRef<string | null>(null);
 
@@ -186,7 +193,19 @@ export default function Invoices() {
     }
 
     const wantReturn = searchParams.get('return') === '1' || searchParams.get('tab') === 'returns';
-    if (!wantReturn) return;
+    if (!wantReturn) {
+      if (returnMode && showRegister) {
+        setReturnMode(false);
+        setReturnInvoice(null);
+        returnInvoiceIdRef.current = null;
+        setReturnFocusHistory(false);
+      }
+      const saleId = searchParams.get('id');
+      if (saleId) {
+        setSelectedId(saleId);
+      }
+      return;
+    }
 
     setReturnMode(true);
 
@@ -271,7 +290,14 @@ export default function Invoices() {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
   const loadPage = useCallback(
-    async (nextPage: number, q: string, from?: string, to?: string, tz?: string) => {
+    async (
+      nextPage: number,
+      q: string,
+      from?: string,
+      to?: string,
+      tz?: string,
+      pay?: string
+    ) => {
       const reqId = ++requestIdRef.current;
       setListLoading(true);
       setListError(null);
@@ -281,6 +307,7 @@ export default function Invoices() {
           from,
           to,
           tz,
+          pay: pay && pay !== 'all' ? pay : undefined,
           limit: PAGE_SIZE,
           offset: nextPage * PAGE_SIZE,
         });
@@ -295,13 +322,14 @@ export default function Invoices() {
           discount: Number(s?.discount) || 0,
           profit: Number(s?.profit) || 0,
           items: Number(s?.itemsPage) || 0,
+          returnTotal: Number(s?.returnTotal) || 0,
         });
       } catch (error: unknown) {
         if (reqId !== requestIdRef.current) return;
         setListError(getErrorMessage(error, 'Failed to load invoices'));
         setPageItems([]);
         setTotal(0);
-        setSummary({ count: 0, sales: 0, discount: 0, profit: 0, items: 0 });
+        setSummary({ count: 0, sales: 0, discount: 0, profit: 0, items: 0, returnTotal: 0 });
       } finally {
         if (reqId === requestIdRef.current) setListLoading(false);
       }
@@ -313,7 +341,7 @@ export default function Invoices() {
     if (returnMode || !showRegister) return;
     const delay = searchTerm.trim() ? 250 : 0;
     const handle = window.setTimeout(() => {
-      void loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone);
+      void loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter);
     }, delay);
     return () => window.clearTimeout(handle);
   }, [
@@ -324,6 +352,7 @@ export default function Invoices() {
     dateRange.from,
     dateRange.to,
     timezone,
+    payFilter,
     loadPage,
   ]);
 
@@ -358,39 +387,8 @@ export default function Invoices() {
     };
   }, [pageItems, selectedId]);
 
-  const handleExportCsv = async () => {
-    if (exporting) return;
-    setExporting(true);
-    try {
-      const { blob, filename, count } = await api.downloadInvoicesCsv({
-        q: searchTerm.trim() || undefined,
-        from: dateRange.from,
-        to: dateRange.to,
-        tz: timezone,
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-      toast({
-        title: 'CSV exported',
-        description: `${count} invoice${count === 1 ? '' : 's'} matching current filters`,
-      });
-    } catch (error: unknown) {
-      toast({
-        title: 'Export failed',
-        description: getErrorMessage(error, 'Could not export CSV'),
-        variant: 'destructive',
-      });
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const handlePrintReceipt = async (invoice: Invoice) => {
-    if (!settingsReady) {
+  const handlePrintReceipt = (invoice: Invoice) => {
+    if (!settingsReady || !settings) {
       toast({
         title: 'Shop settings not loaded',
         description: 'Wait a moment and try print again.',
@@ -398,42 +396,31 @@ export default function Invoices() {
       });
       return;
     }
-    const printed = await printThermalReceipt(invoice, settings, logoUrl);
-    if (!printed.ok) {
-      toast({
-        title: 'Print blocked',
-        description: printed.error || 'Allow pop-ups for this app, then try again.',
-        variant: 'destructive',
-      });
-      return;
-    }
-    if (printed.usedDialogFallback) {
-      toast({
-        title: 'Direct print failed',
-        description: printed.error || 'Opened the system print dialog instead.',
-        variant: 'destructive',
-      });
-      return;
-    }
-    toast({ title: 'Thermal receipt sent to print' });
+    setPreviewTitle(`Receipt ${invoice.invoiceNumber}`);
+    setPreviewVariant('thermal');
+    setPreviewHtml(renderThermalReceiptHtml(invoice, settings, logoUrl));
+    setPreviewOpen(true);
   };
 
   const handlePrintA4 = (invoice: Invoice) => {
-    if (!printA4Invoice(invoice, settings, logoUrl)) {
+    if (!settingsReady || !settings) {
       toast({
-        title: 'Print blocked',
-        description: 'Allow pop-ups for this app, then try again.',
+        title: 'Shop settings not loaded',
+        description: 'Wait a moment and try print again.',
         variant: 'destructive',
       });
       return;
     }
-    toast({ title: 'A4 invoice opened for print' });
+    setPreviewTitle(`Invoice ${invoice.invoiceNumber}`);
+    setPreviewVariant('a4');
+    setPreviewHtml(renderA4InvoiceHtml(invoice, settings, logoUrl));
+    setPreviewOpen(true);
   };
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone);
+      await loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter);
       toast({ title: 'Sale register refreshed' });
     } finally {
       setRefreshing(false);
@@ -459,7 +446,7 @@ export default function Invoices() {
         setSelectedInvoice(null);
       }
       setDeleteDialog(null);
-      await loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone);
+      await loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter);
     } catch {
       toast({ title: 'Failed to delete invoice', variant: 'destructive' });
     } finally {
@@ -472,9 +459,9 @@ export default function Invoices() {
     return (
       <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
         <PageTitleBar
-          title="Returns History"
+          title="Returns"
           icon={RotateCcw}
-          subtitle="Past sale returns · New Return opens a dialog"
+          subtitle="Return register · Reprint invoice / delete"
           actions={
             <>
               {can('returns.create') && (
@@ -491,6 +478,20 @@ export default function Invoices() {
                   New Return
                 </Button>
               )}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8"
+                onClick={() => {
+                  setRefreshing(true);
+                  setReturnsRefreshTick((n) => n + 1);
+                }}
+                disabled={refreshing}
+              >
+                <RefreshCw className={cn('h-3.5 w-3.5 mr-1', refreshing && 'animate-spin')} />
+                Refresh
+              </Button>
               {showRegister && (
                 <Button
                   type="button"
@@ -532,6 +533,11 @@ export default function Invoices() {
           onSaved={() => {
             void handleRefresh();
           }}
+          refreshTick={returnsRefreshTick}
+          onRefreshDone={() => {
+            setRefreshing(false);
+            toast({ title: 'Return register refreshed' });
+          }}
         />
       </PageShell>
     );
@@ -542,19 +548,9 @@ export default function Invoices() {
       <PageTitleBar
         title="Sales"
         icon={FileText}
-        subtitle="Select a bill for print / delete"
+        subtitle="Today's bills · Reprint / return"
         actions={
           <>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-8"
-              onClick={() => navigate('/pos')}
-            >
-              <ShoppingCart className="h-3.5 w-3.5 mr-1" />
-              New Sale
-            </Button>
             <Button
               type="button"
               size="sm"
@@ -565,21 +561,6 @@ export default function Invoices() {
             >
               <RefreshCw className={cn('h-3.5 w-3.5 mr-1', refreshing && 'animate-spin')} />
               Refresh
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-8"
-              onClick={() => void handleExportCsv()}
-              disabled={exporting || total === 0 || listLoading}
-            >
-              {exporting ? (
-                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5 mr-1" />
-              )}
-              {exporting ? 'Exporting…' : 'Export CSV'}
             </Button>
             {showReturns && (
               <Button
@@ -599,7 +580,7 @@ export default function Invoices() {
 
       {/* Filters */}
       <div className="shrink-0 rounded-md border bg-card p-2.5">
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
           <div className="col-span-2 space-y-1">
             <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
               Search
@@ -636,6 +617,31 @@ export default function Invoices() {
                 <SelectItem value="week">Last 7 Days</SelectItem>
                 <SelectItem value="month">This Month</SelectItem>
                 <SelectItem value="custom">Custom Range</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+              Payment
+            </Label>
+            <Select
+              value={payFilter}
+              onValueChange={(v) => {
+                setPayFilter(v);
+                setPage(0);
+              }}
+            >
+              <SelectTrigger className="h-9 w-full">
+                <SelectValue placeholder="Payment" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All</SelectItem>
+                {PAYMENT_METHOD_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+                <SelectItem value="mixed">Mixed</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -681,7 +687,7 @@ export default function Invoices() {
           <p className="text-lg font-bold tabular-nums">{summary.count}</p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
-          <p className="text-[10px] uppercase text-muted-foreground">Bill sales</p>
+          <p className="text-[10px] uppercase text-muted-foreground">Net sales</p>
           <p className="text-lg font-bold tabular-nums text-primary">
             {formatMoney(summary.sales)}
           </p>
@@ -691,11 +697,9 @@ export default function Invoices() {
           <p className="text-lg font-bold tabular-nums">{formatMoney(summary.discount)}</p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
-          <p className="text-[10px] uppercase text-muted-foreground">
-            {canViewProfit ? 'Gross Profit' : 'Items (page)'}
-          </p>
+          <p className="text-[10px] uppercase text-muted-foreground">Returns</p>
           <p className="text-lg font-bold tabular-nums text-emerald-600">
-            {canViewProfit ? formatMoney(summary.profit) : summary.items}
+            {formatMoney(summary.returnTotal)}
           </p>
         </div>
       </div>
@@ -703,12 +707,14 @@ export default function Invoices() {
       {listError && (
         <ListErrorBanner
           message={listError}
-          onRetry={() => void loadPage(page, searchTerm, dateRange.from, dateRange.to)}
+          onRetry={() =>
+            void loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter)
+          }
         />
       )}
 
       {/* Master-detail */}
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.2fr_1fr]">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.4fr_1fr]">
         {/* Invoice list */}
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card relative">
           {listLoading && <ListLoadingOverlay />}
@@ -735,13 +741,14 @@ export default function Invoices() {
                   <TableHead className="h-8 text-xs">Date / Time</TableHead>
                   <TableHead className="h-8 text-xs">Customer</TableHead>
                   <TableHead className="h-8 text-center text-xs">Items</TableHead>
+                  <TableHead className="h-8 text-xs">Pay</TableHead>
                   <TableHead className="h-8 text-right text-xs">Net Total</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {pageItems.length === 0 && !listLoading ? (
                   <ListEmptyRow
-                    colSpan={5}
+                    colSpan={6}
                     message={
                       listError
                         ? 'Could not load invoices.'
@@ -784,6 +791,9 @@ export default function Invoices() {
                       </TableCell>
                       <TableCell className="py-1.5 text-center tabular-nums">
                         {invoice.items.length}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-xs text-muted-foreground whitespace-nowrap">
+                        {paymentMethodLabel(invoice.paymentMethod)}
                       </TableCell>
                       <TableCell className="py-1.5 text-right font-semibold tabular-nums">
                         {formatMoney(invoice.total)}
@@ -873,123 +883,21 @@ export default function Invoices() {
                 </div>
               </div>
 
-              <div className="app-h-scroll min-h-0 flex-1">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/40 hover:bg-muted/40">
-                      <TableHead className="h-8 w-8 text-xs">#</TableHead>
-                      <TableHead className="h-8 text-xs">Item</TableHead>
-                      <TableHead className="h-8 w-14 text-center text-xs">Qty</TableHead>
-                      <TableHead className="h-8 w-[5.5rem] text-right text-xs">Rate</TableHead>
-                      <TableHead className="h-8 w-[5.5rem] text-right text-xs">Disc%</TableHead>
-                      <TableHead className="h-8 w-[5.5rem] text-right text-xs">Amount</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {selected.items.map((item, idx) => {
-                      const lineGross = Number(item.total) || 0;
-                      const lineDisc = Math.max(0, Number(item.discount) || 0);
-                      const lineNet = Math.max(
-                        0,
-                        Math.round((lineGross - lineDisc) * 100) / 100
-                      );
-                      const discPct =
-                        Number(item.discountPercent) > 0
-                          ? Number(item.discountPercent)
-                          : lineGross > 0 && lineDisc > 0.001
-                            ? Math.round((lineDisc / lineGross) * 10000) / 100
-                            : 0;
-                      return (
-                        <TableRow key={`${item.productId}-${idx}`} className="text-sm">
-                          <TableCell className="py-1 text-xs text-muted-foreground">
-                            {idx + 1}
-                          </TableCell>
-                          <TableCell className="py-1 font-medium">{item.productName}</TableCell>
-                          <TableCell className="py-1 text-center tabular-nums">
-                            {item.saleUnit && item.unitsPerPack
-                              ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
-                              : item.quantity}
-                          </TableCell>
-                          <TableCell className="py-1 text-right tabular-nums whitespace-nowrap">
-                            {formatAmount(item.sellingPrice)}
-                          </TableCell>
-                          <TableCell className="py-1 text-right tabular-nums text-xs whitespace-nowrap">
-                            {discPct > 0 ? (
-                              <span title={lineDisc > 0 ? `−${formatAmount(lineDisc)}` : undefined}>
-                                {discPct.toFixed(2)}%
-                              </span>
-                            ) : (
-                              <span className="text-muted-foreground">—</span>
-                            )}
-                          </TableCell>
-                          <TableCell className="py-1 text-right font-semibold tabular-nums whitespace-nowrap">
-                            {formatAmount(lineNet)}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-
-              <div className="shrink-0 border-t bg-muted/40">
-                <Table>
-                  <TableBody>
-                    <TableRow className="hover:bg-transparent border-0">
-                      <TableCell className="w-8 py-2" />
-                      <TableCell className="py-2" />
-                      <TableCell className="w-14 py-2" />
-                      <TableCell className="w-[5.5rem] py-2 text-right tabular-nums whitespace-nowrap font-medium">
-                        {formatAmount(selected.subtotal)}
-                      </TableCell>
-                      <TableCell
-                        className={cn(
-                          'w-[5.5rem] py-2 text-right tabular-nums whitespace-nowrap font-medium',
-                          selected.discount > 0 && 'text-destructive'
-                        )}
-                      >
-                        {selected.discount > 0
-                          ? `−${formatAmount(selected.discount)}`
-                          : formatAmount(0)}
-                      </TableCell>
-                      <TableCell
-                        className="w-[5.5rem] py-2 text-right tabular-nums whitespace-nowrap font-bold text-primary"
-                        title={
-                          (Number(selected.tax) || 0) > 0
-                            ? `Tax ${formatAmount(selected.tax || 0)}`
-                            : undefined
-                        }
-                      >
-                        {formatAmount(selected.total)}
-                      </TableCell>
-                    </TableRow>
-                  </TableBody>
-                </Table>
-              </div>
+              <BillDetailLines
+                items={selected.items}
+                subtotal={selected.subtotal}
+                discount={selected.discount}
+                tax={selected.tax}
+                taxLabel={taxLabel}
+                total={selected.total}
+                received={cashReceivedAndChange(selected)?.received}
+                change={cashReceivedAndChange(selected)?.change}
+                remarks={stripSaleNoteMeta(selected.notes)}
+                formatAmount={formatAmount}
+              />
 
               <div className="shrink-0 border-t bg-muted/30 p-3 space-y-1.5 text-sm">
-                {(Number(selected.tax) || 0) > 0 && (
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>Tax / VAT</span>
-                    <span className="tabular-nums font-medium text-foreground">
-                      {formatAmount(selected.tax || 0)}
-                    </span>
-                  </div>
-                )}
-                {canViewProfit && (
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>Gross Profit</span>
-                    <span className="text-emerald-600 font-semibold tabular-nums">
-                      {formatAmount(selected.profit)}
-                    </span>
-                  </div>
-                )}
-                {selected.notes && (
-                  <p className="text-[11px] text-muted-foreground pt-1 border-t">
-                    {selected.notes}
-                  </p>
-                )}
-                <div className="flex flex-wrap gap-1.5 pt-2">
+                <div className="flex flex-wrap gap-1.5">
                   <Button
                     size="sm"
                     className="h-8"
@@ -1049,6 +957,15 @@ export default function Invoices() {
           )}
         </div>
       </div>
+
+      <ReportPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        title={previewTitle}
+        html={previewHtml}
+        variant={previewVariant}
+        paperWidth={thermalWidth}
+      />
 
       <SaleReturnDialog
         open={createDialogOpen}

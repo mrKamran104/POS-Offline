@@ -34,10 +34,20 @@ function HelpSection({ title, items }: { title: string; items: ShortcutRow[] }) 
 type Props = {
   pharmacyUx?: boolean;
   canViewProfit?: boolean;
+  enableQuotations?: boolean;
+  editingQuote?: boolean;
+  sellingQuote?: boolean;
 };
 
 /** POS footer: daily keys visible + info popover for the rest. */
-export function PosHotkeyBar({ pharmacyUx, canViewProfit }: Props) {
+export function PosHotkeyBar({
+  pharmacyUx,
+  canViewProfit,
+  enableQuotations,
+  editingQuote,
+  sellingQuote,
+}: Props) {
+  const hideQuoteHotkey = editingQuote || sellingQuote;
   const billItems: ShortcutRow[] = [
     { keys: '+ / −', label: 'Qty step · Disc% ±0.1' },
     { keys: '↑↓', label: 'Select medicine in lookup' },
@@ -46,6 +56,7 @@ export function PosHotkeyBar({ pharmacyUx, canViewProfit }: Props) {
     { keys: '↓ (empty search)', label: 'Jump to cart Qty' },
     { keys: 'Esc / F2', label: 'Back to search' },
     { keys: 'F3', label: 'New customer' },
+    ...(enableQuotations && !hideQuoteHotkey ? [{ keys: 'F4', label: 'Save cart as quotation' }] : []),
     { keys: 'F6', label: 'Recall held bill' },
     { keys: 'F7', label: 'Customer picker' },
     { keys: 'F10', label: 'Reprint last bill' },
@@ -103,9 +114,10 @@ export function PosHotkeyBar({ pharmacyUx, canViewProfit }: Props) {
       <Hotkey keys="↑↓" label="Pick" />
       <Hotkey keys="Enter" label="Add / Next" />
       <Hotkey keys="F2" label="Search" />
+      {enableQuotations && !hideQuoteHotkey ? <Hotkey keys="F4" label="Quote" /> : null}
       <Hotkey keys="F5" label="Hold" />
       <Hotkey keys="F8" label="Clear" />
-      <Hotkey keys="F9" label="Save" />
+      <Hotkey keys="F9" label={editingQuote ? 'Update' : 'Save'} />
     </HotkeyBar>
   );
 }

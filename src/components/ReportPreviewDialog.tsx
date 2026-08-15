@@ -133,7 +133,7 @@ export function ReportPreviewDialog({
       <DialogContent
         className={
           isThermal
-            ? '!flex h-[min(92vh,880px)] max-h-[92vh] w-[min(420px,96vw)] max-w-[420px] flex-col gap-0 overflow-hidden p-0 sm:rounded-md'
+            ? '!flex h-[min(92vh,880px)] max-h-[92vh] w-[min(520px,96vw)] max-w-[520px] flex-col gap-0 overflow-hidden p-0 sm:rounded-md'
             : '!flex h-[min(92vh,880px)] max-h-[92vh] w-[min(940px,96vw)] max-w-[940px] flex-col gap-0 overflow-hidden p-0 sm:rounded-md'
         }
       >
@@ -260,6 +260,7 @@ export function ReportPreviewDialog({
 
           {html ? (
             <PrintPreviewFrame
+              key={`${variant}-${paperWidth}`}
               ref={previewRef}
               html={html}
               variant={variant}

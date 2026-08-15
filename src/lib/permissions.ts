@@ -232,7 +232,7 @@ export const PERMISSION_SECTIONS: {
       { id: 'expenses.create', label: 'Create expenses' },
       { id: 'expenses.delete', label: 'Delete expenses' },
       { id: 'quotations.create', label: 'Create quotations' },
-      { id: 'quotations.edit', label: 'Edit quotations' },
+      { id: 'quotations.edit', label: 'Edit quotations', hint: 'Open quote in POS' },
       { id: 'quotations.delete', label: 'Delete quotations' },
       { id: 'quotations.convert', label: 'Convert quotation to sale' },
       { id: 'priceList.update', label: 'Bulk update prices' },

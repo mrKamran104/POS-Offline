@@ -1,45 +1,15 @@
-import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import React, { useEffect, useState, ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/errors';
-import { parseUserPermissions, type AppRole, type UserPermissions } from '@/lib/permissions';
+import { parseUserPermissions, type AppRole } from '@/lib/permissions';
+import { AuthContext, type AuthUser } from '@/contexts/authContextBase';
 
-interface User {
-  id: string;
-  email: string;
-  fullName: string | null;
-  avatarUrl: string | null;
-  role: AppRole;
-  permissions?: UserPermissions | null;
-  /** Short numeric bill User ID (1, 2, 3…). */
-  userCode?: string | null;
-}
-
-interface AuthContextType {
-  user: User | null;
-  role: AppRole | null;
-  /** Session start time from server (SQLite datetime / ISO). */
-  loginAt: string | null;
-  isAdmin: boolean;
-  isCashier: boolean;
-  loading: boolean;
-  signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
-  /** Persist an already-issued session (e.g. first-run setup response). */
-  acceptSession: (data: {
-    user: Record<string, unknown>;
-    token: string;
-    loginAt?: string | null;
-  }) => { error: Error | null };
-  signUp: (email: string, password: string, fullName: string) => Promise<{ error: Error | null }>;
-  signOut: () => void | Promise<void>;
-  updateProfile: (updates: { fullName?: string; avatarUrl?: string }) => Promise<{ error: Error | null }>;
-  changePassword: (oldPassword: string, newPassword: string) => Promise<{ error: Error | null }>;
-}
-
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+export { useAuth } from '@/contexts/authContextBase';
+export type { AuthUser } from '@/contexts/authContextBase';
 
 const AUTH_STORAGE_KEY = 'pos_auth_user';
 
-function normalizeStoredUser(raw: Record<string, unknown>): User {
+function normalizeStoredUser(raw: Record<string, unknown>): AuthUser {
   if (raw.role === 'user') {
     raw.role = 'cashier';
   }
@@ -54,7 +24,7 @@ function normalizeStoredUser(raw: Record<string, unknown>): User {
   };
 }
 
-function mapApiUser(data: Record<string, unknown>): User {
+function mapApiUser(data: Record<string, unknown>): AuthUser {
   const roleRaw = data.role === 'user' ? 'cashier' : data.role;
   return {
     id: String(data.id),
@@ -72,7 +42,7 @@ function readLoginAt(raw: Record<string, unknown>): string | null {
   return typeof v === 'string' && v.trim() ? v.trim() : null;
 }
 
-function readStoredAuth(): { user: User; token: string; loginAt: string | null } | null {
+function readStoredAuth(): { user: AuthUser; token: string; loginAt: string | null } | null {
   try {
     const raw = localStorage.getItem(AUTH_STORAGE_KEY);
     if (!raw) return null;
@@ -94,7 +64,7 @@ function readStoredAuth(): { user: User; token: string; loginAt: string | null }
   }
 }
 
-function persistAuth(nextUser: User, token: string, loginAt: string | null) {
+function persistAuth(nextUser: AuthUser, token: string, loginAt: string | null) {
   localStorage.setItem(
     AUTH_STORAGE_KEY,
     JSON.stringify({ ...nextUser, token, loginAt: loginAt || undefined })
@@ -102,7 +72,7 @@ function persistAuth(nextUser: User, token: string, loginAt: string | null) {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [role, setRole] = useState<AppRole | null>(null);
   const [loginAt, setLoginAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -157,7 +127,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const persistUser = (nextUser: User, token: string, nextLoginAt: string | null) => {
+  const persistUser = (nextUser: AuthUser, token: string, nextLoginAt: string | null) => {
     setUser(nextUser);
     setRole(nextUser.role);
     setLoginAt(nextLoginAt);
@@ -284,12 +254,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
-}
-
-export function useAuth() {
-  const context = useContext(AuthContext);
-  if (context === undefined) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
 }

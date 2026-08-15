@@ -141,7 +141,7 @@ const PURCHASE_LINE_COL_DEFS: { key: PurchaseLineColKey; label: string; locked?:
   { key: 'price', label: 'Rate' },
   { key: 'subtotal', label: 'Subtotal' },
   { key: 'discPct', label: 'Disc%' },
-  { key: 'discAmt', label: 'DiscAmt' },
+  { key: 'discAmt', label: 'DiscAmnt' },
   { key: 'total', label: 'Total', locked: true },
   { key: 'returnAmount', label: 'Returns' },
 ];
@@ -807,7 +807,7 @@ export default function PurchaseReport() {
         { key: 'price', label: 'Rate', align: 'right', hug: true },
         { key: 'subtotal', label: 'Subtotal', align: 'right', hug: true },
         { key: 'discPct', label: 'Disc%', align: 'right', hug: true },
-        { key: 'discAmt', label: 'DiscAmt', align: 'right', hug: true },
+        { key: 'discAmt', label: 'DiscAmnt', align: 'right', hug: true },
         { key: 'total', label: 'Total', align: 'right', hug: true },
         { key: 'returnAmount', label: 'Returns', align: 'right', hug: true },
       ];
@@ -1144,7 +1144,7 @@ export default function PurchaseReport() {
         { key: 'price' as const, label: 'Rate', align: 'right' as const, hug: true },
         { key: 'subtotal' as const, label: 'Subtotal', align: 'right' as const, hug: true },
         { key: 'discPct' as const, label: 'Disc%', align: 'right' as const, hug: true },
-        { key: 'discAmt' as const, label: 'DiscAmt', align: 'right' as const, hug: true },
+        { key: 'discAmt' as const, label: 'DiscAmnt', align: 'right' as const, hug: true },
         { key: 'total' as const, label: 'Total', align: 'right' as const, hug: true },
       ],
       new Set(visiblePurchaseLineCols)

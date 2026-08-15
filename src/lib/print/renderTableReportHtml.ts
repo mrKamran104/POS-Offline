@@ -71,7 +71,8 @@ function renderTable(
   columns: LayoutColumn[],
   rows: Record<string, string>[],
   totalsRows: Array<Record<string, string> & { _start?: boolean; _grand?: boolean }>,
-  layout: { colgroup: string; dense: boolean; crowded: boolean; headerWrap: boolean }
+  layout: { colgroup: string; dense: boolean; crowded: boolean; headerWrap: boolean },
+  sectionKey = ''
 ) {
   if (!columns.length) return '';
   const head = columns
@@ -90,7 +91,8 @@ function renderTable(
       return `<tr class="${cls}">${tds}</tr>`;
     })
     .join('');
-  return `<table class="${tableClass(layout)}">${layout.colgroup}<thead><tr>${head}</tr></thead><tbody>${body}${totals}</tbody></table>`;
+  const keyAttr = sectionKey ? ` data-section="${escapeHtml(sectionKey)}"` : '';
+  return `<table class="${tableClass(layout)}"${keyAttr}>${layout.colgroup}<thead><tr>${head}</tr></thead><tbody>${body}${totals}</tbody></table>`;
 }
 
 function layoutPayloadColumns(columns: JsreportColumn[], rows: Record<string, string | number>[], totals: Record<string, string | number> | undefined) {
@@ -129,7 +131,8 @@ export function renderTableReportHtml(
               section.titleRest ? `<span class="rpt-section-meta"> · ${escapeHtml(section.titleRest)}</span>` : ''
             }</div>`
           : `<div class="rpt-section-title">${escapeHtml(section.title || '')}</div>`;
-      return `${heading}${renderTable(laid.columns, laid.rows, secTotals, laid)}`;
+      const sectionKey = String(section.titleLead || section.title || '').trim();
+      return `<div class="rpt-section">${heading}${renderTable(laid.columns, laid.rows, secTotals, laid, sectionKey)}</div>`;
     })
     .join('');
 

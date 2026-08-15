@@ -16,6 +16,7 @@ import {
 } from '../reportHelpers.js';
 import { returnAuditMeta, linesAuditMeta } from '../auditMeta.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
+import { shopRangeUtcSql } from '../utils/dateKey.js';
 import { resolveUnitsPerPack, pickSaleUnit, saleQtyToTablets } from '../looseStock.js';
 import { createSalesRepository } from '../repositories/salesRepository.js';
 
@@ -181,6 +182,13 @@ export function registerReturnRoutes(app, {
     try {
       const q = String(req.query.q || '').trim();
       const invoiceId = String(req.query.invoiceId || '').trim();
+      const from = String(req.query.from || '').trim();
+      const to = String(req.query.to || '').trim();
+      const timeZone =
+        typeof req.query.tz === 'string' && req.query.tz.trim()
+          ? req.query.tz.trim()
+          : getShopTimezone();
+      const { startSql, endSql } = shopRangeUtcSql(from, to, timeZone);
       const limitRaw = parseInt(String(req.query.limit || ''), 10);
       const offsetRaw = parseInt(String(req.query.offset || ''), 10);
       const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
@@ -193,6 +201,8 @@ export function registerReturnRoutes(app, {
         const rows = await salesRepository.listReturns({
           q,
           invoiceId,
+          startSql,
+          endSql,
           limit: UNPAGED_CAP,
           offset,
         });
@@ -200,10 +210,12 @@ export function registerReturnRoutes(app, {
       }
 
       const [aggregates, rows] = await Promise.all([
-        salesRepository.returnAggregates({ q, invoiceId }),
+        salesRepository.returnAggregates({ q, invoiceId, startSql, endSql }),
         salesRepository.listReturns({
           q,
           invoiceId,
+          startSql,
+          endSql,
           limit: limit || 50,
           offset,
         }),
@@ -218,6 +230,7 @@ export function registerReturnRoutes(app, {
           count: Number(aggregates.count) || 0,
           refund: Number(aggregates.refund) || 0,
           lines: Number(aggregates.lines) || 0,
+          qty: Number(aggregates.qty) || 0,
         },
       });
     } catch (error) {

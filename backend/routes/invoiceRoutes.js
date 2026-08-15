@@ -63,6 +63,7 @@ export function registerInvoiceRoutes(app, {
       const q = String(req.query.q || '').trim();
       const from = String(req.query.from || '').trim();
       const to = String(req.query.to || '').trim();
+      const pay = String(req.query.pay || '').trim().toLowerCase();
       const timeZone =
         typeof req.query.tz === 'string' && req.query.tz.trim()
           ? req.query.tz.trim()
@@ -85,6 +86,7 @@ export function registerInvoiceRoutes(app, {
           q,
           startSql,
           endSql,
+          pay,
           limit: UNPAGED_CAP,
         });
         const counts = await returnCountsByInvoiceIds(invoices.map((i) => i.id));
@@ -96,11 +98,12 @@ export function registerInvoiceRoutes(app, {
       }
 
       const [aggregates, invoices] = await Promise.all([
-        salesRepository.invoiceAggregates({ q, startSql, endSql }),
+        salesRepository.invoiceAggregates({ q, startSql, endSql, pay }),
         salesRepository.listInvoices({
           q,
           startSql,
           endSql,
+          pay,
           limit: limit || 100,
           offset,
         }),
@@ -122,6 +125,7 @@ export function registerInvoiceRoutes(app, {
           count: Number(aggregates.count) || 0,
           sales: Number(aggregates.sales) || 0,
           discount: Number(aggregates.discount) || 0,
+          returnTotal: Number(aggregates.returnTotal) || 0,
           ...(canPerformAction(req.perms, 'view.profit')
             ? { profit: Number(aggregates.profit) || 0 }
             : {}),
@@ -162,6 +166,7 @@ export function registerInvoiceRoutes(app, {
       const q = String(req.query.q || '').trim();
       const from = String(req.query.from || '').trim();
       const to = String(req.query.to || '').trim();
+      const pay = String(req.query.pay || '').trim().toLowerCase();
       const timeZone =
         typeof req.query.tz === 'string' && req.query.tz.trim()
           ? req.query.tz.trim()
@@ -174,6 +179,7 @@ export function registerInvoiceRoutes(app, {
         q,
         startSql,
         endSql,
+        pay,
         limit: EXPORT_CAP,
       });
       const rows = await Promise.all(invoiceRows.map((i) => mapInvoice(i, req.perms)));

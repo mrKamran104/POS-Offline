@@ -139,3 +139,32 @@ export function sumLineDiscounts(
   if (!items?.length) return 0;
   return Math.round(items.reduce((s, it) => s + (Math.max(0, Number(it.discount) || 0)), 0) * 100) / 100;
 }
+
+/** Line gross = qty × rate (stored `total` is already that). */
+export function lineGrossAmount(item: {
+  quantity?: number;
+  sellingPrice?: number;
+  total?: number;
+}): number {
+  const stored = Number(item.total);
+  if (Number.isFinite(stored) && stored >= 0) return Math.round(stored * 100) / 100;
+  const qty = Number(item.quantity) || 0;
+  const rate = Number(item.sellingPrice) || 0;
+  return Math.round(qty * rate * 100) / 100;
+}
+
+/** Line Total after discount: qty × rate − DiscAmnt (or qty × rate × (1 − Disc%/100)). */
+export function lineNetAmount(item: {
+  quantity?: number;
+  sellingPrice?: number;
+  total?: number;
+  discount?: number | null;
+  discountPercent?: number | null;
+}): number {
+  const gross = lineGrossAmount(item);
+  const disc = resolveLineDiscount(gross, {
+    discountPercent: item.discountPercent,
+    discount: item.discount,
+  }).discount;
+  return Math.max(0, Math.round((gross - disc) * 100) / 100);
+}

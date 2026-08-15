@@ -262,6 +262,8 @@ export interface ReturnItem {
   costPrice: number;
   sellingPrice: number;
   total: number;
+  discount?: number;
+  discountPercent?: number;
   saleUnit?: 'strip' | 'loose';
   unitsPerPack?: number;
   batchAllocations?: BatchAllocation[];
@@ -477,10 +479,13 @@ export interface Expense {
 export interface QuotationItem {
   productId: string;
   productName: string;
+  lineId?: string;
   quantity: number;
   sellingPrice: number;
   costPrice?: number;
   total: number;
+  discount?: number;
+  discountPercent?: number;
   saleUnit?: 'strip' | 'loose';
   unitsPerPack?: number;
 }

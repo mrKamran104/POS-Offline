@@ -163,6 +163,8 @@ export function registerReportSalesRoutes(app, {
       const from = req.query.from || null;
       const to = req.query.to || null;
       const tz = reportTz(req);
+      const canViewProfit =
+        req.user?.role === 'admin' || canPerformAction(req.perms, 'view.profit');
       const { startSql, endSql } = shopRangeUtcSql(from, to, tz);
       const rowsDb = await reportingRepository.listSaleReturns({ startSql, endSql });
       const rows = rowsDb.map((r) => {
@@ -188,6 +190,7 @@ export function registerReportSalesRoutes(app, {
           total: gross,
           notes: r.notes || '',
           createdAt: r.created_at,
+          ...(canViewProfit ? { profitReversed: Number(r.profit_reversed) || 0 } : {}),
         };
       });
       res.json({
@@ -212,6 +215,11 @@ export function registerReportSalesRoutes(app, {
               }, 0),
             0
           ),
+          ...(canViewProfit
+            ? {
+                profitReversed: rows.reduce((s, r) => s + (Number(r.profitReversed) || 0), 0),
+              }
+            : {}),
         },
       });
     } catch (error) {
@@ -524,6 +532,7 @@ export function registerReportSalesRoutes(app, {
           items: items.map((it) => ({
             productId: it.productId,
             productName: it.productName,
+            lineId: it.lineId,
             quantity: it.quantity,
             saleUnit: it.saleUnit,
             unitsPerPack: it.unitsPerPack,

@@ -1,13 +1,5 @@
 import { getErrorMessage } from '@/lib/errors';
-import React, {
-  createContext,
-  useContext,
-  ReactNode,
-  useState,
-  useEffect,
-  useCallback,
-  useRef,
-} from 'react';
+import React, { ReactNode, useState, useEffect, useCallback, useRef } from 'react';
 import { Product, Customer, Invoice, ProductReturn, Supplier, Purchase, PurchaseItem } from '@/types/pos';
 import { api } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
@@ -17,77 +9,14 @@ import {
   restoreTabletsToProductCopy,
   saleQtyToTablets,
 } from '@/lib/looseStock';
+import {
+  POSContext,
+  type POSDataKey,
+  type SyncStatus,
+} from '@/contexts/posContextBase';
 
-export type SyncStatus = 'idle' | 'saving' | 'saved' | 'error';
-
-export type POSDataKey = 'products' | 'customers' | 'suppliers' | 'invoices' | 'returns' | 'purchases';
-
-interface POSContextType {
-  products: Product[];
-  customers: Customer[];
-  suppliers: Supplier[];
-  invoices: Invoice[];
-  returns: ProductReturn[];
-  purchases: Purchase[];
-  loading: boolean;
-  syncStatus: SyncStatus;
-  syncMessage: string;
-  clearSyncStatus: () => void;
-  addProduct: (product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
-  updateProduct: (id: string, product: Partial<Product>) => Promise<void>;
-  deleteProduct: (id: string) => Promise<void>;
-  addCustomer: (
-    customer: Omit<Customer, 'id' | 'createdAt' | 'updatedAt'>
-  ) => Promise<Customer>;
-  updateCustomer: (id: string, customer: Partial<Customer>) => Promise<Customer>;
-  deleteCustomer: (id: string) => Promise<void>;
-  addSupplier: (supplier: Omit<Supplier, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
-  updateSupplier: (id: string, supplier: Partial<Supplier>) => Promise<void>;
-  deleteSupplier: (id: string) => Promise<void>;
-  addInvoice: (
-    invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>
-  ) => Promise<{ invoiceNumber: string; id: string; items?: Invoice['items'] }>;
-  deleteInvoice: (id: string) => Promise<void>;
-  addReturn: (data: {
-    invoiceId: string;
-    items: {
-      productId: string;
-      productName: string;
-      quantity: number;
-      lineId?: string;
-      lineIndex?: number;
-    }[];
-    notes?: string;
-  }) => Promise<{ returnNumber: string; id: string }>;
-  deleteReturn: (id: string) => Promise<void>;
-  addPurchase: (data: {
-    supplierId?: string;
-    supplierName: string;
-    items: PurchaseItem[];
-    subtotal: number;
-    discount: number;
-    tax?: number;
-    total: number;
-    notes?: string;
-    paidAmount?: number;
-    dueDate?: string;
-    payMethod?: string;
-    purchaseOrderId?: string;
-  }) => Promise<{ purchaseNumber: string; id: string }>;
-  deletePurchase: (id: string) => Promise<void>;
-  /** Full reload of core + any already-loaded lazy sets */
-  refreshData: () => Promise<void>;
-  /** Lazy-load datasets the current page needs (no-op if already loaded, unless force) */
-  ensureLoaded: (keys: POSDataKey[], force?: boolean) => Promise<void>;
-  mergeProducts: (items: Product[], opts?: { overwriteStock?: boolean }) => void;
-  /** Drop a product from the in-memory cache (after server delete). */
-  removeProduct: (id: string) => void;
-  patchProductStock: (deltas: { productId: string; delta: number; looseDelta?: number }[]) => void;
-  /** Apply absolute stock snapshots from the server (preferred after adjust/count). */
-  applyProductStocks: (updates: { id: string; stock: number; looseQty?: number }[]) => void;
-}
-
-const POSContext = createContext<POSContextType | undefined>(undefined);
+export type { POSDataKey, SyncStatus, POSContextType } from '@/contexts/posContextBase';
+export { usePOS } from '@/contexts/posContextBase';
 
 export function POSProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -676,12 +605,4 @@ export function POSProvider({ children }: { children: ReactNode }) {
       {children}
     </POSContext.Provider>
   );
-}
-
-export function usePOS() {
-  const context = useContext(POSContext);
-  if (context === undefined) {
-    throw new Error('usePOS must be used within a POSProvider');
-  }
-  return context;
 }

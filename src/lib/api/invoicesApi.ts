@@ -35,6 +35,7 @@ export const invoicesApi = {
     from?: string;
     to?: string;
     tz?: string;
+    pay?: string;
     limit?: number;
     offset?: number;
   }): Promise<{
@@ -45,6 +46,7 @@ export const invoicesApi = {
       sales: number;
       discount: number;
       profit: number;
+      returnTotal?: number;
       itemsPage?: number;
     };
   }> {
@@ -53,6 +55,7 @@ export const invoicesApi = {
     if (params?.from) qs.set('from', params.from);
     if (params?.to) qs.set('to', params.to);
     if (params?.tz) qs.set('tz', params.tz);
+    if (params?.pay) qs.set('pay', params.pay);
     qs.set('limit', String(params?.limit ?? 50));
     qs.set('offset', String(params?.offset ?? 0));
     const data = await fetchAPI(`/invoices?${qs.toString()}`);
@@ -72,12 +75,14 @@ export const invoicesApi = {
     from?: string;
     to?: string;
     tz?: string;
+    pay?: string;
   }): Promise<{ blob: Blob; filename: string; count: number }> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.from) qs.set('from', params.from);
     if (params?.to) qs.set('to', params.to);
     if (params?.tz) qs.set('tz', params.tz);
+    if (params?.pay) qs.set('pay', params.pay);
     const q = qs.toString();
     const response = await fetch(`${getApiBaseUrl()}/invoices/export${q ? `?${q}` : ''}`, {
       headers: {

@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -6,6 +7,13 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Table,
   TableBody,
@@ -39,6 +47,8 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  FileText,
+  Eye,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
@@ -46,6 +56,8 @@ import { sectionPanelClass, sectionHeaderClass, sectionIconClass } from '@/compo
 import { BatchDetailLines } from '@/components/stock/BatchDetailLines';
 import { sliceBatchAllocationsForReturn } from '@/lib/batchDisplay';
 import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/list';
+import { Badge } from '@/components/ui/badge';
+import { BillDetailLines } from '@/components/sales/BillDetailLines';
 
 const PAGE_SIZE = 50;
 
@@ -75,6 +87,9 @@ type SaleReturnsPanelProps = {
   onCreateOpenChange?: (open: boolean) => void;
   /** Called after a return is saved successfully. */
   onSaved?: () => void;
+  /** Increment to reload the return register (title-bar Refresh). */
+  refreshTick?: number;
+  onRefreshDone?: () => void;
 };
 
 /** Sale returns — history list on page, new return in a large scrollable dialog. */
@@ -86,13 +101,17 @@ export function SaleReturnsPanel({
   createOpen: createOpenProp,
   onCreateOpenChange,
   onSaved,
+  refreshTick = 0,
+  onRefreshDone,
 }: SaleReturnsPanelProps) {
   useEnsurePOSData('returns', 'products');
+  const navigate = useNavigate();
   const { returns, addReturn, deleteReturn, products } = usePOS();
   const { can, isAdmin } = usePermissions();
   const canCreate = can('returns.create');
   const canDeleteReturns = can('returns.delete');
-  const { formatMoney, formatAmount, formatDate, showBatchExpiry, dateKey } = useShopLocale();
+  const { formatMoney, formatAmount, formatDate, showBatchExpiry, dateKey, todayKey, subDaysFromKey, nowParts, timezone } =
+    useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { toast } = useToast();
 
@@ -122,7 +141,10 @@ export function SaleReturnsPanel({
   const [page, setPage] = useState(0);
   const [pageItems, setPageItems] = useState<ProductReturn[]>([]);
   const [total, setTotal] = useState(0);
-  const [historySummary, setHistorySummary] = useState({ count: 0, lines: 0, refund: 0 });
+  const [historySummary, setHistorySummary] = useState({ count: 0, lines: 0, refund: 0, qty: 0 });
+  const [datePreset, setDatePreset] = useState<'today' | 'week' | 'month' | 'custom'>('today');
+  const [fromDate, setFromDate] = useState(() => todayKey());
+  const [toDate, setToDate] = useState(() => todayKey());
   const [listLoading, setListLoading] = useState(!dialogOnly);
   const [listError, setListError] = useState<string | null>(null);
   const [listTick, setListTick] = useState(0);
@@ -139,6 +161,9 @@ export function SaleReturnsPanel({
   const submittingRef = useRef(false);
   const deletingRef = useRef(false);
   const listRequestIdRef = useRef(0);
+  const pendingRefreshRef = useRef(false);
+  const onRefreshDoneRef = useRef(onRefreshDone);
+  onRefreshDoneRef.current = onRefreshDone;
   /** Seed each initial invoice id once so Clear is not overwritten by the prop. */
   const seededInitialIdRef = useRef<string | null>(null);
 
@@ -433,11 +458,28 @@ export function SaleReturnsPanel({
   };
 
   const focusInvoiceId = focusHistory && initialInvoice ? initialInvoice.id : undefined;
+  const invoiceLocked = Boolean(
+    initialInvoice && selectedInvoice && selectedInvoice.id === initialInvoice.id && !focusHistory
+  );
+
+  const dateRange = useMemo(() => {
+    const today = todayKey();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    if (datePreset === 'today') return { from: today, to: today };
+    if (datePreset === 'week') return { from: subDaysFromKey(today, 6), to: today };
+    if (datePreset === 'custom') return { from: fromDate, to: toDate };
+    const { year, month } = nowParts();
+    const monthStart = `${year}-${pad(month)}-01`;
+    const nextMonth = month === 12 ? 1 : month + 1;
+    const nextYear = month === 12 ? year + 1 : year;
+    const monthEnd = subDaysFromKey(`${nextYear}-${pad(nextMonth)}-01`, 1);
+    return { from: monthStart, to: monthEnd };
+  }, [datePreset, fromDate, toDate, todayKey, subDaysFromKey, nowParts]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
   const loadHistoryPage = useCallback(
-    async (nextPage: number, q: string, invoiceId?: string) => {
+    async (nextPage: number, q: string, invoiceId?: string, from?: string, to?: string, tz?: string) => {
       const reqId = ++listRequestIdRef.current;
       setListLoading(true);
       setListError(null);
@@ -445,6 +487,9 @@ export function SaleReturnsPanel({
         const result = await api.getReturnsPage({
           q: invoiceId ? undefined : q.trim() || undefined,
           invoiceId,
+          from,
+          to,
+          tz,
           limit: PAGE_SIZE,
           offset: nextPage * PAGE_SIZE,
         });
@@ -463,38 +508,65 @@ export function SaleReturnsPanel({
           count: Number(s?.count ?? result.total) || 0,
           refund: Number(s?.refund) || 0,
           lines: Number(s?.lines) || 0,
+          qty: Number(s?.qty) || 0,
         });
       } catch (error: unknown) {
         if (reqId !== listRequestIdRef.current) return;
         setListError(getErrorMessage(error, 'Failed to load returns'));
         setPageItems([]);
         setTotal(0);
-        setHistorySummary({ count: 0, lines: 0, refund: 0 });
+        setHistorySummary({ count: 0, lines: 0, refund: 0, qty: 0 });
       } finally {
-        if (reqId === listRequestIdRef.current) setListLoading(false);
+        if (reqId === listRequestIdRef.current) {
+          setListLoading(false);
+          if (pendingRefreshRef.current) {
+            pendingRefreshRef.current = false;
+            onRefreshDoneRef.current?.();
+          }
+        }
       }
     },
     []
   );
 
-  // Reset to first page when search / bill focus changes.
+  useEffect(() => {
+    if (dialogOnly || !refreshTick) return;
+    pendingRefreshRef.current = true;
+    setListTick((t) => t + 1);
+  }, [dialogOnly, refreshTick]);
   useEffect(() => {
     if (dialogOnly) return;
     setPage(0);
-  }, [dialogOnly, historySearch, focusInvoiceId]);
+  }, [dialogOnly, historySearch, focusInvoiceId, dateRange.from, dateRange.to]);
 
   useEffect(() => {
     if (dialogOnly) return;
     const delay = historySearch.trim() && !focusInvoiceId ? 250 : 0;
     const handle = window.setTimeout(() => {
-      void loadHistoryPage(page, historySearch, focusInvoiceId);
+      void loadHistoryPage(
+        page,
+        historySearch,
+        focusInvoiceId,
+        focusInvoiceId ? undefined : dateRange.from,
+        focusInvoiceId ? undefined : dateRange.to,
+        timezone
+      );
     }, delay);
     return () => window.clearTimeout(handle);
-  }, [dialogOnly, page, historySearch, focusInvoiceId, listTick, loadHistoryPage]);
+  }, [
+    dialogOnly,
+    page,
+    historySearch,
+    focusInvoiceId,
+    listTick,
+    loadHistoryPage,
+    dateRange.from,
+    dateRange.to,
+    timezone,
+  ]);
 
-  // From bill detail "View returns": select first return for this invoice.
   useEffect(() => {
-    if (!focusHistory || !initialInvoice) return;
+    if (dialogOnly) return;
     if (pageItems.length === 0) {
       setSelectedReturnId(null);
       return;
@@ -503,11 +575,15 @@ export function SaleReturnsPanel({
       if (prev && pageItems.some((r) => r.id === prev)) return prev;
       return pageItems[0].id;
     });
+  }, [dialogOnly, pageItems]);
+
+  useEffect(() => {
+    if (!focusHistory || !initialInvoice) return;
     const t = window.setTimeout(() => {
       historyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 50);
     return () => window.clearTimeout(t);
-  }, [focusHistory, initialInvoice, pageItems]);
+  }, [focusHistory, initialInvoice]);
 
   const selectedReturn = useMemo(
     () => pageItems.find((r) => r.id === selectedReturnId) || null,
@@ -574,13 +650,19 @@ export function SaleReturnsPanel({
       if (deleteTarget) return;
       if (e.key === 'F2') {
         e.preventDefault();
+        if (invoiceLocked) return;
         searchRef.current?.focus();
         searchRef.current?.select();
       }
       if (e.key === 'F8') {
         e.preventDefault();
-        resetCreateForm();
-        searchRef.current?.focus();
+        if (invoiceLocked) {
+          setReturnQtyByLine({});
+          setNotes('');
+        } else {
+          resetCreateForm();
+          searchRef.current?.focus();
+        }
       }
       if (e.key === 'F9') {
         e.preventDefault();
@@ -591,6 +673,10 @@ export function SaleReturnsPanel({
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [createOpen, deleteTarget, selectedInvoice, returnLines, isSubmitting, canCreate, dayClosed, refundWithTaxHint, notes]);
+
+  const remainingLeft = selectedInvoice
+    ? selectedInvoice.items.reduce((sum, item, index) => sum + getMaxReturnable(item, index), 0)
+    : 0;
 
   const createDialog = (
     <Dialog
@@ -612,11 +698,24 @@ export function SaleReturnsPanel({
             New Sale Return
           </DialogTitle>
           <DialogDescription>
-            Load invoice · type Return qty on each line · Process (F9).
+            {invoiceLocked
+              ? 'Type Return qty on each line · Process (F9).'
+              : 'Load invoice · type Return qty · Process (F9).'}
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-3">
-      {/* Invoice lookup */}
+      {/* Invoice lookup — hidden when opened from a Sales bill */}
+      {invoiceLocked && selectedInvoice ? (
+        <div className="shrink-0 rounded-md border bg-card px-3 py-2.5">
+          <p className="font-semibold truncate">
+            {selectedInvoice.invoiceNumber} · {selectedInvoice.customerName}
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            {formatDate(selectedInvoice.createdAt, 'datetime')} · Bill{' '}
+            {formatMoney(selectedInvoice.total)} · Left {remainingLeft}
+          </p>
+        </div>
+      ) : (
       <div className="shrink-0 rounded-md border bg-card p-2.5">
         <div className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_auto_1fr]">
           <div className="space-y-1">
@@ -715,6 +814,7 @@ export function SaleReturnsPanel({
           </div>
         )}
       </div>
+      )}
 
       {/* Single bill grid — return qty on each line */}
       <div
@@ -1010,83 +1110,187 @@ export function SaleReturnsPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
-      {/* Return register */}
-      <div className="shrink-0 grid gap-2 sm:grid-cols-3">
+      {focusInvoiceId && initialInvoice ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 rounded-md border bg-card px-3 py-2">
+          <div className="min-w-0">
+            <p className="text-[10px] uppercase text-muted-foreground">Returns for invoice</p>
+            <p className="truncate text-sm">
+              <span className="font-mono font-semibold">{initialInvoice.invoiceNumber}</span>
+              <span className="text-muted-foreground"> · {initialInvoice.customerName}</span>
+            </p>
+          </div>
+          <Badge variant="secondary" className="h-6 shrink-0 tabular-nums">
+            {total} return{total === 1 ? '' : 's'}
+          </Badge>
+        </div>
+      ) : (
+        <div className="shrink-0 rounded-md border bg-card p-2.5">
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+            <div className="col-span-2 space-y-1">
+              <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+                Search
+              </Label>
+              <div className="relative">
+                <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={historySearch}
+                  onChange={(e) => {
+                    setHistorySearch(e.target.value);
+                    setPage(0);
+                  }}
+                  placeholder="Return # / invoice / customer…"
+                  className="h-9 pl-8"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+                Period
+              </Label>
+              <Select
+                value={datePreset}
+                onValueChange={(v) => {
+                  setDatePreset(v as typeof datePreset);
+                  setPage(0);
+                }}
+              >
+                <SelectTrigger className="h-9 w-full">
+                  <SelectValue placeholder="Period" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="today">Today</SelectItem>
+                  <SelectItem value="week">Last 7 Days</SelectItem>
+                  <SelectItem value="month">This Month</SelectItem>
+                  <SelectItem value="custom">Custom Range</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {datePreset === 'custom' && (
+              <>
+                <div className="space-y-1">
+                  <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+                    From
+                  </Label>
+                  <Input
+                    type="date"
+                    value={fromDate}
+                    onChange={(e) => {
+                      setFromDate(e.target.value);
+                      setPage(0);
+                    }}
+                    className="h-9"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+                    To
+                  </Label>
+                  <Input
+                    type="date"
+                    value={toDate}
+                    onChange={(e) => {
+                      setToDate(e.target.value);
+                      setPage(0);
+                    }}
+                    className="h-9"
+                  />
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Returns</p>
           <p className="text-lg font-bold tabular-nums">{historySummary.count}</p>
+        </div>
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Refund</p>
+          <p className="text-lg font-bold tabular-nums text-orange-600">
+            {formatMoney(historySummary.refund)}
+          </p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Lines</p>
           <p className="text-lg font-bold tabular-nums">{historySummary.lines}</p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
-          <p className="text-[10px] uppercase text-muted-foreground">Total Refund</p>
-          <p className="text-lg font-bold tabular-nums text-orange-600">
-            {formatMoney(historySummary.refund)}
-          </p>
+          <p className="text-[10px] uppercase text-muted-foreground">Qty</p>
+          <p className="text-lg font-bold tabular-nums">{historySummary.qty}</p>
         </div>
       </div>
 
       {listError && (
         <ListErrorBanner
           message={listError}
-          onRetry={() => void loadHistoryPage(page, historySearch, focusInvoiceId)}
+          onRetry={() =>
+            void loadHistoryPage(
+              page,
+              historySearch,
+              focusInvoiceId,
+              focusInvoiceId ? undefined : dateRange.from,
+              focusInvoiceId ? undefined : dateRange.to,
+              timezone
+            )
+          }
         />
       )}
 
       <div
         ref={historyRef}
-        className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.2fr_1fr]"
+        className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[1.4fr_1fr]"
       >
         <div className="relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
           {listLoading && <ListLoadingOverlay />}
-          <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/50 px-3 py-1.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                Return Register
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {total === 0 ? (
-                  '0'
-                ) : (
-                  <>
-                    {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
-                    <b className="text-foreground">{total}</b>
-                  </>
-                )}
-              </span>
-            </div>
-            <div className="relative w-full sm:w-56">
-              <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={historySearch}
-                onChange={(e) => setHistorySearch(e.target.value)}
-                placeholder="Search return / invoice..."
-                className="h-7 pl-7 text-xs"
-                disabled={!!focusInvoiceId}
-              />
-            </div>
+          <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Return Register
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {total === 0 ? (
+                '0'
+              ) : (
+                <>
+                  {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
+                  <b className="text-foreground">{total}</b>
+                </>
+              )}
+            </span>
           </div>
           <div className="app-h-scroll min-h-0 flex-1">
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="h-8 text-xs">Return #</TableHead>
-                  <TableHead className="h-8 text-xs">Invoice</TableHead>
+                  <TableHead className="h-8 text-xs">Date / Time</TableHead>
                   <TableHead className="h-8 text-xs">Customer</TableHead>
+                  <TableHead className="h-8 text-xs">Invoice</TableHead>
+                  <TableHead className="h-8 text-center text-xs">Items</TableHead>
                   <TableHead className="h-8 text-right text-xs">Refund</TableHead>
-                  <TableHead className="h-8 text-xs hidden sm:table-cell">Date</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {pageItems.length === 0 && !listLoading ? (
                   <ListEmptyRow
-                    colSpan={5}
-                    message={listError ? 'Could not load returns.' : 'No returns yet'}
+                    colSpan={6}
+                    message={
+                      listError
+                        ? 'Could not load returns.'
+                        : focusInvoiceId
+                          ? 'No returns on this invoice.'
+                          : 'No returns in this period.'
+                    }
                   />
                 ) : (
-                  pageItems.map((ret) => (
+                  pageItems.map((ret) => {
+                    const itemCount = ret.items?.length || 0;
+                    const qty = (ret.items || []).reduce(
+                      (s, i) => s + (Number(i.quantity) || 0),
+                      0
+                    );
+                    return (
                     <TableRow
                       key={ret.id}
                       onClick={() => setSelectedReturnId(ret.id)}
@@ -1098,16 +1302,22 @@ export function SaleReturnsPanel({
                       <TableCell className="py-1.5 font-mono text-xs font-semibold text-orange-600">
                         {ret.returnNumber}
                       </TableCell>
-                      <TableCell className="py-1.5 font-mono text-xs">{ret.invoiceNumber}</TableCell>
-                      <TableCell className="py-1.5 truncate max-w-[120px]">{ret.customerName}</TableCell>
-                      <TableCell className="py-1.5 text-right font-semibold tabular-nums text-orange-600">
-                        -{formatMoney(ret.total)}
+                      <TableCell className="py-1.5 text-xs text-muted-foreground whitespace-nowrap">
+                        {formatDate(ret.createdAt, 'datetime')}
                       </TableCell>
-                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell whitespace-nowrap">
-                        {formatDate(ret.createdAt, 'short')}
+                      <TableCell className="py-1.5 font-medium truncate max-w-[140px]">
+                        {ret.customerName}
+                      </TableCell>
+                      <TableCell className="py-1.5 font-mono text-xs">{ret.invoiceNumber}</TableCell>
+                      <TableCell className="py-1.5 text-center tabular-nums" title={`Qty ${qty}`}>
+                        {itemCount}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-right font-semibold tabular-nums text-orange-600">
+                        {formatMoney(ret.total)}
                       </TableCell>
                     </TableRow>
-                  ))
+                    );
+                  })
                 )}
               </TableBody>
             </Table>
@@ -1146,116 +1356,114 @@ export function SaleReturnsPanel({
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
-          <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5">
+          <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
               Return Detail
             </span>
+            {selectedReturn && (
+              <Badge variant="outline" className="font-mono text-[10px]">
+                {selectedReturn.returnNumber}
+              </Badge>
+            )}
           </div>
           {!selectedReturn ? (
-            <div className="flex flex-1 items-center justify-center p-4 text-sm text-muted-foreground">
-              Select a return from register
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-muted-foreground">
+              <Eye className="h-8 w-8 opacity-40" />
+              <p className="text-sm font-medium">Select a return</p>
+              <p className="text-xs text-center">Click a row to view return detail.</p>
             </div>
           ) : (
             <>
               <div className="grid grid-cols-2 gap-2 border-b p-3 text-sm">
                 <div>
-                  <p className="text-[10px] uppercase text-muted-foreground">Return #</p>
-                  <p className="font-mono font-semibold text-orange-600">{selectedReturn.returnNumber}</p>
-                </div>
-                <div className="text-right">
-                  <p className="text-[10px] uppercase text-muted-foreground">Against Invoice</p>
-                  <p className="font-mono font-semibold">{selectedReturn.invoiceNumber}</p>
-                </div>
-                <div>
                   <p className="text-[10px] uppercase text-muted-foreground">Customer</p>
                   <p className="font-semibold truncate">{selectedReturn.customerName}</p>
                 </div>
                 <div className="text-right">
-                  <p className="text-[10px] uppercase text-muted-foreground">Refund</p>
-                  <p className="text-lg font-black text-orange-600 tabular-nums">
-                    {formatAmount(selectedReturn.total)}
+                  <p className="text-[10px] uppercase text-muted-foreground">Date</p>
+                  <p className="font-medium text-xs">{formatDate(selectedReturn.createdAt, 'long')}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase text-muted-foreground">Against Invoice</p>
+                  <p className="font-mono font-semibold truncate">{selectedReturn.invoiceNumber}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] uppercase text-muted-foreground">Lines</p>
+                  <p className="font-medium tabular-nums">
+                    {selectedReturn.items.length}
+                    <span className="ml-1 text-xs font-normal text-muted-foreground">
+                      · qty{' '}
+                      {selectedReturn.items.reduce((s, i) => s + (Number(i.quantity) || 0), 0)}
+                    </span>
                   </p>
-                  <div className="mt-0.5 flex justify-end gap-3 text-[10px] text-muted-foreground tabular-nums">
-                    {(Number(selectedReturn.discount) || 0) > 0 && (
-                      <span className="text-destructive">
-                        Disc −{formatAmount(selectedReturn.discount || 0)}
-                      </span>
-                    )}
-                    {(Number(selectedReturn.tax) || 0) > 0 && (
-                      <span>Tax +{formatAmount(selectedReturn.tax || 0)}</span>
-                    )}
-                  </div>
                 </div>
               </div>
-              <div className="app-h-scroll min-h-0 flex-1">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/40 hover:bg-muted/40">
-                      <TableHead className="h-8 text-xs">Item</TableHead>
-                      <TableHead className="h-8 text-center text-xs">Qty</TableHead>
-                      <TableHead className="h-8 text-right text-xs">Amount</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {selectedReturn.items.map((item, idx) => {
-                      const sold =
-                        batchSourceInvoice?.items.find(
-                          (s) => item.lineId && s.lineId === item.lineId
-                        ) ||
-                        batchSourceInvoice?.items.find((s) => s.productId === item.productId);
-                      const restore =
-                        item.batchAllocations?.length
-                          ? item.batchAllocations
-                          : sliceBatchAllocationsForReturn(
-                              sold?.batchAllocations,
-                              item.quantity,
-                              0,
-                              {
-                                saleUnit: sold?.saleUnit || item.saleUnit,
-                                unitsPerPack: sold?.unitsPerPack || item.unitsPerPack,
-                              }
-                            );
-                      return (
-                      <TableRow key={`${item.lineId || item.productId}-${idx}`} className="text-sm">
-                        <TableCell className="py-1">
-                          <p className="font-medium">{item.productName}</p>
-                          {showBatchExpiry && restore.length > 0 && (
-                            <BatchDetailLines allocations={restore} formatDate={formatDate} className="mt-0.5" />
-                          )}
-                        </TableCell>
-                        <TableCell className="py-1 text-center tabular-nums">
-                          {(sold?.saleUnit || item.saleUnit) &&
-                          (sold?.unitsPerPack || item.unitsPerPack)
-                            ? formatSaleQtyLabel(
-                                item.quantity,
-                                (sold?.saleUnit || item.saleUnit)!,
-                                (sold?.unitsPerPack || item.unitsPerPack)!
-                              )
-                            : item.quantity}
-                        </TableCell>
-                        <TableCell className="py-1 text-right tabular-nums">
-                          {formatMoney(item.total)}
-                        </TableCell>
-                      </TableRow>
-                    );})}
-                  </TableBody>
-                </Table>
-              </div>
-              <div className="border-t p-2 flex justify-between items-center gap-2">
-                <p className="text-[11px] text-muted-foreground truncate">
-                  {selectedReturn.notes || formatDate(selectedReturn.createdAt, 'long')}
-                </p>
-                {canDeleteReturns && (
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    className="h-8 shrink-0"
-                    onClick={() => setDeleteTarget(selectedReturn)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 mr-1" />
-                    Delete
-                  </Button>
-                )}
+
+              <BillDetailLines
+                items={selectedReturn.items}
+                subtotal={selectedReturn.subtotal}
+                discount={selectedReturn.discount || 0}
+                tax={selectedReturn.tax}
+                total={selectedReturn.total}
+                totalLabel="Refund"
+                totalClassName="text-orange-600"
+                remarks={selectedReturn.notes}
+                formatAmount={formatAmount}
+                renderItemExtra={(_line, idx) => {
+                  if (!showBatchExpiry) return null;
+                  const item = selectedReturn.items[idx];
+                  if (!item) return null;
+                  const sold =
+                    batchSourceInvoice?.items.find(
+                      (s) => item.lineId && s.lineId === item.lineId
+                    ) ||
+                    batchSourceInvoice?.items.find((s) => s.productId === item.productId);
+                  const restore =
+                    item.batchAllocations?.length
+                      ? item.batchAllocations
+                      : sliceBatchAllocationsForReturn(
+                          sold?.batchAllocations,
+                          item.quantity,
+                          0,
+                          {
+                            saleUnit: sold?.saleUnit || item.saleUnit,
+                            unitsPerPack: sold?.unitsPerPack || item.unitsPerPack,
+                          }
+                        );
+                  if (!restore.length) return null;
+                  return (
+                    <BatchDetailLines allocations={restore} formatDate={formatDate} className="mt-0.5" />
+                  );
+                }}
+              />
+
+              <div className="shrink-0 space-y-1.5 border-t bg-muted/30 p-3 text-sm">
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedReturn.invoiceId && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() =>
+                        navigate(`/sales?id=${encodeURIComponent(selectedReturn.invoiceId)}`)
+                      }
+                    >
+                      <FileText className="h-3.5 w-3.5 mr-1" />
+                      Open invoice
+                    </Button>
+                  )}
+                  {canDeleteReturns && (
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      className="h-8"
+                      onClick={() => setDeleteTarget(selectedReturn)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 mr-1" />
+                      Delete
+                    </Button>
+                  )}
+                </div>
               </div>
             </>
           )}

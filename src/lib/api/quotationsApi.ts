@@ -15,11 +15,28 @@ export const quotationsApi = {
 
   async getQuotationsPage(params?: {
     q?: string;
+    from?: string;
+    to?: string;
+    tz?: string;
+    status?: 'open' | 'converted' | 'cancelled' | 'all';
     limit?: number;
     offset?: number;
-  }): Promise<{ items: unknown[]; total: number }> {
+  }): Promise<{
+    items: unknown[];
+    total: number;
+    summary?: {
+      openCount: number;
+      openValue: number;
+      convertedCount: number;
+      convertedValue: number;
+    };
+  }> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.tz) qs.set('tz', params.tz);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
     qs.set('paged', '1');
     qs.set('limit', String(params?.limit ?? 50));
     qs.set('offset', String(params?.offset ?? 0));
@@ -30,6 +47,7 @@ export const quotationsApi = {
     return {
       items: data?.items ?? [],
       total: Number(data?.total) || 0,
+      summary: data?.summary,
     };
   },
 

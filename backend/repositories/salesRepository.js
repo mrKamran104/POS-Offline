@@ -1,7 +1,18 @@
 import { nextPrefixed } from './nextPrefixed.js';
 import { queryRaw } from '../utils/rawSql.js';
 
-function buildInvoiceFilter({ q = '', startSql = null, endSql = null } = {}) {
+const INVOICE_PAY_METHODS = new Set([
+  'cash',
+  'card',
+  'credit',
+  'bank',
+  'cheque',
+  'jazzcash',
+  'easypaisa',
+  'mixed',
+]);
+
+function buildInvoiceFilter({ q = '', startSql = null, endSql = null, pay = '' } = {}) {
   const where = [];
   const params = [];
   if (q) {
@@ -10,6 +21,11 @@ function buildInvoiceFilter({ q = '', startSql = null, endSql = null } = {}) {
     );
     const like = `%${q}%`;
     params.push(like, like, like);
+  }
+  const method = String(pay || '').trim().toLowerCase();
+  if (INVOICE_PAY_METHODS.has(method)) {
+    where.push(`LOWER(COALESCE(payment_method, 'cash')) = ?`);
+    params.push(method);
   }
   if (startSql) {
     where.push('created_at >= ?');
@@ -25,7 +41,7 @@ function buildInvoiceFilter({ q = '', startSql = null, endSql = null } = {}) {
   };
 }
 
-function buildReturnFilter({ q = '', invoiceId = '' } = {}) {
+function buildReturnFilter({ q = '', invoiceId = '', startSql = null, endSql = null } = {}) {
   const where = [];
   const params = [];
   if (invoiceId) {
@@ -38,6 +54,14 @@ function buildReturnFilter({ q = '', invoiceId = '' } = {}) {
     );
     const like = `%${q}%`;
     params.push(like, like, like, like);
+  }
+  if (startSql) {
+    where.push('created_at >= ?');
+    params.push(startSql);
+  }
+  if (endSql) {
+    where.push('created_at < ?');
+    params.push(endSql);
   }
   return {
     whereSql: where.length ? `WHERE ${where.join(' AND ')}` : '',
@@ -55,10 +79,11 @@ export function createSalesRepository(prisma) {
       q = '',
       startSql = null,
       endSql = null,
+      pay = '',
       limit = 5000,
       offset = 0,
     } = {}) {
-      const { whereSql, params } = buildInvoiceFilter({ q, startSql, endSql });
+      const { whereSql, params } = buildInvoiceFilter({ q, startSql, endSql, pay });
       return queryRaw(
         prisma,
         `SELECT * FROM invoices ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
@@ -68,23 +93,45 @@ export function createSalesRepository(prisma) {
       );
     },
 
-    async invoiceAggregates({ q = '', startSql = null, endSql = null } = {}) {
-      const { whereSql, params } = buildInvoiceFilter({ q, startSql, endSql });
-      const rows = await queryRaw(
-        prisma,
-        `SELECT COUNT(*) AS count,
-                COALESCE(SUM(total), 0) AS sales,
-                COALESCE(SUM(discount), 0) AS discount,
-                COALESCE(SUM(profit), 0) AS profit
-         FROM invoices ${whereSql}`,
-        ...params
-      );
+    async invoiceAggregates({ q = '', startSql = null, endSql = null, pay = '' } = {}) {
+      const { whereSql, params } = buildInvoiceFilter({ q, startSql, endSql, pay });
+      const returnWhere = [];
+      const returnParams = [];
+      if (startSql) {
+        returnWhere.push('created_at >= ?');
+        returnParams.push(startSql);
+      }
+      if (endSql) {
+        returnWhere.push('created_at < ?');
+        returnParams.push(endSql);
+      }
+      const returnWhereSql = returnWhere.length ? `WHERE ${returnWhere.join(' AND ')}` : '';
+      const [rows, returnRows] = await Promise.all([
+        queryRaw(
+          prisma,
+          `SELECT COUNT(*) AS count,
+                  COALESCE(SUM(total), 0) AS sales,
+                  COALESCE(SUM(discount), 0) AS discount,
+                  COALESCE(SUM(profit), 0) AS profit
+           FROM invoices ${whereSql}`,
+          ...params
+        ),
+        queryRaw(
+          prisma,
+          `SELECT COUNT(*) AS count, COALESCE(SUM(total), 0) AS total
+           FROM returns ${returnWhereSql}`,
+          ...returnParams
+        ),
+      ]);
       const row = rows[0] || {};
+      const ret = returnRows[0] || {};
       return {
         count: Number(row.count) || 0,
         sales: Number(row.sales) || 0,
         discount: Number(row.discount) || 0,
         profit: Number(row.profit) || 0,
+        returnCount: Number(ret.count) || 0,
+        returnTotal: Number(ret.total) || 0,
       };
     },
 
@@ -125,10 +172,12 @@ export function createSalesRepository(prisma) {
     async listReturns({
       q = '',
       invoiceId = '',
+      startSql = null,
+      endSql = null,
       limit = 2000,
       offset = 0,
     } = {}) {
-      const { whereSql, params } = buildReturnFilter({ q, invoiceId });
+      const { whereSql, params } = buildReturnFilter({ q, invoiceId, startSql, endSql });
       return queryRaw(
         prisma,
         `SELECT * FROM returns ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
@@ -138,8 +187,8 @@ export function createSalesRepository(prisma) {
       );
     },
 
-    async returnAggregates({ q = '', invoiceId = '' } = {}) {
-      const { whereSql, params } = buildReturnFilter({ q, invoiceId });
+    async returnAggregates({ q = '', invoiceId = '', startSql = null, endSql = null } = {}) {
+      const { whereSql, params } = buildReturnFilter({ q, invoiceId, startSql, endSql });
       const rows = await queryRaw(
         prisma,
         `SELECT total, items FROM returns ${whereSql}`,
@@ -148,12 +197,19 @@ export function createSalesRepository(prisma) {
       return {
         count: rows.length,
         refund: rows.reduce((sum, row) => sum + (Number(row.total) || 0), 0),
-        // Keep JSON as text in both providers and count lines in application
-        // code instead of branching between SQLite/PostgreSQL JSON functions.
         lines: rows.reduce((sum, row) => {
           try {
             const items = JSON.parse(row.items || '[]');
             return sum + (Array.isArray(items) ? items.length : 0);
+          } catch {
+            return sum;
+          }
+        }, 0),
+        qty: rows.reduce((sum, row) => {
+          try {
+            const items = JSON.parse(row.items || '[]');
+            if (!Array.isArray(items)) return sum;
+            return sum + items.reduce((s, i) => s + (Number(i.quantity) || 0), 0);
           } catch {
             return sum;
           }

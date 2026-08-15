@@ -9,7 +9,7 @@ import { buildA4InvoiceTableRows } from './invoiceBatchPrint';
 import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
 import { productLineLabel } from '@/lib/shopType';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
-const A4_INVOICE_CSS = `
+export const A4_INVOICE_CSS = `
   ${A4_BASE_CSS}
   .header {
     display: flex;

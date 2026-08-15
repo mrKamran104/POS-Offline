@@ -142,6 +142,32 @@ function measureRowHeight(row: HTMLElement): number {
   return DEFAULT_ROW_PX;
 }
 
+function pushPaginateEl(el: HTMLElement, units: PaginateUnit[]) {
+  if (el.classList.contains('rpt-section')) {
+    for (const inner of Array.from(el.children)) {
+      if (inner.nodeType === 1) pushPaginateEl(inner as HTMLElement, units);
+    }
+    return;
+  }
+  if (el.tagName === 'TABLE' && el.classList.contains('rpt')) {
+    const table = el as HTMLTableElement;
+    table.querySelectorAll('tbody tr').forEach((tr) => {
+      units.push({
+        kind: 'row',
+        el: tr as HTMLElement,
+        h: measureRowHeight(tr as HTMLElement),
+        table,
+      });
+    });
+    return;
+  }
+  units.push({
+    kind: 'block',
+    el,
+    h: measureBlockHeight(el),
+  });
+}
+
 function collectUnits(doc: Document, rptDoc: HTMLElement): PaginateUnit[] {
   void doc.body?.offsetHeight;
   void rptDoc.offsetHeight;
@@ -149,26 +175,7 @@ function collectUnits(doc: Document, rptDoc: HTMLElement): PaginateUnit[] {
   const units: PaginateUnit[] = [];
   for (const child of Array.from(rptDoc.children)) {
     if (child.nodeType !== 1) continue;
-    const el = child as HTMLElement;
-    // tagName — not instanceof. Iframe nodes fail instanceof HTMLElement
-    // when pagination runs from the parent React window.
-    if (el.tagName === 'TABLE' && el.classList.contains('rpt')) {
-      const table = el as HTMLTableElement;
-      table.querySelectorAll('tbody tr').forEach((tr) => {
-        units.push({
-          kind: 'row',
-          el: tr as HTMLElement,
-          h: measureRowHeight(tr as HTMLElement),
-          table,
-        });
-      });
-    } else {
-      units.push({
-        kind: 'block',
-        el,
-        h: measureBlockHeight(el),
-      });
-    }
+    pushPaginateEl(child as HTMLElement, units);
   }
   return units;
 }
@@ -191,6 +198,31 @@ function docCloneTable(table: HTMLTableElement): HTMLTableElement {
   return next;
 }
 
+function isSectionTitleUnit(unit: PaginateUnit): boolean {
+  return unit.kind === 'block' && unit.el.classList.contains('rpt-section-title');
+}
+
+/** Title + table header + first data row must stay on the same page. */
+function sectionStartHeight(units: PaginateUnit[], start: number): number {
+  const title = units[start];
+  if (!isSectionTitleUnit(title)) return Math.max(title.h, 1);
+  let h = Math.max(title.h, 1);
+  const next = units[start + 1];
+  if (next?.kind === 'row') {
+    h += theadHeight(next.table) + Math.max(next.h, 1);
+  }
+  return h;
+}
+
+function tableSectionTitle(table: HTMLTableElement): HTMLElement | null {
+  const section = table.closest('.rpt-section');
+  if (section) {
+    return section.querySelector('.rpt-section-title');
+  }
+  const prev = table.previousElementSibling as HTMLElement | null;
+  return prev?.classList.contains('rpt-section-title') ? prev : null;
+}
+
 /** Bucket units into per-page groups using height inside each sheet's content area. */
 function buildPageBuckets(
   units: PaginateUnit[],
@@ -211,7 +243,8 @@ function buildPageBuckets(
     currentTable = null;
   };
 
-  for (const unit of units) {
+  for (let i = 0; i < units.length; i++) {
+    const unit = units[i];
     const h = Math.max(unit.h, 1);
 
     if (unit.kind === 'row') {
@@ -237,7 +270,8 @@ function buildPageBuckets(
         }
       }
     } else {
-      if (used + h > contentH && used > 0) {
+      const keepH = isSectionTitleUnit(unit) ? sectionStartHeight(units, i) : h;
+      if (used > 0 && used + keepH > contentH) {
         nextPage();
       }
       currentTable = null;
@@ -276,20 +310,25 @@ function reflowOverflowingSheets(
       if (!pageDoc) continue;
 
       void sheet.offsetHeight;
-      const overflowRows: HTMLElement[] = [];
-      let sourceTable: HTMLTableElement | null = null;
+      const cut = lastRowPastFooter(pageDoc, sheet);
+      if (!cut) continue;
+      const sourceTable = cut.closest('table.rpt') as HTMLTableElement | null;
+      if (!sourceTable) continue;
 
+      const overflowRows: HTMLElement[] = [];
       while (true) {
-        const cut = lastRowPastFooter(pageDoc, sheet);
-        if (!cut) break;
-        const tbody = cut.parentElement;
-        if (!tbody || tbody.querySelectorAll('tr').length === 0) break;
-        sourceTable = tbody.closest('table.rpt') as HTMLTableElement | null;
-        overflowRows.unshift(cut);
-        cut.remove();
+        const last = lastRowPastFooter(pageDoc, sheet);
+        if (!last) break;
+        const tbl = last.closest('table.rpt') as HTMLTableElement | null;
+        if (tbl !== sourceTable) break;
+        const tbody = last.parentElement;
+        if (!tbody) break;
+        overflowRows.unshift(last);
+        last.remove();
+        if (sourceTable.tBodies[0] && sourceTable.tBodies[0].rows.length === 0) break;
       }
 
-      if (!overflowRows.length || !sourceTable) continue;
+      if (!overflowRows.length) continue;
       moved = true;
 
       // Ensure a next sheet exists.
@@ -325,7 +364,12 @@ function reflowOverflowingSheets(
       }
 
       const nextDoc = nextSheet.querySelector('.rpt-doc') as HTMLElement;
-      let destTable = nextDoc.querySelector('table.rpt') as HTMLTableElement | null;
+      const sourceKey = (sourceTable.getAttribute('data-section') || '').trim();
+      const destTables = Array.from(nextDoc.querySelectorAll('table.rpt')) as HTMLTableElement[];
+      let destTable =
+        (sourceKey
+          ? destTables.find((t) => (t.getAttribute('data-section') || '').trim() === sourceKey)
+          : null) || null;
       if (!destTable) {
         destTable = docCloneTable(sourceTable);
         nextDoc.insertBefore(destTable, nextDoc.firstChild);
@@ -337,7 +381,11 @@ function reflowOverflowingSheets(
 
       const leftoverBody = sourceTable.tBodies[0];
       if (leftoverBody && leftoverBody.rows.length === 0) {
+        const title = tableSectionTitle(sourceTable);
+        const section = sourceTable.closest('.rpt-section');
         sourceTable.remove();
+        if (title) nextDoc.insertBefore(title, destTable);
+        if (section && !section.querySelector('table.rpt')) section.remove();
       }
     }
 
@@ -358,12 +406,50 @@ function reflowOverflowingSheets(
         const nextTable = nextRow.closest('table.rpt') as HTMLTableElement | null;
         if (!nextTable) break;
 
-        let destTable = pageDoc.querySelector('table.rpt') as HTMLTableElement | null;
-        if (!destTable) {
-          destTable = docCloneTable(nextTable);
-          pageDoc.appendChild(destTable);
+        const destTables = pageDoc.querySelectorAll('table.rpt');
+        const destTable = destTables[destTables.length - 1] as HTMLTableElement | null;
+        const destKey = (destTable?.getAttribute('data-section') || '').trim();
+        const nextKey = (nextTable.getAttribute('data-section') || '').trim();
+        const destClosed = Boolean(destTable?.querySelector('tr.totals'));
+
+        // Next invoice/section — never glue its lines under the previous Total.
+        if (destClosed && destKey !== nextKey) {
+          const chunk =
+            (nextTable.closest('.rpt-section') as HTMLElement | null) || nextTable;
+          const title = nextTable.previousElementSibling as HTMLElement | null;
+          const moveTitle =
+            title?.classList.contains('rpt-section-title') &&
+            !chunk.classList.contains('rpt-section')
+              ? title
+              : null;
+          if (chunk.classList.contains('rpt-section')) {
+            pageDoc.appendChild(chunk);
+          } else {
+            if (moveTitle) pageDoc.appendChild(moveTitle);
+            pageDoc.appendChild(nextTable);
+          }
+          void sheet.offsetHeight;
+          if (lastRowPastFooter(pageDoc, sheet)) {
+            if (chunk.classList.contains('rpt-section')) {
+              nextDoc.insertBefore(chunk, nextDoc.firstChild);
+            } else {
+              nextDoc.insertBefore(nextTable, nextDoc.firstChild);
+              if (moveTitle) nextDoc.insertBefore(moveTitle, nextTable);
+            }
+            break;
+          }
+          moved = true;
+          continue;
         }
-        const destBody = destTable.tBodies[0] || destTable.createTBody();
+
+        if (!destTable) {
+          const cloned = docCloneTable(nextTable);
+          pageDoc.appendChild(cloned);
+        }
+        const target = (pageDoc.querySelectorAll('table.rpt')[
+          pageDoc.querySelectorAll('table.rpt').length - 1
+        ] || destTable) as HTMLTableElement;
+        const destBody = target.tBodies[0] || target.createTBody();
         destBody.appendChild(nextRow);
         void sheet.offsetHeight;
 
@@ -375,7 +461,9 @@ function reflowOverflowingSheets(
 
         moved = true;
         if (nextTable.tBodies[0] && nextTable.tBodies[0].rows.length === 0) {
+          const orphanTitle = nextTable.previousElementSibling as HTMLElement | null;
           nextTable.remove();
+          if (orphanTitle?.classList.contains('rpt-section-title')) orphanTitle.remove();
         }
       }
     }

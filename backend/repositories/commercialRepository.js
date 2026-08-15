@@ -5,6 +5,40 @@ function nowSqlText() {
   return new Date().toISOString().slice(0, 19).replace('T', ' ');
 }
 
+function buildQuotationFilter({
+  q = '',
+  startSql = null,
+  endSql = null,
+  status = '',
+} = {}) {
+  const where = [];
+  const params = [];
+  if (q) {
+    where.push(
+      `(LOWER(COALESCE(quotation_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(customer_name,'')) LIKE LOWER(?) OR LOWER(COALESCE(notes,'')) LIKE LOWER(?))`
+    );
+    const like = `%${q}%`;
+    params.push(like, like, like);
+  }
+  const st = String(status || '').trim().toLowerCase();
+  if (st === 'open' || st === 'converted' || st === 'cancelled') {
+    where.push('LOWER(COALESCE(status, \'open\')) = ?');
+    params.push(st);
+  }
+  if (startSql) {
+    where.push('created_at >= ?');
+    params.push(startSql);
+  }
+  if (endSql) {
+    where.push('created_at < ?');
+    params.push(endSql);
+  }
+  return {
+    whereSql: where.length ? `WHERE ${where.join(' AND ')}` : '',
+    params,
+  };
+}
+
 /**
  * Prisma-backed expenses, quotations, purchases, and purchase returns
  * (create/delete run inside stockService.transaction alongside the
@@ -61,17 +95,15 @@ export function createCommercialRepository(prisma) {
     },
 
     // ---------- Quotations ----------
-    async listQuotations({ q = '', limit = null, offset = 0 } = {}) {
-      const where = [];
-      const params = [];
-      if (q) {
-        where.push(
-          `(LOWER(COALESCE(quotation_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(customer_name,'')) LIKE LOWER(?) OR LOWER(COALESCE(notes,'')) LIKE LOWER(?) OR LOWER(COALESCE(status,'')) LIKE LOWER(?))`
-        );
-        const like = `%${q}%`;
-        params.push(like, like, like, like);
-      }
-      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    async listQuotations({
+      q = '',
+      startSql = null,
+      endSql = null,
+      status = '',
+      limit = null,
+      offset = 0,
+    } = {}) {
+      const { whereSql, params } = buildQuotationFilter({ q, startSql, endSql, status });
       const orderSql = 'ORDER BY created_at DESC';
       if (limit == null) {
         return queryRaw(
@@ -89,23 +121,42 @@ export function createCommercialRepository(prisma) {
       );
     },
 
-    async countQuotations({ q = '' } = {}) {
-      const where = [];
-      const params = [];
-      if (q) {
-        where.push(
-          `(LOWER(COALESCE(quotation_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(customer_name,'')) LIKE LOWER(?) OR LOWER(COALESCE(notes,'')) LIKE LOWER(?) OR LOWER(COALESCE(status,'')) LIKE LOWER(?))`
-        );
-        const like = `%${q}%`;
-        params.push(like, like, like, like);
-      }
-      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    async countQuotations({ q = '', startSql = null, endSql = null, status = '' } = {}) {
+      const { whereSql, params } = buildQuotationFilter({ q, startSql, endSql, status });
       const rows = await queryRaw(
         prisma,
         `SELECT COUNT(*) AS c FROM quotations ${whereSql}`,
         ...params
       );
       return Number(rows[0]?.c) || 0;
+    },
+
+    async quotationAggregates({ q = '', startSql = null, endSql = null } = {}) {
+      const { whereSql, params } = buildQuotationFilter({ q });
+      const dateOpen = startSql ? ' AND created_at >= ?' : '';
+      const dateClose = endSql ? ' AND created_at < ?' : '';
+      const dateParams = [];
+      if (startSql) dateParams.push(startSql);
+      if (endSql) dateParams.push(endSql);
+      const rows = await queryRaw(
+        prisma,
+        `SELECT
+            COALESCE(SUM(CASE WHEN LOWER(COALESCE(status,'open')) = 'open' THEN 1 ELSE 0 END), 0) AS open_count,
+            COALESCE(SUM(CASE WHEN LOWER(COALESCE(status,'open')) = 'open' THEN total ELSE 0 END), 0) AS open_value,
+            COALESCE(SUM(CASE WHEN LOWER(COALESCE(status,'')) = 'converted'${dateOpen}${dateClose} THEN 1 ELSE 0 END), 0) AS converted_count,
+            COALESCE(SUM(CASE WHEN LOWER(COALESCE(status,'')) = 'converted'${dateOpen}${dateClose} THEN total ELSE 0 END), 0) AS converted_value
+         FROM quotations ${whereSql}`,
+        ...params,
+        ...dateParams,
+        ...dateParams
+      );
+      const row = rows[0] || {};
+      return {
+        openCount: Number(row.open_count) || 0,
+        openValue: Number(row.open_value) || 0,
+        convertedCount: Number(row.converted_count) || 0,
+        convertedValue: Number(row.converted_value) || 0,
+      };
     },
 
     getQuotation(id) {

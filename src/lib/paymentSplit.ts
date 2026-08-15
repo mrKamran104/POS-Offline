@@ -116,6 +116,31 @@ export function formatPaymentSplitLabel(
   return parts.length ? `Mixed · ${parts.join(' + ')}` : 'Mixed';
 }
 
+/** Cash tendered vs bill total (for bill detail / receipts). */
+export function cashReceivedAndChange(inv: {
+  paymentMethod?: string;
+  cashAmount?: number;
+  total: number;
+}): { received: number; change: number } | null {
+  const method = inv.paymentMethod || 'cash';
+  if (method !== 'cash') return null;
+  const total = Math.max(0, Number(inv.total) || 0);
+  const received = Math.max(0, Number(inv.cashAmount) || 0);
+  if (received <= 0) return null;
+  const change = Math.max(0, Math.round((received - total) * 100) / 100);
+  return { received, change };
+}
+
+/** Drop Retail/Paid/Received/Change prefixes; keep cashier remarks only. */
+export function stripSaleNoteMeta(notes?: string | null): string {
+  if (!notes) return '';
+  let s = notes.trim();
+  s = s.replace(/^(Retail|Wholesale)\s*·\s*/i, '');
+  s = s.replace(/^(Paid|Received):\s*[\d.]+(\s*·\s*Change:\s*-?[\d.]+)?(\s*·\s*)?/i, '');
+  s = s.replace(/^Change:\s*-?[\d.]+(\s*·\s*)?/i, '');
+  return s.trim();
+}
+
 /** Build amount fields for a single-tender sale (POS). */
 export function buildSingleTenderAmounts(
   method: PaymentMethod,

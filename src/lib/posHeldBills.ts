@@ -60,6 +60,11 @@ export function writeLegacyLocalHeldBills(bills: HeldBill[]) {
   }
 }
 
+/** Cart → quotation lines (no batch lock / expiry override — quote does not deduct stock). */
+export function toQuotationItems(lines: CartLine[]): InvoiceItem[] {
+  return toInvoiceItems(lines).map(({ batchId: _b, expiryOverride: _e, ...rest }) => rest);
+}
+
 /** Strip POS-only fields before saving a final invoice. */
 export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
   return lines.map(

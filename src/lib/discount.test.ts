@@ -9,6 +9,7 @@ import {
   resolveDiscountAmount,
   resolveLineDiscount,
   sumLineDiscounts,
+  lineNetAmount,
 } from '@/lib/discount';
 
 describe('discount — resolveDiscountAmount', () => {
@@ -72,5 +73,12 @@ describe('discount — line discounts', () => {
 
   it('sums line discounts', () => {
     expect(sumLineDiscounts([{ discount: 10 }, { discount: 5.5 }, {}])).toBe(15.5);
+  });
+
+  it('line net = qty × rate − discount', () => {
+    expect(
+      lineNetAmount({ quantity: 2, sellingPrice: 50, total: 100, discountPercent: 10 })
+    ).toBe(90);
+    expect(lineNetAmount({ quantity: 1, sellingPrice: 80, total: 80, discount: 8 })).toBe(72);
   });
 });

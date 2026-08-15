@@ -23,7 +23,7 @@ function buildPaymentDetailRows(invoice: Invoice): { label: string; value: strin
     pushIf('EasyPaisa', invoice.easypaisaAmount);
     pushIf('Credit', invoice.creditAmount);
   } else if (method === 'cash' && (invoice.cashAmount ?? 0) > invoice.total) {
-    rows.push({ label: 'Cash tendered', value: formatPlainAmount(invoice.cashAmount!) });
+    rows.push({ label: 'Received', value: formatPlainAmount(invoice.cashAmount!) });
     const change = (invoice.cashAmount ?? 0) - invoice.total;
     if (change > 0.001) {
       rows.push({ label: 'Change', value: formatPlainAmount(change) });

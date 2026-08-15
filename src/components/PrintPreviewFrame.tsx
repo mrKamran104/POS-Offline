@@ -515,7 +515,8 @@ export const PrintPreviewFrame = forwardRef<PrintPreviewHandle, PrintPreviewFram
       const pad = 32;
       const availW = el.clientWidth - pad;
       if (availW <= 0) return;
-      setThermalScale(Math.min(Math.max(availW / thermalWidthPx, 1.35), 2.35));
+      const fit = availW / thermalWidthPx;
+      setThermalScale(Math.min(Math.max(fit, 0.85), 2.2));
     }, [thermalWidthPx]);
 
     const restoreParentFocus = useCallback(() => {
@@ -555,6 +556,11 @@ export const PrintPreviewFrame = forwardRef<PrintPreviewHandle, PrintPreviewFram
           findMarksRef.current = [];
           findActiveRef.current = -1;
           syncHeight();
+          if (variant === 'thermal') {
+            Array.from(doc.images || []).forEach((img) => {
+              if (!img.complete) img.addEventListener('load', syncHeight, { once: true });
+            });
+          }
           if (variant === 'a4' && !(scale != null && scale > 0)) {
             window.requestAnimationFrame(fitA4Width);
           }
@@ -575,6 +581,11 @@ export const PrintPreviewFrame = forwardRef<PrintPreviewHandle, PrintPreviewFram
           paginateA4();
         } else {
           syncHeight();
+          if (variant === 'thermal') {
+            Array.from(doc.images || []).forEach((img) => {
+              if (!img.complete) img.addEventListener('load', syncHeight, { once: true });
+            });
+          }
         }
         if (variant === 'a4' && !(scale != null && scale > 0)) {
           window.requestAnimationFrame(fitA4Width);
@@ -825,7 +836,13 @@ table.rpt tbody tr:not(.totals):hover td { background: #e8f1ff !important; }
     const iframeEl = (
       <iframe
         ref={iframeRef}
-        key={isPaginatedReport ? `rpt-${orientation}-${html.length}` : 'live-preview'}
+        key={
+          isPaginatedReport
+            ? `rpt-${orientation}-${html.length}`
+            : variant === 'thermal'
+              ? `thermal-${paperWidth}`
+              : 'live-preview'
+        }
         title={variant === 'thermal' ? 'Thermal receipt preview' : 'A4 document preview'}
         src={isPaginatedReport ? undefined : 'about:blank'}
         srcDoc={isPaginatedReport ? html : undefined}

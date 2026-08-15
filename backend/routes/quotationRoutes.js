@@ -10,7 +10,7 @@ import { attemptManagerPin } from '../managerPin.js';
 import { quotationAuditMeta, invoiceAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
-import { shopTodayKey } from '../utils/dateKey.js';
+import { shopTodayKey, shopRangeUtcSql } from '../utils/dateKey.js';
 
 export function registerQuotationRoutes(app, {
   attachUser,
@@ -185,6 +185,8 @@ export function registerQuotationRoutes(app, {
         raw.total != null && Number.isFinite(Number(raw.total))
           ? Number(raw.total)
           : Math.round(qty * sell * 100) / 100;
+      const lineDisc = Math.max(0, Number(raw.discount) || 0);
+      const lineDiscPct = Math.max(0, Number(raw.discountPercent) || 0);
       items.push({
         productId,
         productName: raw.productName || product.name,
@@ -194,6 +196,9 @@ export function registerQuotationRoutes(app, {
         total: lineTotal,
         saleUnit,
         unitsPerPack: pack > 1 ? pack : undefined,
+        ...(raw.lineId ? { lineId: String(raw.lineId) } : {}),
+        ...(lineDisc > 0 ? { discount: Math.round(lineDisc * 100) / 100 } : {}),
+        ...(lineDiscPct > 0 ? { discountPercent: Math.round(lineDiscPct * 100) / 100 } : {}),
       });
     }
     return items;
@@ -215,6 +220,20 @@ export function registerQuotationRoutes(app, {
         return res.status(500).json({ error: 'Quotations service unavailable' });
       }
       const q = String(req.query.q || '').trim();
+      const from = String(req.query.from || '').trim();
+      const to = String(req.query.to || '').trim();
+      const statusRaw = String(req.query.status || '').trim().toLowerCase();
+      const status =
+        statusRaw === 'open' || statusRaw === 'converted' || statusRaw === 'cancelled'
+          ? statusRaw
+          : '';
+      const timeZone =
+        typeof req.query.tz === 'string' && req.query.tz.trim()
+          ? req.query.tz.trim()
+          : getShopTimezone();
+      const { startSql, endSql } = shopRangeUtcSql(from, to, timeZone);
+      const listStartSql = status === 'open' ? null : startSql;
+      const listEndSql = status === 'open' ? null : endSql;
       const limitRaw = parseInt(String(req.query.limit || ''), 10);
       const offsetRaw = parseInt(String(req.query.offset || ''), 10);
       const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
@@ -222,20 +241,38 @@ export function registerQuotationRoutes(app, {
       const paged = limit > 0 || String(req.query.paged || '') === '1';
 
       if (!paged) {
-        const rows = await commercialRepository.listQuotations({ q });
+        const rows = await commercialRepository.listQuotations({
+          q,
+          startSql: listStartSql,
+          endSql: listEndSql,
+          status,
+        });
         return res.json(rows.map((row) => mapQuotation(row, req.perms)));
       }
 
       const pageLimit = limit || 50;
-      const [total, rows] = await Promise.all([
-        commercialRepository.countQuotations({ q }),
-        commercialRepository.listQuotations({ q, limit: pageLimit, offset }),
+      const listFilter = {
+        q,
+        startSql: listStartSql,
+        endSql: listEndSql,
+        status,
+      };
+      const [aggregates, rows, listTotal] = await Promise.all([
+        commercialRepository.quotationAggregates({ q, startSql, endSql }),
+        commercialRepository.listQuotations({ ...listFilter, limit: pageLimit, offset }),
+        commercialRepository.countQuotations(listFilter),
       ]);
       res.json({
         items: rows.map((row) => mapQuotation(row, req.perms)),
-        total,
+        total: Number(listTotal) || 0,
         limit: pageLimit,
         offset,
+        summary: {
+          openCount: Number(aggregates.openCount) || 0,
+          openValue: Number(aggregates.openValue) || 0,
+          convertedCount: Number(aggregates.convertedCount) || 0,
+          convertedValue: Number(aggregates.convertedValue) || 0,
+        },
       });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -312,10 +349,19 @@ export function registerQuotationRoutes(app, {
     }
   });
 
-  app.put('/api/quotations/:id', attachUser, requireAction('quotations.edit'), async (req, res) => {
+  app.put('/api/quotations/:id', attachUser, requirePage('quotations'), async (req, res) => {
     try {
       if (!commercialRepository) {
         return res.status(500).json({ error: 'Quotations service unavailable' });
+      }
+      const linking =
+        req.body?.status === 'converted' && req.body?.convertedInvoiceId;
+      const canEdit =
+        req.user?.role === 'admin' || canPerformAction(req.perms, 'quotations.edit');
+      const canConvert =
+        req.user?.role === 'admin' || canPerformAction(req.perms, 'quotations.convert');
+      if (linking ? !canConvert && !canEdit : !canEdit) {
+        return res.status(403).json({ error: 'Not allowed' });
       }
       const existing = await commercialRepository.getQuotation(req.params.id);
       if (!existing) return res.status(404).json({ error: 'Quotation not found' });
@@ -340,6 +386,25 @@ export function registerQuotationRoutes(app, {
           ]),
         });
         return res.json(mapQuotation(cancelled, req.perms));
+      }
+
+      if (req.body?.status === 'converted' && req.body?.convertedInvoiceId) {
+        const invoiceId = String(req.body.convertedInvoiceId);
+        const linked = await commercialRepository.updateQuotation(req.params.id, {
+          status: 'converted',
+          converted_invoice_id: invoiceId,
+        });
+        await writeAudit(req, {
+          action: 'update',
+          entity: 'quotation',
+          entityId: req.params.id,
+          summary: `Quotation ${existing.quotation_number} linked to sale`,
+          meta: withChangesMeta(undefined, [
+            { field: 'status', from: existing.status, to: 'converted' },
+            { field: 'convertedInvoiceId', from: existing.converted_invoice_id, to: invoiceId },
+          ]),
+        });
+        return res.json(mapQuotation(linked, req.perms));
       }
 
       const { customerId, customerName, items: rawItems, subtotal, discount, tax, total, notes } =

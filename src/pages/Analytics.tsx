@@ -311,6 +311,7 @@ function formatTopProductQty(p: AnalyticsTopProduct): string {
 interface AnalyticsBillItem {
   productId: string;
   productName: string;
+  lineId?: string;
   quantity: number;
   saleUnit?: SaleUnit | string;
   unitsPerPack?: number;
@@ -371,6 +372,110 @@ function analyticsLineGross(it: {
   return Math.max(0, Number(it.total) || 0);
 }
 
+function analyticsLineNet(it: {
+  sellingPrice?: number;
+  quantity?: number;
+  total?: number;
+  discount?: number;
+  discountPercent?: number;
+}): number {
+  const stored = Number(it.total);
+  if (Number.isFinite(stored) && stored > 0.001) return Math.round(stored * 100) / 100;
+  const { amt } = analyticsLineDiscountParts(it);
+  const gross = analyticsLineGross(it);
+  return Math.max(0, Math.round((gross - amt) * 100) / 100);
+}
+
+function returnLineFingerprint(it: {
+  productId?: string;
+  productName?: string;
+  quantity?: number;
+}): string {
+  const id = String(it.productId || '').trim();
+  const name = (it.productName || '').trim().toLowerCase();
+  const qty = Number(it.quantity) || 0;
+  return `${id || name}|${qty}`;
+}
+
+function saleItemsWithoutAppendedReturns(
+  items: AnalyticsBillItem[],
+  returnRows: SaleReturnRow[]
+): AnalyticsBillItem[] {
+  const pool = returnRows.flatMap((r) => r.items || []);
+  if (!items.length || !pool.length) return items;
+  const sale = [...items];
+  const unused = [...pool];
+  while (sale.length > 1) {
+    const last = sale[sale.length - 1];
+    const idx = unused.findIndex((ri) => returnLineFingerprint(ri) === returnLineFingerprint(last));
+    if (idx < 0) break;
+    const earlier = sale.slice(0, -1).some(
+      (s) =>
+        (last.productId && s.productId === last.productId) ||
+        (s.productName || '').trim().toLowerCase() === (last.productName || '').trim().toLowerCase()
+    );
+    if (!earlier) break;
+    sale.pop();
+    unused.splice(idx, 1);
+  }
+  return sale;
+}
+
+function billLooksLikeReturnEcho(bill: AnalyticsBill, returnRows: SaleReturnRow[]): boolean {
+  const items = bill.items || [];
+  if (!items.length || !returnRows.length) return false;
+  const num = (bill.invoiceNumber || '').trim().toUpperCase();
+  if (num.startsWith('RET')) return true;
+  if (returnRows.some((r) => r.id === bill.id || (r.returnNumber && r.returnNumber === bill.invoiceNumber))) {
+    return true;
+  }
+  const retItems = returnRows.flatMap((r) => r.items || []);
+  if (!retItems.length) return false;
+  const itemsMatch = items.every((ni) =>
+    retItems.some((ri) => returnLineFingerprint(ri) === returnLineFingerprint(ni))
+  );
+  if (!itemsMatch) return false;
+  const nextTotal = Number(bill.total) || 0;
+  return returnRows.some((r) => Math.abs((Number(r.total) || 0) - nextTotal) < 0.05);
+}
+
+function allocateInvoiceLineReturns(
+  saleItems: AnalyticsBillItem[],
+  returnRows: SaleReturnRow[],
+  billReturnTotal = 0
+): number[] {
+  const lineNets = saleItems.map((it) => {
+    const { amt } = analyticsLineDiscountParts(it);
+    const gross = analyticsLineGross(it);
+    return Math.max(0, Math.round((gross - amt) * 100) / 100);
+  });
+  const saleSum = lineNets.reduce((s, n) => s + n, 0);
+  if (billReturnTotal > 0.001 && saleSum > 0 && Math.abs(billReturnTotal - saleSum) < 0.05) {
+    return lineNets;
+  }
+  const allocated = saleItems.map(() => 0);
+  for (const ret of returnRows) {
+    for (const it of ret.items || []) {
+      const amt = analyticsLineNet(it);
+      if (!(amt > 0.001)) continue;
+      let idx = -1;
+      const lineId = String(it.lineId || '').trim();
+      if (lineId) idx = saleItems.findIndex((s) => String(s.lineId || '').trim() === lineId);
+      if (idx < 0 && it.productId) {
+        idx = saleItems.findIndex((s) => s.productId && s.productId === it.productId);
+      }
+      if (idx < 0) {
+        const name = (it.productName || '').trim().toLowerCase();
+        if (name) {
+          idx = saleItems.findIndex((s) => (s.productName || '').trim().toLowerCase() === name);
+        }
+      }
+      if (idx >= 0) allocated[idx] += amt;
+    }
+  }
+  return allocated;
+}
+
 function mapSaleDetailLines(
   items: Array<{
     productName?: string;
@@ -383,12 +488,13 @@ function mapSaleDetailLines(
     total?: number;
   }>,
   formatAmount: (n: number) => string,
-  billReturnAmount = 0
+  billReturnAmount = 0,
+  lineReturnAmounts: number[] = []
 ) {
   let subtotalSum = 0;
   let discSum = 0;
   let netSum = 0;
-  const rows = (items || []).map((it) => {
+  const rows = (items || []).map((it, idx) => {
     const { pct, amt } = analyticsLineDiscountParts(it);
     const gross = analyticsLineGross(it);
     const net = Math.max(0, Math.round((gross - amt) * 100) / 100);
@@ -403,7 +509,10 @@ function mapSaleDetailLines(
       discPct: pct > 0.001 ? String(pct) : '—',
       discAmt: amt > 0.001 ? formatAmount(amt) : '—',
       total: formatAmount(net),
-      returnAmount: '',
+      returnAmount:
+        (Number(lineReturnAmounts[idx]) || 0) > 0.001
+          ? formatAmount(Number(lineReturnAmounts[idx]) || 0)
+          : '',
     };
   });
   return {
@@ -462,10 +571,14 @@ interface AnalyticsSummaryResponse {
 }
 
 interface SaleReturnItem {
+  productId?: string;
   productName?: string;
+  lineId?: string;
   quantity?: number;
   total?: number;
   sellingPrice?: number;
+  discount?: number;
+  discountPercent?: number;
   saleUnit?: SaleUnit | string;
   unitsPerPack?: number;
 }
@@ -481,6 +594,7 @@ interface SaleReturnRow {
   discount?: number;
   tax?: number;
   total: number;
+  profitReversed?: number;
   notes: string;
   createdAt: string;
 }
@@ -489,7 +603,7 @@ interface SaleReturnsData {
   from: string | null;
   to: string | null;
   rows: SaleReturnRow[];
-  totals: { count: number; total: number; qty: number };
+  totals: { count: number; total: number; qty: number; profitReversed?: number };
 }
 
 type CompareDay = {
@@ -556,7 +670,7 @@ const DETAIL_COL_DEFS: { key: DetailColKey; label: string; locked?: boolean }[] 
   { key: 'rate', label: 'Rate' },
   { key: 'subtotal', label: 'Subtotal' },
   { key: 'discPct', label: 'Disc%' },
-  { key: 'discAmt', label: 'DiscAmt' },
+  { key: 'discAmt', label: 'DiscAmnt' },
   { key: 'total', label: 'Total', locked: true },
   { key: 'returnAmount', label: 'Returns' },
 ];
@@ -1102,7 +1216,7 @@ export default function Analytics() {
           { key: 'rate' as const, label: 'Rate', align: 'right' as const, hug: true },
           { key: 'subtotal' as const, label: 'Subtotal', align: 'right' as const, hug: true },
           { key: 'discPct' as const, label: 'Disc%', align: 'right' as const, hug: true },
-          { key: 'discAmt' as const, label: 'DiscAmt', align: 'right' as const, hug: true },
+          { key: 'discAmt' as const, label: 'DiscAmnt', align: 'right' as const, hug: true },
           { key: 'total' as const, label: 'Total', align: 'right' as const, hug: true },
         ],
         new Set(visibleReturnCols)
@@ -1117,6 +1231,14 @@ export default function Analytics() {
           { label: 'Returns', value: String(saleReturns.totals.count) },
           { label: 'Return value', value: formatMoney(saleReturns.totals.total) },
           { label: 'Qty returned', value: String(saleReturns.totals.qty) },
+          ...(showProfit && Number(saleReturns.totals.profitReversed) > 0.001
+            ? [
+                {
+                  label: 'Profit reversed',
+                  value: formatMoney(Number(saleReturns.totals.profitReversed) || 0),
+                },
+              ]
+            : []),
         ],
         columns: [],
         rows: [],
@@ -1332,6 +1454,22 @@ export default function Analytics() {
         listedReturnTotal > 0.001
           ? [{ label: 'Returns', value: formatMoney(listedReturnTotal) }]
           : [];
+      const listedInvKeys = new Set(
+        invoiceRows.map((b) => (b.invoiceNumber || '').trim().toLowerCase()).filter(Boolean)
+      );
+      const listedProfitReversed = periodReturnRows.reduce((s, r) => {
+        const key = (r.invoiceNumber || '').trim().toLowerCase();
+        if (!key || !listedInvKeys.has(key)) return s;
+        return s + (Number(r.profitReversed) || 0);
+      }, 0);
+      const listedProfitAfterReturn =
+        Math.round(
+          (invoiceRows.reduce((s, b) => s + (Number(b.profit) || 0), 0) - listedProfitReversed) *
+            100
+        ) / 100;
+      const profitKpi = showProfit
+        ? [{ label: 'Profit after return', value: formatMoney(listedProfitAfterReturn) }]
+        : [];
 
       const lineHug = activeTab === 'detail';
       const lineColMeta: { key: DetailColKey; label: string; align?: 'left' | 'right'; hug?: boolean }[] = [
@@ -1340,16 +1478,47 @@ export default function Analytics() {
         { key: 'rate', label: 'Rate', align: 'right', ...(lineHug ? { hug: true } : {}) },
         { key: 'subtotal', label: 'Subtotal', align: 'right', ...(lineHug ? { hug: true } : {}) },
         { key: 'discPct', label: 'Disc%', align: 'right', ...(lineHug ? { hug: true } : {}) },
-        { key: 'discAmt', label: 'DiscAmt', align: 'right', ...(lineHug ? { hug: true } : {}) },
+        { key: 'discAmt', label: 'DiscAmnt', align: 'right', ...(lineHug ? { hug: true } : {}) },
         { key: 'total', label: 'Total', align: 'right', ...(lineHug ? { hug: true } : {}) },
         { key: 'returnAmount', label: 'Returns', align: 'right', ...(lineHug ? { hug: true } : {}) },
       ];
       const invoiceItemSections = (bills: AnalyticsBill[]) => {
         const lineCols = pickReportColumns(lineColMeta, new Set(visibleDetailCols));
-        return bills.map((b) => {
+        const echoIds = new Set<string>();
+        const seenInvoice = new Set<string>();
+        const sections: ReturnType<typeof reportSectionHeading> & {
+          columns: typeof lineCols;
+          rows: Record<string, string | number>[];
+          totalsRow: Record<string, string | number>;
+        }[] = [];
+        for (let i = 0; i < bills.length; i++) {
+          const b = bills[i];
+          if (echoIds.has(b.id)) continue;
+          const invKey = (b.invoiceNumber || '').trim().toLowerCase();
+          if (invKey) {
+            if (seenInvoice.has(invKey)) continue;
+            seenInvoice.add(invKey);
+          }
           const ret = billReturnAmount(b);
-          const lines = mapSaleDetailLines(b.items || [], formatAmount, ret);
-          return {
+          const relatedReturns = periodReturnRows.filter(
+            (r) => (r.invoiceNumber || '').trim().toLowerCase() === invKey
+          );
+          for (let j = i + 1; j < bills.length; j++) {
+            const n = bills[j];
+            const nKey = (n.invoiceNumber || '').trim().toLowerCase();
+            const sameNumber = Boolean(invKey) && nKey === invKey;
+            const namedReturn =
+              nKey.startsWith('ret') ||
+              relatedReturns.some(
+                (r) => r.id === n.id || (r.returnNumber && r.returnNumber === n.invoiceNumber)
+              );
+            const orphanEcho = !nKey && billLooksLikeReturnEcho(n, relatedReturns);
+            if (sameNumber || namedReturn || orphanEcho) echoIds.add(n.id);
+          }
+          const saleItems = saleItemsWithoutAppendedReturns(b.items || [], relatedReturns);
+          const lineReturns = allocateInvoiceLineReturns(saleItems, relatedReturns, ret);
+          const lines = mapSaleDetailLines(saleItems, formatAmount, ret, lineReturns);
+          sections.push({
             ...reportSectionHeading(b.invoiceNumber, [
               b.customerName || '—',
               paymentMethodLabel(b.paymentMethod),
@@ -1360,8 +1529,9 @@ export default function Analytics() {
             columns: lineCols,
             rows: lines.rows,
             totalsRow: lines.totalsRow,
-          };
-        });
+          });
+        }
+        return sections;
       };
 
       if (activeTab === 'detail') {
@@ -1374,6 +1544,7 @@ export default function Analytics() {
             { label: 'Bills', value: String(invoiceRows.length) },
             { label: 'Listed total', value: formatMoney(listedTotal) },
             ...returnsKpi,
+            ...profitKpi,
           ],
           columns: [],
           rows: [],
@@ -1390,6 +1561,7 @@ export default function Analytics() {
             { label: 'Invoices', value: String(invoiceRows.length) },
             { label: 'Total', value: formatMoney(listedTotal) },
             ...returnsKpi,
+            ...profitKpi,
           ],
           columns: [],
           rows: [],
@@ -1430,6 +1602,7 @@ export default function Analytics() {
             { label: 'Salesmen', value: String(rows.length) },
             { label: 'Bills', value: String(billsSum) },
             ...returnsKpi,
+            ...profitKpi,
             { label: 'Total', value: formatMoney(totalSum) },
           ],
           columns: pickReportColumns(
@@ -1493,6 +1666,7 @@ export default function Analytics() {
             { label: 'Users', value: String(rows.length) },
             { label: 'Bills', value: String(billsSum) },
             ...returnsKpi,
+            ...profitKpi,
             { label: 'Total', value: formatMoney(totalSum) },
           ],
           columns: pickReportColumns(
@@ -1534,6 +1708,7 @@ export default function Analytics() {
             { label: 'Bills listed', value: String(invoiceRows.length) },
             { label: 'Listed total', value: formatMoney(listedTotal) },
             ...returnsKpi,
+            ...profitKpi,
           ],
           columns: [],
           rows: [],
@@ -1563,6 +1738,7 @@ export default function Analytics() {
             { label: 'Bills listed', value: String(invoiceRows.length) },
             { label: 'Listed total', value: formatMoney(listedTotal) },
             ...returnsKpi,
+            ...profitKpi,
           ],
           columns: [],
           rows: [],
@@ -1599,6 +1775,7 @@ export default function Analytics() {
             hint: `${metrics.totalReturns} return(s)`,
           },
           { label: 'Period net', value: formatMoney(metrics.totalRevenue) },
+          ...profitKpi,
         ],
         columns: billCols,
         rows: withReportSerial([
@@ -1722,7 +1899,7 @@ export default function Analytics() {
         ...(showProfit
           ? [
               {
-                label: 'Gross profit',
+                label: 'Profit after return',
                 value: formatMoney(metrics.totalProfit),
                 hint: `${metrics.profitMargin.toFixed(1)}% margin`,
               },
