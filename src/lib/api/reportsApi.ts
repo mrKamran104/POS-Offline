@@ -93,6 +93,7 @@ export const reportsApi = {
     entity?: string;
     action?: string;
     userId?: string;
+    userName?: string;
     q?: string;
     limit?: number;
     offset?: number;
@@ -104,6 +105,7 @@ export const reportsApi = {
     if (params?.entity) q.set('entity', params.entity);
     if (params?.action) q.set('action', params.action);
     if (params?.userId) q.set('userId', params.userId);
+    if (params?.userName) q.set('userName', params.userName);
     if (params?.q) q.set('q', params.q);
     if (params?.limit != null) q.set('limit', String(params.limit));
     if (params?.offset != null) q.set('offset', String(params.offset));

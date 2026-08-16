@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Table,
   TableBody,
@@ -31,7 +37,6 @@ import {
   Eraser,
   Search,
   Loader2,
-  ShoppingCart,
   Users,
   ChevronLeft,
   ChevronRight,
@@ -42,12 +47,13 @@ import {
   BookOpen,
   Eye,
   RefreshCw,
+  Pencil,
+  Plus,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
-import { SectionPanel } from '@/components/SectionPanel';
 import { CustomerLedgerPanel } from '@/components/customers/CustomerLedgerPanel';
 import {
   AgingOverviewPanel,
@@ -72,6 +78,7 @@ type AgingInfo = {
 };
 
 const PAGE_SIZE = 50;
+const PREVIEW_CAP = 500;
 
 type FormState = {
   name: string;
@@ -127,12 +134,32 @@ function isOverdue(info?: AgingInfo | null, balance?: number): boolean {
   return info.daysOutstanding > 30 || (info.bucket !== '0-30' && info.bucket !== 'current');
 }
 
+function matchesCustomerSearch(
+  term: string,
+  row: { name?: string; customerName?: string; phone?: string; email?: string; address?: string }
+) {
+  const q = term.trim().toLowerCase();
+  if (!q) return true;
+  const name = (row.name || row.customerName || '').toLowerCase();
+  const phone = (row.phone || '').toLowerCase();
+  const email = (row.email || '').toLowerCase();
+  const address = (row.address || '').toLowerCase();
+  const qDigits = q.replace(/\D/g, '');
+  const phoneDigits = (row.phone || '').replace(/\D/g, '');
+  return (
+    name.includes(q) ||
+    phone.includes(q) ||
+    email.includes(q) ||
+    address.includes(q) ||
+    (qDigits.length > 0 && phoneDigits.includes(qDigits))
+  );
+}
+
 export default function Customers() {
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { addCustomer, updateCustomer, deleteCustomer } = usePOS();
   const { can, canAccessPage, isAdmin } = usePermissions();
-  const { formatMoney, formatDate } = useShopLocale();
+  const { formatAmount, formatDate } = useShopLocale();
   const { toast } = useToast();
 
   const showMaster = canAccessPage('customers');
@@ -144,6 +171,7 @@ export default function Customers() {
   const urlWantsAging = searchParams.get('view') === 'aging';
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [formOpen, setFormOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerRow | null>(null);
   const [openingLocked, setOpeningLocked] = useState(false);
@@ -153,7 +181,8 @@ export default function Customers() {
   // F9/Enter within the same tick can both slip past a state-only guard and
   // create two customers.
   const savingRef = useRef(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const editingIdRef = useRef<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CustomerRow | null>(null);
   const [pageItems, setPageItems] = useState<CustomerRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -164,6 +193,8 @@ export default function Customers() {
   const [balancesById, setBalancesById] = useState<Record<string, number>>({});
   const [agingById, setAgingById] = useState<Record<string, AgingInfo>>({});
   const [creditRows, setCreditRows] = useState<CreditBalanceRow[]>([]);
+  const [filterPageItems, setFilterPageItems] = useState<CustomerRow[]>([]);
+  const [filterLoading, setFilterLoading] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const requestIdRef = useRef(0);
   const agingRef = useRef<AgingOverviewHandle>(null);
@@ -173,11 +204,15 @@ export default function Customers() {
     !ledgerMode &&
     showAging &&
     (urlWantsAging || (!showMaster && !showCredit && showAging));
+  const usingBalanceFilter = showCredit && balanceFilter !== 'all';
 
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
   const selected =
     selectedCustomer ||
-    (selectedId ? pageItems.find((c) => c.id === selectedId) || null : null);
+    (selectedId
+      ? pageItems.find((c) => c.id === selectedId) ||
+        filterPageItems.find((c) => c.id === selectedId) ||
+        null
+      : null);
 
   const openLedger = useCallback(
     (customerId: string) => {
@@ -287,6 +322,25 @@ export default function Customers() {
     }
   }, []);
 
+  const loadFilterPage = useCallback(async (ids: string[]) => {
+    if (!ids.length) {
+      setFilterPageItems([]);
+      setFilterLoading(false);
+      return;
+    }
+    setFilterLoading(true);
+    setListError(null);
+    try {
+      const result = await api.getCustomersByIds(ids);
+      setFilterPageItems((result.items || []) as CustomerRow[]);
+    } catch (error: unknown) {
+      setListError(getErrorMessage(error, 'Failed to load customers'));
+      setFilterPageItems([]);
+    } finally {
+      setFilterLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (ledgerMode || agingMode) return;
     if (balanceFilter !== 'all') return;
@@ -305,38 +359,114 @@ export default function Customers() {
       rows = rows.filter((r) => r.balance > 0.001 && isOverdue(agingById[r.customerId], r.balance));
     }
     if (term) {
-      rows = rows.filter(
-        (r) =>
-          r.customerName.toLowerCase().includes(term) ||
-          (r.phone || '').toLowerCase().includes(term)
-      );
+      rows = rows.filter((r) => matchesCustomerSearch(term, r));
     }
     return rows;
   }, [creditRows, balanceFilter, agingById, searchTerm]);
+
+  const creditPageRows = useMemo(
+    () => filteredCreditList.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE),
+    [filteredCreditList, page]
+  );
+
+  const creditPageIds = useMemo(
+    () => creditPageRows.map((r) => r.customerId).join(','),
+    [creditPageRows]
+  );
+
+  const filterDueTotal = useMemo(
+    () => filteredCreditList.reduce((s, r) => s + (Number(r.balance) || 0), 0),
+    [filteredCreditList]
+  );
+
+  const filterOverdueCount = useMemo(
+    () =>
+      filteredCreditList.filter(
+        (r) => r.balance > 0.001 && isOverdue(agingById[r.customerId], r.balance)
+      ).length,
+    [filteredCreditList, agingById]
+  );
+
+  const listTotal = usingBalanceFilter ? filteredCreditList.length : total;
+  const totalPages = Math.max(1, Math.ceil(listTotal / PAGE_SIZE) || 1);
+
+  const displayRows = useMemo(() => {
+    if (!usingBalanceFilter) return pageItems;
+    const byId = new Map(filterPageItems.map((c) => [c.id, c]));
+    return creditPageRows.map((r) => {
+      const master = byId.get(r.customerId);
+      return {
+        id: r.customerId,
+        name: master?.name || r.customerName,
+        phone: master?.phone || r.phone || '',
+        email: master?.email,
+        address: master?.address,
+        notes: master?.notes,
+        openingBalance: master?.openingBalance ?? r.openingBalance ?? 0,
+        bills: master?.bills ?? 0,
+        spent: master?.spent ?? 0,
+        lastAt: master?.lastAt,
+        openingLocked: master?.openingLocked,
+        createdAt: master?.createdAt || '',
+        updatedAt: master?.updatedAt || '',
+      } as CustomerRow;
+    });
+  }, [usingBalanceFilter, pageItems, filterPageItems, creditPageRows]);
+
+  useEffect(() => {
+    if (ledgerMode || agingMode || !usingBalanceFilter) return;
+    const maxPage = Math.max(0, Math.ceil(filteredCreditList.length / PAGE_SIZE) - 1);
+    if (page > maxPage) setPage(maxPage);
+  }, [ledgerMode, agingMode, usingBalanceFilter, filteredCreditList.length, page]);
+
+  useEffect(() => {
+    if (ledgerMode || agingMode) return;
+    if (!usingBalanceFilter) {
+      setFilterPageItems([]);
+      setFilterLoading(false);
+      return;
+    }
+    const ids = creditPageIds ? creditPageIds.split(',').filter(Boolean) : [];
+    void loadFilterPage(ids);
+  }, [ledgerMode, agingMode, usingBalanceFilter, creditPageIds, loadFilterPage]);
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
-  const handleClear = () => {
+  const resetForm = () => {
+    editingIdRef.current = null;
     setSelectedId(null);
     setSelectedCustomer(null);
     setOpeningLocked(false);
     setForm(EMPTY_FORM);
+  };
+
+  const closeFormDialog = () => {
+    setFormOpen(false);
+    resetForm();
+  };
+
+  const openNewCustomer = () => {
+    resetForm();
+    setFormOpen(true);
     setTimeout(() => nameRef.current?.focus(), 50);
   };
 
   const loadCustomer = (customer: CustomerRow) => {
+    editingIdRef.current = customer.id;
     setSelectedId(customer.id);
     setSelectedCustomer(customer);
     setForm(customerToForm(customer));
     setOpeningLocked(!!customer.openingLocked);
+    setFormOpen(true);
+    setTimeout(() => nameRef.current?.focus(), 50);
     if (customer.openingLocked == null) {
       void api
         .getCustomer(customer.id)
         .then((raw) => {
           const full = raw as CustomerRow;
-          if (full?.id !== customer.id) return;
+          if (editingIdRef.current !== customer.id) return;
           setSelectedCustomer(full);
           setForm(customerToForm(full));
           setOpeningLocked(!!full.openingLocked);
@@ -347,37 +477,14 @@ export default function Customers() {
     }
   };
 
-  const loadCustomerFromCredit = (row: CreditBalanceRow) => {
-    const existing = pageItems.find((c) => c.id === row.customerId);
-    if (existing) {
-      loadCustomer(existing);
-      return;
+  const handleClear = () => {
+    if (selectedId && selectedCustomer) {
+      setForm(customerToForm(selectedCustomer));
+      setOpeningLocked(!!selectedCustomer.openingLocked);
+    } else {
+      setForm(EMPTY_FORM);
     }
-    setSelectedId(row.customerId);
-    setForm({
-      ...EMPTY_FORM,
-      name: row.customerName,
-      phone: row.phone || '',
-      openingBalance: String(row.openingBalance ?? 0),
-    });
-    setOpeningLocked(false);
-    void api
-      .getCustomer(row.customerId)
-      .then((raw) => {
-        const full = raw as CustomerRow;
-        if (!full?.id) return;
-        setSelectedCustomer(full);
-        setForm(customerToForm(full));
-        setOpeningLocked(!!full.openingLocked);
-      })
-      .catch(() => {
-        setOpeningLocked(true);
-        toast({
-          title: 'Could not load customer',
-          description: 'Open from Customer list to edit safely.',
-          variant: 'destructive',
-        });
-      });
+    setTimeout(() => nameRef.current?.focus(), 50);
   };
 
   const handleSave = async () => {
@@ -412,13 +519,24 @@ export default function Customers() {
         const updated = await updateCustomer(selectedId, payload);
         setSelectedCustomer((prev) => ({ ...(prev || {}), ...updated }));
         toast({ title: 'Customer updated', description: name });
-        if (balanceFilter === 'all') await loadPage(page, searchTerm);
+        closeFormDialog();
+        if (usingBalanceFilter) {
+          const ids = creditPageIds ? creditPageIds.split(',').filter(Boolean) : [];
+          await loadFilterPage(ids);
+        } else {
+          await loadPage(page, searchTerm);
+        }
       } else {
         await addCustomer(payload);
         toast({ title: 'Customer saved', description: name });
-        handleClear();
+        closeFormDialog();
         if (page !== 0) setPage(0);
-        else if (balanceFilter === 'all') await loadPage(0, searchTerm);
+        else if (usingBalanceFilter) {
+          const ids = creditPageIds ? creditPageIds.split(',').filter(Boolean) : [];
+          await loadFilterPage(ids);
+        } else {
+          await loadPage(0, searchTerm);
+        }
       }
       void loadCreditEnrichment();
     } catch (error: unknown) {
@@ -434,18 +552,23 @@ export default function Customers() {
   };
 
   const handleDelete = async () => {
-    if (!selectedId || !can('customers.delete')) return;
+    if (!deleteTarget || !can('customers.delete')) return;
+    const id = deleteTarget.id;
     try {
-      const name = selected?.name || 'Customer';
-      await deleteCustomer(selectedId);
+      const name = deleteTarget.name || 'Customer';
+      await deleteCustomer(id);
       toast({ title: 'Customer deleted', description: name });
-      handleClear();
+      if (selectedId === id) closeFormDialog();
       const nextTotal = Math.max(0, total - 1);
       const maxPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1);
       const nextPage = Math.min(page, maxPage);
-      if (balanceFilter === 'all') {
-        if (nextPage !== page) setPage(nextPage);
-        else await loadPage(nextPage, searchTerm);
+      if (usingBalanceFilter) {
+        const ids = creditPageIds ? creditPageIds.split(',').filter(Boolean) : [];
+        await loadFilterPage(ids);
+      } else if (nextPage !== page) {
+        setPage(nextPage);
+      } else {
+        await loadPage(nextPage, searchTerm);
       }
       void loadCreditEnrichment();
     } catch (error: unknown) {
@@ -455,14 +578,15 @@ export default function Customers() {
         variant: 'destructive',
       });
     } finally {
-      setConfirmDelete(false);
+      setDeleteTarget(null);
     }
   };
 
   useEffect(() => {
     if (ledgerMode || agingMode) return;
     const onKey = (e: KeyboardEvent) => {
-      if (confirmDelete) return;
+      if (deleteTarget) return;
+      if (!formOpen) return;
       if (e.key === 'F2') {
         e.preventDefault();
         nameRef.current?.focus();
@@ -479,7 +603,7 @@ export default function Customers() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [confirmDelete, form, selectedId, ledgerMode, agingMode, saving, page, searchTerm, balanceFilter]);
+  }, [deleteTarget, formOpen, form, selectedId, ledgerMode, agingMode, saving, page, searchTerm, balanceFilter]);
 
   const ledgerCustomerName = selectedCustomer?.name || selected?.name;
 
@@ -514,7 +638,7 @@ export default function Customers() {
     return (
       <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
         <PageTitleBar
-          title="Aging overview"
+          title="Receivables Aging"
           icon={Hourglass}
           subtitle="Customer credit by days outstanding"
           actions={
@@ -559,19 +683,34 @@ export default function Customers() {
   }
 
   const showDueColumn = showCredit;
-  const usingBalanceFilter = showCredit && balanceFilter !== 'all';
-  const colSpan = 7 + (showDueColumn ? 1 : 0) + (showCredit ? 1 : 0);
+  const canEditRow = showMaster && can('customers.edit');
+  const canDeleteRow = showMaster && can('customers.delete');
+  const showActions = canEditRow || canDeleteRow || showCredit;
+  const colSpan = 7 + (showDueColumn ? 1 : 0) + (showActions ? 1 : 0);
   const formDisabled = selectedId ? !can('customers.edit') : !can('customers.create');
-  const canEditForm = can('customers.create') || can('customers.edit');
+  const listBusy = usingBalanceFilter ? filterLoading : listLoading;
+  const csvDisabled = (usingBalanceFilter ? filteredCreditList.length : total) === 0;
+
+  const handleRefresh = () => {
+    void loadCreditEnrichment();
+    if (usingBalanceFilter) {
+      const ids = creditPageIds ? creditPageIds.split(',').filter(Boolean) : [];
+      void loadFilterPage(ids);
+    } else {
+      void loadPage(page, searchTerm);
+    }
+  };
 
   const handleExportCsv = async () => {
     try {
       if (usingBalanceFilter) {
-        const master = await api.getCustomersPage({ limit: 5000, offset: 0 });
+        const capped = filteredCreditList.slice(0, PREVIEW_CAP);
+        const ids = capped.map((r) => r.customerId);
+        const master = ids.length ? await api.getCustomersByIds(ids) : { items: [] as unknown[] };
         const byId = new Map(
           ((master.items || []) as CustomerRow[]).map((c) => [c.id, c] as const)
         );
-        const source = filteredCreditList.map((r) => {
+        const source = capped.map((r) => {
           const c = byId.get(r.customerId);
           const aging = agingById[r.customerId];
           return {
@@ -581,7 +720,10 @@ export default function Customers() {
             address: c?.address || '',
             notes: c?.notes || '',
             opening: String(c?.openingBalance ?? r.openingBalance ?? 0),
+            bills: c?.bills ?? 0,
+            spent: c?.spent ?? 0,
             due: r.balance,
+            lastSale: c?.lastAt ? formatDate(c.lastAt, 'short') : '',
             agingDays: aging ? aging.daysOutstanding : '',
             agingBucket: aging ? aging.bucket : '',
           };
@@ -593,23 +735,28 @@ export default function Customers() {
           { key: 'address', label: 'Address' },
           { key: 'notes', label: 'Notes' },
           { key: 'opening', label: 'Opening' },
+          { key: 'bills', label: 'Bills' },
+          { key: 'spent', label: 'Spent' },
           { key: 'due', label: 'Due' },
+          { key: 'lastSale', label: 'Last Sale' },
           { key: 'agingDays', label: 'Aging (days)' },
           { key: 'agingBucket', label: 'Aging Bucket' },
         ];
         const n = downloadCsv(`customers-due-${todayCsvStamp()}.csv`, cols, source);
-        const trunc =
-          (master.total || 0) > (master.items?.length || 0)
-            ? ` · master list capped at ${master.items?.length || 0}`
-            : '';
-        toast({ title: 'CSV exported', description: `${n} customer(s)${trunc}` });
+        if (filteredCreditList.length > capped.length) {
+          toast({
+            title: 'CSV limited',
+            description: `Exported first ${n} of ${filteredCreditList.length}. Narrow search for a full export.`,
+          });
+        } else {
+          toast({ title: 'CSV exported', description: `${n} customer(s)` });
+        }
         return;
       }
 
-      // Full filtered export (not just current page)
       const result = await api.getCustomersPage({
         q: searchTerm.trim() || undefined,
-        limit: 5000,
+        limit: PREVIEW_CAP,
         offset: 0,
       });
       const items = (result.items || []) as CustomerRow[];
@@ -638,11 +785,14 @@ export default function Customers() {
         { key: 'lastSale', label: 'Last Sale' },
       ];
       const n = downloadCsv(`customers-${todayCsvStamp()}.csv`, cols, source);
-      const capNote =
-        (result.total || 0) > items.length
-          ? ` · capped ${items.length}/${result.total} — narrow search for full export`
-          : '';
-      toast({ title: 'CSV exported', description: `${n} customer(s)${capNote}` });
+      if ((result.total || 0) > items.length) {
+        toast({
+          title: 'CSV limited',
+          description: `Exported first ${n} of ${result.total}. Narrow search for a full export.`,
+        });
+      } else {
+        toast({ title: 'CSV exported', description: `${n} customer(s)` });
+      }
     } catch (error: unknown) {
       toast({
         title: 'Export failed',
@@ -657,51 +807,17 @@ export default function Customers() {
       <PageTitleBar
         title="Customers"
         icon={Users}
-        subtitle="Customers · Contact · Purchase history"
         actions={
           <>
-            {(canEditForm) && (
+            {can('customers.create') && (
               <Button
                 type="button"
                 size="sm"
                 className="h-8 font-bold"
-                onClick={() => void handleSave()}
-                disabled={saving || formDisabled}
+                onClick={openNewCustomer}
               >
-                {saving ? (
-                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-                ) : (
-                  <Save className="h-3.5 w-3.5 mr-1" />
-                )}
-                {selectedId ? 'Update' : 'Save'}
-              </Button>
-            )}
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleClear}>
-              <Eraser className="h-3.5 w-3.5 mr-1" />
-              Clear
-            </Button>
-            {can('customers.delete') && (
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                className="h-8"
-                disabled={!selectedId}
-                onClick={() => setConfirmDelete(true)}
-              >
-                <Trash2 className="h-3.5 w-3.5 mr-1" />
-                Delete
-              </Button>
-            )}
-            {showCredit && selectedId && (
-              <Button
-                type="button"
-                size="sm"
-                className="h-8 font-semibold"
-                onClick={() => openLedger(selectedId)}
-              >
-                <BookOpen className="h-3.5 w-3.5 mr-1" />
-                Account
+                <Plus className="h-3.5 w-3.5 mr-1" />
+                New
               </Button>
             )}
             {showAging && (
@@ -715,52 +831,333 @@ export default function Customers() {
               size="sm"
               variant="outline"
               className="h-8"
-              disabled={!pageItems.length && !filteredCreditList.length}
+              onClick={handleRefresh}
+            >
+              <RefreshCw className="h-3.5 w-3.5 mr-1" />
+              Refresh
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              disabled={csvDisabled}
               onClick={() => void handleExportCsv()}
             >
               <Download className="h-3.5 w-3.5 mr-1" />
               Export CSV
             </Button>
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => navigate('/pos')}>
-              <ShoppingCart className="h-3.5 w-3.5 mr-1" />
-              Sale
-            </Button>
           </>
         }
       />
 
-      {/* Entry form — only when user can manage customers or is viewing master */}
-      {showMaster && (
-        <SectionPanel
-          tone={selectedId ? 'edit' : 'inbound'}
-          title={selectedId ? `Editing: ${selected?.name || ''}` : 'New Customer Entry'}
-          icon={Users}
-          className="shadow-sm"
-          headerRight={
-            selectedId ? (
-              <div className="flex items-center gap-2">
-                {showCredit && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    className="h-7"
-                    onClick={() => openLedger(selectedId)}
-                  >
-                    <BookOpen className="h-3.5 w-3.5 mr-1" />
-                    Account
-                  </Button>
-                )}
-                <Badge variant="secondary" className="normal-case font-normal">
-                  Edit Mode
-                </Badge>
+      {/* Summary + search */}
+      <div className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {usingBalanceFilter ? (
+          balanceFilter === 'overdue' ? (
+            <>
+              <div className="rounded border bg-muted/30 px-3 py-2">
+                <p className="text-[10px] uppercase text-muted-foreground">Overdue</p>
+                <p className="text-lg font-bold tabular-nums">{filteredCreditList.length}</p>
               </div>
-            ) : null
-          }
-          bodyClassName="p-3"
-        >
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5">
-            <Field label="Customer Name *" className="col-span-2">
+              <div className="rounded border bg-muted/30 px-3 py-2 col-span-2 sm:col-span-3">
+                <p className="text-[10px] uppercase text-muted-foreground">Total due</p>
+                <p className="text-lg font-bold tabular-nums text-primary">{formatAmount(filterDueTotal)}</p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="rounded border bg-muted/30 px-3 py-2">
+                <p className="text-[10px] uppercase text-muted-foreground">With balance</p>
+                <p className="text-lg font-bold tabular-nums">{filteredCreditList.length}</p>
+              </div>
+              <div className="rounded border bg-muted/30 px-3 py-2">
+                <p className="text-[10px] uppercase text-muted-foreground">Overdue</p>
+                <p className="text-lg font-bold tabular-nums">{filterOverdueCount}</p>
+              </div>
+              <div className="rounded border bg-muted/30 px-3 py-2 col-span-2">
+                <p className="text-[10px] uppercase text-muted-foreground">Total due</p>
+                <p className="text-lg font-bold tabular-nums text-primary">{formatAmount(filterDueTotal)}</p>
+              </div>
+            </>
+          )
+        ) : (
+          <>
+            <div className="rounded border bg-muted/30 px-3 py-2">
+              <p className="text-[10px] uppercase text-muted-foreground">Customers</p>
+              <p className="text-lg font-bold tabular-nums">{summary.total}</p>
+            </div>
+            <div className="rounded border bg-muted/30 px-3 py-2">
+              <p className="text-[10px] uppercase text-muted-foreground">With Sales</p>
+              <p className="text-lg font-bold tabular-nums">{summary.withSales}</p>
+            </div>
+            <div className="rounded border bg-muted/30 px-3 py-2 col-span-2">
+              <p className="text-[10px] uppercase text-muted-foreground">Total sales (filtered)</p>
+              <p className="text-lg font-bold tabular-nums text-primary">{formatAmount(summary.totalSpent)}</p>
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="shrink-0 flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={searchTerm}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setPage(0);
+            }}
+            placeholder="Search name, phone, email, address..."
+            className="h-9 pl-9"
+          />
+        </div>
+        {showCredit && (
+          <div className="flex items-center gap-1 rounded-md border bg-card p-0.5">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'withBalance', label: 'With balance' },
+                { id: 'overdue', label: 'Overdue' },
+              ] as const
+            ).map((chip) => (
+              <Button
+                key={chip.id}
+                type="button"
+                size="sm"
+                variant={balanceFilter === chip.id ? 'secondary' : 'ghost'}
+                className="h-8 px-2.5 text-xs"
+                onClick={() => {
+                  setBalanceFilter(chip.id);
+                  setPage(0);
+                }}
+              >
+                {chip.label}
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {listError && (
+        <ListErrorBanner
+          message={listError}
+          onRetry={() => {
+            if (usingBalanceFilter) {
+              const ids = creditPageIds ? creditPageIds.split(',').filter(Boolean) : [];
+              void loadFilterPage(ids);
+            } else {
+              void loadPage(page, searchTerm);
+            }
+          }}
+        />
+      )}
+
+      {/* Dense list */}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+        {listBusy && <ListLoadingOverlay />}
+        <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+          <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+            Customer List
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {listTotal === 0 ? (
+              '0'
+            ) : (
+              <>
+                {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, listTotal)} of{' '}
+                <b className="text-foreground">{listTotal}</b>
+              </>
+            )}
+          </span>
+        </div>
+        <div className="app-h-scroll min-h-0 flex-1">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-muted/40 hover:bg-muted/40">
+                <TableHead className="h-8 text-xs">Customer Name</TableHead>
+                <TableHead className="h-8 text-xs">Phone</TableHead>
+                <TableHead className="h-8 text-xs hidden md:table-cell">Email</TableHead>
+                <TableHead className="h-8 text-xs hidden lg:table-cell">Address</TableHead>
+                <TableHead className="h-8 text-center text-xs">Bills</TableHead>
+                <TableHead className="h-8 text-right text-xs">Purchase</TableHead>
+                {showDueColumn && <TableHead className="h-8 text-right text-xs">Due</TableHead>}
+                <TableHead className="h-8 text-xs hidden sm:table-cell">Last Sale</TableHead>
+                {showActions && <TableHead className="h-8 w-[148px] text-xs text-center"> </TableHead>}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {displayRows.length === 0 && !listBusy ? (
+                <ListEmptyRow
+                  colSpan={colSpan}
+                  message={
+                    listError
+                      ? 'Could not load customers.'
+                      : usingBalanceFilter
+                        ? balanceFilter === 'overdue'
+                          ? 'No overdue balances.'
+                          : 'No customers with credit balance.'
+                        : searchTerm.trim()
+                          ? 'No customers match search.'
+                          : can('customers.create')
+                            ? 'No customers yet. Click New to add a customer.'
+                            : 'No customers yet.'
+                  }
+                />
+              ) : (
+                displayRows.map((customer) => {
+                  const due = balancesById[customer.id];
+                  const overdue = isOverdue(agingById[customer.id], due);
+                  return (
+                    <TableRow
+                      key={customer.id}
+                      onDoubleClick={() => showCredit && openLedger(customer.id)}
+                      className={cn(
+                        'text-sm',
+                        selectedId === customer.id && 'bg-primary/10 hover:bg-primary/15'
+                      )}
+                    >
+                      <TableCell className="py-1.5 font-medium">{customer.name}</TableCell>
+                      <TableCell className="py-1.5 font-mono text-xs">{customer.phone}</TableCell>
+                      <TableCell className="py-1.5 text-muted-foreground hidden md:table-cell truncate max-w-[140px]">
+                        {customer.email || '—'}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-muted-foreground hidden lg:table-cell truncate max-w-[180px]">
+                        {customer.address || '—'}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-center tabular-nums">
+                        {customer.bills ?? 0}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                        {formatAmount(customer.spent ?? 0)}
+                      </TableCell>
+                      {showDueColumn && (
+                        <TableCell
+                          className={cn(
+                            'py-1.5 text-right font-bold tabular-nums',
+                            overdue && due != null && due > 0 && 'text-destructive',
+                            due != null && due < -0.001 &&
+                              'text-emerald-700 dark:text-emerald-400',
+                            due == null || due === 0 ? 'text-muted-foreground font-normal' : ''
+                          )}
+                        >
+                          {due != null && due !== 0 ? formatAmount(due) : '—'}
+                        </TableCell>
+                      )}
+                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell whitespace-nowrap">
+                        {customer.lastAt ? formatDate(customer.lastAt, 'short') : '—'}
+                      </TableCell>
+                      {showActions && (
+                        <TableCell className="py-1.5">
+                          <div className="flex items-center justify-end gap-0.5">
+                            {canEditRow && (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                onClick={() => loadCustomer(customer)}
+                                aria-label={`Edit ${customer.name}`}
+                                title="Edit"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            {canDeleteRow && (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7 text-destructive"
+                                onClick={() => setDeleteTarget(customer)}
+                                aria-label={`Delete ${customer.name}`}
+                                title="Delete"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            {showCredit && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2 text-xs"
+                                onClick={() => openLedger(customer.id)}
+                              >
+                                <BookOpen className="h-3.5 w-3.5 mr-1" />
+                                Account
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        </div>
+        {listTotal > 0 && (
+          <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+            <span className="text-xs text-muted-foreground">
+              Page {page + 1} of {totalPages}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listBusy || page <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Prev
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={listBusy || page >= totalPages - 1}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <HotkeyBar hint="Customers">
+        {formOpen && <Hotkey keys="F2" label="Name Focus" />}
+        {formOpen && <Hotkey keys="F8" label="Clear" />}
+        {formOpen && <Hotkey keys="F9" label="Save / Update" />}
+        {showCredit && <Hotkey keys="Dbl-click" label="Open account" />}
+      </HotkeyBar>
+
+      <Dialog
+        open={formOpen}
+        onOpenChange={(open) => {
+          if (!open) closeFormDialog();
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSave();
+            }}
+          >
+          <DialogHeader>
+            <DialogTitle className="text-base">
+              {selectedId ? `Edit ${selected?.name || 'customer'}` : 'New customer'}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-2.5 pt-2 pb-2">
+            <Field label="Customer Name *" className="sm:col-span-2">
               <Input
                 ref={nameRef}
                 value={form.name}
@@ -807,7 +1204,7 @@ export default function Customers() {
                 }
               />
             </Field>
-            <Field label="Address" className="col-span-2 md:col-span-2">
+            <Field label="Address">
               <Input
                 value={form.address}
                 onChange={(e) => setField('address', e.target.value)}
@@ -817,7 +1214,7 @@ export default function Customers() {
                 disabled={formDisabled}
               />
             </Field>
-            <Field label="Notes" className="col-span-2 md:col-span-4">
+            <Field label="Notes" className="sm:col-span-2">
               <Input
                 value={form.notes}
                 onChange={(e) => setField('notes', e.target.value)}
@@ -827,300 +1224,48 @@ export default function Customers() {
               />
             </Field>
           </div>
-        </SectionPanel>
-      )}
-
-      {/* Summary + search */}
-      <div className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div className="rounded border bg-muted/30 px-3 py-2">
-          <p className="text-[10px] uppercase text-muted-foreground">Customers</p>
-          <p className="text-lg font-bold tabular-nums">{summary.total}</p>
-        </div>
-        <div className="rounded border bg-muted/30 px-3 py-2">
-          <p className="text-[10px] uppercase text-muted-foreground">With Sales</p>
-          <p className="text-lg font-bold tabular-nums">{summary.withSales}</p>
-        </div>
-        <div className="rounded border bg-muted/30 px-3 py-2 col-span-2">
-          <p className="text-[10px] uppercase text-muted-foreground">Total Purchase (filtered)</p>
-          <p className="text-lg font-bold tabular-nums text-primary">{formatMoney(summary.totalSpent)}</p>
-        </div>
-      </div>
-
-      <div className="shrink-0 flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={searchTerm}
-            onChange={(e) => {
-              setSearchTerm(e.target.value);
-              setPage(0);
-            }}
-            placeholder="Search name, phone, email, address..."
-            className="h-9 pl-9"
-          />
-        </div>
-        {showCredit && (
-          <div className="flex items-center gap-1 rounded-md border bg-card p-0.5">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'withBalance', label: 'With balance' },
-                { id: 'overdue', label: 'Overdue' },
-              ] as const
-            ).map((chip) => (
-              <Button
-                key={chip.id}
-                type="button"
-                size="sm"
-                variant={balanceFilter === chip.id ? 'secondary' : 'ghost'}
-                className="h-8 px-2.5 text-xs"
-                onClick={() => {
-                  setBalanceFilter(chip.id);
-                  setPage(0);
-                }}
-              >
-                {chip.label}
-              </Button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {listError && !usingBalanceFilter && (
-        <ListErrorBanner message={listError} onRetry={() => void loadPage(page, searchTerm)} />
-      )}
-
-      {/* Dense list */}
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        {!usingBalanceFilter && listLoading && <ListLoadingOverlay />}
-        <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
-          <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-            Customer List
-          </span>
-          <span className="text-xs text-muted-foreground">
-            {usingBalanceFilter ? (
-              <>
-                <b className="text-foreground">{filteredCreditList.length}</b> with filter
-              </>
-            ) : total === 0 ? (
-              '0'
-            ) : (
-              <>
-                {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
-                <b className="text-foreground">{total}</b>
-              </>
-            )}
-          </span>
-        </div>
-        <div className="app-h-scroll min-h-0 flex-1">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="h-8 text-xs">Customer Name</TableHead>
-                <TableHead className="h-8 text-xs">Phone</TableHead>
-                <TableHead className="h-8 text-xs hidden md:table-cell">Email</TableHead>
-                <TableHead className="h-8 text-xs hidden lg:table-cell">Address</TableHead>
-                <TableHead className="h-8 text-center text-xs">Bills</TableHead>
-                <TableHead className="h-8 text-right text-xs">Purchase</TableHead>
-                {showDueColumn && <TableHead className="h-8 text-right text-xs">Due</TableHead>}
-                <TableHead className="h-8 text-xs hidden sm:table-cell">Last Sale</TableHead>
-                {showCredit && <TableHead className="h-8 w-[88px] text-xs text-center">Account</TableHead>}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {usingBalanceFilter ? (
-                filteredCreditList.length === 0 ? (
-                  <ListEmptyRow
-                    colSpan={colSpan}
-                    message={
-                      balanceFilter === 'overdue'
-                        ? 'No overdue balances.'
-                        : 'No customers with credit balance.'
-                    }
-                  />
-                ) : (
-                  filteredCreditList.map((row) => {
-                    const overdue = isOverdue(agingById[row.customerId], row.balance);
-                    return (
-                      <TableRow
-                        key={row.customerId}
-                        onClick={() => loadCustomerFromCredit(row)}
-                        onDoubleClick={() => openLedger(row.customerId)}
-                        className={cn(
-                          'cursor-pointer text-sm',
-                          selectedId === row.customerId && 'bg-primary/10 hover:bg-primary/15'
-                        )}
-                      >
-                        <TableCell className="py-1.5 font-medium">{row.customerName}</TableCell>
-                        <TableCell className="py-1.5 font-mono text-xs">{row.phone}</TableCell>
-                        <TableCell className="py-1.5 text-muted-foreground hidden md:table-cell">—</TableCell>
-                        <TableCell className="py-1.5 text-muted-foreground hidden lg:table-cell">—</TableCell>
-                        <TableCell className="py-1.5 text-center tabular-nums">—</TableCell>
-                        <TableCell className="py-1.5 text-right tabular-nums">—</TableCell>
-                        {showDueColumn && (
-                          <TableCell
-                            className={cn(
-                              'py-1.5 text-right font-bold tabular-nums',
-                              overdue && row.balance > 0 && 'text-destructive',
-                              row.balance < -0.001 && 'text-emerald-700 dark:text-emerald-400'
-                            )}
-                          >
-                            {formatMoney(row.balance)}
-                          </TableCell>
-                        )}
-                        <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
-                          {agingById[row.customerId]
-                            ? `${agingById[row.customerId].daysOutstanding}d · ${agingById[row.customerId].bucket}`
-                            : '—'}
-                        </TableCell>
-                        {showCredit && (
-                          <TableCell className="py-1.5 text-center">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 px-2 text-xs"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openLedger(row.customerId);
-                              }}
-                            >
-                              <BookOpen className="h-3.5 w-3.5 mr-1" />
-                              Account
-                            </Button>
-                          </TableCell>
-                        )}
-                      </TableRow>
-                    );
-                  })
-                )
-              ) : pageItems.length === 0 && !listLoading ? (
-                <ListEmptyRow
-                  colSpan={colSpan}
-                  message={
-                    listError
-                      ? 'Could not load customers.'
-                      : searchTerm.trim()
-                        ? 'No customers match search.'
-                        : 'No customers yet. Fill form above and press Save.'
-                  }
-                />
+          <DialogFooter className="gap-2 sm:justify-between">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={handleClear}
+              disabled={formDisabled}
+            >
+              <Eraser className="h-3.5 w-3.5 mr-1" />
+              Clear
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              className="h-8 font-bold"
+              disabled={saving || formDisabled}
+            >
+              {saving ? (
+                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
               ) : (
-                pageItems.map((customer) => {
-                  const due = balancesById[customer.id];
-                  const overdue = isOverdue(agingById[customer.id], due);
-                  return (
-                    <TableRow
-                      key={customer.id}
-                      onClick={() => loadCustomer(customer)}
-                      onDoubleClick={() => showCredit && openLedger(customer.id)}
-                      className={cn(
-                        'cursor-pointer text-sm',
-                        selectedId === customer.id && 'bg-primary/10 hover:bg-primary/15'
-                      )}
-                    >
-                      <TableCell className="py-1.5 font-medium">{customer.name}</TableCell>
-                      <TableCell className="py-1.5 font-mono text-xs">{customer.phone}</TableCell>
-                      <TableCell className="py-1.5 text-muted-foreground hidden md:table-cell truncate max-w-[140px]">
-                        {customer.email || '—'}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-muted-foreground hidden lg:table-cell truncate max-w-[180px]">
-                        {customer.address || '—'}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-center tabular-nums">
-                        {customer.bills ?? 0}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                        {formatMoney(customer.spent ?? 0)}
-                      </TableCell>
-                      {showDueColumn && (
-                        <TableCell
-                          className={cn(
-                            'py-1.5 text-right font-bold tabular-nums',
-                            overdue && due != null && due > 0 && 'text-destructive',
-                            due != null && due < -0.001 &&
-                              'text-emerald-700 dark:text-emerald-400',
-                            due == null || due === 0 ? 'text-muted-foreground font-normal' : ''
-                          )}
-                        >
-                          {due != null && due !== 0 ? formatMoney(due) : '—'}
-                        </TableCell>
-                      )}
-                      <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell whitespace-nowrap">
-                        {customer.lastAt ? formatDate(customer.lastAt, 'short') : '—'}
-                      </TableCell>
-                      {showCredit && (
-                        <TableCell className="py-1.5 text-center">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-7 px-2 text-xs"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openLedger(customer.id);
-                            }}
-                          >
-                            <BookOpen className="h-3.5 w-3.5 mr-1" />
-                            Account
-                          </Button>
-                        </TableCell>
-                      )}
-                    </TableRow>
-                  );
-                })
+                <Save className="h-3.5 w-3.5 mr-1" />
               )}
-            </TableBody>
-          </Table>
-        </div>
-        {!usingBalanceFilter && total > 0 && (
-          <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
-            <span className="text-xs text-muted-foreground">
-              Page {page + 1} of {totalPages}
-            </span>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7"
-                disabled={listLoading || page <= 0}
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
-              >
-                <ChevronLeft className="h-4 w-4" />
-                Prev
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7"
-                disabled={listLoading || page >= totalPages - 1}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                Next
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-        )}
-      </div>
+              {selectedId ? 'Update' : 'Save'}
+            </Button>
+          </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
-      <HotkeyBar hint="Customers">
-        <Hotkey keys="F2" label="Name Focus" />
-        <Hotkey keys="F8" label="Clear" />
-        <Hotkey keys="F9" label="Save / Update" />
-        <Hotkey keys="Click" label="Load customer" />
-        {showCredit && <Hotkey keys="Dbl-click" label="Open account" />}
-      </HotkeyBar>
-
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete customer?</AlertDialogTitle>
             <AlertDialogDescription>
-              Delete <span className="font-medium text-foreground">{selected?.name}</span> (
-              {selected?.phone})? Blocked if invoices, returns, payments, quotations, or open due
+              Delete <span className="font-medium text-foreground">{deleteTarget?.name}</span> (
+              {deleteTarget?.phone})? Blocked if invoices, returns, payments, quotations, or open due
               exist — clear credit first.
             </AlertDialogDescription>
           </AlertDialogHeader>

@@ -142,7 +142,7 @@ export function SaleReturnsPanel({
   const [pageItems, setPageItems] = useState<ProductReturn[]>([]);
   const [total, setTotal] = useState(0);
   const [historySummary, setHistorySummary] = useState({ count: 0, lines: 0, refund: 0, qty: 0 });
-  const [datePreset, setDatePreset] = useState<'today' | 'week' | 'month' | 'custom'>('today');
+  const [datePreset, setDatePreset] = useState<'today' | 'yesterday' | 'week' | 'month' | 'custom'>('today');
   const [fromDate, setFromDate] = useState(() => todayKey());
   const [toDate, setToDate] = useState(() => todayKey());
   const [listLoading, setListLoading] = useState(!dialogOnly);
@@ -466,6 +466,10 @@ export function SaleReturnsPanel({
     const today = todayKey();
     const pad = (n: number) => String(n).padStart(2, '0');
     if (datePreset === 'today') return { from: today, to: today };
+    if (datePreset === 'yesterday') {
+      const day = subDaysFromKey(today, 1);
+      return { from: day, to: day };
+    }
     if (datePreset === 'week') return { from: subDaysFromKey(today, 6), to: today };
     if (datePreset === 'custom') return { from: fromDate, to: toDate };
     const { year, month } = nowParts();
@@ -1159,6 +1163,7 @@ export function SaleReturnsPanel({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="today">Today</SelectItem>
+                  <SelectItem value="yesterday">Yesterday</SelectItem>
                   <SelectItem value="week">Last 7 Days</SelectItem>
                   <SelectItem value="month">This Month</SelectItem>
                   <SelectItem value="custom">Custom Range</SelectItem>

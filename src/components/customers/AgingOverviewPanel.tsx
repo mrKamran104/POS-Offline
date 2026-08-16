@@ -55,7 +55,7 @@ export type AgingOverviewHandle = {
 /** Receivables aging list for Customer Master `?view=aging`. */
 export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewPanelProps>(
   function AgingOverviewPanel({ onSelectCustomer }, ref) {
-    const { formatMoney, formatDate, shopType } = useShopLocale();
+    const { formatAmount, formatDate, shopType } = useShopLocale();
     const { settings, logoUrl } = usePrintAssets();
     const { toast } = useToast();
     const [data, setData] = useState<AgingData | null>(null);
@@ -137,25 +137,25 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
             { label: 'Accounts', value: String(filteredRows.length) },
             {
               label: isFiltered ? 'Filtered due' : 'Outstanding',
-              value: formatMoney(filteredTotals.total),
+              value: formatAmount(filteredTotals.total),
             },
             ...BUCKET_KEYS.filter((k) => (filteredTotals.buckets[k] || 0) > 0).map((k) => ({
               label: k,
-              value: formatMoney(filteredTotals.buckets[k] || 0),
+              value: formatAmount(filteredTotals.buckets[k] || 0),
             })),
           ],
           columns: [
-            { key: 'customerName', label: 'Customer' },
-            { key: 'phone', label: 'Phone' },
-            { key: 'balance', label: 'Balance', align: 'right' },
-            { key: 'daysOutstanding', label: 'Days', align: 'right' },
-            { key: 'bucket', label: 'Bucket' },
-            { key: 'oldest', label: 'Oldest' },
+            { key: 'customerName', label: 'Customer', hug: false },
+            { key: 'phone', label: 'Phone', hug: true },
+            { key: 'balance', label: 'Balance', align: 'right', hug: true },
+            { key: 'daysOutstanding', label: 'Days', align: 'right', hug: true },
+            { key: 'bucket', label: 'Bucket', hug: true },
+            { key: 'oldest', label: 'Oldest', hug: true },
           ],
           rows: filteredRows.map((r) => ({
             customerName: r.customerName,
             phone: r.phone,
-            balance: formatMoney(r.balance),
+            balance: formatAmount(r.balance),
             daysOutstanding: r.daysOutstanding,
             bucket: r.bucket,
             oldest: r.oldestCreditAt ? formatDate(r.oldestCreditAt, 'short') : '—',
@@ -163,7 +163,7 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
           totalsRow: {
             customerName: 'Total',
             phone: '',
-            balance: formatMoney(filteredTotals.total),
+            balance: formatAmount(filteredTotals.total),
             daysOutstanding: '',
             bucket: '',
             oldest: '',
@@ -186,7 +186,7 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
       filteredRows,
       filteredTotals,
       formatDate,
-      formatMoney,
+      formatAmount,
       isFiltered,
       search,
       minBalance,
@@ -246,7 +246,7 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
               {isFiltered ? 'Visible' : 'Total'}
             </p>
             <p className="text-sm font-bold tabular-nums">
-              {formatMoney(isFiltered ? filteredTotals.total : data?.totalBalance || 0)}
+              {formatAmount(isFiltered ? filteredTotals.total : data?.totalBalance || 0)}
             </p>
           </button>
           {BUCKET_KEYS.map((k) => (
@@ -261,7 +261,7 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
             >
               <p className="text-[10px] uppercase font-bold text-muted-foreground">{k} days</p>
               <p className="text-sm font-bold tabular-nums">
-                {formatMoney(
+                {formatAmount(
                   isFiltered ? filteredTotals.buckets[k] || 0 : data?.buckets[k] || 0
                 )}
               </p>
@@ -314,7 +314,7 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
                           {r.phone}
                         </TableCell>
                         <TableCell className="py-1.5 text-right font-bold tabular-nums">
-                          {formatMoney(r.balance)}
+                          {formatAmount(r.balance)}
                         </TableCell>
                         <TableCell className="py-1.5 text-right tabular-nums">{r.daysOutstanding}</TableCell>
                         <TableCell className="py-1.5 text-xs text-muted-foreground">{r.bucket}</TableCell>

@@ -1,4 +1,4 @@
-import { normalizePhoneKey } from '../utils/phoneNormalize.js';
+import { phoneLookupVariants, PHONE_DIGITS_SQL } from '../utils/phoneNormalize.js';
 import { queryRaw } from '../utils/rawSql.js';
 
 function nowSqlText() {
@@ -110,18 +110,64 @@ export function createCustomersRepository(prisma) {
     },
 
     async invoiceStats(customerId) {
+      const map = await this.invoiceStatsForIds([customerId]);
+      return map.get(customerId) || { bills: 0, spent: 0, lastAt: undefined };
+    },
+
+    async invoiceStatsForIds(ids) {
+      const unique = [...new Set((ids || []).filter(Boolean))];
+      const map = new Map();
+      if (!unique.length) return map;
+      const ph = unique.map(() => '?').join(',');
       const rows = await queryRaw(
         prisma,
-        `SELECT COUNT(*) AS bills, COALESCE(SUM(total), 0) AS spent, MAX(created_at) AS lastAt
-         FROM invoices WHERE customer_id = ?`,
-        customerId
+        `SELECT customer_id AS customerId, COUNT(*) AS bills,
+                COALESCE(SUM(total), 0) AS spent, MAX(created_at) AS lastAt
+         FROM invoices WHERE customer_id IN (${ph})
+         GROUP BY customer_id`,
+        ...unique
       );
-      const st = rows[0] || {};
-      return {
-        bills: Number(st.bills) || 0,
-        spent: Number(st.spent) || 0,
-        lastAt: st.lastAt || undefined,
-      };
+      for (const r of rows) {
+        map.set(r.customerId, {
+          bills: Number(r.bills) || 0,
+          spent: Number(r.spent) || 0,
+          lastAt: r.lastAt || undefined,
+        });
+      }
+      return map;
+    },
+
+    async ledgerActivityIds(ids) {
+      const unique = [...new Set((ids || []).filter(Boolean))];
+      if (!unique.length) return new Set();
+      const ph = unique.map(() => '?').join(',');
+      const rows = await queryRaw(
+        prisma,
+        `SELECT customer_id AS id FROM invoices WHERE customer_id IN (${ph})
+         UNION SELECT customer_id FROM returns WHERE customer_id IN (${ph})
+         UNION SELECT customer_id FROM credit_payments WHERE customer_id IN (${ph})
+         UNION SELECT customer_id FROM held_bills WHERE customer_id IN (${ph})
+         UNION SELECT customer_id FROM quotations WHERE customer_id IN (${ph}) AND status = 'open'`,
+        ...unique,
+        ...unique,
+        ...unique,
+        ...unique,
+        ...unique
+      );
+      return new Set(rows.map((r) => r.id).filter(Boolean));
+    },
+
+    async listByIds(ids) {
+      const unique = [...new Set((ids || []).filter(Boolean))];
+      if (!unique.length) return [];
+      const ph = unique.map(() => '?').join(',');
+      const rows = await queryRaw(
+        prisma,
+        `SELECT * FROM customers WHERE id IN (${ph})`,
+        ...unique
+      );
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      return unique.map((id) => byId.get(id)).filter(Boolean);
     },
 
     create(data) {
@@ -143,12 +189,18 @@ export function createCustomersRepository(prisma) {
     },
 
     async phoneTaken(phone, excludeId = null) {
-      const key = normalizePhoneKey(phone);
-      if (!key) return false;
-      const rows = await prisma.customers.findMany({
-        select: { id: true, phone: true },
-      });
-      return rows.some((r) => r.id !== excludeId && normalizePhoneKey(r.phone) === key);
+      const variants = phoneLookupVariants(phone);
+      if (!variants.length) return false;
+      const placeholders = variants.map(() => '?').join(',');
+      const params = [...variants];
+      let sql = `SELECT id FROM customers WHERE ${PHONE_DIGITS_SQL} IN (${placeholders})`;
+      if (excludeId) {
+        sql += ' AND id != ?';
+        params.push(excludeId);
+      }
+      sql += ' LIMIT 1';
+      const rows = await queryRaw(prisma, sql, ...params);
+      return rows.length > 0;
     },
 
     async hasLedgerActivity(customerId) {

@@ -1,9 +1,11 @@
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { DeveloperFooter } from '@/components/DeveloperFooter';
 import { PageShell, PageScroll } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { DEVELOPER, PAYILO_LOGO, SOFTWARE_FEATURES, SOFTWARE_HIGHLIGHTS } from '@/lib/aboutMeta';
 import { useEditionBrand } from '@/hooks/useEditionBrand';
+import { useAppInfo } from '@/hooks/useAppInfo';
 import { getEditionBrand } from '@/lib/branding';
 import {
   ShoppingCart,
@@ -41,8 +43,10 @@ function Panel({
 
 export default function About() {
   const { edition } = useEditionBrand();
+  const { info } = useAppInfo();
   const brand = getEditionBrand(edition);
   const logoSrc = PAYILO_LOGO;
+  const version = info?.appVersion || import.meta.env.VITE_APP_VERSION || '1.0.0';
 
   return (
     <div className="relative min-h-0 flex-1 flex flex-col pb-14">
@@ -65,9 +69,14 @@ export default function About() {
                   />
                 </div>
                 <div className="min-w-0 flex-1 text-center sm:text-left">
-                  <p className="text-xl font-black tracking-tight text-foreground sm:text-2xl">
-                    {brand.name}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                    <p className="text-xl font-black tracking-tight text-foreground sm:text-2xl">
+                      {brand.name}
+                    </p>
+                    <Badge className="h-5 px-1.5 py-0 text-[10px] font-semibold tabular-nums">
+                      v{version}
+                    </Badge>
+                  </div>
                   <p className="mt-1 text-sm font-medium text-primary">{brand.aboutTagline}</p>
                   <p className="mt-2.5 max-w-2xl text-[12px] leading-relaxed text-muted-foreground">
                     {brand.aboutBlurb}

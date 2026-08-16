@@ -5,6 +5,7 @@ async function getExpenses(params?: {
   to?: string;
   category?: string;
   method?: string;
+  q?: string;
   limit?: number;
   offset?: number;
   paged?: boolean;
@@ -14,6 +15,7 @@ async function getExpenses(params?: {
   if (params?.to) q.set('to', params.to);
   if (params?.category) q.set('category', params.category);
   if (params?.method) q.set('method', params.method);
+  if (params?.q) q.set('q', params.q);
   if (params?.limit != null) q.set('limit', String(params.limit));
   if (params?.offset != null) q.set('offset', String(params.offset));
   if (params?.paged) q.set('paged', '1');
@@ -29,6 +31,7 @@ export const expensesApi = {
     to?: string;
     category?: string;
     method?: string;
+    q?: string;
     limit?: number;
     offset?: number;
   }): Promise<{

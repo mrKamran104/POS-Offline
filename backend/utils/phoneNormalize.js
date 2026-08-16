@@ -13,3 +13,18 @@ export function normalizePhoneKey(phone) {
   }
   return digits;
 }
+
+/** Stored / typed forms that collapse to the same normalizePhoneKey. */
+export function phoneLookupVariants(phone) {
+  const key = normalizePhoneKey(phone);
+  if (!key) return [];
+  const variants = new Set([key]);
+  if (key.startsWith('0') && key.length > 1) {
+    variants.add(`92${key.slice(1)}`);
+    variants.add(key.slice(1));
+  }
+  return [...variants];
+}
+
+/** SQLite expression: strip common punctuation so digits can be compared. */
+export const PHONE_DIGITS_SQL = `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone,''), '-', ''), ' ', ''), '+', ''), '(', ''), ')', ''), '.', ''), '/', '')`;

@@ -5,6 +5,51 @@ function nowSqlText() {
   return new Date().toISOString().slice(0, 19).replace('T', ' ');
 }
 
+function roundMoney2(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+function buildExpenseFilter({
+  from = null,
+  to = null,
+  category = null,
+  method = null,
+  q = '',
+} = {}) {
+  const where = [];
+  const params = [];
+  if (from) {
+    where.push('expense_date >= ?');
+    params.push(from);
+  }
+  if (to) {
+    where.push('expense_date <= ?');
+    params.push(to);
+  }
+  if (category && category !== 'all') {
+    where.push('lower(category) = ?');
+    params.push(String(category).toLowerCase());
+  }
+  if (method && method !== 'all') {
+    where.push("lower(COALESCE(method, 'cash')) = ?");
+    params.push(String(method).toLowerCase());
+  }
+  const needle = String(q || '').trim().toLowerCase();
+  if (needle) {
+    where.push(`(
+      lower(COALESCE(expense_number, '')) LIKE ? OR
+      lower(COALESCE(description, '')) LIKE ? OR
+      lower(COALESCE(notes, '')) LIKE ?
+    )`);
+    const like = `%${needle}%`;
+    params.push(like, like, like);
+  }
+  return {
+    whereSql: where.length ? `WHERE ${where.join(' AND ')}` : '',
+    params,
+  };
+}
+
 function buildQuotationFilter({
   q = '',
   startSql = null,
@@ -47,31 +92,73 @@ function buildQuotationFilter({
 export function createCommercialRepository(prisma) {
   return {
     // ---------- Expenses ----------
-    async listExpenses({ from = null, to = null, category = null, method = null } = {}) {
-      const where = [];
-      const params = [];
-      if (from) {
-        where.push(`expense_date >= ?`);
-        params.push(from);
-      }
-      if (to) {
-        where.push(`expense_date <= ?`);
-        params.push(to);
-      }
-      if (category && category !== 'all') {
-        where.push(`lower(category) = ?`);
-        params.push(category);
-      }
-      if (method && method !== 'all') {
-        where.push(`lower(COALESCE(method, 'cash')) = ?`);
-        params.push(method);
-      }
-      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    async listExpenses({
+      from = null,
+      to = null,
+      category = null,
+      method = null,
+      q = '',
+      limit = 500,
+      offset = 0,
+    } = {}) {
+      const { whereSql, params } = buildExpenseFilter({ from, to, category, method, q });
+      const cap = Math.min(500, Math.max(1, Number(limit) || 500));
+      const skip = Math.max(0, Number(offset) || 0);
       return queryRaw(
         prisma,
-        `SELECT * FROM expenses ${whereSql} ORDER BY expense_date DESC, created_at DESC`,
-        ...params
+        `SELECT * FROM expenses ${whereSql}
+         ORDER BY expense_date DESC, created_at DESC
+         LIMIT ? OFFSET ?`,
+        ...params,
+        cap,
+        skip
       );
+    },
+
+    async expenseTotals({
+      from = null,
+      to = null,
+      category = null,
+      method = null,
+      q = '',
+    } = {}) {
+      const { whereSql, params } = buildExpenseFilter({ from, to, category, method, q });
+      const [aggRows, catRows] = await Promise.all([
+        queryRaw(
+          prisma,
+          `SELECT COUNT(*) AS c,
+                  COALESCE(SUM(amount), 0) AS total,
+                  COALESCE(SUM(CASE WHEN lower(COALESCE(method, 'cash')) = 'cash' THEN amount ELSE 0 END), 0) AS cash_total,
+                  COALESCE(SUM(CASE WHEN lower(COALESCE(method, 'cash')) = 'card' THEN amount ELSE 0 END), 0) AS card_total,
+                  COALESCE(SUM(CASE WHEN lower(COALESCE(method, 'cash')) = 'bank' THEN amount ELSE 0 END), 0) AS bank_total
+           FROM expenses ${whereSql}`,
+          ...params
+        ),
+        queryRaw(
+          prisma,
+          `SELECT COALESCE(category, 'misc') AS category, COALESCE(SUM(amount), 0) AS amount
+           FROM expenses ${whereSql}
+           GROUP BY COALESCE(category, 'misc')
+           ORDER BY amount DESC`,
+          ...params
+        ),
+      ]);
+      const a = aggRows[0] || {};
+      const cashTotal = roundMoney2(a.cash_total);
+      const cardTotal = roundMoney2(a.card_total);
+      const bankTotal = roundMoney2(a.bank_total);
+      return {
+        count: Number(a.c) || 0,
+        total: roundMoney2(a.total),
+        cashTotal,
+        cardTotal,
+        bankTotal,
+        byMethod: { cash: cashTotal, card: cardTotal, bank: bankTotal, other: 0 },
+        byCategory: catRows.map((r) => ({
+          category: r.category || 'misc',
+          amount: roundMoney2(r.amount),
+        })),
+      };
     },
 
     getExpense(id) {

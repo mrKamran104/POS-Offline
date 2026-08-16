@@ -64,6 +64,9 @@ type PayableLedger = {
   supplierId: string;
   supplierName: string;
   phone: string;
+  company?: string;
+  email?: string;
+  address?: string;
   balance: number;
   entries: LedgerEntry[];
 };
@@ -81,7 +84,7 @@ function SupplierPayablesContent({
   const [searchParams] = useSearchParams();
   const { can, isAdmin } = usePermissions();
   const { ensureLoaded } = usePOS();
-  const { formatMoney, formatDate, dateKey, timezone, shopType } = useShopLocale();
+  const { formatAmount, formatDate, dateKey, timezone, shopType } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
@@ -198,7 +201,7 @@ function SupplierPayablesContent({
     if (amount > ledger.balance + 0.001) {
       toast({
         title: 'Amount exceeds balance',
-        description: `Due is ${formatMoney(ledger.balance)}`,
+        description: `Due is ${formatAmount(ledger.balance)}`,
         variant: 'destructive',
       });
       return;
@@ -255,7 +258,7 @@ function SupplierPayablesContent({
     paying,
     dayClosed,
     toast,
-    formatMoney,
+    formatAmount,
     loadBalances,
     loadLedger,
     ensureLoaded,
@@ -326,30 +329,38 @@ function SupplierPayablesContent({
         simpleA4ToJsreport({
         title: 'Payable Statement',
         ...reportShopChrome(settings, shopType, logoUrl),
-        subtitle: ledger.supplierName,
+        subtitle: [
+          ledger.supplierName,
+          ledger.phone,
+          ledger.company,
+          ledger.address,
+          ledger.email,
+        ]
+          .map((v) => String(v || '').trim())
+          .filter(Boolean)
+          .join(' · '),
         kpis: [
-          { label: 'Balance', value: formatMoney(ledger.balance) },
+          { label: 'Balance', value: formatAmount(ledger.balance) },
           { label: 'Entries', value: String(ledger.entries.length) },
         ],
         fileId: ledger.supplierName,
         timezone,
         columns: [
-          { key: 'date', label: 'Date' },
-          { key: 'ref', label: 'Ref' },
+          { key: 'date', label: 'Date', hug: true },
+          { key: 'ref', label: 'Ref', hug: true },
           { key: 'particulars', label: 'Particulars' },
-          { key: 'debit', label: 'Debit', align: 'right' },
-          { key: 'credit', label: 'Credit', align: 'right' },
-          { key: 'balance', label: 'Balance', align: 'right' },
+          { key: 'debit', label: 'Debit', align: 'right', hug: true },
+          { key: 'credit', label: 'Credit', align: 'right', hug: true },
+          { key: 'balance', label: 'Balance', align: 'right', hug: true },
         ],
         rows: ledger.entries.map((e) => ({
           date: formatDate(e.createdAt, 'short'),
           ref: e.ref,
           particulars: e.description,
-          debit: e.debit > 0 ? formatMoney(e.debit) : '—',
-          credit: e.credit > 0 ? formatMoney(e.credit) : '—',
-          balance: formatMoney(e.balance),
+          debit: e.debit > 0 ? formatAmount(e.debit) : '—',
+          credit: e.credit > 0 ? formatAmount(e.credit) : '—',
+          balance: formatAmount(e.balance),
         })),
-        footerNote: ledger.phone ? `Phone ${ledger.phone}` : undefined,
       })
       );
       setPreviewHtml(html);
@@ -383,11 +394,11 @@ function SupplierPayablesContent({
           actions={
             <>
               <Badge variant="secondary" className="h-8 px-3 font-semibold tabular-nums">
-                Payable {formatMoney(totalOutstanding)}
+                Payable {formatAmount(totalOutstanding)}
               </Badge>
               {totalOverdue > 0 && (
                 <Badge variant="destructive" className="h-8 px-3 font-semibold tabular-nums">
-                  Overdue {formatMoney(totalOverdue)}
+                  Overdue {formatAmount(totalOverdue)}
                 </Badge>
               )}
               <Button
@@ -481,14 +492,14 @@ function SupplierPayablesContent({
                         <TableCell className="py-1.5 text-right tabular-nums text-xs hidden sm:table-cell">
                           {(row.overdue || 0) > 0 ? (
                             <span className="text-destructive font-semibold">
-                              {formatMoney(row.overdue || 0)}
+                              {formatAmount(row.overdue || 0)}
                             </span>
                           ) : (
                             '—'
                           )}
                         </TableCell>
                         <TableCell className="py-1.5 text-right font-bold tabular-nums">
-                          {formatMoney(row.balance)}
+                          {formatAmount(row.balance)}
                         </TableCell>
                       </TableRow>
                     ))
@@ -507,7 +518,7 @@ function SupplierPayablesContent({
               icon={Banknote}
               headerRight={
                 <Badge variant="outline" className="normal-case font-semibold tabular-nums">
-                  Due {formatMoney(ledger.balance)}
+                  Due {formatAmount(ledger.balance)}
                 </Badge>
               }
               bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-2"
@@ -569,7 +580,7 @@ function SupplierPayablesContent({
                     className="h-7 text-xs"
                     onClick={() => setPayAmount((Math.round(ledger.balance * 100) / 100).toFixed(2))}
                   >
-                    Fill full balance ({formatMoney(ledger.balance)})
+                    Fill full balance ({formatAmount(ledger.balance)})
                   </Button>
                 </div>
             </SectionPanel>
@@ -578,7 +589,7 @@ function SupplierPayablesContent({
               <p className="font-semibold">{ledger.supplierName}</p>
               <p className="text-xs text-muted-foreground">
                 {ledger.balance < -0.001
-                  ? `Supplier credit ${formatMoney(Math.abs(ledger.balance))} (returns/payments above dues)`
+                  ? `Supplier credit ${formatAmount(Math.abs(ledger.balance))} (returns/payments above dues)`
                   : 'Settled — no outstanding payable'}
               </p>
             </div>
@@ -638,13 +649,13 @@ function SupplierPayablesContent({
                           {e.description}
                         </TableCell>
                         <TableCell className="py-1.5 text-right tabular-nums">
-                          {e.debit > 0 ? formatMoney(e.debit) : '—'}
+                          {e.debit > 0 ? formatAmount(e.debit) : '—'}
                         </TableCell>
                         <TableCell className="py-1.5 text-right tabular-nums text-emerald-700 dark:text-emerald-400">
-                          {e.credit > 0 ? formatMoney(e.credit) : '—'}
+                          {e.credit > 0 ? formatAmount(e.credit) : '—'}
                         </TableCell>
                         <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                          {formatMoney(e.balance)}
+                          {formatAmount(e.balance)}
                         </TableCell>
                         <TableCell className="py-1.5">
                           {e.type === 'payment' && e.paymentId && can('payables.deletePayment') && (

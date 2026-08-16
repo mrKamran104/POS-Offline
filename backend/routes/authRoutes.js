@@ -660,7 +660,9 @@ app.put('/api/auth/password/:userId', attachUser, requireSelfOrAdmin('userId'), 
       action: 'update',
       entity: 'user',
       entityId: userId,
-      summary: `Password changed for ${user.email}`,
+      summary: isSelfChange
+        ? `Password changed for ${user.email}`
+        : `Password reset for ${user.email}`,
       meta: { email: user.email, fullName: user.full_name },
     });
     res.json({ message: 'Password updated successfully' });

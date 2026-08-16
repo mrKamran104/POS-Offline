@@ -17,7 +17,11 @@ export const suppliersApi = {
     q?: string;
     limit?: number;
     offset?: number;
-  }): Promise<{ items: unknown[]; total: number }> {
+  }): Promise<{
+    items: unknown[];
+    total: number;
+    summary?: { total: number; withPurchases: number; totalPurchases: number; totalDue: number };
+  }> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     qs.set('limit', String(params?.limit ?? 50));
@@ -30,7 +34,12 @@ export const suppliersApi = {
     return {
       items: data?.items ?? [],
       total: Number(data?.total) || 0,
+      summary: data?.summary,
     };
+  },
+
+  async getSupplier(id: string) {
+    return fetchAPI(`/suppliers/${id}`);
   },
 
   async createSupplier(supplier: {

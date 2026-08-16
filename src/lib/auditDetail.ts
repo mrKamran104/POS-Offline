@@ -131,6 +131,53 @@ const AUDIT_FIELD_LABELS: Record<string, string> = {
 export type AuditChange = { field: string; from?: unknown; to?: unknown };
 export type AuditFact = { key: string; label: string; value: string };
 
+export const AUDIT_ENTITY_LABELS: Record<string, string> = {
+  invoice: 'Invoice',
+  return: 'Sale return',
+  purchase: 'Purchase',
+  purchase_return: 'Purchase return',
+  purchase_order: 'Purchase order',
+  product: 'Product',
+  customer: 'Customer',
+  supplier: 'Supplier',
+  expense: 'Expense',
+  stock_adjustment: 'Stock adjustment',
+  stock_adjustment_bulk: 'Bulk stock adjustment',
+  credit_payment: 'Credit payment',
+  supplier_payment: 'Supplier payment',
+  quotation: 'Quotation',
+  day_close: 'Day close',
+  price_list: 'Price list',
+  invoice_settings: 'Invoice settings',
+  about_settings: 'Shop settings',
+  user: 'User',
+  session: 'Session',
+  auth: 'Auth',
+};
+
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  create: 'Create',
+  update: 'Update',
+  delete: 'Delete',
+  login: 'Login',
+  override: 'Override',
+  import: 'Import',
+  'auth.confirm_cashier': 'Bill confirm',
+  'auth.confirm_cashier_fail': 'Bill confirm fail',
+  'auth.manager_pin_lock': 'Manager PIN lock',
+  'auth.manager_pin_fail': 'Manager PIN fail',
+};
+
+export function auditEntityLabel(entity: string): string {
+  if (!entity) return '—';
+  return AUDIT_ENTITY_LABELS[entity] || humanizeKey(entity);
+}
+
+export function auditActionLabel(action: string): string {
+  if (!action) return '—';
+  return AUDIT_ACTION_LABELS[action] || humanizeKey(action);
+}
+
 export function humanizeKey(key: string): string {
   if (AUDIT_FIELD_LABELS[key]) return AUDIT_FIELD_LABELS[key];
   if (key.includes('.')) {

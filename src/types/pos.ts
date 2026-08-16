@@ -314,6 +314,8 @@ export interface CreditBalanceRow {
   customerId: string;
   customerName: string;
   phone: string;
+  email?: string;
+  address?: string;
   openingBalance?: number;
   creditSales: number;
   creditReturns: number;
@@ -337,6 +339,8 @@ export interface CreditLedger {
   customerId: string;
   customerName: string;
   phone: string;
+  email?: string;
+  address?: string;
   balance: number;
   entries: CreditLedgerEntry[];
 }

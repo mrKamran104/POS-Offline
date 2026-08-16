@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { api } from '@/lib/api';
@@ -11,6 +11,16 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import {
   CASHIER_DEFAULT_PERMISSIONS,
@@ -20,10 +30,12 @@ import {
   type PageId,
   type UserPermissions,
 } from '@/lib/permissions';
-import { Plus, Trash2, Loader2, Shield, User, KeyRound, RotateCcw } from 'lucide-react';
+import { Plus, Trash2, Loader2, Shield, User, KeyRound, RotateCcw, RefreshCw, Lock } from 'lucide-react';
 import { z } from 'zod';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
+import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/list';
+import { useShopLocale } from '@/hooks/useShopLocale';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 
@@ -77,11 +89,20 @@ function Field({
   );
 }
 
+function sameIds(a: string[], b: string[]) {
+  if (a.length !== b.length) return false;
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.every((id, i) => id === right[i]);
+}
+
 export default function Users() {
   const { isAdmin, user: currentUser } = useAuth();
+  const { formatDate } = useShopLocale();
   const { toast } = useToast();
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -99,28 +120,39 @@ export default function Users() {
   const [accessUser, setAccessUser] = useState<AppUser | null>(null);
   const [draftPages, setDraftPages] = useState<PageId[]>([]);
   const [draftActions, setDraftActions] = useState<ActionId[]>([]);
+  const [savedPages, setSavedPages] = useState<PageId[]>([]);
+  const [savedActions, setSavedActions] = useState<ActionId[]>([]);
   const [savingAccess, setSavingAccess] = useState(false);
+  const [discardAccessOpen, setDiscardAccessOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<AppUser | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [passwordUser, setPasswordUser] = useState<AppUser | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
 
   const MAX_USERS = 5;
   const MAX_CASHIERS = 4;
   const cashierCount = users.filter((u) => u.role === 'cashier').length;
   const canAddCashier = users.length < MAX_USERS && cashierCount < MAX_CASHIERS;
 
+  const requestIdRef = useRef(0);
+
   const fetchUsers = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     try {
-      const data = await api.getUsers();
-      setUsers(data);
+      const data = (await api.getUsers()) as AppUser[];
+      if (requestIdRef.current !== requestId) return;
+      setListError('');
+      setUsers(Array.isArray(data) ? data : []);
     } catch (error) {
-      console.error('Error fetching users:', error);
-      toast({
-        variant: 'destructive',
-        title: 'Failed to load accounts',
-        description: getErrorMessage(error),
-      });
+      if (requestIdRef.current !== requestId) return;
+      setListError(getErrorMessage(error, 'Failed to load accounts'));
+    } finally {
+      if (requestIdRef.current === requestId) setLoading(false);
     }
-    setLoading(false);
-  }, [toast]);
+  }, []);
 
   useEffect(() => {
     if (isAdmin) {
@@ -158,6 +190,11 @@ export default function Users() {
     return <Navigate to="/pos" replace />;
   }
 
+  const accessDirty = Boolean(
+    accessUser &&
+      (!sameIds(draftPages, savedPages) || !sameIds(draftActions, savedActions))
+  );
+
   const resetForm = () => {
     setEmail('');
     setPassword('');
@@ -166,17 +203,37 @@ export default function Users() {
     setBillPin('');
   };
 
+  const openAddCashier = (open: boolean) => {
+    setDialogOpen(open);
+    if (open) {
+      resetForm();
+      setUserCode(nextUserCode);
+    } else {
+      resetForm();
+    }
+  };
+
   const openAccessEditor = (user: AppUser) => {
     const resolved = resolvePermissions('cashier', user.permissions);
     setAccessUser(user);
     setDraftPages([...resolved.pages]);
     setDraftActions([...resolved.actions]);
+    setSavedPages([...resolved.pages]);
+    setSavedActions([...resolved.actions]);
+    setDiscardAccessOpen(false);
   };
 
-  const closeAccessEditor = () => {
+  const closeAccessEditor = (force = false) => {
+    if (!force && accessDirty) {
+      setDiscardAccessOpen(true);
+      return;
+    }
+    setDiscardAccessOpen(false);
     setAccessUser(null);
     setDraftPages([]);
     setDraftActions([]);
+    setSavedPages([]);
+    setSavedActions([]);
   };
 
   const togglePage = (page: PageId, enabled: boolean) => {
@@ -218,8 +275,8 @@ export default function Users() {
         title: 'Access updated',
         description: `${accessUser.fullName || accessUser.email} must sign in again for new access.`,
       });
-      closeAccessEditor();
-      fetchUsers();
+      closeAccessEditor(true);
+      void fetchUsers();
     } catch (error) {
       toast({
         variant: 'destructive',
@@ -321,30 +378,75 @@ export default function Users() {
     }
   };
 
-  const handleDeleteUser = async (userId: string, userName: string) => {
-    if (userId === currentUser?.id) {
+  const handleDeleteUser = async () => {
+    if (!deleteTarget) return;
+    if (deleteTarget.id === currentUser?.id) {
       toast({
         variant: 'destructive',
         title: 'Cannot Delete',
         description: 'You cannot delete your own account.',
       });
+      setDeleteTarget(null);
       return;
     }
 
+    setDeleting(true);
     try {
-      await api.deleteUser(userId);
+      await api.deleteUser(deleteTarget.id);
       toast({
         title: 'User Deleted',
-        description: `${userName} has been removed.`,
+        description: `${deleteTarget.fullName || deleteTarget.email} has been removed.`,
       });
-      fetchUsers();
+      setDeleteTarget(null);
+      await fetchUsers();
     } catch (error: unknown) {
-      const message = getErrorMessage(error, 'Failed to delete user');
       toast({
         variant: 'destructive',
         title: 'Delete Failed',
-        description: message,
+        description: getErrorMessage(error, 'Failed to delete user'),
       });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordUser) return;
+    if (newPassword.length < 6) {
+      toast({
+        variant: 'destructive',
+        title: 'Invalid password',
+        description: 'Password must be at least 6 characters.',
+      });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast({
+        variant: 'destructive',
+        title: 'Passwords do not match',
+        description: 'Re-enter the same password in both fields.',
+      });
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      await api.resetUserPassword(passwordUser.id, newPassword);
+      toast({
+        title: 'Password reset',
+        description: `${passwordUser.fullName || passwordUser.email} must sign in again.`,
+      });
+      setPasswordUser(null);
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (error: unknown) {
+      toast({
+        variant: 'destructive',
+        title: 'Failed to reset password',
+        description: getErrorMessage(error),
+      });
+    } finally {
+      setSavingPassword(false);
     }
   };
 
@@ -355,13 +457,15 @@ export default function Users() {
         icon={Shield}
         subtitle="Assign short User ID (1, 2, 3…) + Bill PIN for shared-counter sales"
         actions={
-          canAddCashier ? (
+          <>
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void fetchUsers()}>
+              <RefreshCw className="h-3.5 w-3.5 mr-1" />
+              Refresh
+            </Button>
+            {canAddCashier ? (
             <Dialog
               open={dialogOpen}
-              onOpenChange={(open) => {
-                setDialogOpen(open);
-                if (open && !userCode) setUserCode(nextUserCode);
-              }}
+              onOpenChange={openAddCashier}
             >
               <DialogTrigger asChild>
                 <Button size="sm" className="h-8">
@@ -449,7 +553,8 @@ export default function Users() {
                 ? `Cashier limit (${MAX_CASHIERS})`
                 : `Account limit (${MAX_USERS})`}
             </Badge>
-          )
+          )}
+          </>
         }
       />
 
@@ -475,6 +580,8 @@ export default function Users() {
         </div>
       </div>
 
+      {listError ? <ListErrorBanner message={listError} onRetry={() => void fetchUsers()} /> : null}
+
       <div className="flex min-h-0 flex-1 flex-col rounded-md border bg-card overflow-hidden">
         <div className="flex items-center justify-between border-b bg-muted/50 px-3 py-1.5">
           <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
@@ -485,13 +592,9 @@ export default function Users() {
           </span>
         </div>
 
-        {loading ? (
-          <div className="flex flex-1 items-center justify-center py-12">
-            <Loader2 className="w-6 h-6 animate-spin text-primary" />
-          </div>
-        ) : (
-          <div className="app-h-scroll min-h-0 flex-1">
-            <Table>
+        <div className="app-h-scroll relative min-h-0 flex-1">
+          {loading && <ListLoadingOverlay />}
+          <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="h-8 text-xs">Name</TableHead>
@@ -505,7 +608,10 @@ export default function Users() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {users.map((user) => {
+                {!users.length && !loading ? (
+                  <ListEmptyRow colSpan={8} message="No users found. Complete admin setup on the login page." />
+                ) : (
+                users.map((user) => {
                   const summaryRow = accessSummary.find((s) => s.id === user.id);
                   return (
                     <TableRow key={user.id} className="text-sm">
@@ -539,7 +645,7 @@ export default function Users() {
                         {summaryRow?.count}
                       </TableCell>
                       <TableCell className="py-2 text-xs tabular-nums">
-                        {new Date(user.createdAt).toLocaleDateString()}
+                        {formatDate(user.createdAt, 'date')}
                       </TableCell>
                       <TableCell className="py-2 text-right">
                         <div className="flex justify-end gap-1">
@@ -562,6 +668,19 @@ export default function Users() {
                                 size="sm"
                                 variant="outline"
                                 className="h-7 text-xs"
+                                onClick={() => {
+                                  setPasswordUser(user);
+                                  setNewPassword('');
+                                  setConfirmPassword('');
+                                }}
+                              >
+                                <Lock className="w-3.5 h-3.5 mr-1" />
+                                Password
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 text-xs"
                                 onClick={() => openAccessEditor(user)}
                               >
                                 Access
@@ -570,7 +689,8 @@ export default function Users() {
                                 variant="ghost"
                                 size="icon"
                                 className="h-7 w-7"
-                                onClick={() => handleDeleteUser(user.id, user.fullName || user.email)}
+                                onClick={() => setDeleteTarget(user)}
+                                aria-label="Delete"
                               >
                                 <Trash2 className="w-3.5 h-3.5 text-destructive" />
                               </Button>
@@ -585,21 +705,19 @@ export default function Users() {
                       </TableCell>
                     </TableRow>
                   );
-                })}
-                {users.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={8} className="text-center text-muted-foreground py-10 text-sm">
-                      No users found. Complete admin setup on the login page.
-                    </TableCell>
-                  </TableRow>
+                })
                 )}
               </TableBody>
             </Table>
-          </div>
-        )}
+        </div>
       </div>
 
-      <Sheet open={!!accessUser} onOpenChange={(open) => !open && closeAccessEditor()}>
+      <Sheet
+        open={!!accessUser}
+        onOpenChange={(open) => {
+          if (!open) closeAccessEditor();
+        }}
+      >
         <SheetContent className="w-full sm:max-w-lg overflow-y-auto p-0">
           <div className="border-b border-primary/15 bg-primary/[0.06] px-4 py-3">
             <SheetHeader className="text-left space-y-1">
@@ -733,6 +851,104 @@ export default function Users() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <Dialog
+        open={!!passwordUser}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPasswordUser(null);
+            setNewPassword('');
+            setConfirmPassword('');
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-base">
+              Reset password — {passwordUser?.fullName || passwordUser?.email}
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleResetPassword} className="space-y-3">
+            <Field label="New login password">
+              <PasswordInput
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="h-9"
+                autoComplete="new-password"
+                placeholder="At least 6 characters"
+                required
+              />
+            </Field>
+            <Field label="Confirm password">
+              <PasswordInput
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="h-9"
+                autoComplete="new-password"
+                required
+              />
+            </Field>
+            <p className="text-[11px] text-muted-foreground">
+              Their other sessions will be signed out.
+            </p>
+            <Button
+              type="submit"
+              className="w-full h-9"
+              disabled={savingPassword || newPassword.length < 6 || newPassword !== confirmPassword}
+            >
+              {savingPassword ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Saving…
+                </>
+              ) : (
+                'Reset password'
+              )}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && !deleting && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete cashier?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Delete <strong>{deleteTarget?.fullName || deleteTarget?.email}</strong>
+              {deleteTarget?.userCode ? ` (User ID ${deleteTarget.userCode})` : ''}? They will not
+              be able to sign in.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                void handleDeleteUser();
+              }}
+              disabled={deleting}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {deleting ? 'Deleting…' : 'Delete'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={discardAccessOpen} onOpenChange={setDiscardAccessOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard access changes?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Unsaved page and action toggles will be lost.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={() => closeAccessEditor(true)}>Discard</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </PageShell>
   );
 }

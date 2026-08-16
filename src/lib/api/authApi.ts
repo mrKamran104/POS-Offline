@@ -98,6 +98,13 @@ export const authApi = {
     });
   },
 
+  async resetUserPassword(userId: string, newPassword: string) {
+    return fetchAPI(`/auth/password/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ newPassword }),
+    });
+  },
+
   // Users
   async getUsers() {
     return fetchAPI('/users');

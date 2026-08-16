@@ -72,7 +72,7 @@ function mapColumns(columns: SimpleReportColumn[]): JsreportColumn[] {
     key: c.key,
     label: c.label,
     align: c.align,
-    ...(c.hug ? { hug: true } : {}),
+    ...(c.hug === true ? { hug: true } : c.hug === false ? { hug: false } : {}),
     ...(c.emphasis ? { emphasis: c.emphasis } : {}),
   }));
 }

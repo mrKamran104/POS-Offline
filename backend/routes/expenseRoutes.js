@@ -76,56 +76,35 @@ export function registerExpenseRoutes(app, {
       const to = String(req.query.to || '').trim() || null;
       const category = String(req.query.category || '').trim().toLowerCase() || null;
       const method = String(req.query.method || '').trim().toLowerCase() || null;
+      const q = String(req.query.q || '').trim();
       const limitRaw = parseInt(String(req.query.limit || ''), 10);
       const offsetRaw = parseInt(String(req.query.offset || ''), 10);
-      const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
+      const EXPENSE_MAX_LIMIT = 500;
+      const limit = Number.isFinite(limitRaw)
+        ? Math.min(EXPENSE_MAX_LIMIT, Math.max(1, limitRaw))
+        : 0;
       const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
       const paged = limit > 0 || String(req.query.paged || '') === '1';
+      const filter = { from, to, category, method, q };
+      const pageLimit = paged ? limit || 50 : EXPENSE_MAX_LIMIT;
 
-      const allRows = await commercialRepository.listExpenses({
-        from,
-        to,
-        category,
-        method,
-      });
-      const mappedAll = allRows.map(mapExpense);
-      const byMethod = { cash: 0, card: 0, bank: 0, other: 0 };
-      const byCategory = {};
-      let totalAmt = 0;
-      for (const r of mappedAll) {
-        const amt = Number(r.amount) || 0;
-        totalAmt += amt;
-        const m = String(r.method || 'cash').toLowerCase();
-        if (m === 'cash' || m === 'card' || m === 'bank') byMethod[m] += amt;
-        else byMethod.other += amt;
-        const cat = r.category || 'misc';
-        byCategory[cat] = (byCategory[cat] || 0) + amt;
-      }
-      const totals = {
-        count: mappedAll.length,
-        total: roundMoney2(totalAmt),
-        cashTotal: roundMoney2(byMethod.cash),
-        cardTotal: roundMoney2(byMethod.card),
-        bankTotal: roundMoney2(byMethod.bank),
-        byMethod,
-        byCategory: Object.entries(byCategory)
-          .map(([category, amount]) => ({ category, amount: roundMoney2(amount) }))
-          .sort((a, b) => b.amount - a.amount),
-      };
-
-      if (!paged) {
-        return res.json({ from, to, rows: mappedAll, totals });
-      }
-
-      const pageLimit = limit || 50;
-      const pageRows = mappedAll.slice(offset, offset + pageLimit);
+      const [pageRows, totals] = await Promise.all([
+        commercialRepository.listExpenses({
+          ...filter,
+          limit: pageLimit,
+          offset: paged ? offset : 0,
+        }),
+        commercialRepository.expenseTotals(filter),
+      ]);
+      const mapped = pageRows.map(mapExpense);
       res.json({
         from,
         to,
-        rows: pageRows,
-        total: mappedAll.length,
+        rows: mapped,
+        count: mapped.length,
+        total: totals.count,
         limit: pageLimit,
-        offset,
+        offset: paged ? offset : 0,
         totals,
       });
     } catch (error) {

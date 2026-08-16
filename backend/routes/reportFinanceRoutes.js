@@ -139,22 +139,25 @@ export function registerReportFinanceRoutes(app, {
       const entity = req.query.entity || null;
       const action = req.query.action || null;
       const userId = req.query.userId || null;
+      const userName = String(req.query.userName || '').trim() || null;
       const q = String(req.query.q || '')
         .trim()
         .toLowerCase();
-      const limit = Math.max(1, Number(req.query.limit) || 500);
+      const AUDIT_MAX_LIMIT = 500;
+      const limit = Math.min(AUDIT_MAX_LIMIT, Math.max(1, Number(req.query.limit) || 500));
       const offset = Math.max(0, Number(req.query.offset) || 0);
       const tz = reportTz(req);
       const canSeeMeta =
         req.user?.role === 'admin' || canPerformAction(req.perms, 'view.profit');
 
       const { startSql, endSql } = shopRangeUtcSql(from, to, tz);
-      const { rows, total } = await reportingRepository.listAudit({
+      const { rows, total, users } = await reportingRepository.listAudit({
         startSql,
         endSql,
         entity,
         action,
         userId,
+        userName,
         q,
         limit,
         offset,
@@ -258,6 +261,7 @@ export function registerReportFinanceRoutes(app, {
         rows: mappedRows,
         count: mappedRows.length,
         total,
+        users: users || [],
         limit,
         offset,
       });

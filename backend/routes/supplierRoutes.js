@@ -44,40 +44,86 @@ export function registerSupplierRoutes(app, {
       const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
       const paged = limit > 0 || String(req.query.paged || '') === '1';
       const withStats = paged || String(req.query.stats || '') === '1';
+      const STATS_CAP = 500;
 
-      const purchaseAgg = await suppliersRepository.purchaseAggBySupplier();
-      const aggMap = new Map(purchaseAgg.map((r) => [r.sid, r]));
-
-      const mapWithStats = async (s) => {
-        const st = aggMap.get(s.id);
-        return mapSupplier(s, {
-          due: await supplierPayables.supplierPayableBalance(s.id),
-          bills: Number(st?.bills) || 0,
-          purchaseAmount: Number(st?.amount) || 0,
-          lastPurchaseAt: st?.lastAt || undefined,
-          openingLocked: await supplierPayables.supplierHasLedgerActivity(s.id),
+      async function mapSuppliersBatched(rows, includeStats) {
+        const ids = rows.map((s) => s.id);
+        const [aggRows, dueMap, lockedSet] = await Promise.all([
+          includeStats
+            ? suppliersRepository.purchaseAggForIds(ids)
+            : Promise.resolve([]),
+          includeStats
+            ? supplierPayables.payableBalancesForIds(rows)
+            : Promise.resolve(new Map()),
+          suppliersRepository.ledgerActivityIds(ids),
+        ]);
+        const aggMap = new Map(aggRows.map((r) => [r.sid, r]));
+        return rows.map((s) => {
+          const st = aggMap.get(s.id);
+          return mapSupplier(s, {
+            openingLocked: lockedSet.has(s.id),
+            ...(includeStats
+              ? {
+                  due: dueMap.get(s.id) ?? 0,
+                  bills: Number(st?.bills) || 0,
+                  purchaseAmount: Number(st?.amount) || 0,
+                  lastPurchaseAt: st?.lastAt || undefined,
+                }
+              : {}),
+          });
         });
-      };
+      }
 
       if (!paged) {
         const rows = await suppliersRepository.list({ q });
-        return res.json(await Promise.all(rows.map(mapWithStats)));
+        return res.json(rows.map((s) => mapSupplier(s)));
       }
 
-      const pageLimit = limit || 100;
+      const pageLimit = Math.min(STATS_CAP, limit || 100);
       const [total, rows] = await Promise.all([
         suppliersRepository.count({ q }),
         suppliersRepository.list({ q, limit: pageLimit, offset }),
       ]);
       const items = withStats
-        ? await Promise.all(rows.map(mapWithStats))
+        ? await mapSuppliersBatched(rows, true)
         : rows.map((s) => mapSupplier(s));
+
+      let summary = { total, withPurchases: 0, totalPurchases: 0, totalDue: 0 };
+      if (withStats) {
+        summary = await suppliersRepository.summaryWithPurchases({ q });
+        if (!summary.total) summary.total = total;
+        const dueRows = await suppliersRepository.list({ q });
+        const dueMap = await supplierPayables.payableBalancesForIds(dueRows);
+        let totalDue = 0;
+        for (const s of dueRows) totalDue += dueMap.get(s.id) || 0;
+        summary.totalDue = Math.round(totalDue * 100) / 100;
+      }
+
       res.json({
         items,
         total,
         limit: pageLimit,
         offset,
+        summary,
       });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/suppliers/:id', attachUser, async (req, res) => {
+    try {
+      if (!canReadSuppliers(req.perms)) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      const row = await suppliersRepository.getById(req.params.id);
+      if (!row) return res.status(404).json({ error: 'Supplier not found' });
+      res.json(
+        mapSupplier(row, {
+          openingLocked: await supplierPayables.supplierHasLedgerActivity(row.id),
+          due: await supplierPayables.supplierPayableBalance(row.id),
+        })
+      );
     } catch (error) {
       res.status(500).json({ error: error.message });
     }

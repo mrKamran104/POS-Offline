@@ -21,6 +21,47 @@ function rangeWhere(startSql, endSql, alias = '') {
   };
 }
 
+function auditWhere({
+  startSql = null,
+  endSql = null,
+  entity = null,
+  action = null,
+  userId = null,
+  userName = null,
+  q = '',
+} = {}) {
+  const { clauses, params } = rangeWhere(startSql, endSql);
+  if (entity) {
+    clauses.push('entity = ?');
+    params.push(entity);
+  }
+  if (action) {
+    clauses.push('action = ?');
+    params.push(action);
+  }
+  if (userId) {
+    clauses.push('user_id = ?');
+    params.push(userId);
+  }
+  if (userName) {
+    clauses.push("TRIM(COALESCE(user_name, '')) = ?");
+    params.push(userName);
+  }
+  if (q) {
+    clauses.push(`(
+      lower(COALESCE(summary, '')) LIKE ? OR
+      lower(COALESCE(user_name, '')) LIKE ? OR
+      lower(COALESCE(entity_id, '')) LIKE ?
+    )`);
+    const like = `%${String(q).toLowerCase()}%`;
+    params.push(like, like, like);
+  }
+  return {
+    whereSql: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '',
+    params,
+  };
+}
+
 /** Prisma-backed read models used by financial and audit reports. */
 export function createReportingRepository(prisma) {
   async function listSaleReturns({ startSql = null, endSql = null } = {}) {
@@ -126,47 +167,38 @@ export function createReportingRepository(prisma) {
       entity = null,
       action = null,
       userId = null,
+      userName = null,
       q = '',
       limit = 500,
       offset = 0,
     } = {}) {
-      const { clauses, params } = rangeWhere(startSql, endSql);
-      if (entity) {
-        clauses.push('entity = ?');
-        params.push(entity);
-      }
-      if (action) {
-        clauses.push('action = ?');
-        params.push(action);
-      }
-      if (userId) {
-        clauses.push('user_id = ?');
-        params.push(userId);
-      }
-      if (q) {
-        clauses.push(`(
-          lower(COALESCE(summary, '')) LIKE ? OR
-          lower(COALESCE(user_name, '')) LIKE ? OR
-          lower(COALESCE(entity_id, '')) LIKE ?
-        )`);
-        const like = `%${q.toLowerCase()}%`;
-        params.push(like, like, like);
-      }
-      const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-      const countRows = await queryRaw(
-        prisma,
-        `SELECT COUNT(*) AS c FROM audit_log ${whereSql}`,
-        ...params
-      );
-      const rows = await queryRaw(
-        prisma,
-        `SELECT * FROM audit_log ${whereSql}
-         ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-        ...params,
-        limit,
-        offset
-      );
-      return { rows, total: Number(countRows[0]?.c) || 0 };
+      const filters = { startSql, endSql, entity, action, q };
+      const { whereSql, params } = auditWhere({ ...filters, userId, userName });
+      const { whereSql: usersWhereSql, params: usersParams } = auditWhere(filters);
+      const usersSql = usersWhereSql
+        ? `${usersWhereSql} AND TRIM(COALESCE(user_name, '')) != ''`
+        : `WHERE TRIM(COALESCE(user_name, '')) != ''`;
+      const [countRows, rows, userRows] = await Promise.all([
+        queryRaw(prisma, `SELECT COUNT(*) AS c FROM audit_log ${whereSql}`, ...params),
+        queryRaw(
+          prisma,
+          `SELECT * FROM audit_log ${whereSql}
+           ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+          ...params,
+          limit,
+          offset
+        ),
+        queryRaw(
+          prisma,
+          `SELECT DISTINCT TRIM(user_name) AS user_name FROM audit_log ${usersSql} ORDER BY user_name ASC`,
+          ...usersParams
+        ),
+      ]);
+      return {
+        rows,
+        total: Number(countRows[0]?.c) || 0,
+        users: userRows.map((r) => String(r.user_name || '').trim()).filter(Boolean),
+      };
     },
 
     async lowStockCandidates() {

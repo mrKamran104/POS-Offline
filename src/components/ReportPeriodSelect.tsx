@@ -52,7 +52,6 @@ export function ReportPeriodSelect({
             <SelectItem value="week">Last 7 Days</SelectItem>
             <SelectItem value="month">This Month</SelectItem>
             <SelectItem value="lastMonth">Last Month</SelectItem>
-            <SelectItem value="year">This Year</SelectItem>
             <SelectItem value="custom">Custom Range</SelectItem>
           </SelectContent>
         </Select>

@@ -105,6 +105,37 @@ export function createSupplierPayablesService(suppliersRepository) {
     return Math.round((opening + unpaid - returns - unallocated) * 100) / 100;
   }
 
+  async function payableBalancesForIds(supplierRows) {
+    const rows = supplierRows || [];
+    const ids = rows.map((s) => s.id).filter(Boolean);
+    const map = new Map();
+    if (!ids.length) return map;
+    const [unpaidRows, returnRows, payRows] = await Promise.all([
+      suppliersRepository.unpaidBySupplierIds(ids),
+      suppliersRepository.returnsSumBySupplierIds(ids),
+      suppliersRepository.listPaymentAmountRowsForIds(ids),
+    ]);
+    const unpaidMap = new Map(unpaidRows.map((r) => [r.sid, Number(r.t) || 0]));
+    const returnsMap = new Map(returnRows.map((r) => [r.sid, Number(r.t) || 0]));
+    const unallocMap = new Map();
+    for (const row of payRows) {
+      const amt = Number(row.amount) || 0;
+      const allocated = parsePaymentAllocations(row.allocations).reduce(
+        (s, a) => s + (Number(a.amount) || 0),
+        0
+      );
+      unallocMap.set(row.sid, (unallocMap.get(row.sid) || 0) + Math.max(0, amt - allocated));
+    }
+    for (const s of rows) {
+      const opening = Number(s.opening_balance) || 0;
+      const unpaid = unpaidMap.get(s.id) || 0;
+      const returns = Math.round((returnsMap.get(s.id) || 0) * 100) / 100;
+      const unallocated = Math.round((unallocMap.get(s.id) || 0) * 100) / 100;
+      map.set(s.id, Math.round((opening + unpaid - returns - unallocated) * 100) / 100);
+    }
+    return map;
+  }
+
   async function setPurchasePaid(purchaseId, newPaid, total, returnCredit = 0) {
     const t = Number(total) || 0;
     const ret = Math.max(0, Number(returnCredit) || 0);
@@ -222,6 +253,7 @@ export function createSupplierPayablesService(suppliersRepository) {
 
   return {
     supplierPayableBalance,
+    payableBalancesForIds,
     supplierReturnCredit,
     unallocatedSupplierPayments,
     allocateSupplierPaymentToPurchases,

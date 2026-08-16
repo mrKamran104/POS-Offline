@@ -13,6 +13,23 @@ export const dayCloseApi = {
     return fetchAPI('/day-closes');
   },
 
+  async getDayClosesPage(params?: { limit?: number; offset?: number }): Promise<{
+    items: unknown[];
+    total: number;
+  }> {
+    const qs = new URLSearchParams();
+    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('offset', String(params?.offset ?? 0));
+    const data = await fetchAPI(`/day-closes?${qs.toString()}`);
+    if (Array.isArray(data)) {
+      return { items: data, total: data.length };
+    }
+    return {
+      items: data?.items ?? [],
+      total: Number(data?.total) || 0,
+    };
+  },
+
   async getDayCloseStatus(date: string) {
     return fetchAPI(`/day-closes/${date}`);
   },

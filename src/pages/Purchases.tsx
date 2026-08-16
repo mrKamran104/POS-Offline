@@ -93,7 +93,7 @@ import { reportShopChrome } from '@/lib/reportColumns';
 
 const HISTORY_PAGE_SIZE = 50;
 
-type DateRange = 'today' | 'week' | 'month' | 'custom';
+type DateRange = 'today' | 'yesterday' | 'week' | 'month' | 'custom';
 
 type Line = PurchaseItem & {
   key: string;
@@ -390,6 +390,11 @@ export default function Purchases() {
 
     if (historyPeriod === 'today') {
       return { from: today, to: today };
+    }
+
+    if (historyPeriod === 'yesterday') {
+      const day = subDaysFromKey(today, 1);
+      return { from: day, to: day };
     }
 
     if (historyPeriod === 'week') {
@@ -1240,6 +1245,7 @@ export default function Purchases() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="today">Today</SelectItem>
+                  <SelectItem value="yesterday">Yesterday</SelectItem>
                   <SelectItem value="week">Last 7 Days</SelectItem>
                   <SelectItem value="month">This Month</SelectItem>
                   <SelectItem value="custom">Custom Range</SelectItem>

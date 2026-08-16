@@ -31,6 +31,8 @@ import {
   Unlock,
   Banknote,
   Eye,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
@@ -74,6 +76,25 @@ function CashField({
   );
 }
 
+function DrawerValue({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'h-9 flex items-center rounded-md border bg-muted/40 px-3 text-sm font-semibold tabular-nums',
+        className
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
 function Stat({
   label,
   value,
@@ -98,17 +119,60 @@ function Stat({
   );
 }
 
+function varianceMeta(diff: number | null, formatAmount: (n: number) => string) {
+  if (diff == null) {
+    return { title: 'Variance', signed: '—', history: '—', tone: 'neutral' as const };
+  }
+  if (Math.abs(diff) < 0.005) {
+    return { title: 'Balanced', signed: formatAmount(0), history: 'Balanced', tone: 'ok' as const };
+  }
+  if (diff > 0) {
+    return {
+      title: 'Over',
+      signed: `+${formatAmount(diff)}`,
+      history: `Over ${formatAmount(diff)}`,
+      tone: 'over' as const,
+    };
+  }
+  return {
+    title: 'Short',
+    signed: formatAmount(diff),
+    history: `Short ${formatAmount(Math.abs(diff))}`,
+    tone: 'short' as const,
+  };
+}
+
+function cashStr(n: number) {
+  const v = Number(n);
+  return Number.isFinite(v) ? v.toFixed(2) : '0.00';
+}
+
+/** Calendar key `2026-08-15` → `15-Aug-2026`. */
+function formatDayKey(key: string | undefined) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || '').slice(0, 10));
+  if (!m) return key || '—';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const month = months[Number(m[2]) - 1];
+  return month ? `${m[3]}-${month}-${m[1]}` : key || '—';
+}
+
+const PAGE_SIZE = 50;
+
 export default function DayClosePage() {
   const { can, canViewProfit } = usePermissions();
-  const { formatMoney, formatDate, timezone, todayKey, enableDayClose, currency, enableCustomers, enablePurchases, enableSuppliers, shopType } = useShopLocale();
+  const { formatAmount, formatDate, timezone, todayKey, enableDayClose, enableCustomers, enablePurchases, enableSuppliers, shopType } = useShopLocale();
   const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
 
   const [date, setDate] = useState(todayKey());
-  const [summary, setSummary] = useState<(DayCloseSummary & { closed?: DayClose | null }) | null>(
-    null
-  );
+  const [summary, setSummary] = useState<
+    (DayCloseSummary & { closed?: DayClose | null; previousClosingCash?: number }) | null
+  >(null);
   const [history, setHistory] = useState<DayClose[]>([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [historyPage, setHistoryPage] = useState(0);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const historyReqRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [openingCash, setOpeningCash] = useState('0');
   const [closingCash, setClosingCash] = useState('');
@@ -116,34 +180,26 @@ export default function DayClosePage() {
   const [confirmClose, setConfirmClose] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
-  const [previewTitle, setPreviewTitle] = useState('Daily Sheet');
+  const [previewTitle, setPreviewTitle] = useState('Day Close');
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const [reopenTarget, setReopenTarget] = useState<DayClose | null>(null);
 
-  const load = useCallback(
+  const loadSummary = useCallback(
     async (resetForm = false) => {
       setLoading(true);
       try {
-        const [sum, closes] = await Promise.all([
-          api.getDayCloseSummary(date, timezone),
-          api.getDayCloses(),
-        ]);
+        const sum = await api.getDayCloseSummary(date, timezone);
         setSummary(sum);
-        setHistory(closes);
         if (sum?.closed) {
-          setOpeningCash(String(sum.closed.openingCash ?? 0));
-          setClosingCash(String(sum.closed.closingCash ?? 0));
+          setOpeningCash(cashStr(sum.closed.openingCash ?? 0));
+          setClosingCash(cashStr(sum.closed.closingCash ?? 0));
           setNotes(sum.closed.notes || '');
         } else if (resetForm) {
-          // Carry prior day's counted closing into today's opening
-          const prev = (closes as DayClose[])
-            .filter((c) => c.businessDate < date)
-            .sort((a, b) => (a.businessDate < b.businessDate ? 1 : -1))[0];
-          const open = prev ? Number(prev.closingCash) || 0 : 0;
+          const open = Number(sum?.previousClosingCash) || 0;
           const est = Number(sum?.estimatedCash) || 0;
-          setOpeningCash(String(open));
-          setClosingCash(String(Math.max(0, open + est)));
+          setOpeningCash(cashStr(open));
+          setClosingCash(cashStr(Math.max(0, open + est)));
           setNotes('');
         }
       } catch (error: unknown) {
@@ -159,9 +215,56 @@ export default function DayClosePage() {
     [date, timezone, toast]
   );
 
+  const loadHistory = useCallback(
+    async (nextPage: number) => {
+      const reqId = ++historyReqRef.current;
+      setHistoryLoading(true);
+      try {
+        const result = await api.getDayClosesPage({
+          limit: PAGE_SIZE,
+          offset: nextPage * PAGE_SIZE,
+        });
+        if (reqId !== historyReqRef.current) return;
+        const total = Number(result.total) || 0;
+        const maxPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
+        if (nextPage > maxPage) {
+          setHistoryPage(maxPage);
+          return;
+        }
+        setHistory((result.items || []) as DayClose[]);
+        setHistoryTotal(total);
+      } catch (error: unknown) {
+        if (reqId !== historyReqRef.current) return;
+        toast({
+          title: 'Failed to load close history',
+          description: getErrorMessage(error),
+          variant: 'destructive',
+        });
+        setHistory([]);
+        setHistoryTotal(0);
+      } finally {
+        if (reqId === historyReqRef.current) setHistoryLoading(false);
+      }
+    },
+    [toast]
+  );
+
+  const load = useCallback(
+    async (resetForm = false) => {
+      await Promise.all([loadSummary(resetForm), loadHistory(historyPage)]);
+    },
+    [loadSummary, loadHistory, historyPage]
+  );
+
   useEffect(() => {
-    void load(true);
+    void loadSummary(true);
   }, [date, timezone]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    void loadHistory(historyPage);
+  }, [historyPage]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const historyPages = Math.max(1, Math.ceil(historyTotal / PAGE_SIZE) || 1);
 
   const isClosed = !!summary?.closed;
   /** Frozen sheet when closed — do not mix with live post-close activity. */
@@ -179,41 +282,99 @@ export default function DayClosePage() {
   const estimatedCash = sheet?.estimatedCash || 0;
   const expectedCash = openingNum + estimatedCash;
   const cashDifference = Number.isFinite(closingNum) ? closingNum - expectedCash : null;
+  const variance = varianceMeta(cashDifference, formatAmount);
   const liveDrift =
     isClosed && summary
       ? Math.abs((summary.estimatedCash || 0) - estimatedCash) > 0.02 ||
         Math.abs((summary.salesTotal || 0) - (sheet?.salesTotal || 0)) > 0.02
       : false;
+  const nonCashTenders =
+    (sheet?.byPayment?.card || 0) +
+    (sheet?.byPayment?.bank || 0) +
+    (sheet?.byPayment?.cheque || 0) +
+    (sheet?.byPayment?.jazzcash || 0) +
+    (sheet?.byPayment?.easypaisa || 0);
+  const nonCashHint =
+    [
+      (sheet?.byPayment?.card || 0) > 0 ? `Card ${formatAmount(sheet!.byPayment.card)}` : null,
+      (sheet?.byPayment?.bank || 0) > 0 ? `Bank ${formatAmount(sheet!.byPayment.bank)}` : null,
+      (sheet?.byPayment?.cheque || 0) > 0 ? `Cheque ${formatAmount(sheet!.byPayment.cheque)}` : null,
+      (sheet?.byPayment?.jazzcash || 0) > 0 ? `JazzCash ${formatAmount(sheet!.byPayment.jazzcash)}` : null,
+      (sheet?.byPayment?.easypaisa || 0) > 0
+        ? `EasyPaisa ${formatAmount(sheet!.byPayment.easypaisa)}`
+        : null,
+      (sheet?.mixedCount || 0) > 0 ? `${sheet!.mixedCount} mixed` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'Non-cash tenders';
 
   const openDailySheetPreview = (opts: Parameters<typeof buildDayCloseReportHtml>[0]) => {
-    setPreviewTitle(`Daily Sheet ${opts.businessDate}`);
+    setPreviewTitle(`Day Close ${formatDayKey(opts.businessDate)}`);
     setPreviewHtml(buildDayCloseReportHtml(opts));
     setPreviewOpen(true);
   };
 
+  const previewOpts = (
+    sheetData: DayCloseSummary,
+    extra: {
+      businessDate: string;
+      openingCash: number;
+      closingCash: number | null;
+      expectedCash: number;
+      cashDifference: number | null;
+      isClosed: boolean;
+      notes?: string;
+      closedBy?: string;
+    }
+  ): Parameters<typeof buildDayCloseReportHtml>[0] => ({
+    shopName: settings?.companyName || getEditionShopFallback(shopType),
+    address: settings?.address,
+    phone: settings?.phone,
+    email: settings?.email,
+    logoUrl,
+    summary: sheetData,
+    includeProfit: canViewProfit,
+    enableCustomers,
+    enablePurchases,
+    enableSuppliers,
+    ...extra,
+  });
+
   const handlePrintDailySheet = () => {
     if (!sheet) return;
-    openDailySheetPreview({
-      businessDate: date,
-      shopName: settings?.companyName || getEditionShopFallback(shopType),
-      address: settings?.address,
-      phone: settings?.phone,
-      email: settings?.email,
-      logoUrl,
-      currency,
-      summary: sheet,
-      openingCash: openingNum,
-      closingCash: Number.isFinite(closingNum) ? closingNum : null,
-      expectedCash,
-      cashDifference,
-      isClosed,
-      notes: notes.trim() || summary?.closed?.notes,
-      closedBy: summary?.closed?.closedBy,
-      includeProfit: canViewProfit,
-      enableCustomers,
-      enablePurchases,
-      enableSuppliers,
-    });
+    openDailySheetPreview(
+      previewOpts(sheet, {
+        businessDate: date,
+        openingCash: openingNum,
+        closingCash: Number.isFinite(closingNum) ? closingNum : null,
+        expectedCash,
+        cashDifference,
+        isClosed,
+        notes: notes.trim() || summary?.closed?.notes,
+        closedBy: summary?.closed?.closedBy,
+      })
+    );
+  };
+
+  const previewHistoryRow = (row: DayClose) => {
+    const snap = row.summary as DayCloseSummary;
+    if (!snap) return;
+    const openSnap = Number(row.openingCash) || 0;
+    const closeSnap = Number(row.closingCash);
+    const est = Number(snap.estimatedCash) || 0;
+    const expected = openSnap + est;
+    openDailySheetPreview(
+      previewOpts(snap, {
+        businessDate: row.businessDate,
+        openingCash: openSnap,
+        closingCash: Number.isFinite(closeSnap) ? closeSnap : null,
+        expectedCash: expected,
+        cashDifference: Number.isFinite(closeSnap) ? closeSnap - expected : null,
+        isClosed: true,
+        notes: row.notes,
+        closedBy: row.closedBy,
+      })
+    );
   };
 
   const handleClose = async (printAfter = true) => {
@@ -223,7 +384,7 @@ export default function DayClosePage() {
     setClosing(true);
     try {
       const countedRaw = closingCash.trim();
-      const countedNum = countedRaw === '' ? NaN : Number(countedRaw);
+      const countedNum = countedRaw === '' ? NaN : Math.round(Number(countedRaw) * 100) / 100;
       if (countedRaw !== '' && !Number.isFinite(countedNum)) {
         toast({
           title: 'Invalid closing cash',
@@ -233,7 +394,7 @@ export default function DayClosePage() {
         setConfirmClose(false);
         return;
       }
-      const openingNumRaw = parseFloat(openingCash) || 0;
+      const openingNumRaw = Math.round((parseFloat(openingCash) || 0) * 100) / 100;
       if (openingNumRaw < 0 || (countedRaw !== '' && countedNum < 0)) {
         toast({
           title: 'Cash cannot be negative',
@@ -251,12 +412,13 @@ export default function DayClosePage() {
         notes: notes.trim() || undefined,
       })) as DayClose;
       setNotes('');
-      await load();
+      setHistoryPage(0);
+      await Promise.all([loadSummary(), loadHistory(0)]);
       toast({
         title: 'Day closed',
         description: printAfter
-          ? `Business date ${date} · open daily sheet preview`
-          : `Business date ${date}`,
+          ? `Business date ${formatDayKey(date)} · open daily sheet preview`
+          : `Business date ${formatDayKey(date)}`,
       });
       if (printAfter && closed?.summary) {
         const snap = closed.summary as DayCloseSummary;
@@ -265,27 +427,18 @@ export default function DayClosePage() {
         const est = Number(snap.estimatedCash) || 0;
         const expected = openSnap + est;
         const diff = Number.isFinite(closeSnap) ? closeSnap - expected : null;
-        openDailySheetPreview({
-          businessDate: closed.businessDate || date,
-          shopName: settings?.companyName || getEditionShopFallback(shopType),
-          address: settings?.address,
-          phone: settings?.phone,
-          email: settings?.email,
-          logoUrl,
-          currency,
-          summary: snap,
-          openingCash: openSnap,
-          closingCash: Number.isFinite(closeSnap) ? closeSnap : null,
-          expectedCash: expected,
-          cashDifference: diff,
-          isClosed: true,
-          notes: closed.notes,
-          closedBy: closed.closedBy,
-          includeProfit: canViewProfit,
-          enableCustomers,
-          enablePurchases,
-          enableSuppliers,
-        });
+        openDailySheetPreview(
+          previewOpts(snap, {
+            businessDate: closed.businessDate || date,
+            openingCash: openSnap,
+            closingCash: Number.isFinite(closeSnap) ? closeSnap : null,
+            expectedCash: expected,
+            cashDifference: diff,
+            isClosed: true,
+            notes: closed.notes,
+            closedBy: closed.closedBy,
+          })
+        );
       }
     } catch (error: unknown) {
       toast({
@@ -305,7 +458,7 @@ export default function DayClosePage() {
     try {
       await api.reopenDayClose(reopenTarget.id);
       toast({ title: 'Day reopened' });
-      await load(true);
+      await Promise.all([loadSummary(true), loadHistory(historyPage)]);
     } catch (error: unknown) {
       toast({
         title: 'Reopen failed',
@@ -320,7 +473,7 @@ export default function DayClosePage() {
   const syncClosingFromEstimate = () => {
     const open = parseFloat(openingCash) || 0;
     const est = sheet?.estimatedCash || 0;
-    setClosingCash(String(Math.max(0, open + est)));
+    setClosingCash(cashStr(Math.max(0, open + est)));
   };
 
   const pickBusinessDate = (next: string) => {
@@ -340,7 +493,7 @@ export default function DayClosePage() {
       <PageTitleBar
         title="Day Close"
         icon={CalendarCheck}
-        subtitle="End-of-day register · Cash drawer"
+        subtitle={isClosed ? 'Closed snapshot · Cash drawer' : 'End-of-day register · Cash drawer'}
         actions={
           <>
             <Input
@@ -350,8 +503,15 @@ export default function DayClosePage() {
               onChange={(e) => pickBusinessDate(e.target.value)}
               className="h-8 w-[10.5rem]"
             />
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void load()}>
-              <RefreshCw className="h-3.5 w-3.5 mr-1" />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              disabled={loading || historyLoading}
+              onClick={() => void load()}
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5 mr-1', (loading || historyLoading) && 'animate-spin')} />
               Refresh
             </Button>
             <Button
@@ -383,6 +543,18 @@ export default function DayClosePage() {
                 Closed
               </Badge>
             )}
+            {isClosed && can('dayClose.reopen') && summary?.closed && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8"
+                onClick={() => setReopenTarget(summary.closed as DayClose)}
+              >
+                <Unlock className="h-3.5 w-3.5 mr-1" />
+                Reopen
+              </Button>
+            )}
           </>
         }
       />
@@ -392,7 +564,8 @@ export default function DayClosePage() {
           <ListLoadingOverlay />
         </div>
       ) : (
-        <>
+        <div className="relative flex min-h-0 flex-1 flex-col gap-2">
+          {loading && <ListLoadingOverlay />}
           {liveDrift && (
             <p className="text-xs text-amber-700 dark:text-amber-400 shrink-0 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-1.5">
               Showing closed snapshot. Activity after close is not included — reopen to recount.
@@ -402,37 +575,57 @@ export default function DayClosePage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 shrink-0">
             <Stat
               label="Gross sales"
-              value={formatMoney(sheet?.salesTotal || 0)}
+              value={formatAmount(sheet?.salesTotal || 0)}
               hint={`${sheet?.invoiceCount || 0} bills`}
             />
             <Stat
-              label="Discounts"
-              value={formatMoney(sheet?.discountsTotal || 0)}
-              hint="Bill discounts given (sales already net)"
-            />
-            <Stat
               label="Returns"
-              value={formatMoney(sheet?.returnsTotal || 0)}
+              value={formatAmount(sheet?.returnsTotal || 0)}
               hint={
                 (sheet?.returnsCashTotal || 0) > 0
-                  ? `${sheet?.returnsCount || 0} · cash out ${formatMoney(sheet?.returnsCashTotal || 0)}`
+                  ? `${sheet?.returnsCount || 0} · cash out ${formatAmount(sheet?.returnsCashTotal || 0)}`
                   : `${sheet?.returnsCount || 0} returns`
               }
             />
+            <Stat label="Cash sales" value={formatAmount(sheet?.byPayment?.cash || 0)} />
+            <Stat
+              label="Expenses"
+              value={formatAmount(sheet?.expensesTotal || 0)}
+              hint={`${sheet?.expensesCount || 0} entries`}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 shrink-0">
+            <Stat
+              label="Discounts"
+              value={formatAmount(sheet?.discountsTotal || 0)}
+              hint="Bill discounts given (sales already net)"
+            />
+            <Stat
+              label="Card / Bank / Wallet"
+              value={formatAmount(nonCashTenders)}
+              hint={nonCashHint}
+            />
+            {enableCustomers && (
+              <Stat
+                label="Credit sales"
+                value={formatAmount(sheet?.byPayment?.credit || 0)}
+              />
+            )}
             {enablePurchases && (
               <Stat
                 label="Purchases"
-                value={formatMoney(sheet?.purchasesTotal || 0)}
+                value={formatAmount(sheet?.purchasesTotal || 0)}
                 hint={`${sheet?.purchasesCount || 0} stock-in`}
               />
             )}
             {enableCustomers && (
               <Stat
                 label="Credit collected"
-                value={formatMoney(sheet?.creditCollected || 0)}
+                value={formatAmount(sheet?.creditCollected || 0)}
                 hint={
                   (sheet?.creditCashCollected || 0) > 0 || (sheet?.creditCollected || 0) > 0
-                    ? `${sheet?.creditPaymentsCount || 0} · cash ${formatMoney(sheet?.creditCashCollected || 0)}`
+                    ? `${sheet?.creditPaymentsCount || 0} · cash ${formatAmount(sheet?.creditCashCollected || 0)}`
                     : `${sheet?.creditPaymentsCount || 0} receipts`
                 }
               />
@@ -440,57 +633,15 @@ export default function DayClosePage() {
             {(enableSuppliers || enablePurchases) && (
               <Stat
                 label={enableSuppliers ? 'Supplier paid (cash)' : 'Purchase cash paid'}
-                value={formatMoney(
+                value={formatAmount(
                   (enableSuppliers ? sheet?.supplierCashPaid || 0 : 0) +
                     (enablePurchases ? sheet?.purchaseCashPaid || 0 : 0)
                 )}
                 hint={
                   enableSuppliers
-                    ? `${sheet?.supplierPaymentsCount || 0} SPY · bill cash ${formatMoney(sheet?.purchaseCashPaid || 0)}`
+                    ? `${sheet?.supplierPaymentsCount || 0} SPY · bill cash ${formatAmount(sheet?.purchaseCashPaid || 0)}`
                     : `${sheet?.purchasesCount || 0} bills`
                 }
-              />
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 shrink-0">
-            <Stat
-              label="Expenses"
-              value={formatMoney(sheet?.expensesTotal || 0)}
-              hint={`${sheet?.expensesCount || 0} entries`}
-              className="border-l-2 border-l-emerald-600"
-            />
-            <Stat
-              label="Cash sales"
-              value={formatMoney(sheet?.byPayment?.cash || 0)}
-            />
-            <Stat
-              label="Card / Bank / Wallet"
-              value={formatMoney(
-                (sheet?.byPayment?.card || 0) +
-                  (sheet?.byPayment?.bank || 0) +
-                  (sheet?.byPayment?.cheque || 0) +
-                  (sheet?.byPayment?.jazzcash || 0) +
-                  (sheet?.byPayment?.easypaisa || 0)
-              )}
-              hint={[
-                (sheet?.byPayment?.card || 0) > 0 ? `Card ${formatMoney(sheet!.byPayment.card)}` : null,
-                (sheet?.byPayment?.bank || 0) > 0 ? `Bank ${formatMoney(sheet!.byPayment.bank)}` : null,
-                (sheet?.byPayment?.cheque || 0) > 0 ? `Cheque ${formatMoney(sheet!.byPayment.cheque)}` : null,
-                (sheet?.byPayment?.jazzcash || 0) > 0
-                  ? `JazzCash ${formatMoney(sheet!.byPayment.jazzcash)}`
-                  : null,
-                (sheet?.byPayment?.easypaisa || 0) > 0
-                  ? `EasyPaisa ${formatMoney(sheet!.byPayment.easypaisa)}`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(' · ') || 'Non-cash tenders'}
-            />
-            {enableCustomers && (
-              <Stat
-                label="Credit sales"
-                value={formatMoney(sheet?.byPayment?.credit || 0)}
               />
             )}
           </div>
@@ -502,7 +653,7 @@ export default function DayClosePage() {
                 Cash drawer
                 {isClosed && summary?.closed && (
                   <span className="normal-case font-normal text-muted-foreground">
-                    · Closed by {summary.closed.closedBy || '—'} ·{' '}
+                    · Snapshot · {summary.closed.closedBy || '—'} ·{' '}
                     {formatDate(summary.closed.closedAt, 'short')}
                   </span>
                 )}
@@ -512,15 +663,18 @@ export default function DayClosePage() {
             bodyClassName="p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3"
           >
               <CashField label="Opening cash" tip="Cash in drawer at start of business day.">
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={isClosed ? String(summary?.closed?.openingCash ?? 0) : openingCash}
-                  onChange={(e) => setOpeningCash(e.target.value)}
-                  className="h-9"
-                  disabled={isClosed}
-                />
+                {isClosed ? (
+                  <DrawerValue>{formatAmount(summary?.closed?.openingCash ?? 0)}</DrawerValue>
+                ) : (
+                  <Input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={openingCash}
+                    onChange={(e) => setOpeningCash(e.target.value)}
+                    className="h-9 tabular-nums"
+                  />
+                )}
               </CashField>
               <CashField
                 label="Est. cash movement"
@@ -533,92 +687,96 @@ export default function DayClosePage() {
                   .filter(Boolean)
                   .join(' ')}.`}
               >
-                <Input
-                  value={formatMoney(estimatedCash)}
-                  readOnly
-                  className="h-9 bg-muted/40"
-                />
+                <DrawerValue>{formatAmount(estimatedCash)}</DrawerValue>
               </CashField>
               <CashField label="Expected in drawer" tip="Opening cash plus estimated movement.">
-                <Input
-                  value={formatMoney(expectedCash)}
-                  readOnly
-                  className="h-9 bg-muted/40 font-semibold tabular-nums"
-                />
+                <DrawerValue>{formatAmount(expectedCash)}</DrawerValue>
               </CashField>
               <CashField
                 label="Closing cash (counted)"
                 tip="Physical count in drawer. Expected fills opening + estimated movement."
               >
-                <div className="flex gap-1">
-                  <Input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={isClosed ? String(summary?.closed?.closingCash ?? 0) : closingCash}
-                    onChange={(e) => setClosingCash(e.target.value)}
-                    className="h-9 min-w-0 flex-1 tabular-nums"
-                    disabled={isClosed}
-                  />
-                  {!isClosed && (
+                {isClosed ? (
+                  <DrawerValue>{formatAmount(summary?.closed?.closingCash ?? 0)}</DrawerValue>
+                ) : (
+                  <div className="flex gap-1">
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={closingCash}
+                      onChange={(e) => setClosingCash(e.target.value)}
+                      className="h-9 min-w-0 flex-1 tabular-nums"
+                    />
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
                       className="h-9 shrink-0 px-2 text-[11px]"
                       onClick={syncClosingFromEstimate}
-                      title={`Fill ${formatMoney(expectedCash)}`}
+                      title={`Fill ${formatAmount(expectedCash)}`}
                     >
                       Expected
                     </Button>
-                  )}
-                </div>
+                  </div>
+                )}
               </CashField>
               <CashField
-                label={
-                  cashDifference == null
-                    ? 'Variance'
-                    : cashDifference === 0
-                      ? 'Balanced'
-                      : cashDifference > 0
-                        ? 'Over'
-                        : 'Short'
-                }
+                label={variance.title}
                 tip="Counted closing minus expected in drawer."
               >
-                <Input
-                  readOnly
-                  value={
-                    cashDifference == null
-                      ? '—'
-                      : `${cashDifference >= 0 ? '+' : ''}${formatMoney(cashDifference)}`
-                  }
+                <DrawerValue
                   className={cn(
-                    'h-9 font-semibold tabular-nums',
-                    cashDifference == null
-                      ? 'bg-muted/40'
-                      : cashDifference === 0
-                        ? 'bg-muted/40'
-                        : cashDifference > 0
-                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                          : 'bg-destructive/10 text-destructive'
+                    variance.tone === 'over' && 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+                    variance.tone === 'short' && 'bg-destructive/10 text-destructive'
                   )}
-                />
+                >
+                  {variance.signed}
+                </DrawerValue>
               </CashField>
-              <CashField label="Close notes" tip="Shortages, handover, or anything unusual for this close." className="col-span-2 md:col-span-3 lg:col-span-6">
-                <Input
-                  value={isClosed ? summary?.closed?.notes || '' : notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  className="h-9"
-                  placeholder="Shortages, handover…"
-                  disabled={isClosed}
-                />
-              </CashField>
+              {isClosed ? (
+                <div className="col-span-2 md:col-span-3 lg:col-span-6 text-xs text-muted-foreground">
+                  {summary?.closed?.notes ? (
+                    <p>
+                      <span className="font-semibold text-foreground">Notes · </span>
+                      {summary.closed.notes}
+                    </p>
+                  ) : (
+                    <p>No close notes</p>
+                  )}
+                </div>
+              ) : (
+                <CashField
+                  label="Close notes"
+                  tip="Shortages, handover, or anything unusual for this close."
+                  className="col-span-2 md:col-span-3 lg:col-span-6"
+                >
+                  <Input
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    className="h-9"
+                    placeholder="Shortages, handover…"
+                  />
+                </CashField>
+              )}
           </SectionPanel>
 
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-            <div className="border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground">
-              Close history · {history.length}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card relative">
+            {historyLoading && <ListLoadingOverlay />}
+            <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+              <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                Close history
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {historyTotal === 0 ? (
+                  '0'
+                ) : (
+                  <>
+                    {historyPage * PAGE_SIZE + 1}–{Math.min((historyPage + 1) * PAGE_SIZE, historyTotal)} of{' '}
+                    <b className="text-foreground">{historyTotal}</b>
+                  </>
+                )}
+              </span>
             </div>
             <div className="app-h-scroll min-h-0 flex-1">
               <Table>
@@ -630,52 +788,55 @@ export default function DayClosePage() {
                     <TableHead className="h-8 text-right text-xs hidden md:table-cell">Variance</TableHead>
                     <TableHead className="h-8 text-xs hidden md:table-cell">By</TableHead>
                     <TableHead className="h-8 text-xs">Closed at</TableHead>
-                    <TableHead className="h-8 w-10" />
+                    <TableHead className="h-8 w-[4.75rem]" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {history.length === 0 ? (
+                  {history.length === 0 && !historyLoading ? (
                     <ListEmptyRow colSpan={7} message="No days closed yet." />
                   ) : (
                     history.map((row) => {
                       const snap = row.summary as DayCloseSummary;
                       const sales = typeof snap?.salesTotal === 'number' ? snap.salesTotal : 0;
+                      const bills = typeof snap?.invoiceCount === 'number' ? snap.invoiceCount : 0;
                       const est = typeof snap?.estimatedCash === 'number' ? snap.estimatedCash : 0;
                       const expected = (row.openingCash || 0) + est;
-                      const variance = row.closingCash - expected;
-                      const varianceLabel =
-                        Math.abs(variance) < 0.005
-                          ? 'Balanced'
-                          : variance > 0
-                            ? `Over ${formatMoney(variance)}`
-                            : `Short ${formatMoney(Math.abs(variance))}`;
+                      const rowVar = varianceMeta(
+                        Number.isFinite(row.closingCash) ? row.closingCash - expected : null,
+                        formatAmount
+                      );
                       return (
                         <TableRow
                           key={row.id}
                           className={cn(
-                            'text-sm cursor-pointer',
+                            'text-sm',
                             row.businessDate === date && 'bg-primary/10'
                           )}
-                          onClick={() => setDate(row.businessDate)}
+                          title={row.notes ? `Notes: ${row.notes}` : undefined}
                         >
-                          <TableCell className="py-1.5 font-mono text-xs">{row.businessDate}</TableCell>
+                          <TableCell className="py-1.5">
+                            <div className="font-mono text-xs">{formatDayKey(row.businessDate)}</div>
+                            <div className="text-[10px] text-muted-foreground">
+                              {bills} bills{row.notes ? ' · note' : ''}
+                            </div>
+                          </TableCell>
                           <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                            {formatMoney(sales)}
+                            {formatAmount(sales)}
                           </TableCell>
                           <TableCell className="py-1.5 text-right tabular-nums hidden sm:table-cell">
-                            {formatMoney(row.closingCash)}
+                            {formatAmount(row.closingCash)}
                           </TableCell>
                           <TableCell
                             className={cn(
                               'py-1.5 text-right text-xs tabular-nums hidden md:table-cell',
-                              Math.abs(variance) < 0.005
+                              rowVar.tone === 'ok' || rowVar.tone === 'neutral'
                                 ? 'text-muted-foreground'
-                                : variance > 0
+                                : rowVar.tone === 'over'
                                   ? 'text-emerald-700 dark:text-emerald-400'
                                   : 'text-destructive'
                             )}
                           >
-                            {varianceLabel}
+                            {rowVar.history}
                           </TableCell>
                           <TableCell className="py-1.5 text-xs text-muted-foreground hidden md:table-cell">
                             {row.closedBy || '—'}
@@ -684,21 +845,36 @@ export default function DayClosePage() {
                             {formatDate(row.closedAt, 'short')}
                           </TableCell>
                           <TableCell className="py-1.5">
-                            {can('dayClose.reopen') && (
+                            <div className="flex items-center justify-end gap-0.5">
                               <Button
                                 type="button"
                                 size="icon"
                                 variant="ghost"
                                 className="h-7 w-7"
-                                title="Reopen day"
+                                title="Preview daily sheet"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setReopenTarget(row);
+                                  previewHistoryRow(row);
                                 }}
                               >
-                                <Unlock className="h-3.5 w-3.5" />
+                                <Eye className="h-3.5 w-3.5" />
                               </Button>
-                            )}
+                              {can('dayClose.reopen') && (
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-7 w-7"
+                                  title="Reopen day"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setReopenTarget(row);
+                                  }}
+                                >
+                                  <Unlock className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                            </div>
                           </TableCell>
                         </TableRow>
                       );
@@ -707,66 +883,82 @@ export default function DayClosePage() {
                 </TableBody>
               </Table>
             </div>
+            {historyTotal > 0 && (
+              <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+                <span className="text-xs text-muted-foreground">
+                  Page {historyPage + 1} of {historyPages}
+                </span>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7"
+                    disabled={historyLoading || historyPage <= 0}
+                    onClick={() => setHistoryPage((p) => Math.max(0, p - 1))}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    Prev
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7"
+                    disabled={historyLoading || historyPage >= historyPages - 1}
+                    onClick={() => setHistoryPage((p) => p + 1)}
+                  >
+                    Next
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
-        </>
+        </div>
       )}
 
       <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Close business day {date}?</AlertDialogTitle>
+            <AlertDialogTitle>Close business day {formatDayKey(date)}?</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-2 text-sm text-muted-foreground">
                 <p>
-                  Snapshot sales {formatMoney(sheet?.salesTotal || 0)} · estimated cash movement{' '}
-                  {formatMoney(estimatedCash)}.
+                  Snapshot sales {formatAmount(sheet?.salesTotal || 0)} · estimated cash movement{' '}
+                  {formatAmount(estimatedCash)}.
                 </p>
                 {!Number.isFinite(closingNum) && (
                   <p className="text-amber-700 dark:text-amber-400">
-                    Counted closing is empty — close will record expected ({formatMoney(expectedCash)})
+                    Counted closing is empty — close will record expected ({formatAmount(expectedCash)})
                     as balanced.
                   </p>
                 )}
                 <div className="rounded-md border bg-muted/40 px-3 py-2 text-foreground space-y-1">
                   <div className="flex justify-between gap-2">
                     <span>Opening</span>
-                    <span className="tabular-nums font-medium">{formatMoney(openingNum)}</span>
+                    <span className="tabular-nums font-medium">{formatAmount(openingNum)}</span>
                   </div>
                   <div className="flex justify-between gap-2">
                     <span>Expected in drawer</span>
-                    <span className="tabular-nums font-medium">{formatMoney(expectedCash)}</span>
+                    <span className="tabular-nums font-medium">{formatAmount(expectedCash)}</span>
                   </div>
                   <div className="flex justify-between gap-2">
                     <span>Counted closing</span>
                     <span className="tabular-nums font-medium">
-                      {Number.isFinite(closingNum) ? formatMoney(closingNum) : '—'}
+                      {Number.isFinite(closingNum) ? formatAmount(closingNum) : '—'}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2 border-t pt-1">
-                    <span>
-                      {cashDifference == null
-                        ? 'Variance'
-                        : cashDifference === 0
-                          ? 'Balanced'
-                          : cashDifference > 0
-                            ? 'Over'
-                            : 'Short'}
-                    </span>
+                    <span>{variance.title}</span>
                     <span
                       className={cn(
                         'tabular-nums font-semibold',
-                        cashDifference == null
-                          ? ''
-                          : cashDifference === 0
-                            ? ''
-                            : cashDifference > 0
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-destructive'
+                        variance.tone === 'over' && 'text-emerald-700 dark:text-emerald-400',
+                        variance.tone === 'short' && 'text-destructive'
                       )}
                     >
-                      {cashDifference == null
-                        ? '—'
-                        : `${cashDifference >= 0 ? '+' : ''}${formatMoney(cashDifference)}`}
+                      {variance.signed}
                     </span>
                   </div>
                 </div>
@@ -796,7 +988,7 @@ export default function DayClosePage() {
       <AlertDialog open={!!reopenTarget} onOpenChange={(o) => !o && setReopenTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Reopen {reopenTarget?.businessDate}?</AlertDialogTitle>
+            <AlertDialogTitle>Reopen {formatDayKey(reopenTarget?.businessDate)}?</AlertDialogTitle>
             <AlertDialogDescription>
               Removes the close record so the day can be closed again after corrections.
             </AlertDialogDescription>

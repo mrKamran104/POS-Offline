@@ -46,6 +46,42 @@ export function registerCustomerRoutes(app, {
       const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
       const paged = limit > 0 || String(req.query.paged || '') === '1';
       const withStats = paged || String(req.query.stats || '') === '1';
+      const STATS_CAP = 500;
+      const idList = String(req.query.ids || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, STATS_CAP);
+
+      async function mapCustomersBatched(customers, includeStats) {
+        const ids = customers.map((c) => c.id);
+        const [statsMap, lockedSet] = await Promise.all([
+          includeStats
+            ? customersRepository.invoiceStatsForIds(ids)
+            : Promise.resolve(new Map()),
+          customersRepository.ledgerActivityIds(ids),
+        ]);
+        return customers.map((c) => {
+          const st = statsMap.get(c.id) || { bills: 0, spent: 0 };
+          return mapCustomerRow(c, {
+            openingLocked: lockedSet.has(c.id),
+            ...(includeStats
+              ? { bills: st.bills, spent: st.spent, lastAt: st.lastAt }
+              : {}),
+          });
+        });
+      }
+
+      if (idList.length) {
+        const customers = await customersRepository.listByIds(idList);
+        const items = await mapCustomersBatched(customers, true);
+        return res.json({
+          items,
+          total: items.length,
+          limit: idList.length,
+          offset: 0,
+        });
+      }
 
       if (!paged) {
         // Default-capped even in the "unpaged" shape, so a caller that forgets to pass
@@ -54,27 +90,13 @@ export function registerCustomerRoutes(app, {
         return res.json(customers.map(mapCustomerRow));
       }
 
-      const pageLimit = limit || 100;
+      const pageLimit = Math.min(STATS_CAP, limit || 100);
       const [total, customers] = await Promise.all([
         customersRepository.count({ q }),
         customersRepository.list({ q, limit: pageLimit, offset }),
       ]);
 
-      const items = await Promise.all(
-        customers.map(async (c) => {
-          const row = mapCustomerRow(c, {
-            openingLocked: await customerCredit.customerHasLedgerActivity(c.id),
-          });
-          if (!withStats) return row;
-          const st = await customersRepository.invoiceStats(c.id);
-          return {
-            ...row,
-            bills: st.bills,
-            spent: st.spent,
-            lastAt: st.lastAt,
-          };
-        })
-      );
+      const items = await mapCustomersBatched(customers, withStats);
 
       let summary = { total, withSales: 0, totalSpent: 0 };
       if (withStats) {

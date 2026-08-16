@@ -1,4 +1,4 @@
-import { normalizePhoneKey } from '../utils/phoneNormalize.js';
+import { phoneLookupVariants, PHONE_DIGITS_SQL } from '../utils/phoneNormalize.js';
 import { queryRaw } from '../utils/rawSql.js';
 
 function nowSqlText() {
@@ -80,6 +80,34 @@ export function createSuppliersRepository(prisma) {
       return Number(rows[0]?.c) || 0;
     },
 
+    async summaryWithPurchases({ q = '' } = {}) {
+      const { whereSql, params } = buildSupplierSearch(q, 's');
+      const rows = await queryRaw(
+        prisma,
+        `SELECT
+           COUNT(*) AS total,
+           COALESCE(SUM(CASE WHEN pur.bills > 0 THEN 1 ELSE 0 END), 0) AS withPurchases,
+           COALESCE(SUM(pur.amount), 0) AS totalPurchases
+         FROM suppliers s
+         LEFT JOIN (
+           SELECT supplier_id,
+                  COUNT(*) AS bills,
+                  COALESCE(SUM(total), 0) AS amount
+           FROM purchases
+           WHERE supplier_id IS NOT NULL AND supplier_id != ''
+           GROUP BY supplier_id
+         ) pur ON pur.supplier_id = s.id
+         ${whereSql}`,
+        ...params
+      );
+      const agg = rows[0] || {};
+      return {
+        total: Number(agg.total) || 0,
+        withPurchases: Number(agg.withPurchases) || 0,
+        totalPurchases: Number(agg.totalPurchases) || 0,
+      };
+    },
+
     create(data) {
       return prisma.suppliers.create({ data });
     },
@@ -99,12 +127,89 @@ export function createSuppliersRepository(prisma) {
     },
 
     async phoneTaken(phone, excludeId = null) {
-      const key = normalizePhoneKey(phone);
-      if (!key) return false;
-      const rows = await prisma.suppliers.findMany({
-        select: { id: true, phone: true },
-      });
-      return rows.some((r) => r.id !== excludeId && normalizePhoneKey(r.phone) === key);
+      const variants = phoneLookupVariants(phone);
+      if (!variants.length) return false;
+      const placeholders = variants.map(() => '?').join(',');
+      const params = [...variants];
+      let sql = `SELECT id FROM suppliers WHERE ${PHONE_DIGITS_SQL} IN (${placeholders})`;
+      if (excludeId) {
+        sql += ' AND id != ?';
+        params.push(excludeId);
+      }
+      sql += ' LIMIT 1';
+      const rows = await queryRaw(prisma, sql, ...params);
+      return rows.length > 0;
+    },
+
+    async ledgerActivityIds(ids) {
+      const unique = [...new Set((ids || []).filter(Boolean))];
+      if (!unique.length) return new Set();
+      const ph = unique.map(() => '?').join(',');
+      const rows = await queryRaw(
+        prisma,
+        `SELECT supplier_id AS id FROM purchases WHERE supplier_id IN (${ph})
+         UNION SELECT supplier_id FROM purchase_returns WHERE supplier_id IN (${ph})
+         UNION SELECT supplier_id FROM supplier_payments WHERE supplier_id IN (${ph})`,
+        ...unique,
+        ...unique,
+        ...unique
+      );
+      return new Set(rows.map((r) => r.id).filter(Boolean));
+    },
+
+    async unpaidBySupplierIds(ids) {
+      const unique = [...new Set((ids || []).filter(Boolean))];
+      if (!unique.length) return [];
+      const ph = unique.map(() => '?').join(',');
+      return queryRaw(
+        prisma,
+        `SELECT supplier_id AS sid, COALESCE(SUM(total - COALESCE(paid_amount, 0)), 0) AS t
+         FROM purchases WHERE supplier_id IN (${ph})
+         GROUP BY supplier_id`,
+        ...unique
+      );
+    },
+
+    async returnsSumBySupplierIds(ids) {
+      const unique = [...new Set((ids || []).filter(Boolean))];
+      if (!unique.length) return [];
+      const ph = unique.map(() => '?').join(',');
+      return queryRaw(
+        prisma,
+        `SELECT supplier_id AS sid, COALESCE(SUM(total), 0) AS t
+         FROM purchase_returns WHERE supplier_id IN (${ph})
+         GROUP BY supplier_id`,
+        ...unique
+      );
+    },
+
+    async listPaymentAmountRowsForIds(ids) {
+      const unique = [...new Set((ids || []).filter(Boolean))];
+      if (!unique.length) return [];
+      const ph = unique.map(() => '?').join(',');
+      return queryRaw(
+        prisma,
+        `SELECT supplier_id AS sid, amount, allocations
+         FROM supplier_payments WHERE supplier_id IN (${ph})`,
+        ...unique
+      );
+    },
+
+    async purchaseAggForIds(ids) {
+      const unique = [...new Set((ids || []).filter(Boolean))];
+      if (!unique.length) return [];
+      const ph = unique.map(() => '?').join(',');
+      return queryRaw(
+        prisma,
+        `SELECT supplier_id as sid,
+                COUNT(*) as bills,
+                COALESCE(SUM(total), 0) as amount,
+                MAX(created_at) as lastAt
+         FROM purchases
+         WHERE supplier_id IN (${ph})
+         GROUP BY supplier_id`,
+        ...unique
+      );
     },
 
     async findByNameInsensitive(name, excludeId = null) {

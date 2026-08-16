@@ -54,6 +54,44 @@ describe('API expenses', () => {
     expect(items.some((e) => e.id === expenseId)).toBe(true);
   });
 
+  it('pages and searches expenses', async () => {
+    const created = await t
+      .request()
+      .post('/api/expenses')
+      .set(authHeaders(token))
+      .send({
+        category: 'rent',
+        description: 'Shop rent July',
+        amount: 2000,
+        method: 'bank',
+      });
+    expect(created.status).toBe(201);
+
+    const paged = await t
+      .request()
+      .get('/api/expenses?paged=1&limit=1&offset=0')
+      .set(authHeaders(token));
+    expect(paged.status).toBe(200);
+    expect(paged.body.rows.length).toBe(1);
+    expect(Number(paged.body.total)).toBeGreaterThanOrEqual(1);
+    expect(paged.body.totals?.count).toBe(paged.body.total);
+
+    const found = await t
+      .request()
+      .get('/api/expenses?q=shop%20rent&paged=1&limit=50&offset=0')
+      .set(authHeaders(token));
+    expect(found.status).toBe(200);
+    expect(found.body.rows.some((e) => e.id === created.body.id)).toBe(true);
+
+    const missed = await t
+      .request()
+      .get('/api/expenses?q=zzz-no-match&paged=1&limit=50&offset=0')
+      .set(authHeaders(token));
+    expect(missed.status).toBe(200);
+    expect(missed.body.rows.length).toBe(0);
+    expect(Number(missed.body.total)).toBe(0);
+  });
+
   it('deletes an expense', async () => {
     const res = await t
       .request()

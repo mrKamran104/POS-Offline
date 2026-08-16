@@ -193,13 +193,15 @@ export function registerDayCloseRoutes(app, {
           ? req.query.date
           : toDateKeyInTz(new Date(), timeZone);
 
-      const [summary, closed] = await Promise.all([
+      const [summary, closed, prev] = await Promise.all([
         buildDaySummary(businessDate, timeZone),
         salesRepository.getDayCloseByBusinessDate(businessDate),
+        salesRepository.getPreviousDayClose(businessDate),
       ]);
       res.json({
         ...summary,
         closed: closed ? mapDayClose(closed) : null,
+        previousClosingCash: prev ? Number(prev.closing_cash) || 0 : 0,
       });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -208,8 +210,29 @@ export function registerDayCloseRoutes(app, {
 
   app.get('/api/day-closes', attachUser, requirePage('dayClose'), async (req, res) => {
     try {
-      const rows = await salesRepository.listDayCloses();
-      res.json(rows.map(mapDayClose));
+      const limitRaw = parseInt(String(req.query.limit || ''), 10);
+      const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+      const limit = Number.isFinite(limitRaw) ? Math.min(200, Math.max(1, limitRaw)) : 0;
+      const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+      const paged = limit > 0 || String(req.query.paged || '') === '1';
+
+      if (!paged) {
+        const UNPAGED_CAP = 500;
+        const rows = await salesRepository.listDayCloses({ limit: UNPAGED_CAP, offset: 0 });
+        return res.json(rows.map(mapDayClose));
+      }
+
+      const pageLimit = limit || 50;
+      const [rows, total] = await Promise.all([
+        salesRepository.listDayCloses({ limit: pageLimit, offset }),
+        salesRepository.countDayCloses(),
+      ]);
+      res.json({
+        items: rows.map(mapDayClose),
+        total: Number(total) || 0,
+        limit: pageLimit,
+        offset,
+      });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }

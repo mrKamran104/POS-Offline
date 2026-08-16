@@ -86,6 +86,16 @@ describe('API day close', () => {
     const list = await t.request().get('/api/day-closes').set(authHeaders(token));
     expect(list.status).toBe(200);
     expect(list.body.length).toBeGreaterThanOrEqual(1);
+
+    const paged = await t
+      .request()
+      .get('/api/day-closes')
+      .query({ limit: 50, offset: 0 })
+      .set(authHeaders(token));
+    expect(paged.status).toBe(200);
+    expect(Array.isArray(paged.body.items)).toBe(true);
+    expect(paged.body.total).toBeGreaterThanOrEqual(1);
+
     const id = list.body[0].id;
 
     const reopened = await t

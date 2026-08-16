@@ -4,7 +4,6 @@ export type ReportPeriodPreset =
   | 'week'
   | 'month'
   | 'lastMonth'
-  | 'year'
   | 'custom';
 
 export type ReportPeriodRange = {
@@ -80,16 +79,6 @@ export function resolveReportPeriodRange(
     return withPrior(
       { from: lastMonthStart, to: lastMonthEnd },
       { prevFrom, prevTo },
-      includePrior
-    );
-  }
-
-  if (preset === 'year') {
-    const from = `${year}-01-01`;
-    const sameDayLastYear = `${year - 1}-${today.slice(5)}`;
-    return withPrior(
-      { from, to: today },
-      { prevFrom: `${year - 1}-01-01`, prevTo: sameDayLastYear },
       includePrior
     );
   }

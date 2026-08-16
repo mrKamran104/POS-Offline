@@ -252,8 +252,22 @@ export function createSalesRepository(prisma) {
       return prisma.day_closes.findUnique({ where: { id } });
     },
 
-    listDayCloses() {
-      return prisma.day_closes.findMany({ orderBy: { business_date: 'desc' } });
+    getPreviousDayClose(businessDate) {
+      return prisma.day_closes.findFirst({
+        where: { business_date: { lt: businessDate } },
+        orderBy: { business_date: 'desc' },
+      });
+    },
+
+    listDayCloses({ limit = null, offset = 0 } = {}) {
+      return prisma.day_closes.findMany({
+        orderBy: { business_date: 'desc' },
+        ...(limit != null ? { take: limit, skip: offset } : {}),
+      });
+    },
+
+    countDayCloses() {
+      return prisma.day_closes.count();
     },
 
     createDayClose(data) {

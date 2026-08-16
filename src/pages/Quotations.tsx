@@ -59,7 +59,7 @@ import type { Quotation } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { stripSaleNoteMeta } from '@/lib/paymentSplit';
 
-type DateRange = 'today' | 'week' | 'month' | 'custom';
+type DateRange = 'today' | 'yesterday' | 'week' | 'month' | 'custom';
 type QuoteStatusFilter = 'all' | 'open' | 'converted' | 'cancelled';
 
 const PAGE_SIZE = 50;
@@ -113,6 +113,10 @@ export default function Quotations() {
     const today = todayKey();
     const pad = (n: number) => String(n).padStart(2, '0');
     if (datePreset === 'today') return { from: today, to: today };
+    if (datePreset === 'yesterday') {
+      const day = subDaysFromKey(today, 1);
+      return { from: day, to: day };
+    }
     if (datePreset === 'week') return { from: subDaysFromKey(today, 6), to: today };
     if (datePreset === 'custom') return { from: fromDate, to: toDate };
     const { year, month } = nowParts();
@@ -392,6 +396,7 @@ export default function Quotations() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="today">Today</SelectItem>
+                <SelectItem value="yesterday">Yesterday</SelectItem>
                 <SelectItem value="week">Last 7 Days</SelectItem>
                 <SelectItem value="month">This Month</SelectItem>
                 <SelectItem value="custom">Custom Range</SelectItem>

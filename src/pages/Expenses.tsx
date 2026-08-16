@@ -1,11 +1,17 @@
 import { getErrorMessage } from '@/lib/errors';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Table,
   TableBody,
@@ -31,17 +37,18 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Save, Trash2, Loader2, Receipt, Eye, Download, Pencil, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Save, Trash2, Loader2, Receipt, Eye, Download, Pencil, RefreshCw, ChevronLeft, ChevronRight, Plus, Eraser } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
-import { SectionPanel } from '@/components/SectionPanel';
+import { ReportPeriodSelect } from '@/components/ReportPeriodSelect';
+import { useReportPeriodRange } from '@/hooks/useReportPeriodRange';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { ListLoadingOverlay, ListEmptyRow } from '@/components/list';
+import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 import { renderJsreportHtml, simpleA4ToJsreport } from '@/lib/reportJsreport';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
 import {
@@ -53,6 +60,7 @@ import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import type { Expense } from '@/types/pos';
 
 const PAGE_SIZE = 50;
+const PREVIEW_CAP = 500;
 
 const CATEGORIES = [
   { value: 'rent', label: 'Rent' },
@@ -90,29 +98,39 @@ function categoryLabel(value: string) {
   return CATEGORIES.find((c) => c.value === value)?.label || value;
 }
 
+function methodLabel(value: string) {
+  return METHODS.find((m) => m.value === value)?.label || value;
+}
+
 function round2(n: number) {
   return Math.round(n * 100) / 100;
 }
 
 export default function Expenses() {
   const { can, isAdmin } = usePermissions();
-  const { formatMoney, formatDate, todayKey, monthStartKey, shopType } = useShopLocale();
+  const { formatAmount, formatDate, todayKey, shopType } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
+  const period = useReportPeriodRange({ defaultPreset: 'month' });
+  const { from, to } = period;
 
   const [rows, setRows] = useState<Expense[]>([]);
   const [totals, setTotals] = useState<ExpenseTotals | null>(null);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState('');
   const [page, setPage] = useState(0);
 
-  const [from, setFrom] = useState(() => monthStartKey());
-  const [to, setTo] = useState(() => todayKey());
   const [filterCategory, setFilterCategory] = useState('all');
   const [filterMethod, setFilterMethod] = useState('all');
+  const [qInput, setQInput] = useState('');
+  const [q, setQ] = useState('');
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingNumber, setEditingNumber] = useState('');
+  const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [category, setCategory] = useState('misc');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
@@ -120,20 +138,67 @@ export default function Expenses() {
   const [expenseDate, setExpenseDate] = useState(() => todayKey());
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const descriptionRef = useRef<HTMLInputElement>(null);
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
 
+  const fillForm = useCallback(
+    (r?: Expense | null) => {
+      setEditingId(r?.id || null);
+      setEditingNumber(r?.expenseNumber || '');
+      setSelectedExpense(r || null);
+      setCategory(r?.category || 'misc');
+      setDescription(r?.description || '');
+      setAmount(r ? String(r.amount ?? '') : '');
+      setMethod(r?.method || 'cash');
+      setExpenseDate(r?.expenseDate || todayKey());
+      setNotes(r?.notes || '');
+    },
+    [todayKey]
+  );
+
   const resetForm = useCallback(() => {
-    setEditingId(null);
-    setCategory('misc');
-    setDescription('');
-    setAmount('');
-    setMethod('cash');
-    setExpenseDate(todayKey());
-    setNotes('');
-  }, [todayKey]);
+    fillForm(null);
+  }, [fillForm]);
+
+  const closeFormDialog = () => {
+    setFormOpen(false);
+    resetForm();
+  };
+
+  const openNewExpense = () => {
+    resetForm();
+    setFormOpen(true);
+    setTimeout(() => descriptionRef.current?.focus(), 50);
+  };
+
+  const startEdit = (r: Expense) => {
+    fillForm(r);
+    setFormOpen(true);
+    setTimeout(() => descriptionRef.current?.focus(), 50);
+  };
+
+  const handleClear = () => {
+    if (selectedExpense) fillForm(selectedExpense);
+    else resetForm();
+    setTimeout(() => descriptionRef.current?.focus(), 50);
+  };
+
+  const listParams = useCallback(
+    (limit: number, offset: number) => ({
+      from: from || undefined,
+      to: to || undefined,
+      category: filterCategory !== 'all' ? filterCategory : undefined,
+      method: filterMethod !== 'all' ? filterMethod : undefined,
+      q: q.trim() || undefined,
+      limit,
+      offset,
+    }),
+    [from, to, filterCategory, filterMethod, q]
+  );
 
   // Guards against a stale (superseded) request overwriting fresher data when the
   // user changes filters again before the first response arrives.
@@ -143,48 +208,48 @@ export default function Expenses() {
     const requestId = ++requestIdRef.current;
     setLoading(true);
     try {
-      const res = (await api.getExpensesPage({
-        from: from || undefined,
-        to: to || undefined,
-        category: filterCategory !== 'all' ? filterCategory : undefined,
-        method: filterMethod !== 'all' ? filterMethod : undefined,
-        limit: PAGE_SIZE,
-        offset: page * PAGE_SIZE,
-      })) as ExpenseListResponse;
+      const res = (await api.getExpensesPage(
+        listParams(PAGE_SIZE, page * PAGE_SIZE)
+      )) as ExpenseListResponse;
       if (requestIdRef.current !== requestId) return;
+      const nextTotal = Number(res.total) || (res.rows?.length ?? 0);
+      const maxPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1);
+      setListError('');
       setRows((res.rows || []) as Expense[]);
-      setTotal(Number(res.total) || (res.rows?.length ?? 0));
+      setTotal(nextTotal);
       setTotals((res.totals as ExpenseTotals) || null);
+      if (page > maxPage) setPage(maxPage);
     } catch (error: unknown) {
       if (requestIdRef.current === requestId) {
-        toast({
-          title: 'Failed to load expenses',
-          description: getErrorMessage(error),
-          variant: 'destructive',
-        });
+        setRows([]);
+        setTotal(0);
+        setTotals(null);
+        setListError(getErrorMessage(error, 'Failed to load expenses'));
       }
     } finally {
       if (requestIdRef.current === requestId) setLoading(false);
     }
-  }, [from, to, filterCategory, filterMethod, page, toast]);
+  }, [listParams, page]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    const next = qInput.trim();
+    if (next === q) return;
+    const delay = next ? 250 : 0;
+    const handle = window.setTimeout(() => {
+      setPage(0);
+      setQ(next);
+    }, delay);
+    return () => window.clearTimeout(handle);
+  }, [qInput, q]);
+
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
-  const startEdit = (r: Expense) => {
-    setEditingId(r.id);
-    setCategory(r.category || 'misc');
-    setDescription(r.description || '');
-    setAmount(String(r.amount ?? ''));
-    setMethod(r.method || 'cash');
-    setExpenseDate(r.expenseDate || todayKey());
-    setNotes(r.notes || '');
-  };
-
   const handleSave = useCallback(async () => {
+    if (savingRef.current) return;
     if (!can('expenses.create')) return;
     const amt = round2(parseFloat(amount));
     if (!(amt > 0)) {
@@ -196,6 +261,7 @@ export default function Expenses() {
       actionLabel: editingId ? 'Editing' : 'Saving',
     });
     if (!ok) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       const payload = {
@@ -208,13 +274,22 @@ export default function Expenses() {
       };
       if (editingId) {
         await api.updateExpense(editingId, payload);
-        toast({ title: 'Expense updated' });
       } else {
         await api.createExpense(payload);
-        toast({ title: 'Expense saved' });
       }
-      resetForm();
-      await load();
+      const outside = Boolean(from && to && (expenseDate < from || expenseDate > to));
+      toast({
+        title: editingId ? 'Expense updated' : 'Expense saved',
+        description: outside ? 'Period expanded to include this date.' : undefined,
+      });
+      closeFormDialog();
+      if (outside) {
+        period.setCustomStart(expenseDate < from ? expenseDate : from);
+        period.setCustomEnd(expenseDate > to ? expenseDate : to);
+        period.setPreset('custom');
+      }
+      if (page !== 0) setPage(0);
+      else if (!outside) await load();
     } catch (error: unknown) {
       toast({
         title: editingId ? 'Update failed' : 'Save failed',
@@ -222,6 +297,7 @@ export default function Expenses() {
         variant: 'destructive',
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }, [
@@ -235,6 +311,12 @@ export default function Expenses() {
     description,
     method,
     notes,
+    from,
+    to,
+    page,
+    period.setCustomStart,
+    period.setCustomEnd,
+    period.setPreset,
     toast,
     resetForm,
     load,
@@ -250,7 +332,7 @@ export default function Expenses() {
     try {
       await api.deleteExpense(deleteTarget.id);
       toast({ title: 'Expense deleted' });
-      if (editingId === deleteTarget.id) resetForm();
+      if (editingId === deleteTarget.id) closeFormDialog();
       await load();
     } catch (error: unknown) {
       toast({
@@ -266,38 +348,54 @@ export default function Expenses() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (deleteTarget || previewOpen) return;
+      if (!formOpen) return;
+      if (e.key === 'F8') {
+        e.preventDefault();
+        handleClear();
+      }
       if (e.key === 'F9') {
         e.preventDefault();
         if (!saving) void handleSave();
       }
-      if (e.key === 'Escape' && editingId) {
-        e.preventDefault();
-        resetForm();
-      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [deleteTarget, previewOpen, saving, handleSave, editingId, resetForm]);
+  }, [deleteTarget, previewOpen, formOpen, saving, handleSave]);
 
-  const periodLabel = useMemo(
-    () => `${from || '…'} → ${to || '…'}`,
-    [from, to]
-  );
+  const periodLabel = formatReportPeriod(from, to);
+
+  const applySearch = () => {
+    const next = qInput.trim();
+    setPage(0);
+    if (next === q) void load();
+    else setQ(next);
+  };
 
   const handlePreview = async () => {
     setPreviewOpen(true);
     setPreviewHtml('');
     setPreviewLoading(true);
     try {
-      const all = (await api.getExpenses({
-        from: from || undefined,
-        to: to || undefined,
-        category: filterCategory !== 'all' ? filterCategory : undefined,
-        method: filterMethod !== 'all' ? filterMethod : undefined,
-      })) as ExpenseListResponse | Expense[];
-      const printRows = Array.isArray(all) ? all : all.rows || [];
-      const printTotals = Array.isArray(all) ? totals : all.totals || totals;
-      const entryCount = printTotals?.count ?? printRows.length;
+      const all = (await api.getExpensesPage(listParams(PREVIEW_CAP, 0))) as ExpenseListResponse;
+      const printRows = all.rows || [];
+      const printTotals = all.totals || totals;
+      const matchCount = Number(all.total) || printRows.length;
+      if (!printRows.length) {
+        setPreviewOpen(false);
+        toast({
+          title: 'Nothing to preview',
+          description: 'No expenses match the current filters.',
+          variant: 'destructive',
+        });
+        return;
+      }
+      if (matchCount > printRows.length) {
+        toast({
+          title: 'Preview limited',
+          description: `Showing first ${printRows.length} of ${matchCount} expenses. Narrow the period or filters.`,
+        });
+      }
+      const entryCount = printTotals?.count ?? matchCount;
       const totalAmt =
         printTotals?.total ?? printRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
       const html = await renderJsreportHtml(
@@ -306,18 +404,25 @@ export default function Expenses() {
         ...reportShopChrome(settings, shopType, logoUrl),
         period: formatReportPeriod(from, to),
         filters: reportAppliedFiltersLine([
-          { label: 'Category', on: filterCategory !== 'all' },
-          { label: 'Method', on: filterMethod !== 'all' },
+          { label: categoryLabel(filterCategory), on: filterCategory !== 'all' },
+          { label: methodLabel(filterMethod), on: filterMethod !== 'all' },
+          { label: `Search “${q.trim()}”`, on: q.trim() },
         ]),
         kpis: [
-          { label: 'Entries', value: String(entryCount) },
-          { label: 'Total', value: formatMoney(totalAmt) },
-          { label: 'Cash', value: formatMoney(printTotals?.cashTotal ?? 0) },
+          {
+            label: 'Entries',
+            value:
+              matchCount > printRows.length
+                ? `${printRows.length} of ${entryCount}`
+                : String(entryCount),
+          },
+          { label: 'Total', value: formatAmount(totalAmt) },
+          { label: 'Cash', value: formatAmount(printTotals?.cashTotal ?? 0) },
           ...(Number(printTotals?.cardTotal) > 0
-            ? [{ label: 'Card', value: formatMoney(printTotals.cardTotal) }]
+            ? [{ label: 'Card', value: formatAmount(printTotals.cardTotal) }]
             : []),
           ...(Number(printTotals?.bankTotal) > 0
-            ? [{ label: 'Bank', value: formatMoney(printTotals.bankTotal) }]
+            ? [{ label: 'Bank', value: formatAmount(printTotals.bankTotal) }]
             : []),
         ],
         columns: [
@@ -334,8 +439,8 @@ export default function Expenses() {
           expenseDate: formatDate(r.expenseDate, 'date'),
           category: categoryLabel(r.category),
           description: r.description || '—',
-          amount: formatMoney(r.amount),
-          method: r.method || 'cash',
+          amount: formatAmount(r.amount),
+          method: methodLabel(r.method || 'cash'),
           notes: r.notes || '—',
         })),
         totalsRow: {
@@ -343,7 +448,7 @@ export default function Expenses() {
           expenseDate: '',
           category: '',
           description: '',
-          amount: formatMoney(totalAmt),
+          amount: formatAmount(totalAmt),
           method: '',
           notes: '',
         },
@@ -357,11 +462,11 @@ export default function Expenses() {
                 ],
                 rows: printTotals.byCategory.map((c) => ({
                   category: categoryLabel(c.category),
-                  amount: formatMoney(c.amount),
+                  amount: formatAmount(c.amount),
                 })),
                 totalsRow: {
                   category: 'Total',
-                  amount: formatMoney(
+                  amount: formatAmount(
                     printTotals.byCategory.reduce((s, c) => s + (Number(c.amount) || 0), 0)
                   ),
                 },
@@ -383,30 +488,54 @@ export default function Expenses() {
     }
   };
 
-  const handleCsv = () => {
-    if (!rows.length) return;
-    const n = downloadCsv(
-      `expenses-${from || 'all'}_to_${to || 'all'}-${todayCsvStamp()}.csv`,
-      [
-        { key: 'expenseNumber', label: 'Expense #' },
-        { key: 'expenseDate', label: 'Date' },
-        { key: 'category', label: 'Category' },
-        { key: 'description', label: 'Description' },
-        { key: 'amount', label: 'Amount' },
-        { key: 'method', label: 'Method' },
-        { key: 'notes', label: 'Notes' },
-      ],
-      rows.map((r) => ({
-        expenseNumber: r.expenseNumber,
-        expenseDate: formatDate(r.expenseDate, 'date'),
-        category: r.category,
-        description: r.description || '',
-        amount: r.amount,
-        method: r.method || 'cash',
-        notes: r.notes || '',
-      }))
-    );
-    toast({ title: 'CSV exported', description: `${n} expense(s)` });
+  const handleCsv = async () => {
+    try {
+      const all = (await api.getExpensesPage(listParams(PREVIEW_CAP, 0))) as ExpenseListResponse;
+      const exportRows = all.rows || [];
+      const matchCount = Number(all.total) || exportRows.length;
+      if (!exportRows.length) {
+        toast({
+          title: 'Nothing to export',
+          description: 'No expenses match the current filters.',
+          variant: 'destructive',
+        });
+        return;
+      }
+      if (matchCount > exportRows.length) {
+        toast({
+          title: 'CSV limited',
+          description: `Exported first ${exportRows.length} of ${matchCount} expenses. Narrow the period or filters.`,
+        });
+      }
+      const n = downloadCsv(
+        `expenses-${from || 'all'}_to_${to || 'all'}-${todayCsvStamp()}.csv`,
+        [
+          { key: 'expenseNumber', label: 'Expense #' },
+          { key: 'expenseDate', label: 'Date' },
+          { key: 'category', label: 'Category' },
+          { key: 'description', label: 'Description' },
+          { key: 'amount', label: 'Amount' },
+          { key: 'method', label: 'Method' },
+          { key: 'notes', label: 'Notes' },
+        ],
+        exportRows.map((r) => ({
+          expenseNumber: r.expenseNumber,
+          expenseDate: formatDate(r.expenseDate, 'date'),
+          category: categoryLabel(r.category),
+          description: r.description || '',
+          amount: r.amount,
+          method: methodLabel(r.method || 'cash'),
+          notes: r.notes || '',
+        }))
+      );
+      toast({ title: 'CSV exported', description: `${n} expense(s)` });
+    } catch (error: unknown) {
+      toast({
+        title: 'CSV export failed',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    }
   };
 
   const canSave = can('expenses.create');
@@ -419,7 +548,23 @@ export default function Expenses() {
         subtitle="Expense register (cash out) · Day-close aware"
         actions={
           <>
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void load()}>
+            {canSave ? (
+              <Button type="button" size="sm" className="h-8 font-bold" onClick={openNewExpense}>
+                <Plus className="h-3.5 w-3.5 mr-1" />
+                New
+              </Button>
+            ) : undefined}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={() => {
+                setPage(0);
+                setQ(qInput.trim());
+                if (qInput.trim() === q) void load();
+              }}
+            >
               <RefreshCw className="h-3.5 w-3.5 mr-1" />
               Refresh
             </Button>
@@ -428,10 +573,14 @@ export default function Expenses() {
               size="sm"
               variant="outline"
               className="h-8"
-              disabled={!rows.length}
-              onClick={handlePreview}
+              disabled={total === 0 || previewLoading}
+              onClick={() => void handlePreview()}
             >
-              <Eye className="h-3.5 w-3.5 mr-1" />
+              {previewLoading ? (
+                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 mr-1" />
+              )}
               Preview
             </Button>
             <Button
@@ -439,55 +588,36 @@ export default function Expenses() {
               size="sm"
               variant="outline"
               className="h-8"
-              disabled={!rows.length}
-              onClick={handleCsv}
+              disabled={total === 0}
+              onClick={() => void handleCsv()}
             >
               <Download className="h-3.5 w-3.5 mr-1" />
               Export CSV
             </Button>
-            {canSave ? (
-              <Button
-                type="button"
-                size="sm"
-                className="h-8 font-bold"
-                disabled={saving}
-                onClick={() => void handleSave()}
-              >
-                {saving ? (
-                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
-                ) : (
-                  <Save className="h-3.5 w-3.5 mr-1" />
-                )}
-                {editingId ? 'Update Expense' : 'Save Expense'}
-              </Button>
-            ) : undefined}
           </>
         }
       />
 
-      <div className="shrink-0 flex flex-wrap gap-2 items-end rounded-md border bg-card p-2.5">
-        <div className="flex flex-col gap-1">
-          <Label className="text-xs font-semibold">From</Label>
-          <Input
-            type="date"
-            value={from}
-            onChange={(e) => {
+      <div className="shrink-0 rounded-md border bg-card p-2 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-1.5">
+        <div className="col-span-2">
+          <ReportPeriodSelect
+            idPrefix="expenses"
+            size="md"
+            preset={period.preset}
+            onPresetChange={(v) => {
               setPage(0);
-              setFrom(e.target.value);
+              period.setPreset(v);
             }}
-            className="h-9 w-[150px]"
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label className="text-xs font-semibold">To</Label>
-          <Input
-            type="date"
-            value={to}
-            onChange={(e) => {
+            customStart={period.customStart}
+            customEnd={period.customEnd}
+            onCustomStartChange={(v) => {
               setPage(0);
-              setTo(e.target.value);
+              period.setCustomStart(v);
             }}
-            className="h-9 w-[150px]"
+            onCustomEndChange={(v) => {
+              setPage(0);
+              period.setCustomEnd(v);
+            }}
           />
         </div>
         <div className="flex flex-col gap-1">
@@ -499,7 +629,7 @@ export default function Expenses() {
               setFilterCategory(v);
             }}
           >
-            <SelectTrigger className="h-9 w-[140px]">
+            <SelectTrigger className="h-9">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -521,7 +651,7 @@ export default function Expenses() {
               setFilterMethod(v);
             }}
           >
-            <SelectTrigger className="h-9 w-[120px]">
+            <SelectTrigger className="h-9">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -534,113 +664,44 @@ export default function Expenses() {
             </SelectContent>
           </Select>
         </div>
-        {totals && (
-          <div className="flex flex-wrap gap-1.5 ml-auto">
-            <Badge variant="secondary" className="h-7 tabular-nums">
-              {totals.count} · {formatMoney(totals.total)}
-            </Badge>
-            <Badge variant="outline" className="h-7 tabular-nums">
-              Cash {formatMoney(totals.cashTotal)}
-            </Badge>
-            <Badge variant="outline" className="h-7 tabular-nums hidden sm:inline-flex">
-              Card {formatMoney(totals.cardTotal)}
-            </Badge>
-            <Badge variant="outline" className="h-7 tabular-nums hidden sm:inline-flex">
-              Bank {formatMoney(totals.bankTotal)}
-            </Badge>
-          </div>
-        )}
+        <div className="flex flex-col gap-1 col-span-2">
+          <Label className="text-xs font-semibold">Search</Label>
+          <Input
+            value={qInput}
+            onChange={(e) => setQInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') applySearch();
+            }}
+            placeholder="Expense #, description, notes…"
+            className="h-9"
+          />
+        </div>
       </div>
 
-      <SectionPanel
-        tone="expense"
-        title={editingId ? 'Edit Expense' : 'New Expense'}
-        icon={Receipt}
-        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-6 gap-2.5"
-      >
-        <div className="flex flex-col gap-1">
-          <Label className="text-xs font-semibold">Category</Label>
-          <Select value={category} onValueChange={setCategory} disabled={!canSave}>
-            <SelectTrigger className="h-9">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {CATEGORIES.map((c) => (
-                <SelectItem key={c.value} value={c.value}>
-                  {c.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+      <div className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Entries</p>
+          <p className="text-lg font-bold tabular-nums">{totals?.count ?? 0}</p>
         </div>
-        <div className="flex flex-col gap-1 col-span-2">
-          <Label className="text-xs font-semibold">Description</Label>
-          <Input
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className="h-9"
-            placeholder="What was paid…"
-            disabled={!canSave}
-          />
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Total</p>
+          <p className="text-lg font-bold tabular-nums">{formatAmount(totals?.total ?? 0)}</p>
         </div>
-        <div className="flex flex-col gap-1">
-          <Label className="text-xs font-semibold">Amount</Label>
-          <Input
-            type="number"
-            min={0}
-            step="0.01"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            className="h-9"
-            disabled={!canSave}
-          />
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Cash</p>
+          <p className="text-lg font-bold tabular-nums">{formatAmount(totals?.cashTotal ?? 0)}</p>
         </div>
-        <div className="flex flex-col gap-1">
-          <Label className="text-xs font-semibold">Method</Label>
-          <Select value={method} onValueChange={setMethod} disabled={!canSave}>
-            <SelectTrigger className="h-9">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {METHODS.map((m) => (
-                <SelectItem key={m.value} value={m.value}>
-                  {m.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        <div className="rounded border bg-muted/30 px-3 py-2">
+          <p className="text-[10px] uppercase text-muted-foreground">Card / Bank</p>
+          <p className="text-lg font-bold tabular-nums">
+            {formatAmount((totals?.cardTotal ?? 0) + (totals?.bankTotal ?? 0))}
+          </p>
         </div>
-        <div className="flex flex-col gap-1">
-          <Label className="text-xs font-semibold">Date</Label>
-          <Input
-            type="date"
-            value={expenseDate}
-            onChange={(e) => setExpenseDate(e.target.value)}
-            className="h-9"
-            disabled={!canSave}
-          />
-        </div>
-        <div className="flex flex-col gap-1 col-span-2 md:col-span-3">
-          <Label className="text-xs font-semibold">Notes</Label>
-          <Input
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="h-9"
-            placeholder="Optional note…"
-            disabled={!canSave}
-          />
-        </div>
-        {editingId && (
-          <div className="col-span-2 md:col-span-3 flex items-end gap-2">
-            <Button type="button" size="sm" variant="outline" className="h-9" onClick={resetForm}>
-              Cancel edit
-            </Button>
-            <span className="text-xs text-muted-foreground">Editing {editingId.slice(0, 8)}…</span>
-          </div>
-        )}
-      </SectionPanel>
+      </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
+      {listError ? <ListErrorBanner message={listError} onRetry={() => void load()} /> : null}
+
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
         <div className="border-b bg-muted/50 px-3 py-1.5 flex items-center justify-between gap-2">
           <span className="text-xs font-bold uppercase text-muted-foreground">
             Expense Register
@@ -674,7 +735,16 @@ export default function Expenses() {
             </TableHeader>
             <TableBody>
               {rows.length === 0 && !loading ? (
-                <ListEmptyRow colSpan={8} message="No expenses in this range." />
+                <ListEmptyRow
+                  colSpan={8}
+                  message={
+                    listError
+                      ? 'Could not load expenses.'
+                      : canSave
+                        ? 'No expenses for these filters. Click New to add an expense.'
+                        : 'No expenses for these filters.'
+                  }
+                />
               ) : (
                 rows.map((r) => (
                   <TableRow
@@ -688,10 +758,10 @@ export default function Expenses() {
                     <TableCell className="py-1.5 text-xs">{categoryLabel(r.category)}</TableCell>
                     <TableCell className="py-1.5">{r.description || '—'}</TableCell>
                     <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                      {formatMoney(r.amount)}
+                      {formatAmount(r.amount)}
                     </TableCell>
-                    <TableCell className="py-1.5 capitalize text-xs hidden sm:table-cell">
-                      {r.method}
+                    <TableCell className="py-1.5 text-xs hidden sm:table-cell">
+                      {methodLabel(r.method || 'cash')}
                     </TableCell>
                     <TableCell className="py-1.5 text-xs text-muted-foreground hidden md:table-cell max-w-[160px] truncate">
                       {r.notes || '—'}
@@ -764,9 +834,127 @@ export default function Expenses() {
       </div>
 
       <HotkeyBar hint="Expense register · cash out only (full drawer on Day Close)">
-        <Hotkey keys="F9" label={editingId ? 'Update' : 'Save'} />
-        {editingId ? <Hotkey keys="Esc" label="Cancel edit" /> : null}
+        {formOpen && <Hotkey keys="F8" label="Clear" />}
+        {formOpen && <Hotkey keys="F9" label={editingId ? 'Update' : 'Save'} />}
       </HotkeyBar>
+
+      <Dialog
+        open={formOpen}
+        onOpenChange={(open) => {
+          if (!open) closeFormDialog();
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSave();
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle className="text-base">
+                {editingId ? `Edit ${editingNumber || 'expense'}` : 'New expense'}
+              </DialogTitle>
+            </DialogHeader>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-2.5 pt-2 pb-2">
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs font-semibold">Category</Label>
+                <Select value={category} onValueChange={setCategory} disabled={!canSave}>
+                  <SelectTrigger className="h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CATEGORIES.map((c) => (
+                      <SelectItem key={c.value} value={c.value}>
+                        {c.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs font-semibold">Amount *</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className="h-9"
+                  disabled={!canSave}
+                />
+              </div>
+              <div className="flex flex-col gap-1 sm:col-span-2">
+                <Label className="text-xs font-semibold">Description</Label>
+                <Input
+                  ref={descriptionRef}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className="h-9"
+                  placeholder="What was paid…"
+                  disabled={!canSave}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs font-semibold">Method</Label>
+                <Select value={method} onValueChange={setMethod} disabled={!canSave}>
+                  <SelectTrigger className="h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {METHODS.map((m) => (
+                      <SelectItem key={m.value} value={m.value}>
+                        {m.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label className="text-xs font-semibold">Date</Label>
+                <Input
+                  type="date"
+                  value={expenseDate}
+                  onChange={(e) => setExpenseDate(e.target.value)}
+                  className="h-9"
+                  disabled={!canSave}
+                />
+              </div>
+              <div className="flex flex-col gap-1 sm:col-span-2">
+                <Label className="text-xs font-semibold">Notes</Label>
+                <Input
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="h-9"
+                  placeholder="Optional note…"
+                  disabled={!canSave}
+                />
+              </div>
+            </div>
+            <DialogFooter className="gap-2 sm:justify-between">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8"
+                onClick={handleClear}
+                disabled={!canSave}
+              >
+                <Eraser className="h-3.5 w-3.5 mr-1" />
+                Clear
+              </Button>
+              <Button type="submit" size="sm" className="h-8 font-bold" disabled={saving || !canSave}>
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5 mr-1" />
+                )}
+                {editingId ? 'Update' : 'Save'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
         <AlertDialogContent>
@@ -774,7 +962,7 @@ export default function Expenses() {
             <AlertDialogTitle>Delete expense?</AlertDialogTitle>
             <AlertDialogDescription>
               Delete <strong>{deleteTarget?.expenseNumber}</strong> (
-              {deleteTarget ? formatMoney(deleteTarget.amount) : ''})?
+              {deleteTarget ? formatAmount(deleteTarget.amount) : ''})?
               {dayClosed && deleteTarget?.expenseDate === todayKey()
                 ? ' This day is closed — Day Close cash totals may drift.'
                 : ''}

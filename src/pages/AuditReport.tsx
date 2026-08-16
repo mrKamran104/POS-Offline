@@ -26,6 +26,7 @@ import { PageShell } from '@/components/PageShell';
 import { ReportPeriodSelect } from '@/components/ReportPeriodSelect';
 import { useReportPeriodRange } from '@/hooks/useReportPeriodRange';
 import { PageTitleBar } from '@/components/PageTitleBar';
+import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { type PrintPageOrientation } from '@/lib/print';
@@ -43,6 +44,8 @@ import {
 import { type JsreportTablePayload } from '@/lib/reportJsreport';
 import { useJsreportHtml } from '@/hooks/useJsreportHtml';
 import {
+  auditActionLabel,
+  auditEntityLabel,
   extractChanges,
   extractFacts,
   extractItemRows,
@@ -52,6 +55,7 @@ import {
 } from '@/lib/auditDetail';
 
 const PAGE_SIZE = 50;
+const PREVIEW_CAP = 500;
 
 type AuditRow = {
   id: string;
@@ -71,21 +75,23 @@ type AuditData = {
   rows: AuditRow[];
   count: number;
   total?: number;
+  users?: string[];
   limit?: number;
   offset?: number;
 };
 
 const ENTITY_OPTIONS = [
-  '',
   'invoice',
   'return',
   'purchase',
   'purchase_return',
+  'purchase_order',
   'product',
   'customer',
   'supplier',
   'expense',
   'stock_adjustment',
+  'stock_adjustment_bulk',
   'credit_payment',
   'supplier_payment',
   'quotation',
@@ -95,17 +101,20 @@ const ENTITY_OPTIONS = [
   'about_settings',
   'user',
   'session',
+  'auth',
 ];
 
 const ACTION_OPTIONS = [
-  '',
   'create',
   'update',
   'delete',
   'login',
-  'convert',
   'override',
   'import',
+  'auth.confirm_cashier',
+  'auth.confirm_cashier_fail',
+  'auth.manager_pin_lock',
+  'auth.manager_pin_fail',
 ];
 
 function DetailSection({ title, children }: { title: string; children: React.ReactNode }) {
@@ -145,7 +154,7 @@ export default function AuditReport() {
   const { formatDate, timezone, shopType } = useShopLocale();
   const { settings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
-  const period = useReportPeriodRange();
+  const period = useReportPeriodRange({ defaultPreset: 'week' });
   const { from, to } = period;
   const [entity, setEntity] = useState('');
   const [action, setAction] = useState('');
@@ -161,6 +170,7 @@ export default function AuditReport() {
   const [previewOrientation, setPreviewOrientation] = useState<PrintPageOrientation>('portrait');
   const [previewBuild, setPreviewBuild] = useState<{
     rows: AuditRow[];
+    total: number;
   } | null>(null);
 
   const previewPayload = useMemo((): JsreportTablePayload | null => {
@@ -178,12 +188,20 @@ export default function AuditReport() {
       promo: getReceiptPromoLine(shopType, 'report'),
       timezone,
       filters: reportAppliedFiltersLine([
-        { label: 'Entity', on: entity },
-        { label: 'Action', on: action },
+        { label: 'Entity', on: entity ? auditEntityLabel(entity) : '' },
+        { label: 'Action', on: action ? auditActionLabel(action) : '' },
         { label: 'User', on: userFilter },
         { label: 'Search', on: q },
       ]),
-      kpis: [{ label: 'Events', value: String(previewBuild.rows.length) }],
+      kpis: [
+        {
+          label: 'Events',
+          value:
+            previewBuild.total > previewBuild.rows.length
+              ? `${previewBuild.rows.length} of ${previewBuild.total}`
+              : String(previewBuild.rows.length),
+        },
+      ],
       columns: [
         reportSnColMeta(),
         { key: 'userName', label: 'User' },
@@ -196,8 +214,8 @@ export default function AuditReport() {
         sn: i + 1,
         dateTime: formatReportDateTime(r.createdAt),
         userName: r.userName || '—',
-        action: r.action,
-        entity: r.entity,
+        action: auditActionLabel(r.action),
+        entity: auditEntityLabel(r.entity),
         summary: r.summary || '',
       })),
     };
@@ -227,19 +245,24 @@ export default function AuditReport() {
   const load = useCallback(async () => {
     const requestId = ++requestIdRef.current;
     setLoading(true);
-    setSelectedId(null);
     try {
       const result = (await api.getAuditReport({
         from: from || undefined,
         to: to || undefined,
         entity: entity || undefined,
         action: action || undefined,
+        userName: userFilter || undefined,
         q: q.trim() || undefined,
         limit: PAGE_SIZE,
         offset: page * PAGE_SIZE,
         tz: timezone,
       })) as AuditData;
-      if (requestIdRef.current === requestId) setData(result);
+      if (requestIdRef.current !== requestId) return;
+      const rows = result.rows || [];
+      setData(result);
+      setSelectedId((prev) =>
+        prev && rows.some((r) => r.id === prev) ? prev : rows[0]?.id ?? null
+      );
     } catch (error: unknown) {
       if (requestIdRef.current === requestId) {
         toast({
@@ -251,31 +274,40 @@ export default function AuditReport() {
     } finally {
       if (requestIdRef.current === requestId) setLoading(false);
     }
-  }, [from, to, entity, action, q, page, timezone, toast]);
+  }, [from, to, entity, action, userFilter, q, page, timezone, toast]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const userNames = useMemo(() => {
-    const set = new Set<string>();
-    for (const r of data?.rows || []) {
-      const n = (r.userName || '').trim();
-      if (n) set.add(n);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [data]);
+  useEffect(() => {
+    const next = qInput.trim();
+    if (next === q) return;
+    const delay = next ? 250 : 0;
+    const handle = window.setTimeout(() => {
+      setPage(0);
+      setQ(next);
+    }, delay);
+    return () => window.clearTimeout(handle);
+  }, [qInput, q]);
 
-  const filteredRows = useMemo(() => {
-    const rows = data?.rows || [];
-    if (!userFilter) return rows;
-    return rows.filter((r) => (r.userName || '') === userFilter);
+  const rows = data?.rows || [];
+  const userNames = useMemo(() => {
+    const set = new Set<string>(data?.users || []);
+    if (!data?.users?.length) {
+      for (const r of data?.rows || []) {
+        const n = (r.userName || '').trim();
+        if (n) set.add(n);
+      }
+    }
+    if (userFilter) set.add(userFilter);
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [data, userFilter]);
 
   const total = typeof data?.total === 'number' ? data.total : data?.count ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
-  const selected = filteredRows.find((r) => r.id === selectedId) ?? null;
+  const selected = rows.find((r) => r.id === selectedId) ?? null;
   const selectedChanges = useMemo(() => extractChanges(selected?.meta), [selected?.meta]);
   const selectedFacts = useMemo(() => extractFacts(selected?.meta), [selected?.meta]);
   const selectedItems = useMemo(() => extractItemRows(selected?.meta), [selected?.meta]);
@@ -291,24 +323,22 @@ export default function AuditReport() {
     if (!data) return;
     setPreviewLoading(true);
     try {
-      const fetchLimit = Math.max(total, 1);
       const result = (await api.getAuditReport({
         from: from || undefined,
         to: to || undefined,
         entity: entity || undefined,
         action: action || undefined,
+        userName: userFilter || undefined,
         q: q.trim() || undefined,
-        limit: fetchLimit,
+        limit: PREVIEW_CAP,
         offset: 0,
         tz: timezone,
       })) as AuditData;
 
-      let rows = result.rows || [];
-      if (userFilter) {
-        rows = rows.filter((r) => (r.userName || '') === userFilter);
-      }
+      const previewRows = result.rows || [];
+      const previewTotal = typeof result.total === 'number' ? result.total : previewRows.length;
 
-      if (!rows.length) {
+      if (!previewRows.length) {
         toast({
           title: 'Nothing to preview',
           description: 'No audit events match the current filters.',
@@ -317,8 +347,15 @@ export default function AuditReport() {
         return;
       }
 
+      if (previewTotal > previewRows.length) {
+        toast({
+          title: 'Preview limited',
+          description: `Showing first ${previewRows.length} of ${previewTotal} events. Narrow the period or filters.`,
+        });
+      }
+
       setPreviewOrientation('portrait');
-      setPreviewBuild({ rows });
+      setPreviewBuild({ rows: previewRows, total: previewTotal });
       setPreviewOpen(true);
     } catch (error: unknown) {
       toast({
@@ -372,7 +409,7 @@ export default function AuditReport() {
         }
       />
 
-      <div className="shrink-0 rounded-md border bg-card p-3 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-2">
+      <div className="shrink-0 rounded-md border bg-card p-2 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-1.5">
         <div className="col-span-2">
           <ReportPeriodSelect
             idPrefix="audit"
@@ -408,9 +445,9 @@ export default function AuditReport() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="__all__">All entities</SelectItem>
-              {ENTITY_OPTIONS.filter(Boolean).map((e) => (
+              {ENTITY_OPTIONS.map((e) => (
                 <SelectItem key={e} value={e}>
-                  {e}
+                  {auditEntityLabel(e)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -430,9 +467,9 @@ export default function AuditReport() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="__all__">All actions</SelectItem>
-              {ACTION_OPTIONS.filter(Boolean).map((a) => (
+              {ACTION_OPTIONS.map((a) => (
                 <SelectItem key={a} value={a}>
-                  {a}
+                  {auditActionLabel(a)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -442,7 +479,10 @@ export default function AuditReport() {
           <Label className="text-xs font-semibold">User</Label>
           <Select
             value={userFilter || '__all__'}
-            onValueChange={(v) => setUserFilter(v === '__all__' ? '' : v)}
+            onValueChange={(v) => {
+              setPage(0);
+              setUserFilter(v === '__all__' ? '' : v);
+            }}
           >
             <SelectTrigger className="h-9">
               <SelectValue />
@@ -465,7 +505,7 @@ export default function AuditReport() {
             onKeyDown={(e) => {
               if (e.key === 'Enter') applySearch();
             }}
-            placeholder="User, summary, entity id… (Enter to apply)"
+            placeholder="User, summary, entity id…"
             className="h-9"
           />
         </div>
@@ -477,11 +517,6 @@ export default function AuditReport() {
             <span className="flex items-center gap-1">
               <ScrollText className="h-3.5 w-3.5" />
               Log
-              {userFilter && data && filteredRows.length !== data.rows.length ? (
-                <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-[10px] tabular-nums">
-                  filtered {filteredRows.length}
-                </Badge>
-              ) : null}
             </span>
             <span className="text-xs font-normal normal-case text-muted-foreground">
               {total === 0 ? (
@@ -494,61 +529,52 @@ export default function AuditReport() {
               )}
             </span>
           </div>
-          <div className="app-h-scroll min-h-0 flex-1">
-            {loading ? (
-              <div className="flex h-24 items-center justify-center">
-                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-              </div>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="h-8 text-xs">When</TableHead>
-                    <TableHead className="h-8 text-xs">User</TableHead>
-                    <TableHead className="h-8 text-xs">Action</TableHead>
-                    <TableHead className="h-8 text-xs">Entity</TableHead>
-                    <TableHead className="h-8 text-xs">Summary</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {!filteredRows.length ? (
-                    <TableRow>
-                      <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
-                        No audit events for these filters.
+          <div className="app-h-scroll relative min-h-0 flex-1">
+            {loading && <ListLoadingOverlay />}
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="h-8 text-xs">When</TableHead>
+                  <TableHead className="h-8 text-xs">User</TableHead>
+                  <TableHead className="h-8 text-xs">Action</TableHead>
+                  <TableHead className="h-8 text-xs">Entity</TableHead>
+                  <TableHead className="h-8 text-xs">Summary</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {!rows.length && !loading ? (
+                  <ListEmptyRow colSpan={5} message="No audit events for these filters." />
+                ) : (
+                  rows.map((r) => (
+                    <TableRow
+                      key={r.id}
+                      className={cn(
+                        'text-sm cursor-pointer hover:bg-muted/50',
+                        selectedId === r.id && 'bg-primary/10'
+                      )}
+                      onClick={() => setSelectedId(r.id)}
+                    >
+                      <TableCell className="py-1.5 text-xs whitespace-nowrap text-muted-foreground">
+                        {formatDate(r.createdAt, 'datetimeSeconds')}
+                      </TableCell>
+                      <TableCell className="py-1.5 font-medium">{r.userName || '—'}</TableCell>
+                      <TableCell className="py-1.5 text-xs">{auditActionLabel(r.action)}</TableCell>
+                      <TableCell className="py-1.5">
+                        <div className="text-xs">{auditEntityLabel(r.entity)}</div>
+                        {r.entityId && (
+                          <div className="text-[10px] font-mono text-muted-foreground truncate max-w-[100px]">
+                            {r.entityId}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="py-1.5 text-xs max-w-[200px] truncate" title={r.summary || ''}>
+                        {r.summary || '—'}
                       </TableCell>
                     </TableRow>
-                  ) : (
-                    filteredRows.map((r) => (
-                      <TableRow
-                        key={r.id}
-                        className={cn(
-                          'text-sm cursor-pointer hover:bg-muted/50',
-                          selectedId === r.id && 'bg-primary/10'
-                        )}
-                        onClick={() => setSelectedId(r.id)}
-                      >
-                        <TableCell className="py-1.5 text-xs whitespace-nowrap text-muted-foreground">
-                          {formatDate(r.createdAt, 'datetimeSeconds')}
-                        </TableCell>
-                        <TableCell className="py-1.5 font-medium">{r.userName || '—'}</TableCell>
-                        <TableCell className="py-1.5 text-xs">{r.action}</TableCell>
-                        <TableCell className="py-1.5">
-                          <div className="text-xs">{r.entity}</div>
-                          {r.entityId && (
-                            <div className="text-[10px] font-mono text-muted-foreground truncate max-w-[100px]">
-                              {r.entityId}
-                            </div>
-                          )}
-                        </TableCell>
-                        <TableCell className="py-1.5 text-xs max-w-[200px] truncate" title={r.summary || ''}>
-                          {r.summary || '—'}
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            )}
+                  ))
+                )}
+              </TableBody>
+            </Table>
           </div>
           {total > 0 && (
             <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
@@ -604,10 +630,10 @@ export default function AuditReport() {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <Badge variant="secondary" className="text-[10px] uppercase">
-                    {selected.action}
+                    {auditActionLabel(selected.action)}
                   </Badge>
                   <Badge variant="outline" className="text-[10px] uppercase">
-                    {selected.entity}
+                    {auditEntityLabel(selected.entity)}
                   </Badge>
                 </div>
                 <DetailSection title="Summary">

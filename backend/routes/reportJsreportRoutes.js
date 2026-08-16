@@ -11,7 +11,7 @@ function normalizeColumns(columns) {
       c.kind === 'text' || c.kind === 'number' || c.kind === 'date' || c.kind === 'serial'
         ? c.kind
         : undefined,
-    hug: c.hug === true,
+    hug: c.hug === true ? true : c.hug === false ? false : undefined,
     emphasis: c.emphasis === 'danger' ? 'danger' : '',
   }));
 }

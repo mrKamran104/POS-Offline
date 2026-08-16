@@ -62,7 +62,7 @@ import { Invoice } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 
-type DateRange = 'today' | 'week' | 'month' | 'custom';
+type DateRange = 'today' | 'yesterday' | 'week' | 'month' | 'custom';
 
 const PAGE_SIZE = 50;
 
@@ -269,6 +269,11 @@ export default function Invoices() {
 
     if (datePreset === 'today') {
       return { from: today, to: today };
+    }
+
+    if (datePreset === 'yesterday') {
+      const day = subDaysFromKey(today, 1);
+      return { from: day, to: day };
     }
 
     if (datePreset === 'week') {
@@ -566,8 +571,8 @@ export default function Invoices() {
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
-                className="h-8 text-muted-foreground"
+                variant="outline"
+                className="h-8"
                 onClick={startReturnsHistory}
               >
                 <RotateCcw className="h-3.5 w-3.5 mr-1" />
@@ -614,6 +619,7 @@ export default function Invoices() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="today">Today</SelectItem>
+                <SelectItem value="yesterday">Yesterday</SelectItem>
                 <SelectItem value="week">Last 7 Days</SelectItem>
                 <SelectItem value="month">This Month</SelectItem>
                 <SelectItem value="custom">Custom Range</SelectItem>
