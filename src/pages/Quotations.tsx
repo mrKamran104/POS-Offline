@@ -69,7 +69,6 @@ export default function Quotations() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { can } = usePermissions();
   const {
-    formatMoney,
     formatAmount,
     formatDate,
     timezone,
@@ -446,7 +445,7 @@ export default function Quotations() {
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Open value</p>
           <p className="text-lg font-bold tabular-nums text-primary">
-            {formatMoney(summary.openValue)}
+            {formatAmount(summary.openValue)}
           </p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
@@ -455,7 +454,7 @@ export default function Quotations() {
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Converted value</p>
-          <p className="text-lg font-bold tabular-nums">{formatMoney(summary.convertedValue)}</p>
+          <p className="text-lg font-bold tabular-nums">{formatAmount(summary.convertedValue)}</p>
         </div>
       </div>
 

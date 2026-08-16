@@ -18,7 +18,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { AppSelect, DialogSelectPortal } from '@/components/AppSelect';
+import { DialogSelectPortal } from '@/components/AppSelect';
 import { dialogSelectOutsideGuard } from '@/lib/dialogSelectGuard';
 import {
   Select,
@@ -1108,7 +1108,7 @@ export default function Purchases() {
                 <Button
                   type="button"
                   size="sm"
-                  className="h-8"
+                  className="h-8 font-bold"
                   onClick={() => setPoCreateOpen(true)}
                 >
                   <ClipboardList className="h-3.5 w-3.5 mr-1" />
@@ -1244,69 +1244,71 @@ export default function Purchases() {
         }
       />
 
+      <div className="shrink-0 rounded-md border bg-card p-2.5">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-6">
+          <div className="relative col-span-2">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={historySearch}
+              onChange={(e) => setHistorySearch(e.target.value)}
+              placeholder="Search bill # / supplier…"
+              className="h-9 pl-8"
+            />
+          </div>
+          <Select value={historyPeriod} onValueChange={(v) => setHistoryPeriod(v as DateRange)}>
+            <SelectTrigger className="h-9 w-full" aria-label="Period">
+              <SelectValue placeholder="Period" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="today">Today</SelectItem>
+              <SelectItem value="yesterday">Yesterday</SelectItem>
+              <SelectItem value="week">Last 7 Days</SelectItem>
+              <SelectItem value="month">This Month</SelectItem>
+              <SelectItem value="custom">Custom Range</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={historyStatus} onValueChange={setHistoryStatus}>
+            <SelectTrigger className="h-9 w-full" aria-label="Status">
+              <SelectValue placeholder="Status" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All status</SelectItem>
+              <SelectItem value="unpaid">Unpaid</SelectItem>
+              <SelectItem value="partial">Partial</SelectItem>
+              <SelectItem value="paid">Paid</SelectItem>
+            </SelectContent>
+          </Select>
+          {historyPeriod === 'custom' && (
+            <>
+              <Input
+                type="date"
+                value={historyCustomStart}
+                onChange={(e) => setHistoryCustomStart(e.target.value)}
+                className="h-9"
+                aria-label="From"
+              />
+              <Input
+                type="date"
+                value={historyCustomEnd}
+                onChange={(e) => setHistoryCustomEnd(e.target.value)}
+                className="h-9"
+                aria-label="To"
+              />
+            </>
+          )}
+        </div>
+      </div>
+
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.15fr)]">
         <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
-          <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5">
-          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-              Purchase Register · {historyTotal}
-              {historyLoading ? ' · …' : ''}
+              Purchase Register
             </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="relative w-full sm:w-96">
-                <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={historySearch}
-                  onChange={(e) => setHistorySearch(e.target.value)}
-                  placeholder="Search bill # / supplier…"
-                  className="h-8 pl-9 text-sm"
-                />
-              </div>
-              <Select value={historyPeriod} onValueChange={(v) => setHistoryPeriod(v as DateRange)}>
-                <SelectTrigger className="h-8 w-[140px]" aria-label="Period">
-                  <SelectValue placeholder="Period" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="today">Today</SelectItem>
-                  <SelectItem value="yesterday">Yesterday</SelectItem>
-                  <SelectItem value="week">Last 7 Days</SelectItem>
-                  <SelectItem value="month">This Month</SelectItem>
-                  <SelectItem value="custom">Custom Range</SelectItem>
-                </SelectContent>
-              </Select>
-              {historyPeriod === 'custom' && (
-                <>
-                  <Input
-                    type="date"
-                    value={historyCustomStart}
-                    onChange={(e) => setHistoryCustomStart(e.target.value)}
-                    className="h-8 w-[140px]"
-                    aria-label="From"
-                  />
-                  <Input
-                    type="date"
-                    value={historyCustomEnd}
-                    onChange={(e) => setHistoryCustomEnd(e.target.value)}
-                    className="h-8 w-[140px]"
-                    aria-label="To"
-                  />
-                </>
-              )}
-              <AppSelect
-                value={historyStatus}
-                onChange={setHistoryStatus}
-                options={[
-                  { value: 'all', label: 'All status' },
-                  { value: 'unpaid', label: 'Unpaid' },
-                  { value: 'partial', label: 'Partial' },
-                  { value: 'paid', label: 'Paid' },
-                ]}
-                className="w-[9.5rem]"
-                variant="filter"
-              />
-            </div>
+            <span className="text-xs text-muted-foreground">
+              {historyLoading ? '…' : historyTotal}
+            </span>
           </div>
-        </div>
           <div className="min-h-0 flex flex-1 flex-col overflow-hidden">
             <div className="min-h-0 flex-1 overflow-auto">
               <Table>

@@ -695,17 +695,17 @@ export default function Invoices() {
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Net sales</p>
           <p className="text-lg font-bold tabular-nums text-primary">
-            {formatMoney(summary.sales)}
+            {formatAmount(summary.sales)}
           </p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Discount</p>
-          <p className="text-lg font-bold tabular-nums">{formatMoney(summary.discount)}</p>
+          <p className="text-lg font-bold tabular-nums">{formatAmount(summary.discount)}</p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
           <p className="text-[10px] uppercase text-muted-foreground">Returns</p>
           <p className="text-lg font-bold tabular-nums text-emerald-600">
-            {formatMoney(summary.returnTotal)}
+            {formatAmount(summary.returnTotal)}
           </p>
         </div>
       </div>
@@ -802,7 +802,7 @@ export default function Invoices() {
                         {paymentMethodLabel(invoice.paymentMethod)}
                       </TableCell>
                       <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                        {formatMoney(invoice.total)}
+                        {formatAmount(invoice.total)}
                       </TableCell>
                     </TableRow>
                   ))
