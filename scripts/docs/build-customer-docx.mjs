@@ -478,6 +478,7 @@ function sharedUsersSettingsExpensesAbout() {
     }),
     numbered('Open Expenses.'),
     numbered('Enter date, category, description, amount, and payment method → Save.'),
+    tip('The expense list shows when each entry was saved (date and time).'),
     tip('Enter expenses regularly so monthly profit looks real.'),
 
     pageBreak(),
@@ -546,6 +547,7 @@ function sharedDayCloseSalesQuotationsStock(editionId) {
     numbered('Search by bill number, date, or customer.'),
     numbered('Open the bill → Reprint (stock is not reduced again).'),
     ...screenshot(`${editionId}/sales.png`, 'Figure — Sales history'),
+    tip('List totals and the summary cards show amounts without Rs. Printed receipts still use your currency. Bill date includes time.'),
     h2('Return items'),
     numbered('Start a return from the bill (or Returns).'),
     numbered('Select items and quantities → Confirm.'),
@@ -562,6 +564,7 @@ function sharedDayCloseSalesQuotationsStock(editionId) {
     numbered('Check expected cash from today’s sales.'),
     numbered('Count drawer cash → enter Actual cash.'),
     numbered('Note any short/over → Close day → print the report.'),
+    tip('Closing history shows the exact date and time the day was closed.'),
     warn('Only admin (or a cashier with day-close permission) should close the day.'),
     tip('Close at the same time each evening when possible.'),
 
@@ -575,6 +578,7 @@ function sharedDayCloseSalesQuotationsStock(editionId) {
     numbered('Quotations → New quote → add items → Save.'),
     numbered('Print or share the quote.'),
     numbered('When confirmed → Convert to sale → choose payment.'),
+    tip('Quote list totals show amounts without Rs. Quote date includes time.'),
     tip('Credit conversion needs a customer on the quote.'),
 
     pageBreak(),
@@ -707,6 +711,7 @@ function retailInvoiceAndPosAndProducts() {
     numbered('Customers → Add → name (required), phone, opening balance if any → Save.'),
     numbered('At POS: F7 → select customer → payment Credit → F9.'),
     numbered('Open the customer Account to see ledger and record payments.'),
+    tip('Last sale and the account statement show date and time so same-day entries stay in order.'),
     tip('Use Aging overview to see who is overdue.'),
 
     pageBreak(),
@@ -719,6 +724,7 @@ function retailInvoiceAndPosAndProducts() {
     h2('Suppliers'),
     numbered('Add supplier name, phone, company.'),
     numbered('Open Payments to record what you paid them.'),
+    tip('Last purchase and supplier statements show date and time.'),
     h2('Purchases'),
     numbered('Purchases → New → select supplier → add items at cost → Save.'),
     numbered('Stock increases automatically.'),
@@ -915,7 +921,7 @@ function pharmacyInvoiceAndPosAndProducts() {
     }),
     numbered('Settings → turn on Customers / Suppliers / Purchases → Save.'),
     h2('If enabled'),
-    bullet('Customers — add account → F7 at POS → Credit → ledger for payments'),
+    bullet('Customers — add account → F7 at POS → Credit → ledger for payments (date and time on last sale and statement)'),
     bullet('Suppliers — distributor list + payables'),
     bullet('Purchases — stock-in with batch/expiry → stock increases on save'),
 

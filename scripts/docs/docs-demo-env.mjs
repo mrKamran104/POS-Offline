@@ -147,6 +147,7 @@ async function ensureDemoBillPin(edition, token, user) {
   if (!user?.id) return;
   await api(edition.apiPort, token, 'PUT', `/api/users/${user.id}`, {
     billPin: DOC_BILL_PIN,
+    currentPassword: DOC_PASSWORD,
   });
 }
 
