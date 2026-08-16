@@ -758,9 +758,10 @@ app.put('/api/users/:id', attachUser, requireSelfOrAdmin(), async (req, res) => 
       if (pinParsed.error) {
         return res.status(400).json({ error: pinParsed.error });
       }
-      // Profile self-service (cashier) must confirm with login password.
-      // Admin on Users page can set any account's Bill PIN without re-entering password.
-      if (req.user.role !== 'admin') {
+      // Own Profile: confirm with login password (PIN is easy to forget).
+      // Admin on Users can still set another account's PIN without their password.
+      const isSelf = String(id) === String(req.user.id);
+      if (isSelf || req.user.role !== 'admin') {
         if (typeof currentPassword !== 'string' || !currentPassword.trim()) {
           return res.status(400).json({ error: 'Current password is required' });
         }

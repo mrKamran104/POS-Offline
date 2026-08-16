@@ -97,7 +97,7 @@ function sameIds(a: string[], b: string[]) {
 }
 
 export default function Users() {
-  const { isAdmin, user: currentUser } = useAuth();
+  const { isAdmin, user: currentUser, refreshUser } = useAuth();
   const { formatDate } = useShopLocale();
   const { toast } = useToast();
   const [users, setUsers] = useState<AppUser[]>([]);
@@ -357,6 +357,9 @@ export default function Users() {
         userCode: pinUserCode,
         ...(pinValue ? { billPin: pinValue } : {}),
       });
+      if (currentUser?.id === pinUser.id) {
+        await refreshUser();
+      }
       toast({
         title: 'Saved',
         description: `${pinUser.fullName || pinUser.email}: User ID ${pinUserCode}${

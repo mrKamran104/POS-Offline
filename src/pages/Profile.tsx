@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { Save, Key, Loader2, User, Clock, LogIn } from 'lucide-react';
+import { Save, Key, Loader2, User, Clock, LogIn, KeyRound } from 'lucide-react';
 import { PageShell, PageScroll } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useSessionClock } from '@/hooks/useSessionClock';
@@ -18,17 +18,20 @@ import { getErrorMessage } from '@/lib/errors';
 
 function Panel({
   title,
+  headerRight,
   children,
   className,
 }: {
   title: string;
-  children: React.ReactNode;
+  headerRight?: ReactNode;
+  children: ReactNode;
   className?: string;
 }) {
   return (
     <div className={cn('rounded-md border border-border bg-card overflow-hidden', className)}>
-      <div className="border-b border-primary/15 bg-primary/[0.06] px-3 py-1.5">
+      <div className="flex items-center justify-between gap-2 border-b border-primary/15 bg-primary/[0.06] px-3 py-1.5">
         <h2 className="text-xs font-bold uppercase tracking-wide text-primary">{title}</h2>
+        {headerRight}
       </div>
       <div className="p-3">{children}</div>
     </div>
@@ -39,22 +42,28 @@ function Field({
   label,
   children,
   hint,
+  hintDanger,
 }: {
   label: string;
-  children: React.ReactNode;
+  children: ReactNode;
   hint?: string;
+  hintDanger?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-1 min-w-0">
       <Label className="text-xs font-semibold text-foreground/80">{label}</Label>
       {children}
-      {hint ? <p className="text-[10px] text-muted-foreground">{hint}</p> : null}
+      {hint ? (
+        <p className={cn('text-[10px]', hintDanger ? 'text-destructive' : 'text-muted-foreground')}>
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }
 
 export default function Profile() {
-  const { user, role, loginAt, updateProfile, changePassword } = useAuth();
+  const { user, role, loginAt, updateProfile, changePassword, refreshUser } = useAuth();
   const session = useSessionClock(loginAt);
   const { toast } = useToast();
 
@@ -75,6 +84,11 @@ export default function Profile() {
     pin: '',
     confirmPin: '',
   });
+  const [pinConfigured, setPinConfigured] = useState(Boolean(user?.billPinConfigured));
+
+  useEffect(() => {
+    void refreshUser();
+  }, [refreshUser]);
 
   useEffect(() => {
     if (user) {
@@ -82,6 +96,7 @@ export default function Profile() {
         fullName: user.fullName || '',
         email: user.email || '',
       });
+      if (user.billPinConfigured) setPinConfigured(true);
     }
   }, [user]);
 
@@ -135,6 +150,10 @@ export default function Profile() {
   const handleBillPinChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (!billPinForm.currentPassword.trim()) {
+      toast({ title: 'Enter your login password', variant: 'destructive' });
+      return;
+    }
     if (billPinForm.pin !== billPinForm.confirmPin) {
       toast({ title: 'PINs do not match', variant: 'destructive' });
       return;
@@ -151,6 +170,8 @@ export default function Profile() {
       });
       toast({ title: 'Bill PIN saved' });
       setBillPinForm({ currentPassword: '', pin: '', confirmPin: '' });
+      setPinConfigured(true);
+      await refreshUser();
     } catch (error: unknown) {
       toast({
         title: getErrorMessage(error, 'Failed to save bill PIN'),
@@ -174,7 +195,7 @@ export default function Profile() {
       <PageTitleBar
         title="My Profile"
         icon={User}
-        subtitle={`Account details & password — ${BRAND.name}`}
+        subtitle={`Account, password & bill PIN — ${BRAND.name}`}
       />
 
       {session && (
@@ -326,70 +347,138 @@ export default function Profile() {
             </form>
           </Panel>
 
-          <Panel title="Bill PIN" className="lg:col-span-2">
-            <form onSubmit={handleBillPinChange} className="space-y-3 max-w-md">
-              <p className="text-xs text-muted-foreground">
-                Used on POS to confirm each bill (User ID + this PIN). Not your login password.
-              </p>
-              <Field label="Current login password">
-                <PasswordInput
-                  value={billPinForm.currentPassword}
-                  onChange={(e) =>
-                    setBillPinForm((prev) => ({ ...prev, currentPassword: e.target.value }))
-                  }
-                  className="h-8 text-sm"
-                  autoComplete="current-password"
-                  required
-                />
-              </Field>
-              <Field label="New bill PIN" hint="4–6 digits">
-                <PasswordInput
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={billPinForm.pin}
-                  onChange={(e) =>
-                    setBillPinForm((prev) => ({
-                      ...prev,
-                      pin: e.target.value.replace(/\D/g, '').slice(0, 6),
-                    }))
-                  }
-                  className="h-8 text-sm font-mono tracking-widest"
-                  autoComplete="off"
-                  toggleLabel="Show PIN"
-                  required
-                />
-              </Field>
-              <Field label="Confirm bill PIN">
-                <PasswordInput
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={billPinForm.confirmPin}
-                  onChange={(e) =>
-                    setBillPinForm((prev) => ({
-                      ...prev,
-                      confirmPin: e.target.value.replace(/\D/g, '').slice(0, 6),
-                    }))
-                  }
-                  className="h-8 text-sm font-mono tracking-widest"
-                  autoComplete="off"
-                  toggleLabel="Show PIN"
-                  required
-                />
-              </Field>
-              <div className="flex justify-end pt-1">
-                <Button
-                  type="submit"
-                  size="sm"
-                  className="h-8"
-                  disabled={billPinLoading || billPinForm.pin.length < 4}
+          <Panel
+            title="Bill PIN"
+            className="lg:col-span-2"
+            headerRight={
+              user?.userCode ? (
+                <Badge
+                  variant={pinConfigured ? 'secondary' : 'destructive'}
+                  className="text-[10px] font-semibold"
                 >
-                  {billPinLoading ? (
-                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                  ) : (
-                    <Key className="w-3.5 h-3.5 mr-1.5" />
-                  )}
-                  Save bill PIN
-                </Button>
+                  {pinConfigured ? 'PIN set' : 'PIN not set'}
+                </Badge>
+              ) : (
+                <span className="text-[11px] text-muted-foreground">User ID is set on Users</span>
+              )
+            }
+          >
+            <form
+              onSubmit={handleBillPinChange}
+              className="flex flex-col gap-3 lg:flex-row lg:items-stretch lg:gap-4"
+            >
+              <div className="flex items-center gap-3 rounded-md border border-border/70 bg-muted/30 px-3 py-3 lg:w-[13.5rem] lg:shrink-0 lg:flex-col lg:justify-center lg:text-center">
+                <div className="flex h-12 min-w-[3.25rem] items-center justify-center rounded-md bg-primary px-3 font-mono text-2xl font-bold tabular-nums text-primary-foreground lg:h-14 lg:min-w-[4rem] lg:text-[1.75rem]">
+                  {user?.userCode || '—'}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">User ID</p>
+                  <p className="text-[11px] leading-snug text-muted-foreground">
+                    POS bills confirm with this ID + PIN
+                  </p>
+                </div>
+              </div>
+
+              <div className="min-w-0 flex-1 space-y-3">
+                <Field
+                  label="Login password *"
+                  hint="Same as sign-in. Old PIN is not required."
+                >
+                  <PasswordInput
+                    value={billPinForm.currentPassword}
+                    onChange={(e) =>
+                      setBillPinForm((prev) => ({ ...prev, currentPassword: e.target.value }))
+                    }
+                    placeholder="Login password"
+                    className="h-8 text-sm"
+                    autoComplete="current-password"
+                    required
+                  />
+                </Field>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <Field
+                    label="New PIN *"
+                    hint={
+                      billPinForm.pin
+                        ? billPinForm.pin.length < 4
+                          ? `${billPinForm.pin.length}/6 — need 4–6 digits`
+                          : `${billPinForm.pin.length}/6 digits`
+                        : '4–6 digits'
+                    }
+                  >
+                    <PasswordInput
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={billPinForm.pin}
+                      onChange={(e) =>
+                        setBillPinForm((prev) => ({
+                          ...prev,
+                          pin: e.target.value.replace(/\D/g, '').slice(0, 6),
+                        }))
+                      }
+                      placeholder="••••"
+                      className="h-8 text-sm font-mono tracking-[0.35em]"
+                      autoComplete="off"
+                      toggleLabel="Show PIN"
+                      required
+                    />
+                  </Field>
+                  <Field
+                    label="Confirm PIN *"
+                    hint={
+                      billPinForm.confirmPin && billPinForm.pin !== billPinForm.confirmPin
+                        ? 'PINs do not match'
+                        : 'Re-enter PIN'
+                    }
+                    hintDanger={Boolean(
+                      billPinForm.confirmPin && billPinForm.pin !== billPinForm.confirmPin
+                    )}
+                  >
+                    <PasswordInput
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={billPinForm.confirmPin}
+                      onChange={(e) =>
+                        setBillPinForm((prev) => ({
+                          ...prev,
+                          confirmPin: e.target.value.replace(/\D/g, '').slice(0, 6),
+                        }))
+                      }
+                      placeholder="••••"
+                      className={cn(
+                        'h-8 text-sm font-mono tracking-[0.35em]',
+                        billPinForm.confirmPin &&
+                          billPinForm.pin !== billPinForm.confirmPin &&
+                          'border-destructive'
+                      )}
+                      autoComplete="off"
+                      toggleLabel="Show PIN"
+                      required
+                    />
+                  </Field>
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    className="h-8"
+                    disabled={
+                      billPinLoading ||
+                      !billPinForm.currentPassword.trim() ||
+                      billPinForm.pin.length < 4 ||
+                      billPinForm.pin !== billPinForm.confirmPin
+                    }
+                  >
+                    {billPinLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                    ) : (
+                      <KeyRound className="w-3.5 h-3.5 mr-1.5" />
+                    )}
+                    Save PIN
+                  </Button>
+                </div>
               </div>
             </form>
           </Panel>

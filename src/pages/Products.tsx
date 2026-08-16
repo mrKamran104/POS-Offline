@@ -226,7 +226,7 @@ function Field({
 export default function Products() {
   const { mergeProducts, removeProduct } = usePOS();
   const { can, canViewCostPrice, canAccessPage } = usePermissions();
-  const { formatMoney, currency, defaultReorderLevel, isProductLowStock: isLowStockItem, showBatchExpiry, shopType, todayKey } =
+  const { formatAmount, defaultReorderLevel, isProductLowStock: isLowStockItem, showBatchExpiry, shopType, todayKey } =
     useShopLocale();
   const isPharmacy = shopType === 'pharmacy';
   const { toast } = useToast();
@@ -1035,7 +1035,7 @@ export default function Products() {
             )}
 
             {canViewCostPrice && (
-              <Field label={`Trade Price (${currency})`}>
+              <Field label="Trade Price">
                 <Input
                   type="number"
                   step="0.01"
@@ -1047,7 +1047,7 @@ export default function Products() {
                 />
               </Field>
             )}
-            <Field label={`${isPharmacy ? 'MRP / Retail' : 'Retail Price'} (${currency})`}>
+            <Field label={isPharmacy ? 'MRP / Retail' : 'Retail Price'}>
               <Input
                 type="number"
                 step="0.01"
@@ -1059,7 +1059,7 @@ export default function Products() {
               />
             </Field>
             {!isPharmacy && (
-              <Field label={`Wholesale (${currency})`}>
+              <Field label="Wholesale">
                 <Input
                   type="number"
                   step="0.01"
@@ -1232,7 +1232,7 @@ export default function Products() {
                         </td>
                         {canViewCostPrice && (
                           <td className="py-1 text-right tabular-nums hidden sm:table-cell">
-                            {formatMoney(b.costPrice)}
+                            {formatAmount(b.costPrice)}
                           </td>
                         )}
                       </tr>
@@ -1259,7 +1259,7 @@ export default function Products() {
                   {gp.toFixed(1)}%
                 </p>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  GP/Unit: {formatMoney(retail - trade)}
+                  GP/Unit: {formatAmount(retail - trade)}
                 </p>
               </div>
             )}
@@ -1444,15 +1444,15 @@ export default function Products() {
                       </TableCell>
                       {canViewCostPrice && (
                         <TableCell className="py-1.5 text-right tabular-nums text-muted-foreground hidden sm:table-cell">
-                          {formatMoney(product.costPrice)}
+                          {formatAmount(product.costPrice)}
                         </TableCell>
                       )}
                       <TableCell className="py-1.5 text-right tabular-nums font-medium">
-                        {formatMoney(product.sellingPrice)}
+                        {formatAmount(product.sellingPrice)}
                       </TableCell>
                       {!isPharmacy && (
                         <TableCell className="py-1.5 text-right tabular-nums text-muted-foreground hidden xl:table-cell">
-                          {formatMoney(product.wholesalePrice ?? 0)}
+                          {formatAmount(product.wholesalePrice ?? 0)}
                         </TableCell>
                       )}
                       {showBatchExpiry && (

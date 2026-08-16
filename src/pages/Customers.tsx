@@ -34,7 +34,6 @@ import {
 import {
   Save,
   Trash2,
-  Eraser,
   Search,
   Loader2,
   Users,
@@ -477,16 +476,6 @@ export default function Customers() {
     }
   };
 
-  const handleClear = () => {
-    if (selectedId && selectedCustomer) {
-      setForm(customerToForm(selectedCustomer));
-      setOpeningLocked(!!selectedCustomer.openingLocked);
-    } else {
-      setForm(EMPTY_FORM);
-    }
-    setTimeout(() => nameRef.current?.focus(), 50);
-  };
-
   const handleSave = async () => {
     if (savingRef.current) return;
     const name = form.name.trim();
@@ -590,10 +579,6 @@ export default function Customers() {
       if (e.key === 'F2') {
         e.preventDefault();
         nameRef.current?.focus();
-      }
-      if (e.key === 'F8') {
-        e.preventDefault();
-        handleClear();
       }
       if (e.key === 'F9') {
         e.preventDefault();
@@ -1133,7 +1118,6 @@ export default function Customers() {
 
       <HotkeyBar hint="Customers">
         {formOpen && <Hotkey keys="F2" label="Name Focus" />}
-        {formOpen && <Hotkey keys="F8" label="Clear" />}
         {formOpen && <Hotkey keys="F9" label="Save / Update" />}
         {showCredit && <Hotkey keys="Dbl-click" label="Open account" />}
       </HotkeyBar>
@@ -1224,18 +1208,7 @@ export default function Customers() {
               />
             </Field>
           </div>
-          <DialogFooter className="gap-2 sm:justify-between">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-8"
-              onClick={handleClear}
-              disabled={formDisabled}
-            >
-              <Eraser className="h-3.5 w-3.5 mr-1" />
-              Clear
-            </Button>
+          <DialogFooter className="gap-2">
             <Button
               type="submit"
               size="sm"

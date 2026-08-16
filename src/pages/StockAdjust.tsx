@@ -1,5 +1,6 @@
 import { getErrorMessage } from '@/lib/errors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -25,24 +26,38 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Search, Save, Trash2, Loader2, SlidersHorizontal, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  Search,
+  Save,
+  Trash2,
+  Loader2,
+  SlidersHorizontal,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  PackageX,
+} from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { SectionPanel } from '@/components/SectionPanel';
+import { HubTabBar } from '@/components/HubTabBar';
+import { HotkeyBar, Hotkey } from '@/components/HotkeyBar';
 import { ExpiredDisposalPanel } from '@/components/stock/ExpiredDisposalPanel';
 import { StockCountPanel } from '@/components/stock/StockCountPanel';
 import { AppSelect } from '@/components/AppSelect';
 import { stripBatchNoteToken } from '@/lib/batchDisplay';
 import {
   formatProductStripTabStockLabel,
+  formatStockDeltaLabel,
   formatStripTabStockDisplay,
-  LOOSE_COLUMN_LABEL,
   resolvePackQty,
 } from '@/lib/looseStock';
 import { UnitQtyHelpIcon } from '@/components/UnitQtyColumnHeaders';
+import { PhysicalQtyInputs } from '@/components/stock/PhysicalQtyInputs';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
+import { cn } from '@/lib/utils';
 import type { Product, ProductBatch, StockAdjustment } from '@/types/pos';
 
 const REASONS = [
@@ -68,13 +83,14 @@ const HISTORY_REASON_OPTIONS = [
 
 const PAGE_SIZE = 50;
 
+type AdjustTab = 'adjust' | 'count' | 'expired';
+
 function formatDeltaCell(r: StockAdjustment) {
-  const strip = Number(r.quantityDelta) || 0;
-  const loose = Number(r.looseQtyDelta) || 0;
-  const parts: string[] = [];
-  if (strip) parts.push(`${strip > 0 ? '+' : ''}${strip}`);
-  if (loose) parts.push(`${loose > 0 ? '+' : ''}${loose}t`);
-  return parts.length ? parts.join(' · ') : '0';
+  return formatStockDeltaLabel(
+    Number(r.quantityDelta) || 0,
+    Number(r.looseQtyDelta) || 0,
+    (Number(r.looseQtyDelta) || 0) !== 0
+  );
 }
 
 function isWholeNumber(n: number) {
@@ -89,9 +105,28 @@ export default function StockAdjust() {
   const { mergeProducts, patchProductStock, applyProductStocks } = usePOS();
   const { can } = usePermissions();
   const { isAdmin } = useAuth();
-  const { formatDate, showBatchExpiry } = useShopLocale();
+  const { formatDate, formatAmount, showBatchExpiry } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { toast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const parseTab = (raw: string | null): AdjustTab => {
+    if (raw === 'count') return 'count';
+    if (raw === 'expired' && showBatchExpiry) return 'expired';
+    return 'adjust';
+  };
+  const [activeTab, setActiveTab] = useState<AdjustTab>(() => parseTab(searchParams.get('tab')));
+  useEffect(() => {
+    setActiveTab(parseTab(searchParams.get('tab')));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, showBatchExpiry]);
+  const setTab = (id: AdjustTab) => {
+    setActiveTab(id);
+    const next = new URLSearchParams(searchParams);
+    if (id === 'adjust') next.delete('tab');
+    else next.set('tab', id);
+    setSearchParams(next, { replace: true });
+  };
 
   const [rows, setRows] = useState<StockAdjustment[]>([]);
   const [total, setTotal] = useState(0);
@@ -104,8 +139,8 @@ export default function StockAdjust() {
   const [matches, setMatches] = useState<Product[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [qtyDelta, setQtyDelta] = useState('');
-  const [looseDelta, setLooseDelta] = useState('');
+  const [physicalQty, setPhysicalQty] = useState('');
+  const [physicalLoose, setPhysicalLoose] = useState('');
   const [reason, setReason] = useState<string>('adjustment');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -208,8 +243,8 @@ export default function StockAdjust() {
     setSearchTerm(p.name);
     setMatches([]);
     setBatchId('');
-    setQtyDelta('');
-    setLooseDelta('');
+    setPhysicalQty(String(p.stock ?? 0));
+    setPhysicalLoose(String(p.looseQty ?? 0));
     setNewStockExpiry('');
     setNewStockBatchNo('');
   };
@@ -236,11 +271,16 @@ export default function StockAdjust() {
     };
   }, [selectedProduct, showBatchExpiry]);
 
-  const qtyDeltaNum = parseFloat(qtyDelta);
-  const looseDeltaNum = parseFloat(looseDelta);
-  const stripDeltaVal = !Number.isNaN(qtyDeltaNum) ? qtyDeltaNum : 0;
+  const systemQty = Number(selectedProduct?.stock) || 0;
+  const systemLoose = Number(selectedProduct?.looseQty) || 0;
+  const physicalQtyNum = parseFloat(physicalQty);
+  const physicalLooseNum = parseFloat(physicalLoose);
+  const stripDeltaVal =
+    selectedProduct && !Number.isNaN(physicalQtyNum) ? physicalQtyNum - systemQty : 0;
   const looseDeltaVal =
-    stripMode && !Number.isNaN(looseDeltaNum) ? looseDeltaNum : 0;
+    stripMode && selectedProduct && !Number.isNaN(physicalLooseNum)
+      ? physicalLooseNum - systemLoose
+      : 0;
   const hasAnyDelta = stripDeltaVal !== 0 || looseDeltaVal !== 0;
 
   const showBatchPicker =
@@ -286,15 +326,19 @@ export default function StockAdjust() {
     if (!canCreate) return;
     if (!selectedProduct || !hasAnyDelta) {
       toast({
-        title: stripMode
-          ? `Select product and enter strip and/or ${LOOSE_COLUMN_LABEL.toLowerCase()} (+/−)`
-          : 'Select product and enter qty (+/−)',
+        title: 'Select a product and enter the quantity on the shelf',
         variant: 'destructive',
       });
       return;
     }
-    if (!isWholeNumber(stripDeltaVal) || (stripMode && !isWholeNumber(looseDeltaVal))) {
-      toast({ title: 'Use whole numbers only', variant: 'destructive' });
+    if (
+      Number.isNaN(physicalQtyNum) ||
+      physicalQtyNum < 0 ||
+      !isWholeNumber(physicalQtyNum) ||
+      (stripMode &&
+        (Number.isNaN(physicalLooseNum) || physicalLooseNum < 0 || !isWholeNumber(physicalLooseNum)))
+    ) {
+      toast({ title: 'Physical qty must be a whole number (0 or more)', variant: 'destructive' });
       return;
     }
     if (needsBatchPick && !batchId) {
@@ -350,8 +394,8 @@ export default function StockAdjust() {
       }
       toast({ title: 'Stock adjusted' });
       setSelectedProduct(null);
-      setQtyDelta('');
-      setLooseDelta('');
+      setPhysicalQty('');
+      setPhysicalLoose('');
       setNotes('');
       setSearchTerm('');
       setReason('adjustment');
@@ -393,6 +437,8 @@ export default function StockAdjust() {
     loadPage,
     logSearchDebounced,
     logReason,
+    physicalQtyNum,
+    physicalLooseNum,
   ]);
 
   const handleDelete = async () => {
@@ -427,7 +473,7 @@ export default function StockAdjust() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (deleteTarget || saving || !canCreate) return;
+      if (activeTab !== 'adjust' || deleteTarget || saving || !canCreate) return;
       if (e.key === 'F9') {
         e.preventDefault();
         void handleSave();
@@ -435,16 +481,51 @@ export default function StockAdjust() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [deleteTarget, saving, canCreate, handleSave]);
+  }, [activeTab, deleteTarget, saving, canCreate, handleSave]);
+
+  const tabSubtitle =
+    activeTab === 'count'
+      ? 'Type shelf qty · post differences'
+      : activeTab === 'expired'
+        ? 'Remove expired batches from stock'
+        : 'Type what is on the shelf — not plus or minus';
+
+  const titleIcon =
+    activeTab === 'count' ? ClipboardList : activeTab === 'expired' ? PackageX : SlidersHorizontal;
+
+  const tabs = [
+    {
+      id: 'adjust',
+      label: 'Adjust',
+      icon: SlidersHorizontal,
+      hint: 'One item — damage, lost, found, opening',
+    },
+    {
+      id: 'count',
+      label: 'Stock count',
+      icon: ClipboardList,
+      hint: 'Physical audit — enter on-hand, then post count',
+    },
+    ...(showBatchExpiry
+      ? [
+          {
+            id: 'expired',
+            label: 'Expired',
+            icon: PackageX,
+            hint: 'Write off expired batches',
+          },
+        ]
+      : []),
+  ];
 
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
         title="Stock Adjust"
-        icon={SlidersHorizontal}
-        subtitle="Damage · lost · opening · single-line adjust"
+        icon={titleIcon}
+        subtitle={tabSubtitle}
         actions={
-          canCreate ? (
+          activeTab === 'adjust' && canCreate ? (
             <Button
               type="button"
               size="sm"
@@ -467,33 +548,22 @@ export default function StockAdjust() {
         </div>
       )}
 
-      {showBatchExpiry && canCreate && (
-        <ExpiredDisposalPanel hideDayBanner onDisposed={(productId, delta, looseDelta, product) => {
-            if (product) applyProductStocks([product]);
-            else patchProductStock([{ productId, delta, looseDelta }]);
-            void reload();
-          }}
-        />
-      )}
+      <HubTabBar tabs={tabs} value={activeTab} onChange={(id) => setTab(id as AdjustTab)} />
 
-      {canCreate && (
-        <StockCountPanel
-          defaultOpen={false}
-          hideDayBanner
-          onPosted={(products) => {
-            if (products?.length) applyProductStocks(products);
-            void reload();
-          }}
-        />
-      )}
-
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 flex-col gap-2',
+          activeTab !== 'adjust' && 'hidden'
+        )}
+      >
       <SectionPanel
         tone="adjust"
         title="Adjust Entry"
         icon={SlidersHorizontal}
-        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-2.5"
+        className="relative z-30 overflow-visible"
+        bodyClassName="p-3 grid grid-cols-2 md:grid-cols-6 gap-2.5 overflow-visible"
       >
-        <div className="flex flex-col gap-1 col-span-2 relative">
+        <div className="flex flex-col gap-1 col-span-2 relative z-30">
           <Label className="text-xs font-semibold">Product</Label>
           <div className="relative">
             <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -502,6 +572,8 @@ export default function StockAdjust() {
               onChange={(e) => {
                 setSearchTerm(e.target.value);
                 setSelectedProduct(null);
+                setPhysicalQty('');
+                setPhysicalLoose('');
               }}
               placeholder="Search name / SKU / barcode…"
               className="h-9 pl-9"
@@ -510,66 +582,51 @@ export default function StockAdjust() {
             {matchesLoading && (
               <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
             )}
+            {searchTerm.trim() && !selectedProduct && matches.length > 0 && (
+              <div className="absolute z-50 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-lg max-h-48 overflow-auto">
+                {matches.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="w-full text-left px-3 py-2 text-sm hover:bg-muted border-b last:border-0"
+                    onClick={() => pickProduct(p)}
+                  >
+                    <span className="font-medium">{p.name}</span>
+                    <span className="text-xs text-muted-foreground ml-2">
+                      {p.sku} · {formatProductStripTabStockLabel(p)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          {searchTerm.trim() && !selectedProduct && matches.length > 0 && (
-            <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-48 overflow-auto">
-              {matches.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="w-full text-left px-3 py-2 text-sm hover:bg-muted border-b last:border-0"
-                  onClick={() => pickProduct(p)}
-                >
-                  <span className="font-medium">{p.name}</span>
-                  <span className="text-xs text-muted-foreground ml-2">
-                    {p.sku} · {formatProductStripTabStockLabel(p)}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
           {selectedProduct && (
             <p className="text-[10px] text-muted-foreground">
-              Selected · On hand{' '}
-              <strong>{formatProductStripTabStockLabel(selectedProduct)}</strong>
+              On hand{' '}
+              <strong className="text-foreground">{formatProductStripTabStockLabel(selectedProduct)}</strong>
               {stripMode && packQty ? (
-                <span className="ml-1">({packQty} tab / strip)</span>
+                <span className="ml-1">({packQty} / pack)</span>
               ) : null}
             </p>
           )}
         </div>
-        <div className="flex flex-col gap-1">
+        <div className={cn('flex flex-col gap-1', stripMode && 'md:col-span-2')}>
           <Label className="text-xs font-semibold inline-flex items-center gap-1">
-            {stripMode ? 'Pack (+/−)' : 'Qty delta (+/−)'}
+            On shelf
             {stripMode ? <UnitQtyHelpIcon kind="units" className="h-3 w-3" /> : null}
           </Label>
-          <Input
-            type="number"
-            step="1"
-            value={qtyDelta}
-            onChange={(e) => setQtyDelta(e.target.value)}
-            placeholder={stripMode ? 'e.g. -1 or +2' : 'e.g. -2 or +5'}
-            className="h-9"
-            disabled={!canCreate}
+          <PhysicalQtyInputs
+            stripMode={stripMode}
+            pack={physicalQty}
+            loose={physicalLoose}
+            onPackChange={setPhysicalQty}
+            onLooseChange={setPhysicalLoose}
+            packPlaceholder={selectedProduct ? String(systemQty) : '0'}
+            loosePlaceholder={selectedProduct ? String(systemLoose) : '0'}
+            unitLabel={selectedProduct?.unit || 'Pcs'}
+            disabled={!canCreate || !selectedProduct}
           />
         </div>
-        {stripMode && (
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs font-semibold inline-flex items-center gap-1">
-              {LOOSE_COLUMN_LABEL} (+/−)
-              <UnitQtyHelpIcon kind="loose" className="h-3 w-3" />
-            </Label>
-            <Input
-              type="number"
-              step="1"
-              value={looseDelta}
-              onChange={(e) => setLooseDelta(e.target.value)}
-              placeholder="e.g. -3 or +5"
-              className="h-9"
-              disabled={!canCreate}
-            />
-          </div>
-        )}
         <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold">Reason</Label>
           <AppSelect
@@ -617,7 +674,7 @@ export default function StockAdjust() {
             </div>
           </>
         )}
-        <div className="flex flex-col gap-1 col-span-2 md:col-span-4">
+        <div className="flex flex-col gap-1 col-span-2 md:col-span-6">
           <Label className="text-xs font-semibold">Notes</Label>
           <Input
             value={notes}
@@ -627,6 +684,30 @@ export default function StockAdjust() {
             disabled={!canCreate}
           />
         </div>
+        {selectedProduct && hasAnyDelta ? (
+          <p className="col-span-2 md:col-span-6 text-xs text-muted-foreground">
+            Change{' '}
+            <strong
+              className={
+                stripDeltaVal < 0 || looseDeltaVal < 0 ? 'text-destructive' : 'text-emerald-700'
+              }
+            >
+              {formatStockDeltaLabel(stripDeltaVal, looseDeltaVal, stripMode)}
+            </strong>
+            {' → '}
+            new on hand{' '}
+            <strong className="text-foreground">
+              {stripMode && packQty
+                ? formatStripTabStockDisplay(
+                    Number.isNaN(physicalQtyNum) ? systemQty : physicalQtyNum,
+                    Number.isNaN(physicalLooseNum) ? systemLoose : physicalLooseNum,
+                    packQty,
+                    selectedProduct.unit || 'Pcs'
+                  )
+                : String(Number.isNaN(physicalQtyNum) ? systemQty : physicalQtyNum)}
+            </strong>
+          </p>
+        ) : null}
       </SectionPanel>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
@@ -674,7 +755,7 @@ export default function StockAdjust() {
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="h-8 text-xs">#</TableHead>
                   <TableHead className="h-8 text-xs">Item</TableHead>
-                  <TableHead className="h-8 text-xs text-center">Delta</TableHead>
+                  <TableHead className="h-8 text-xs text-center">Change</TableHead>
                   <TableHead className="h-8 text-xs hidden md:table-cell">Batch</TableHead>
                   <TableHead className="h-8 text-xs">Reason</TableHead>
                   <TableHead className="h-8 text-xs hidden sm:table-cell">Loss</TableHead>
@@ -718,7 +799,7 @@ export default function StockAdjust() {
                           )}
                         </TableCell>
                         <TableCell className="py-1.5 text-xs tabular-nums hidden sm:table-cell">
-                          {loss > 0 ? loss.toFixed(2) : '—'}
+                          {loss > 0 ? formatAmount(loss) : '—'}
                         </TableCell>
                         <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
                           {formatDate(r.createdAt, 'short')}
@@ -776,6 +857,47 @@ export default function StockAdjust() {
           </div>
         )}
       </div>
+      </div>
+
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 flex-col',
+          activeTab !== 'count' && 'hidden'
+        )}
+      >
+        <StockCountPanel
+          active={activeTab === 'count'}
+          hideDayBanner
+          onPosted={(products) => {
+            if (products?.length) applyProductStocks(products);
+            void reload();
+          }}
+        />
+      </div>
+
+      {showBatchExpiry ? (
+        <div
+          className={cn(
+            'flex min-h-0 flex-1 flex-col',
+            activeTab !== 'expired' && 'hidden'
+          )}
+        >
+          <ExpiredDisposalPanel
+            hideDayBanner
+            onDisposed={(productId, delta, looseDelta, product) => {
+              if (product) applyProductStocks([product]);
+              else patchProductStock([{ productId, delta, looseDelta }]);
+              void reload();
+            }}
+          />
+        </div>
+      ) : null}
+
+      {activeTab === 'adjust' && (
+        <HotkeyBar hint="Stock Adjust">
+          <Hotkey keys="F9" label="Post Adjustment" />
+        </HotkeyBar>
+      )}
 
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
         <AlertDialogContent>

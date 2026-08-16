@@ -1,4 +1,4 @@
-import React, { useEffect, useState, ReactNode } from 'react';
+import React, { useCallback, useEffect, useState, ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/errors';
 import { parseUserPermissions, type AppRole } from '@/lib/permissions';
@@ -21,6 +21,7 @@ function normalizeStoredUser(raw: Record<string, unknown>): AuthUser {
     role: raw.role as AppRole,
     permissions: parseUserPermissions(raw.permissions),
     userCode: raw.userCode != null ? String(raw.userCode) : null,
+    billPinConfigured: Boolean(raw.billPinConfigured),
   };
 }
 
@@ -34,6 +35,7 @@ function mapApiUser(data: Record<string, unknown>): AuthUser {
     role: roleRaw as AppRole,
     permissions: parseUserPermissions(data.permissions),
     userCode: data.userCode != null ? String(data.userCode) : null,
+    billPinConfigured: Boolean(data.billPinConfigured),
   };
 }
 
@@ -234,6 +236,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const refreshUser = useCallback(async () => {
+    const stored = readStoredAuth();
+    if (!stored?.token) return;
+    try {
+      const data = await api.me();
+      const fresh = mapApiUser(data.user);
+      const nextLoginAt =
+        (typeof data.loginAt === 'string' && data.loginAt) || stored.loginAt || null;
+      setUser(fresh);
+      setRole(fresh.role);
+      persistAuth(fresh, stored.token, nextLoginAt);
+    } catch {
+      // Keep the current session if a refresh fails (offline / blip).
+    }
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -249,6 +267,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signOut,
         updateProfile,
         changePassword,
+        refreshUser,
       }}
     >
       {children}

@@ -12,6 +12,7 @@ export type AuthUser = {
   role: 'admin' | 'cashier';
   permissions?: unknown;
   userCode?: string | null;
+  billPinConfigured?: boolean;
 };
 
 export interface AuthContextType {
@@ -31,6 +32,7 @@ export interface AuthContextType {
   signOut: () => void | Promise<void>;
   updateProfile: (updates: { fullName?: string; avatarUrl?: string }) => Promise<{ error: Error | null }>;
   changePassword: (oldPassword: string, newPassword: string) => Promise<{ error: Error | null }>;
+  refreshUser: () => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);

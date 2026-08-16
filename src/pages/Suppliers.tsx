@@ -35,7 +35,6 @@ import {
 import {
   Save,
   Trash2,
-  Eraser,
   Search,
   Loader2,
   Truck,
@@ -255,15 +254,6 @@ export default function Suppliers() {
     }
   };
 
-  const handleClear = () => {
-    if (selectedId && selectedSupplier) {
-      setForm(supplierToForm(selectedSupplier));
-      setOpeningLocked(!!selectedSupplier.openingLocked);
-    } else {
-      setForm(EMPTY);
-    }
-    setTimeout(() => nameRef.current?.focus(), 50);
-  };
 
   const handleSave = async () => {
     if (savingRef.current) return;
@@ -396,10 +386,6 @@ export default function Suppliers() {
       if (e.key === 'F2') {
         e.preventDefault();
         nameRef.current?.focus();
-      }
-      if (e.key === 'F8') {
-        e.preventDefault();
-        handleClear();
       }
       if (e.key === 'F9') {
         e.preventDefault();
@@ -740,7 +726,6 @@ export default function Suppliers() {
 
       <HotkeyBar hint="Suppliers">
         {formOpen && <Hotkey keys="F2" label="Name Focus" />}
-        {formOpen && <Hotkey keys="F8" label="Clear" />}
         {formOpen && <Hotkey keys="F9" label="Save / Update" />}
         {showPayables && <Hotkey keys="Dbl-click" label="Open account" />}
       </HotkeyBar>
@@ -834,18 +819,7 @@ export default function Suppliers() {
                 />
               </Field>
             </div>
-            <DialogFooter className="gap-2 sm:justify-between">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-8"
-                onClick={handleClear}
-                disabled={formDisabled}
-              >
-                <Eraser className="h-3.5 w-3.5 mr-1" />
-                Clear
-              </Button>
+            <DialogFooter className="gap-2">
               <Button
                 type="submit"
                 size="sm"

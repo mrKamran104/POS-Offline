@@ -1,4 +1,3 @@
-import { LooseTableHead } from '@/components/UnitQtyColumnHeaders';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -22,23 +21,23 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Loader2, Save, Search, ClipboardList, ChevronDown } from 'lucide-react';
+import { Loader2, Save, Search, RefreshCw } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { SectionPanel } from '@/components/SectionPanel';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
+import { PhysicalQtyInputs } from '@/components/stock/PhysicalQtyInputs';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { useShopLocale } from '@/hooks/useShopLocale';
-import { formatStripTabStockDisplay, resolvePackQty } from '@/lib/looseStock';
+import { formatStockDeltaLabel, formatStripTabStockDisplay, resolvePackQty } from '@/lib/looseStock';
 import { getErrorMessage } from '@/lib/errors';
 import type { Product } from '@/types/pos';
 
 type Props = {
   onPosted?: (products?: { id: string; stock: number; looseQty?: number }[]) => void;
-  /** Collapsed by default — avoids loading the full catalog on page open. */
-  defaultOpen?: boolean;
   hideDayBanner?: boolean;
+  /** Load catalog the first time this tab is shown. */
+  active?: boolean;
 };
 
 type CountRow = Product & {
@@ -59,32 +58,20 @@ function isStripCapable(p: Product): boolean {
   return !!(pack && pack > 1);
 }
 
-function formatVar(stripDelta: number, looseDelta: number, stripMode: boolean) {
-  if (!stripMode) {
-    if (!stripDelta) return '0';
-    return stripDelta > 0 ? `+${stripDelta}` : String(stripDelta);
-  }
-  const parts: string[] = [];
-  if (stripDelta) parts.push(`${stripDelta > 0 ? '+' : ''}${stripDelta}`);
-  if (looseDelta) parts.push(`${looseDelta > 0 ? '+' : ''}${looseDelta}t`);
-  return parts.length ? parts.join(' · ') : '0';
-}
-
-export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner = false }: Props) {
+export function StockCountPanel({ onPosted, hideDayBanner = false, active = true }: Props) {
   const { can } = usePermissions();
   const { isAdmin } = useAuth();
   const { dayClosed } = useDayClosedStatus();
   const { showBatchExpiry } = useShopLocale();
   const { toast } = useToast();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [posting, setPosting] = useState(false);
   const postingRef = useRef(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [postScope, setPostScope] = useState<'filtered' | 'all'>('filtered');
   const [rows, setRows] = useState<CountRow[]>([]);
-  const [open, setOpen] = useState(defaultOpen);
-  const [loadedOnce, setLoadedOnce] = useState(defaultOpen);
+  const [loadedOnce, setLoadedOnce] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -121,10 +108,10 @@ export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner =
   }, [toast]);
 
   useEffect(() => {
-    if (!open || loadedOnce) return;
+    if (!active || loadedOnce) return;
     setLoadedOnce(true);
     void load();
-  }, [open, loadedOnce, load]);
+  }, [active, loadedOnce, load]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -300,35 +287,19 @@ export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner =
     }
   };
 
-  const anyStripCapable = useMemo(() => filtered.some(isStripCapable), [filtered]);
   const searchActive = !!search.trim();
-  const colSpan = (anyStripCapable ? 5 : 4) + (showBatchExpiry ? 1 : 0);
+  const colSpan = 4 + (showBatchExpiry ? 1 : 0);
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="shrink-0">
-      <SectionPanel
-        tone="neutral"
-        title={
-          <CollapsibleTrigger className="flex w-full items-center gap-2 text-left [&[data-state=open]>svg.chevron]:rotate-180">
-            <ChevronDown className="chevron h-4 w-4 shrink-0 text-muted-foreground transition-transform" />
-            <span>Physical Stock Count</span>
-            <span className="normal-case font-normal tracking-normal text-muted-foreground/90">
-              — expand to count shelf stock and post variances
-            </span>
-          </CollapsibleTrigger>
-        }
-        icon={ClipboardList}
-        bodyClassName="p-0"
-      >
-        <CollapsibleContent className="p-3 space-y-2.5">
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       {dayClosed && !hideDayBanner && (
-        <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+        <div className="shrink-0 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
           {isAdmin
             ? 'Today is day-closed — count still posts; reopen Day Close if this date should stay open.'
             : 'Today is day-closed — posting is blocked. Ask an admin to reopen Day Close.'}
         </div>
       )}
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="flex flex-wrap items-end gap-2 shrink-0">
         <div className="flex flex-col gap-1 flex-1 min-w-[180px]">
           <Label className="text-xs font-semibold">Search</Label>
           <div className="relative">
@@ -366,6 +337,17 @@ export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner =
             </div>
           </div>
         )}
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-9"
+          disabled={loading || !loadedOnce}
+          onClick={() => void load()}
+        >
+          <RefreshCw className={`h-3.5 w-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
+          Refresh
+        </Button>
         {can('stockAdjust.create') && (
           <Button
             type="button"
@@ -384,47 +366,37 @@ export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner =
             ) : (
               <Save className="h-3.5 w-3.5 mr-1" />
             )}
-            Post {variances.length ? `${variances.length} variance(s)` : 'count'}
+            Post count{variances.length ? ` (${variances.length})` : ''}
           </Button>
         )}
       </div>
-      <div className="rounded-md border max-h-64 overflow-auto">
-        {!loadedOnce ? (
-          <div className="flex h-16 items-center justify-center text-xs text-muted-foreground">
-            Open this section to load products.
-          </div>
-        ) : loading ? (
-          <div className="flex h-24 items-center justify-center">
-            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
+      <div className="relative min-h-0 flex-1 overflow-hidden rounded-md border bg-card">
+        {(loading || !loadedOnce) && <ListLoadingOverlay />}
+        <div className="app-h-scroll min-h-0 h-full">
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
                 <TableHead className="h-8 text-xs">Item</TableHead>
-                <TableHead className="h-8 text-xs text-center">System</TableHead>
-                {anyStripCapable ? (
-                  <TableHead className="h-8 w-20 text-xs text-center">Unit (strip/pcs)</TableHead>
-                ) : (
-                  <TableHead className="h-8 w-20 text-xs text-center">Physical</TableHead>
-                )}
-                {anyStripCapable && <LooseTableHead className="w-20" />}
+                <TableHead className="h-8 text-xs text-center">On hand</TableHead>
+                <TableHead className="h-8 text-xs text-center min-w-[9.5rem]">On shelf</TableHead>
                 {showBatchExpiry && (
                   <TableHead className="h-8 text-xs text-center w-32">Surplus exp.</TableHead>
                 )}
-                <TableHead className="h-8 text-xs text-center">Var</TableHead>
+                <TableHead className="h-8 text-xs text-center">Change</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {!filtered.length ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={colSpan}
-                    className="h-16 text-center text-sm text-muted-foreground"
-                  >
-                    No products match.
-                  </TableCell>
-                </TableRow>
+                <ListEmptyRow
+                  colSpan={colSpan}
+                  message={
+                    !loadedOnce
+                      ? 'Loading items…'
+                      : search.trim()
+                        ? 'No products match.'
+                        : 'No products in master.'
+                  }
+                />
               ) : (
                 filtered.map((r) => {
                   const stripMode = isStripCapable(r);
@@ -455,36 +427,18 @@ export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner =
                       <TableCell className="py-1.5 text-center tabular-nums text-xs">
                         {formatSystemStock(r)}
                       </TableCell>
-                      <TableCell className="py-1.5 w-20">
-                        <Input
-                          type="number"
-                          step="1"
-                          min={0}
-                          className="mx-auto h-8 w-14 px-1 text-center tabular-nums"
-                          value={r.physicalStrips}
-                          onChange={(e) => setPhysicalStrips(r.id, e.target.value)}
+                      <TableCell className="py-1.5 min-w-[11.5rem] w-[12.5rem]">
+                        <PhysicalQtyInputs
+                          size="sm"
+                          stripMode={stripMode}
+                          pack={r.physicalStrips}
+                          loose={r.physicalLoose}
+                          onPackChange={(v) => setPhysicalStrips(r.id, v)}
+                          onLooseChange={(v) => setPhysicalLoose(r.id, v)}
+                          unitLabel={r.unit || 'Pcs'}
                           disabled={!can('stockAdjust.create')}
-                          aria-label={stripMode ? 'Physical unit (strip/pcs)' : 'Physical qty'}
                         />
                       </TableCell>
-                      {anyStripCapable && (
-                        <TableCell className="py-1.5 w-20">
-                          {stripMode ? (
-                            <Input
-                              type="number"
-                              step="1"
-                              min={0}
-                              className="mx-auto h-8 w-14 px-1 text-center tabular-nums"
-                              value={r.physicalLoose}
-                              onChange={(e) => setPhysicalLoose(r.id, e.target.value)}
-                              disabled={!can('stockAdjust.create')}
-                              aria-label="Physical tablets"
-                            />
-                          ) : (
-                            <span className="block text-center text-xs text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
-                      )}
                       {showBatchExpiry && (
                         <TableCell className="py-1.5">
                           {isSurplus ? (
@@ -510,7 +464,7 @@ export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner =
                               : 'text-emerald-700'
                         }`}
                       >
-                        {!valid ? '—' : formatVar(stripDelta, looseDelta, stripMode)}
+                        {!valid ? '—' : formatStockDeltaLabel(stripDelta, looseDelta, stripMode)}
                       </TableCell>
                     </TableRow>
                   );
@@ -518,7 +472,7 @@ export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner =
               )}
             </TableBody>
           </Table>
-        )}
+        </div>
       </div>
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
@@ -528,10 +482,8 @@ export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner =
             <AlertDialogDescription>
               Create {variances.length} stock adjustment
               {variances.length === 1 ? '' : 's'}
-              {searchActive && postScope === 'filtered'
-                ? ' for the filtered list'
-                : ''}
-              ? This cannot be undone except by deleting each adjustment.
+              {searchActive && postScope === 'filtered' ? ' for the filtered list' : ''}? This cannot
+              be undone except by deleting each adjustment.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -542,8 +494,6 @@ export function StockCountPanel({ onPosted, defaultOpen = false, hideDayBanner =
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-        </CollapsibleContent>
-      </SectionPanel>
-    </Collapsible>
+    </div>
   );
 }

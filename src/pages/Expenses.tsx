@@ -37,7 +37,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Save, Trash2, Loader2, Receipt, Eye, Download, Pencil, RefreshCw, ChevronLeft, ChevronRight, Plus, Eraser } from 'lucide-react';
+import { Save, Trash2, Loader2, Receipt, Eye, Download, Pencil, RefreshCw, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
@@ -129,7 +129,6 @@ export default function Expenses() {
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingNumber, setEditingNumber] = useState('');
-  const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [category, setCategory] = useState('misc');
   const [description, setDescription] = useState('');
@@ -149,7 +148,6 @@ export default function Expenses() {
     (r?: Expense | null) => {
       setEditingId(r?.id || null);
       setEditingNumber(r?.expenseNumber || '');
-      setSelectedExpense(r || null);
       setCategory(r?.category || 'misc');
       setDescription(r?.description || '');
       setAmount(r ? String(r.amount ?? '') : '');
@@ -181,11 +179,6 @@ export default function Expenses() {
     setTimeout(() => descriptionRef.current?.focus(), 50);
   };
 
-  const handleClear = () => {
-    if (selectedExpense) fillForm(selectedExpense);
-    else resetForm();
-    setTimeout(() => descriptionRef.current?.focus(), 50);
-  };
 
   const listParams = useCallback(
     (limit: number, offset: number) => ({
@@ -349,10 +342,6 @@ export default function Expenses() {
     const onKey = (e: KeyboardEvent) => {
       if (deleteTarget || previewOpen) return;
       if (!formOpen) return;
-      if (e.key === 'F8') {
-        e.preventDefault();
-        handleClear();
-      }
       if (e.key === 'F9') {
         e.preventDefault();
         if (!saving) void handleSave();
@@ -834,7 +823,6 @@ export default function Expenses() {
       </div>
 
       <HotkeyBar hint="Expense register · cash out only (full drawer on Day Close)">
-        {formOpen && <Hotkey keys="F8" label="Clear" />}
         {formOpen && <Hotkey keys="F9" label={editingId ? 'Update' : 'Save'} />}
       </HotkeyBar>
 
@@ -931,18 +919,7 @@ export default function Expenses() {
                 />
               </div>
             </div>
-            <DialogFooter className="gap-2 sm:justify-between">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-8"
-                onClick={handleClear}
-                disabled={!canSave}
-              >
-                <Eraser className="h-3.5 w-3.5 mr-1" />
-                Clear
-              </Button>
+            <DialogFooter className="gap-2">
               <Button type="submit" size="sm" className="h-8 font-bold" disabled={saving || !canSave}>
                 {saving ? (
                   <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />

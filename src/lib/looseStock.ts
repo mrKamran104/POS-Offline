@@ -103,7 +103,27 @@ export function formatLooseStockDisplay(
   if (s > 0 && lo > 0) return `${s} ${UNITS_COLUMN_LABEL} + ${lo} Loose`;
   if (s > 0) return `${s} ${UNITS_COLUMN_LABEL}`;
   if (lo > 0) return `${lo} Loose`;
+  if (pack > 1) return `0 ${UNITS_COLUMN_LABEL}`;
   return '0';
+}
+
+/** Signed pack/loose change for adjust log and count variance — e.g. `+2 Pack · −3 Loose`. */
+export function formatStockDeltaLabel(
+  packDelta: number,
+  looseDelta: number,
+  stripMode: boolean
+): string {
+  const pack = Number(packDelta) || 0;
+  const loose = Number(looseDelta) || 0;
+  const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
+  if (!stripMode) {
+    if (!pack) return '0';
+    return signed(pack);
+  }
+  const parts: string[] = [];
+  if (pack) parts.push(`${signed(pack)} ${UNITS_COLUMN_LABEL}`);
+  if (loose) parts.push(`${signed(loose)} ${LOOSE_COLUMN_LABEL}`);
+  return parts.length ? parts.join(' · ') : '0';
 }
 
 /** Pack + Loose stock display (alias kept for older call sites). */

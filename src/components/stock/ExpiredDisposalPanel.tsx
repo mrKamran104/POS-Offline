@@ -19,13 +19,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Loader2, Trash2 } from 'lucide-react';
+import { Loader2, Trash2, RefreshCw } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { getErrorMessage } from '@/lib/errors';
 import { formatLooseStockDisplay } from '@/lib/looseStock';
+import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
 
 type ExpiredRow = {
   id: string;
@@ -138,82 +139,87 @@ export function ExpiredDisposalPanel({ onDisposed, hideDayBanner = false }: Prop
     }
   };
 
-  if (loading) {
+  if (loading && !rows.length) {
     return (
-      <div className="flex items-center gap-2 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-muted-foreground">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        Loading expired stock…
+      <div className="relative min-h-0 flex-1 overflow-hidden rounded-md border bg-card">
+        <ListLoadingOverlay />
       </div>
     );
   }
 
-  if (!rows.length) return null;
-
   return (
-    <div className="shrink-0 rounded-md border border-destructive/25 bg-destructive/5 overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-destructive/25 bg-card">
       {dayClosed && !hideDayBanner && (
-        <div className="border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+        <div className="shrink-0 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
           {isAdmin
             ? 'Today is day-closed — disposal still runs; reopen Day Close if this date should stay open.'
             : 'Today is day-closed — disposal is blocked. Ask an admin to reopen Day Close.'}
         </div>
       )}
-      <div className="flex items-center justify-between gap-2 border-b border-destructive/20 px-3 py-1.5">
+      <div className="flex items-center justify-between gap-2 border-b border-destructive/20 bg-destructive/5 px-3 py-1.5">
         <p className="text-xs font-bold uppercase tracking-wide text-destructive">
           Expired on shelf · {rows.length}
         </p>
         <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => void load()}>
+          {loading ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5 mr-1" />}
           Refresh
         </Button>
       </div>
-      <div className="max-h-40 overflow-auto">
-        <Table>
-          <TableHeader>
-            <TableRow className="bg-destructive/5 hover:bg-destructive/5">
-              <TableHead className="h-7 text-[10px]">Item</TableHead>
-              <TableHead className="h-7 text-[10px] hidden sm:table-cell">Batch</TableHead>
-              <TableHead className="h-7 text-[10px]">Expiry</TableHead>
-              <TableHead className="h-7 text-[10px] text-center">Qty</TableHead>
-              <TableHead className="h-7 w-24" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((row) => (
-              <TableRow key={row.id} className="text-xs">
-                <TableCell className="py-1">
-                  <p className="font-medium leading-tight">{row.name}</p>
-                  <p className="text-[10px] text-muted-foreground font-mono">{row.sku || '—'}</p>
-                </TableCell>
-                <TableCell className="py-1 font-mono hidden sm:table-cell">{row.batchNo || '—'}</TableCell>
-                <TableCell className="py-1 tabular-nums text-destructive font-medium">
-                  {row.expiryDate ? formatDate(String(row.expiryDate).slice(0, 10), 'date') : '—'}
-                </TableCell>
-                <TableCell className="py-1 text-center font-semibold tabular-nums">
-                  {qtyLabel(row)}
-                </TableCell>
-                <TableCell className="py-1 text-right">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive"
-                    className="h-7 px-2 text-[11px]"
-                    disabled={disposingId === row.id || (dayClosed && !isAdmin)}
-                    onClick={() => setConfirmRow(row)}
-                  >
-                    {disposingId === row.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <>
-                        <Trash2 className="h-3 w-3 mr-1" />
-                        Dispose
-                      </>
-                    )}
-                  </Button>
-                </TableCell>
+      <div className="relative min-h-0 flex-1">
+        {loading && rows.length > 0 && <ListLoadingOverlay />}
+        <div className="app-h-scroll min-h-0 h-full">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-destructive/5 hover:bg-destructive/5">
+                <TableHead className="h-8 text-xs">Item</TableHead>
+                <TableHead className="h-8 text-xs hidden sm:table-cell">Batch</TableHead>
+                <TableHead className="h-8 text-xs">Expiry</TableHead>
+                <TableHead className="h-8 text-xs text-center">Qty</TableHead>
+                <TableHead className="h-8 w-24" />
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {!rows.length ? (
+                <ListEmptyRow colSpan={5} message="No expired stock on the shelf." />
+              ) : (
+                rows.map((row) => (
+                  <TableRow key={row.id} className="text-sm">
+                    <TableCell className="py-1.5">
+                      <p className="font-medium leading-tight">{row.name}</p>
+                      <p className="text-[10px] text-muted-foreground font-mono">{row.sku || '—'}</p>
+                    </TableCell>
+                    <TableCell className="py-1.5 font-mono hidden sm:table-cell">{row.batchNo || '—'}</TableCell>
+                    <TableCell className="py-1.5 tabular-nums text-destructive font-medium">
+                      {row.expiryDate ? formatDate(String(row.expiryDate).slice(0, 10), 'date') : '—'}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-center font-semibold tabular-nums">
+                      {qtyLabel(row)}
+                    </TableCell>
+                    <TableCell className="py-1.5 text-right">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        className="h-7 px-2 text-[11px]"
+                        disabled={disposingId === row.id || (dayClosed && !isAdmin)}
+                        onClick={() => setConfirmRow(row)}
+                      >
+                        {disposingId === row.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <>
+                            <Trash2 className="h-3 w-3 mr-1" />
+                            Dispose
+                          </>
+                        )}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
       </div>
 
       <AlertDialog open={!!confirmRow} onOpenChange={(o) => !o && setConfirmRow(null)}>
