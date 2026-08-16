@@ -153,9 +153,10 @@ export const purchasesApi = {
   },
 
   // Purchase returns
-  async getPurchaseReturns(params?: { q?: string; limit?: number; offset?: number; paged?: boolean }) {
+  async getPurchaseReturns(params?: { q?: string; purchaseId?: string; limit?: number; offset?: number; paged?: boolean }) {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
+    if (params?.purchaseId) qs.set('purchaseId', params.purchaseId);
     if (params?.limit != null) qs.set('limit', String(params.limit));
     if (params?.offset != null) qs.set('offset', String(params.offset));
     if (params?.paged) qs.set('paged', '1');
@@ -167,11 +168,13 @@ export const purchasesApi = {
 
   async getPurchaseReturnsPage(params?: {
     q?: string;
+    purchaseId?: string;
     limit?: number;
     offset?: number;
   }): Promise<{ items: unknown[]; total: number }> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
+    if (params?.purchaseId) qs.set('purchaseId', params.purchaseId);
     qs.set('paged', '1');
     qs.set('limit', String(params?.limit ?? 50));
     qs.set('offset', String(params?.offset ?? 0));

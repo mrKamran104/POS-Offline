@@ -354,7 +354,7 @@ function SupplierPayablesContent({
           { key: 'balance', label: 'Balance', align: 'right', hug: true },
         ],
         rows: ledger.entries.map((e) => ({
-          date: formatDate(e.createdAt, 'short'),
+          date: formatDate(e.createdAt, 'datetime'),
           ref: e.ref,
           particulars: e.description,
           debit: e.debit > 0 ? formatAmount(e.debit) : '—',
@@ -642,7 +642,7 @@ function SupplierPayablesContent({
                     {ledger.entries.map((e) => (
                       <TableRow key={e.id} className="text-sm">
                         <TableCell className="py-1.5 text-xs text-muted-foreground whitespace-nowrap">
-                          {formatDate(e.createdAt, 'short')}
+                          {formatDate(e.createdAt, 'datetime')}
                         </TableCell>
                         <TableCell className="py-1.5 font-mono text-xs">{e.ref}</TableCell>
                         <TableCell className="py-1.5 hidden sm:table-cell text-muted-foreground text-xs">

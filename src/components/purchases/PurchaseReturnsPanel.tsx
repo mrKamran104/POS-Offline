@@ -42,7 +42,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Search, Save, Trash2, Loader2, RotateCcw, ChevronLeft, ChevronRight, Eraser } from 'lucide-react';
+import { Search, Save, Trash2, Loader2, RotateCcw, ChevronLeft, ChevronRight, Eraser, Eye, FileText } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
@@ -51,8 +51,14 @@ import type { Product, Purchase, PurchaseItem, PurchaseReturn } from '@/types/po
 import { getErrorMessage } from '@/lib/errors';
 import { applyQtyAdjustKey } from '@/lib/qtyKeyboard';
 import { cn } from '@/lib/utils';
-import { formatProductStockLabel, looseQtyInputTitle, resolvePackQty, usesLooseQtyColumn } from '@/lib/looseStock';
+import { looseQtyInputTitle, resolvePackQty, usesLooseQtyColumn } from '@/lib/looseStock';
 import { LooseTableHead, UnitsTableHead } from '@/components/UnitQtyColumnHeaders';
+import { Badge } from '@/components/ui/badge';
+import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
+import {
+  PurchaseDetailLines,
+  purchaseLineQtyLabel,
+} from '@/components/purchases/PurchaseDetailLines';
 
 const PAGE_SIZE = 50;
 
@@ -62,6 +68,10 @@ type Line = PurchaseItem & {
   currentLooseQty?: number;
   unitsPerPack?: number;
   unit?: string;
+  boughtQty: number;
+  boughtLoose: number;
+  alreadyQty: number;
+  alreadyLoose: number;
   /** Remaining returnable strips on this bill (after prior returns + other cart lines). */
   maxQuantity: number;
   maxLoose?: number;
@@ -127,6 +137,10 @@ function buildReturnLinesFromPurchase(
       currentLooseQty: live?.looseQty ?? 0,
       unitsPerPack: pack,
       unit: live?.unit,
+      boughtQty: bought.qty,
+      boughtLoose: bought.loose,
+      alreadyQty: used.qty,
+      alreadyLoose: used.loose,
       maxQuantity,
       maxLoose,
     });
@@ -137,6 +151,8 @@ function buildReturnLinesFromPurchase(
 type PurchaseReturnsPanelProps = {
   /** Pre-load purchase from Purchases bill detail (or URL deep link). */
   initialPurchase?: Purchase | null;
+  /** When true with initialPurchase, open history for that bill and select first return. */
+  focusHistory?: boolean;
   /** Only render the create dialog (Purchase Register overlay). */
   dialogOnly?: boolean;
   /** Controlled create-dialog open (dialogOnly or history page). */
@@ -145,22 +161,26 @@ type PurchaseReturnsPanelProps = {
   onClearInitial?: () => void;
   /** Called after a return is saved successfully. */
   onSaved?: () => void;
+  /** Jump back to the source purchase bill. */
+  onOpenPurchase?: (purchaseId: string) => void;
 };
 
 /** Purchase returns — history list on page, new return in a large scrollable dialog. */
 export function PurchaseReturnsPanel({
   initialPurchase = null,
+  focusHistory = false,
   dialogOnly = false,
   createOpen: createOpenProp,
   onCreateOpenChange,
   onClearInitial,
   onSaved,
+  onOpenPurchase,
 }: PurchaseReturnsPanelProps) {
   useEnsurePOSData('suppliers', 'purchases');
   const { suppliers, purchases, products, patchProductStock, ensureLoaded } = usePOS();
   const { can, isAdmin } = usePermissions();
   const canCreate = can('purchaseReturns.create');
-  const { formatMoney, formatDate, showBatchExpiry, dateKey } = useShopLocale();
+  const { formatAmount, formatDate, showBatchExpiry, dateKey } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { toast } = useToast();
   const savingRef = useRef(false);
@@ -180,6 +200,7 @@ export function PurchaseReturnsPanel({
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PurchaseReturn | null>(null);
+  const [selectedReturnId, setSelectedReturnId] = useState<string | null>(null);
   const [purchaseSearch, setPurchaseSearch] = useState('');
   const [purchaseHits, setPurchaseHits] = useState<Purchase[]>([]);
   const [purchaseLoading, setPurchaseLoading] = useState(false);
@@ -189,7 +210,7 @@ export function PurchaseReturnsPanel({
   const seededPurchaseIdRef = useRef<string | null>(null);
 
   const [createOpenUncontrolled, setCreateOpenUncontrolled] = useState(
-    () => !dialogOnly && !!initialPurchase
+    () => !dialogOnly && !!initialPurchase && !focusHistory
   );
   const createOpen = createOpenProp ?? createOpenUncontrolled;
   const setCreateOpen = useCallback((open: boolean) => {
@@ -242,6 +263,8 @@ export function PurchaseReturnsPanel({
   }, [purchaseHits, purchases, initialPurchase]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
+  const focusPurchaseId = focusHistory && initialPurchase ? initialPurchase.id : undefined;
+  const billLocked = Boolean(initialPurchase) && createOpen;
 
   const loadHistoryPage = useCallback(
     async (nextPage: number, q: string) => {
@@ -250,7 +273,8 @@ export function PurchaseReturnsPanel({
       setListLoading(true);
       try {
         const result = await api.getPurchaseReturnsPage({
-          q: q.trim() || undefined,
+          q: focusPurchaseId ? undefined : q.trim() || undefined,
+          purchaseId: focusPurchaseId,
           limit: PAGE_SIZE,
           offset: nextPage * PAGE_SIZE,
         });
@@ -277,17 +301,22 @@ export function PurchaseReturnsPanel({
         if (reqId === listRequestIdRef.current) setListLoading(false);
       }
     },
-    [dialogOnly, toast]
+    [dialogOnly, toast, focusPurchaseId]
   );
 
   useEffect(() => {
+    setPage(0);
+    setSelectedReturnId(null);
+  }, [focusPurchaseId]);
+
+  useEffect(() => {
     if (dialogOnly) return;
-    const delay = historySearch.trim() ? 250 : 0;
+    const delay = historySearch.trim() && !focusPurchaseId ? 250 : 0;
     const handle = window.setTimeout(() => {
       void loadHistoryPage(page, historySearch);
     }, delay);
     return () => window.clearTimeout(handle);
-  }, [dialogOnly, page, historySearch, loadHistoryPage]);
+  }, [dialogOnly, page, historySearch, loadHistoryPage, focusPurchaseId]);
 
   const applyPurchase = useCallback((p: Purchase | null) => {
     if (!p) {
@@ -324,7 +353,7 @@ export function PurchaseReturnsPanel({
         let priorLoaded = false;
         try {
           const list = (await api.getPurchaseReturns({
-            q: raw.purchaseNumber,
+            purchaseId: raw.id,
             limit: 500,
           })) as PurchaseReturn[];
           prior = (list || []).filter((r) => r.purchaseId === raw.id);
@@ -377,23 +406,39 @@ export function PurchaseReturnsPanel({
     [applyPurchase, toast, products]
   );
 
-  // Pre-load purchase from Purchases bill detail (or URL deep link) — once per id.
+  // Pre-load purchase into the create dialog — once per id, only when creating.
   useEffect(() => {
-    if (!initialPurchase) {
-      seededPurchaseIdRef.current = null;
+    if (!createOpen || !initialPurchase) {
+      if (!createOpen) seededPurchaseIdRef.current = null;
       return;
     }
     if (seededPurchaseIdRef.current === initialPurchase.id) return;
     seededPurchaseIdRef.current = initialPurchase.id;
     void loadPurchaseForReturn(initialPurchase.id, initialPurchase);
-    setCreateOpen(true);
-  }, [initialPurchase, loadPurchaseForReturn, setCreateOpen]);
+  }, [createOpen, initialPurchase, loadPurchaseForReturn]);
 
   const selectedPurchase: Purchase | undefined =
     (loadedPurchase?.id === purchaseId ? loadedPurchase : undefined) ||
     purchases.find((p) => p.id === purchaseId) ||
     purchaseHits.find((p) => p.id === purchaseId) ||
     (initialPurchase?.id === purchaseId ? initialPurchase : undefined);
+
+  useEffect(() => {
+    if (dialogOnly) return;
+    if (!pageItems.length) {
+      setSelectedReturnId(null);
+      return;
+    }
+    setSelectedReturnId((prev) => {
+      if (prev && pageItems.some((r) => r.id === prev)) return prev;
+      return pageItems[0].id;
+    });
+  }, [dialogOnly, pageItems]);
+
+  const selectedReturn = useMemo(
+    () => pageItems.find((r) => r.id === selectedReturnId) || null,
+    [pageItems, selectedReturnId]
+  );
 
   const supplierName =
     selectedPurchase?.supplierName ||
@@ -595,12 +640,14 @@ export function PurchaseReturnsPanel({
         }))
       );
       toast({ title: 'Return deleted · stock restored' });
+      if (selectedReturnId === deleteTarget.id) setSelectedReturnId(null);
       const nextTotal = Math.max(0, total - 1);
       const maxPage = Math.max(0, Math.ceil(nextTotal / PAGE_SIZE) - 1);
       const nextPage = Math.min(page, maxPage);
       if (nextPage !== page) setPage(nextPage);
       else await loadHistoryPage(nextPage, historySearch);
       await ensureLoaded(['purchases', 'suppliers'], true);
+      onSaved?.();
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',
@@ -619,7 +666,13 @@ export function PurchaseReturnsPanel({
       if (deleteTarget) return;
       if (e.key === 'F8') {
         e.preventDefault();
-        resetCreateForm();
+        if (billLocked && initialPurchase) {
+          void loadPurchaseForReturn(initialPurchase.id, initialPurchase);
+          setNotes('');
+        } else {
+          resetCreateForm();
+          onClearInitial?.();
+        }
       }
       if (e.key === 'F9') {
         e.preventDefault();
@@ -654,11 +707,37 @@ export function PurchaseReturnsPanel({
             New Purchase Return
           </DialogTitle>
           <DialogDescription>
-            Select a purchase bill — all bill lines load below. Enter return qty and Save (F9).
+            {billLocked
+              ? 'Enter return qty on this bill and Save (F9). Fully returned lines stay locked.'
+              : 'Select a purchase bill — enter return qty and Save (F9).'}
           </DialogDescription>
         </DialogHeader>
 
         <DialogSelectPortal className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+          {billLocked ? (
+            <div className="shrink-0 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+              {purchaseLoading ? (
+                <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Loading bill…
+                </p>
+              ) : selectedPurchase ? (
+                <>
+                  <p className="text-[10px] uppercase text-muted-foreground">Returning against</p>
+                  <p className="truncate font-semibold">
+                    {selectedPurchase.purchaseNumber} · {selectedPurchase.supplierName}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {formatDate(selectedPurchase.createdAt, 'datetime')} · Bill{' '}
+                    {formatAmount(selectedPurchase.total)} · {selectedPurchase.items.length} line
+                    {selectedPurchase.items.length === 1 ? '' : 's'}
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">Loading bill…</p>
+              )}
+            </div>
+          ) : (
           <div className="shrink-0 grid grid-cols-1 gap-2 rounded-md border bg-card p-2.5 md:grid-cols-[1fr_auto_1fr]">
             <div className="relative z-[600] space-y-1">
               <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
@@ -714,7 +793,7 @@ export function PurchaseReturnsPanel({
                   </p>
                   <p className="text-[11px] text-muted-foreground">
                     {formatDate(selectedPurchase.createdAt, 'datetime')} · Bill{' '}
-                    {formatMoney(selectedPurchase.total)} · {selectedPurchase.items.length} line
+                    {formatAmount(selectedPurchase.total)} · {selectedPurchase.items.length} line
                     {selectedPurchase.items.length === 1 ? '' : 's'}
                   </p>
                 </>
@@ -723,6 +802,7 @@ export function PurchaseReturnsPanel({
               )}
             </div>
           </div>
+          )}
 
           <div className="shrink-0 space-y-1">
             <Label className="text-[11px] font-semibold uppercase text-muted-foreground">Notes</Label>
@@ -739,8 +819,8 @@ export function PurchaseReturnsPanel({
               <span>Return Items</span>
               <span className="normal-case font-semibold tabular-nums">
                 {returnTaxEstimate > 0
-                  ? `Items ${formatMoney(subtotal)} · Tax ${formatMoney(returnTaxEstimate)} · Total ${formatMoney(returnTotalHint)}`
-                  : `Total ${formatMoney(subtotal)}`}
+                  ? `Items ${formatAmount(subtotal)} · Tax ${formatAmount(returnTaxEstimate)} · Total ${formatAmount(returnTotalHint)}`
+                  : `Total ${formatAmount(subtotal)}`}
               </span>
             </div>
             <div className="app-h-scroll min-h-0 flex-1">
@@ -783,14 +863,27 @@ export function PurchaseReturnsPanel({
                         <TableCell className="py-1.5">
                           <div className="font-medium">{line.productName}</div>
                           <div className="text-[10px] text-muted-foreground">
-                            {line.sku} · On hand{' '}
-                            {formatProductStockLabel({
-                              stock: line.currentStock,
-                              looseQty: line.currentLooseQty,
-                              unit: line.unit,
-                              unitsPerPack: line.unitsPerPack,
-                              packSize: undefined,
+                            {line.sku ? `${line.sku} · ` : ''}
+                            Bought{' '}
+                            {purchaseLineQtyLabel({
+                              quantity: line.boughtQty,
+                              receivedQty: line.boughtQty,
+                              looseQty: line.boughtLoose,
                             })}
+                            {(line.alreadyQty || 0) + (line.alreadyLoose || 0) > 0
+                              ? ` · Returned ${purchaseLineQtyLabel({
+                                  quantity: line.alreadyQty,
+                                  receivedQty: line.alreadyQty,
+                                  looseQty: line.alreadyLoose,
+                                })}`
+                              : ''}
+                            {rowLocked
+                              ? ' · Fully returned'
+                              : ` · Left ${purchaseLineQtyLabel({
+                                  quantity: line.maxQuantity,
+                                  receivedQty: line.maxQuantity,
+                                  looseQty: line.maxLoose,
+                                })}`}
                           </div>
                         </TableCell>
                         {showBatchExpiry && (
@@ -860,10 +953,10 @@ export function PurchaseReturnsPanel({
                         </TableCell>
                         )}
                         <TableCell className="py-1.5 text-right tabular-nums">
-                          {formatMoney(line.tradePrice)}
+                          {formatAmount(line.tradePrice)}
                         </TableCell>
                         <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                          {formatMoney(line.total)}
+                          {formatAmount(line.total)}
                         </TableCell>
                       </TableRow>
                       );
@@ -876,7 +969,9 @@ export function PurchaseReturnsPanel({
         </DialogSelectPortal>
 
         <DialogFooter className="shrink-0 gap-2 border-t px-4 py-3 sm:justify-between">
-          <p className="text-xs text-muted-foreground self-center">F8 clear · F9 save</p>
+          <p className="text-xs text-muted-foreground self-center">
+            {billLocked ? 'F8 reset qty · F9 save' : 'F8 clear · F9 save'}
+          </p>
           <div className="flex gap-2">
             <Button
               type="button"
@@ -937,123 +1032,228 @@ export function PurchaseReturnsPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/50 px-3 py-1.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold uppercase text-muted-foreground">Return Register</span>
-            <span className="text-xs font-normal normal-case text-muted-foreground">
-              {total === 0 ? (
-                '0'
-              ) : (
-                <>
-                  {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
-                  <b className="text-foreground">{total}</b>
-                </>
-              )}
-            </span>
+      {focusPurchaseId && initialPurchase ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 rounded-md border bg-card px-3 py-2">
+          <div className="min-w-0">
+            <p className="text-[10px] uppercase text-muted-foreground">Returns for bill</p>
+            <p className="truncate text-sm">
+              <span className="font-mono font-semibold">{initialPurchase.purchaseNumber}</span>
+              <span className="text-muted-foreground"> · {initialPurchase.supplierName}</span>
+            </p>
           </div>
-          <div className="relative w-full sm:w-96">
-            <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={historySearch}
-              onChange={(e) => {
-                setHistorySearch(e.target.value);
-                setPage(0);
-              }}
-              placeholder="Search returns…"
-              className="h-8 pl-7 text-sm"
-            />
-          </div>
+          <Badge variant="secondary" className="h-6 shrink-0 tabular-nums">
+            {total} return{total === 1 ? '' : 's'}
+          </Badge>
         </div>
-        <div className="app-h-scroll relative min-h-0 flex-1">
-          {listLoading ? (
-            <div className="flex h-20 items-center justify-center">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-            </div>
-          ) : (
+      ) : null}
+
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.15fr)]">
+        <div className="relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+          {listLoading && <ListLoadingOverlay />}
+          <div className="flex shrink-0 flex-col gap-1.5 border-b bg-muted/50 px-3 py-1.5 sm:flex-row sm:items-center sm:justify-between">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Return Register
+              <span className="ml-1.5 font-normal normal-case text-muted-foreground">
+                {total === 0 ? (
+                  '0'
+                ) : (
+                  <>
+                    {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of{' '}
+                    <b className="text-foreground">{total}</b>
+                  </>
+                )}
+              </span>
+            </span>
+            {!focusPurchaseId && (
+              <div className="relative w-full sm:w-96">
+                <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={historySearch}
+                  onChange={(e) => {
+                    setHistorySearch(e.target.value);
+                    setPage(0);
+                  }}
+                  placeholder="Search return # / bill / supplier…"
+                  className="h-8 pl-9 text-sm"
+                />
+              </div>
+            )}
+          </div>
+          <div className="app-h-scroll min-h-0 flex-1">
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="h-8 text-xs">Return #</TableHead>
+                  <TableHead className="h-8 text-xs">Date / Time</TableHead>
                   <TableHead className="h-8 text-xs">Supplier</TableHead>
                   <TableHead className="h-8 text-xs hidden sm:table-cell">Purchase</TableHead>
+                  <TableHead className="h-8 text-center text-xs">Items</TableHead>
                   <TableHead className="h-8 text-right text-xs">Total</TableHead>
-                  <TableHead className="h-8 text-xs hidden md:table-cell">Date</TableHead>
-                  <TableHead className="h-8 w-10" />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {pageItems.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="h-16 text-center text-sm text-muted-foreground">
-                      {historySearch.trim() ? 'No returns match search.' : 'No purchase returns yet.'}
-                    </TableCell>
-                  </TableRow>
+                {pageItems.length === 0 && !listLoading ? (
+                  <ListEmptyRow
+                    colSpan={6}
+                    message={
+                      historySearch.trim()
+                        ? 'No returns match search.'
+                        : focusPurchaseId
+                          ? 'No returns on this bill.'
+                          : 'No purchase returns yet.'
+                    }
+                  />
                 ) : (
-                  pageItems.map((r) => (
-                    <TableRow key={r.id} className="text-sm">
-                      <TableCell className="py-1.5 font-mono text-xs">{r.returnNumber}</TableCell>
-                      <TableCell className="py-1.5">{r.supplierName}</TableCell>
-                      <TableCell className="hidden py-1.5 text-xs text-muted-foreground sm:table-cell">
-                        {r.purchaseNumber || '—'}
-                      </TableCell>
-                      <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                        {formatMoney(r.total)}
-                      </TableCell>
-                      <TableCell className="hidden py-1.5 text-xs text-muted-foreground md:table-cell">
-                        {formatDate(r.createdAt, 'short')}
-                      </TableCell>
-                      <TableCell className="py-1.5">
-                        {can('purchaseReturns.delete') && (
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7 text-destructive"
-                            onClick={() => setDeleteTarget(r)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
+                  pageItems.map((r) => {
+                    const itemCount = r.items?.length || 0;
+                    return (
+                      <TableRow
+                        key={r.id}
+                        onClick={() => setSelectedReturnId(r.id)}
+                        className={cn(
+                          'cursor-pointer text-sm',
+                          selectedReturnId === r.id && 'bg-orange-500/10 hover:bg-orange-500/15'
                         )}
-                      </TableCell>
-                    </TableRow>
-                  ))
+                      >
+                        <TableCell className="py-1.5 font-mono text-xs font-semibold text-orange-600">
+                          {r.returnNumber}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-xs text-muted-foreground whitespace-nowrap">
+                          {formatDate(r.createdAt, 'datetime')}
+                        </TableCell>
+                        <TableCell className="py-1.5 font-medium truncate max-w-[140px]">
+                          {r.supplierName}
+                        </TableCell>
+                        <TableCell className="hidden py-1.5 font-mono text-xs sm:table-cell">
+                          {r.purchaseNumber || '—'}
+                        </TableCell>
+                        <TableCell className="py-1.5 text-center tabular-nums">{itemCount}</TableCell>
+                        <TableCell className="py-1.5 text-right font-semibold tabular-nums text-orange-600">
+                          {formatAmount(r.total)}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
                 )}
               </TableBody>
             </Table>
+          </div>
+          {total > 0 && (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+              <span className="text-xs text-muted-foreground">
+                Page {page + 1} of {totalPages}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  disabled={listLoading || page <= 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Prev
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  disabled={listLoading || page >= totalPages - 1}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
           )}
         </div>
-        {total > 0 && (
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
-            <span className="text-xs text-muted-foreground">
-              Page {page + 1} of {totalPages}
+
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Return Detail
             </span>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7"
-                disabled={listLoading || page <= 0}
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
-              >
-                <ChevronLeft className="h-4 w-4" />
-                Prev
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7"
-                disabled={listLoading || page >= totalPages - 1}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                Next
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
+            {selectedReturn && (
+              <Badge variant="outline" className="font-mono text-[10px]">
+                {selectedReturn.returnNumber}
+              </Badge>
+            )}
           </div>
-        )}
+          {!selectedReturn ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-muted-foreground">
+              <Eye className="h-8 w-8 opacity-40" />
+              <p className="text-sm font-medium">Select a return</p>
+              <p className="text-xs text-center">Click a row to see what was returned.</p>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2 border-b p-3 text-sm">
+                <div>
+                  <p className="text-[10px] uppercase text-muted-foreground">Supplier</p>
+                  <p className="font-semibold truncate">{selectedReturn.supplierName}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] uppercase text-muted-foreground">Date</p>
+                  <p className="font-medium text-xs">{formatDate(selectedReturn.createdAt, 'long')}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase text-muted-foreground">Against bill</p>
+                  <p className="font-mono font-semibold truncate">
+                    {selectedReturn.purchaseNumber || '—'}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] uppercase text-muted-foreground">Lines</p>
+                  <p className="font-medium tabular-nums">{selectedReturn.items.length}</p>
+                </div>
+              </div>
+
+              <PurchaseDetailLines
+                items={selectedReturn.items}
+                subtotal={selectedReturn.subtotal}
+                discount={selectedReturn.discount || 0}
+                tax={selectedReturn.tax}
+                total={selectedReturn.total}
+                notes={selectedReturn.notes}
+                totalLabel="Return Total"
+                totalClassName="text-orange-600"
+                formatAmount={formatAmount}
+                formatDate={formatDate}
+                showBatchExpiry={showBatchExpiry}
+              />
+
+              <div className="shrink-0 space-y-1.5 border-t bg-muted/30 p-3 text-sm">
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedReturn.purchaseId && onOpenPurchase && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() => onOpenPurchase(selectedReturn.purchaseId!)}
+                    >
+                      <FileText className="h-3.5 w-3.5 mr-1" />
+                      Open bill
+                    </Button>
+                  )}
+                  {can('purchaseReturns.delete') && (
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      className="h-8"
+                      onClick={() => setDeleteTarget(selectedReturn)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 mr-1" />
+                      Delete
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {createDialog}

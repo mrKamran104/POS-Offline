@@ -139,7 +139,7 @@ function MenuDotToggle({
             'flex h-7 w-7 items-center justify-center rounded-full',
             'border border-primary/35 bg-card text-primary shadow-md',
             'hover:bg-primary hover:text-primary-foreground hover:border-primary',
-            'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+            'transition-colors focus-visible:outline-none focus-visible:ring-0',
             '-right-3.5'
           )}
         >

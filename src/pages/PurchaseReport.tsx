@@ -411,7 +411,7 @@ function mapPurchaseDetailLines(
 export default function PurchaseReport() {
   useEnsurePOSData('suppliers');
   const { suppliers } = usePOS();
-  const { formatMoney, formatAmount, showBatchExpiry, timezone, shopType, taxEnabled } = useShopLocale();
+  const { formatAmount, showBatchExpiry, timezone, shopType, taxEnabled } = useShopLocale();
   const period = useReportPeriodRange();
   const { from, to } = period;
   const { settings, logoUrl } = usePrintAssets();
@@ -798,7 +798,7 @@ export default function PurchaseReport() {
       const listedReturnTotal = rows.reduce((s, r) => s + billReturnAmount(r), 0);
       const returnsKpi =
         listedReturnTotal > 0.001
-          ? [{ label: 'Returns', value: formatMoney(listedReturnTotal) }]
+          ? [{ label: 'Returns', value: formatAmount(listedReturnTotal) }]
           : [];
 
       const lineColMeta: { key: PurchaseLineColKey; label: string; align?: 'left' | 'right'; hug?: boolean }[] = [
@@ -843,7 +843,7 @@ export default function PurchaseReport() {
           filters,
           kpis: [
             { label: 'Bills', value: String(rows.length) },
-            { label: 'Listed total', value: formatMoney(listedTotal) },
+            { label: 'Listed total', value: formatAmount(listedTotal) },
             ...returnsKpi,
           ],
           columns: [],
@@ -859,7 +859,7 @@ export default function PurchaseReport() {
           filters,
           kpis: [
             { label: 'Bills', value: String(rows.length) },
-            { label: 'Total', value: formatMoney(listedTotal) },
+            { label: 'Total', value: formatAmount(listedTotal) },
             ...returnsKpi,
           ],
           columns: [],
@@ -898,7 +898,7 @@ export default function PurchaseReport() {
             { label: 'Suppliers', value: String(list.length) },
             { label: 'Bills', value: String(countSum) },
             ...returnsKpi,
-            { label: 'Total', value: formatMoney(totalSum) },
+            { label: 'Total', value: formatAmount(totalSum) },
           ],
           columns: [
             reportSnColMeta(),
@@ -940,7 +940,7 @@ export default function PurchaseReport() {
           filters,
           kpis: [
             { label: 'Bills listed', value: String(rows.length) },
-            { label: 'Listed total', value: formatMoney(listedTotal) },
+            { label: 'Listed total', value: formatAmount(listedTotal) },
             ...returnsKpi,
           ],
           columns: [],
@@ -987,7 +987,7 @@ export default function PurchaseReport() {
             { label: 'Users', value: String(list.length) },
             { label: 'Bills', value: String(billsSum) },
             ...returnsKpi,
-            { label: 'Total', value: formatMoney(totalSum) },
+            { label: 'Total', value: formatAmount(totalSum) },
           ],
           columns: [
             reportSnColMeta(),
@@ -1022,7 +1022,7 @@ export default function PurchaseReport() {
           filters,
           kpis: [
             { label: 'Bills listed', value: String(rows.length) },
-            { label: 'Listed total', value: formatMoney(listedTotal) },
+            { label: 'Listed total', value: formatAmount(listedTotal) },
             ...returnsKpi,
           ],
           columns: [],
@@ -1063,7 +1063,7 @@ export default function PurchaseReport() {
           filters,
           kpis: [
             { label: 'Items', value: String(productRows.length) },
-            { label: 'Total', value: formatMoney(totalSum) },
+            { label: 'Total', value: formatAmount(totalSum) },
           ],
           columns: [
             reportSnColMeta(),
@@ -1097,15 +1097,15 @@ export default function PurchaseReport() {
         filters,
         kpis: [
           { label: 'Bills listed', value: String(rows.length) },
-          { label: 'Listed total', value: formatMoney(listedTotal) },
+          { label: 'Listed total', value: formatAmount(listedTotal) },
           {
             label: 'Returns',
-            value: formatMoney(returnsData?.totals.total ?? summaryReturnTotal),
+            value: formatAmount(returnsData?.totals.total ?? summaryReturnTotal),
             hint: returnsData?.totals.count ? `${returnsData.totals.count} return(s)` : undefined,
           },
           {
             label: 'Period total',
-            value: formatMoney(data.totals.total),
+            value: formatAmount(data.totals.total),
             hint: `${data.totals.count} bill(s)`,
           },
         ],
@@ -1155,10 +1155,10 @@ export default function PurchaseReport() {
       filters,
       kpis: [
         { label: 'Returns listed', value: String(rows.length) },
-        { label: 'Listed total', value: formatMoney(totalSum) },
+        { label: 'Listed total', value: formatAmount(totalSum) },
         {
           label: 'Period total',
-          value: formatMoney(returnsData.totals.total),
+          value: formatAmount(returnsData.totals.total),
           hint: `${returnsData.totals.count} return(s)`,
         },
       ],
@@ -1183,7 +1183,6 @@ export default function PurchaseReport() {
     restockData,
     data,
     returnsData,
-    formatMoney,
     formatAmount,
     reportBase,
     showBatchExpiry,

@@ -68,6 +68,7 @@ export function registerPurchaseReturnRoutes(app, {
   app.get('/api/purchase-returns', attachUser, requirePage('purchaseReturns'), async (req, res) => {
     try {
       const q = String(req.query.q || '').trim();
+      const purchaseId = String(req.query.purchaseId || '').trim();
       const limitRaw = parseInt(String(req.query.limit || ''), 10);
       const offsetRaw = parseInt(String(req.query.offset || ''), 10);
       const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
@@ -75,7 +76,8 @@ export function registerPurchaseReturnRoutes(app, {
       const paged = limit > 0 || String(req.query.paged || '') === '1';
       const cap = Math.min(5000, Math.max(1, Number(req.query.limit) || 2000));
       const { rows, total } = await commercialRepository.listPurchaseReturnsSearch({
-        q,
+        q: purchaseId ? '' : q,
+        purchaseId,
         limit: paged ? limit || 50 : cap,
         offset,
         paged,

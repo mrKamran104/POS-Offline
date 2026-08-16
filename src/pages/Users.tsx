@@ -648,7 +648,7 @@ export default function Users() {
                         {summaryRow?.count}
                       </TableCell>
                       <TableCell className="py-2 text-xs tabular-nums">
-                        {formatDate(user.createdAt, 'date')}
+                        {formatDate(user.createdAt, 'datetime')}
                       </TableCell>
                       <TableCell className="py-2 text-right">
                         <div className="flex justify-end gap-1">

@@ -528,7 +528,7 @@ export default function Quotations() {
                         {q.quotationNumber}
                       </TableCell>
                       <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
-                        {formatDate(q.createdAt, 'short')}
+                        {formatDate(q.createdAt, 'datetime')}
                       </TableCell>
                       <TableCell className="py-1.5">{q.customerName}</TableCell>
                       <TableCell className="py-1.5 text-center tabular-nums text-xs hidden md:table-cell">
@@ -549,7 +549,7 @@ export default function Quotations() {
                         </Badge>
                       </TableCell>
                       <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                        {formatMoney(q.total)}
+                        {formatAmount(q.total)}
                       </TableCell>
                     </TableRow>
                   ))

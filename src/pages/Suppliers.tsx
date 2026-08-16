@@ -638,7 +638,7 @@ export default function Suppliers() {
                         {due !== 0 ? formatAmount(due) : '—'}
                       </TableCell>
                       <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell">
-                        {s.lastPurchaseAt ? formatDate(s.lastPurchaseAt, 'short') : '—'}
+                        {s.lastPurchaseAt ? formatDate(s.lastPurchaseAt, 'datetime') : '—'}
                       </TableCell>
                       {showActions && (
                         <TableCell className="py-1.5">

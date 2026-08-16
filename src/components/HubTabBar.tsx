@@ -43,7 +43,7 @@ export function HubTabBar({ tabs, value, onChange, className }: Props) {
               onClick={() => onChange(tab.id)}
               className={cn(
                 'flex flex-1 items-center justify-center gap-1.5 rounded-sm px-3 py-2 text-xs font-semibold transition-colors',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
+                'focus-visible:outline-none focus-visible:ring-0',
                 selected
                   ? 'bg-background text-foreground shadow-sm border border-border/80'
                   : 'text-muted-foreground hover:text-foreground hover:bg-background/50 border border-transparent'

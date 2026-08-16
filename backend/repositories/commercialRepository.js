@@ -344,10 +344,13 @@ export function createCommercialRepository(prisma) {
       return nextPrefixed(prisma, 'purchase_returns', 'return_number', prefix);
     },
 
-    async listPurchaseReturnsSearch({ q = '', limit = 50, offset = 0, paged = false, cap = 2000 } = {}) {
+    async listPurchaseReturnsSearch({ q = '', purchaseId = '', limit = 50, offset = 0, paged = false, cap = 2000 } = {}) {
       const where = [];
       const params = [];
-      if (q) {
+      if (purchaseId) {
+        where.push(`purchase_id = ?`);
+        params.push(purchaseId);
+      } else if (q) {
         where.push(
           `(LOWER(COALESCE(return_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(purchase_number,'')) LIKE LOWER(?) OR LOWER(COALESCE(supplier_name,'')) LIKE LOWER(?) OR LOWER(COALESCE(notes,'')) LIKE LOWER(?))`
         );

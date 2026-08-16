@@ -60,7 +60,7 @@ function SegmentedToggle<T extends string | boolean>({
           onClick={() => onChange(opt.value)}
           className={cn(
             'h-full flex-1 min-w-[3.25rem] px-2.5 text-xs font-medium tabular-nums transition-colors',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
+            'focus-visible:outline-none focus-visible:ring-0',
             i > 0 && 'border-l border-input',
             value === opt.value
               ? 'bg-primary text-primary-foreground'

@@ -654,7 +654,7 @@ export default function DayClosePage() {
                 {isClosed && summary?.closed && (
                   <span className="normal-case font-normal text-muted-foreground">
                     · Snapshot · {summary.closed.closedBy || '—'} ·{' '}
-                    {formatDate(summary.closed.closedAt, 'short')}
+                    {formatDate(summary.closed.closedAt, 'datetime')}
                   </span>
                 )}
               </>
@@ -842,7 +842,7 @@ export default function DayClosePage() {
                             {row.closedBy || '—'}
                           </TableCell>
                           <TableCell className="py-1.5 text-xs text-muted-foreground">
-                            {formatDate(row.closedAt, 'short')}
+                            {formatDate(row.closedAt, 'datetime')}
                           </TableCell>
                           <TableCell className="py-1.5">
                             <div className="flex items-center justify-end gap-0.5">

@@ -708,7 +708,7 @@ export default function Customers() {
             bills: c?.bills ?? 0,
             spent: c?.spent ?? 0,
             due: r.balance,
-            lastSale: c?.lastAt ? formatDate(c.lastAt, 'short') : '',
+            lastSale: c?.lastAt ? formatDate(c.lastAt, 'datetime') : '',
             agingDays: aging ? aging.daysOutstanding : '',
             agingBucket: aging ? aging.bucket : '',
           };
@@ -755,7 +755,7 @@ export default function Customers() {
         bills: c.bills ?? 0,
         spent: c.spent ?? 0,
         due: balancesById[c.id] ?? 0,
-        lastSale: c.lastAt ? formatDate(c.lastAt, 'short') : '',
+        lastSale: c.lastAt ? formatDate(c.lastAt, 'datetime') : '',
       }));
       const cols = [
         { key: 'name', label: 'Name' },
@@ -1030,7 +1030,7 @@ export default function Customers() {
                         </TableCell>
                       )}
                       <TableCell className="py-1.5 text-xs text-muted-foreground hidden sm:table-cell whitespace-nowrap">
-                        {customer.lastAt ? formatDate(customer.lastAt, 'short') : '—'}
+                        {customer.lastAt ? formatDate(customer.lastAt, 'datetime') : '—'}
                       </TableCell>
                       {showActions && (
                         <TableCell className="py-1.5">

@@ -415,17 +415,17 @@ export default function Expenses() {
             : []),
         ],
         columns: [
-          { key: 'expenseNumber', label: '#' },
-          { key: 'expenseDate', label: 'Date' },
-          { key: 'category', label: 'Category' },
+          { key: 'expenseNumber', label: '#', hug: true },
+          { key: 'expenseDate', label: 'Date', hug: true },
+          { key: 'category', label: 'Category', hug: true },
           { key: 'description', label: 'Description' },
-          { key: 'amount', label: 'Amount', align: 'right' },
-          { key: 'method', label: 'Method' },
+          { key: 'amount', label: 'Amount', align: 'right', hug: true },
+          { key: 'method', label: 'Method', hug: true },
           { key: 'notes', label: 'Notes' },
         ],
         rows: printRows.map((r) => ({
           expenseNumber: r.expenseNumber,
-          expenseDate: formatDate(r.expenseDate, 'date'),
+          expenseDate: formatDate(r.createdAt, 'datetime'),
           category: categoryLabel(r.category),
           description: r.description || '—',
           amount: formatAmount(r.amount),
@@ -509,7 +509,7 @@ export default function Expenses() {
         ],
         exportRows.map((r) => ({
           expenseNumber: r.expenseNumber,
-          expenseDate: formatDate(r.expenseDate, 'date'),
+          expenseDate: formatDate(r.createdAt, 'datetime'),
           category: categoryLabel(r.category),
           description: r.description || '',
           amount: r.amount,
@@ -742,7 +742,7 @@ export default function Expenses() {
                   >
                     <TableCell className="py-1.5 font-mono text-xs">{r.expenseNumber}</TableCell>
                     <TableCell className="py-1.5 text-xs tabular-nums">
-                      {formatDate(r.expenseDate, 'date')}
+                      {formatDate(r.createdAt, 'datetime')}
                     </TableCell>
                     <TableCell className="py-1.5 text-xs">{categoryLabel(r.category)}</TableCell>
                     <TableCell className="py-1.5">{r.description || '—'}</TableCell>

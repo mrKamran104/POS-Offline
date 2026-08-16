@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
@@ -44,7 +44,6 @@ import {
   Search,
   Loader2,
   Truck,
-  Users,
   PackagePlus,
   RotateCcw,
   ArrowLeft,
@@ -68,6 +67,12 @@ import {
   PurchaseReturnDialog,
 } from '@/components/purchases/PurchaseReturnsPanel';
 import { PurchaseOrdersPanel } from '@/components/purchases/PurchaseOrdersPanel';
+import {
+  PurchaseDetailLines,
+  purchaseLineQtyLabel,
+  purchaseLineTaxLabel,
+} from '@/components/purchases/PurchaseDetailLines';
+import { paymentMethodLabel } from '@/lib/paymentSplit';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { resolveDiscountAmount, discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
@@ -151,13 +156,22 @@ function newKey() {
 }
 
 export default function Purchases() {
-  const navigate = useNavigate();
   useEnsurePOSData('suppliers', 'purchases');
   const { suppliers, purchases, addPurchase, deletePurchase, mergeProducts } = usePOS();
   const { can, canAccessPage, canViewCostPrice } = usePermissions();
   const { isAdmin } = useAuth();
-  const { formatMoney, formatDate, showBatchExpiry, timezone, currency, discountMode, todayKey, subDaysFromKey, nowParts, shopType } =
-    useShopLocale();
+  const {
+    formatAmount,
+    formatDate,
+    showBatchExpiry,
+    timezone,
+    currency,
+    discountMode,
+    todayKey,
+    subDaysFromKey,
+    nowParts,
+    shopType,
+  } = useShopLocale();
   const { dayClosed } = useDayClosedStatus();
   const { settings: printSettings, logoUrl } = usePrintAssets();
   const { toast } = useToast();
@@ -180,6 +194,7 @@ export default function Purchases() {
   const [receivingPoId, setReceivingPoId] = useState<string | null>(null);
   const [returnPurchase, setReturnPurchase] = useState<Purchase | null>(null);
   const returnPurchaseIdRef = useRef<string | null>(null);
+  const [returnFocusHistory, setReturnFocusHistory] = useState(false);
   const [createReturnOpen, setCreateReturnOpen] = useState(false);
   const [createReturnPurchase, setCreateReturnPurchase] = useState<Purchase | null>(null);
 
@@ -251,9 +266,21 @@ export default function Purchases() {
     setCreateReturnOpen(true);
   }, []);
 
+  const startReturnDetails = useCallback(
+    (p: Purchase) => {
+      setReturnPurchase(p);
+      returnPurchaseIdRef.current = p.id;
+      setReturnFocusHistory(true);
+      setReturnMode(true);
+      setReturnQuery(p.id);
+    },
+    [setReturnQuery]
+  );
+
   const startReturnsHistory = useCallback(() => {
     setReturnPurchase(null);
     returnPurchaseIdRef.current = null;
+    setReturnFocusHistory(false);
     setReturnMode(true);
     setReturnQuery(null);
   }, [setReturnQuery]);
@@ -262,6 +289,7 @@ export default function Purchases() {
     setReturnMode(false);
     setReturnPurchase(null);
     returnPurchaseIdRef.current = null;
+    setReturnFocusHistory(false);
     setCreateReturnOpen(false);
     setCreateReturnPurchase(null);
     clearReturnQuery();
@@ -282,6 +310,7 @@ export default function Purchases() {
         setReturnMode(false);
         setReturnPurchase(null);
         returnPurchaseIdRef.current = null;
+        setReturnFocusHistory(false);
       }
       return;
     }
@@ -301,6 +330,7 @@ export default function Purchases() {
       if (returnPurchaseIdRef.current !== null) {
         setReturnPurchase(null);
         returnPurchaseIdRef.current = null;
+        setReturnFocusHistory(false);
       }
       return;
     }
@@ -313,17 +343,16 @@ export default function Purchases() {
     if (local) {
       setReturnPurchase(local);
       returnPurchaseIdRef.current = local.id;
-      setCreateReturnPurchase(local);
-      setCreateReturnOpen(true);
+      setReturnFocusHistory(true);
     } else {
       setReturnPurchase(null);
       returnPurchaseIdRef.current = null;
+      setReturnFocusHistory(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, showStockIn, showReturns, purchases]);
 
   const [supplierId, setSupplierId] = useState<string>('');
-  const [walkInName, setWalkInName] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
   const [discount, setDiscount] = useState('0');
   const [paidAmount, setPaidAmount] = useState('');
@@ -359,17 +388,15 @@ export default function Purchases() {
   const [createOpen, setCreateOpen] = useState(false);
 
   const selectedSupplier = suppliers.find((s) => s.id === supplierId);
-  const supplierName = selectedSupplier?.name || walkInName.trim() || 'Walk-in Supplier';
+  const supplierName = selectedSupplier?.name || '';
 
   const supplierOptions = useMemo(
-    () => [
-      { value: '__walkin__', label: 'Walk-in / Other' },
-      ...suppliers.map((s) => ({
+    () =>
+      suppliers.map((s) => ({
         value: s.id,
         label: s.company ? `${s.name} · ${s.company}` : s.name,
       })),
-    ],
-    [suppliers],
+    [suppliers]
   );
 
   const subtotal = useMemo(() => lines.reduce((sum, l) => sum + lineBillAmount(l), 0), [lines]);
@@ -479,6 +506,14 @@ export default function Purchases() {
       : historyItems.find((p) => p.id === selectedId) ||
         purchases.find((p) => p.id === selectedId) ||
         null;
+  const selectedStatus = (selectedPurchase?.status || 'paid').toLowerCase();
+  const selectedPaid = selectedPurchase?.paidAmount ?? 0;
+  const selectedBalance = selectedPurchase
+    ? selectedPurchase.balanceDue ?? Math.max(0, selectedPurchase.total - selectedPaid)
+    : 0;
+  const selectedReturnCredit = selectedPurchase?.returnCredit || 0;
+  const selectedNetAfter =
+    selectedPurchase?.netAfterReturns ?? Math.max(0, selectedBalance - selectedReturnCredit);
 
   useEffect(() => {
     if (!selectedId) {
@@ -666,7 +701,6 @@ export default function Purchases() {
 
   const resetCreateForm = () => {
     setSupplierId('');
-    setWalkInName('');
     setLines([]);
     setDiscount('0');
     setPaidAmount('');
@@ -676,7 +710,6 @@ export default function Purchases() {
     setSearchTerm('');
     setProductMatches([]);
     setReceivingPoId(null);
-    setTimeout(() => searchRef.current?.focus(), 40);
   };
 
   const openNewPurchase = () => {
@@ -769,6 +802,14 @@ export default function Purchases() {
     if (savingRef.current) return;
     if (lines.length === 0) {
       toast({ title: 'Add at least one item', variant: 'destructive' });
+      return;
+    }
+    if (!supplierId) {
+      toast({
+        title: 'Select a supplier',
+        description: 'Pick a supplier from the list before saving.',
+        variant: 'destructive',
+      });
       return;
     }
     if (dayClosed) {
@@ -882,25 +923,13 @@ export default function Purchases() {
         })
       );
 
-      // Empty paid: walk-in → full pay; supplier credit bill → unpaid (0)
       const paid =
         paidAmount.trim() === ''
-          ? supplierId
-            ? 0
-            : total
+          ? 0
           : Math.max(0, Math.min(total, parseFloat(paidAmount) || 0));
 
-      if (!supplierId && paid + 0.001 < total) {
-        toast({
-          title: 'Supplier required',
-          description: 'Credit / unpaid purchases need a supplier from Suppliers (not walk-in).',
-          variant: 'destructive',
-        });
-        return;
-      }
-
       const result = await addPurchase({
-        supplierId: supplierId || undefined,
+        supplierId,
         supplierName,
         items,
         subtotal,
@@ -920,8 +949,8 @@ export default function Purchases() {
       toast({
         title: `Saved ${result.purchaseNumber}`,
         description: receivingPoId
-          ? `Stock updated from PO · ${formatMoney(total)}`
-          : `Stock updated · ${formatMoney(total)}`,
+          ? `Stock updated from PO · ${formatAmount(total)}`
+          : `Stock updated · ${formatAmount(total)}`,
       });
     } catch (error: unknown) {
       toast({
@@ -972,39 +1001,43 @@ export default function Purchases() {
         ...reportShopChrome(printSettings, shopType, logoUrl),
         subtitle: `${p.purchaseNumber} · ${p.supplierName} · ${formatDate(p.createdAt, 'short')} · ${status}`,
         kpis: [
-          { label: 'Total', value: formatMoney(p.total) },
-          { label: 'Paid', value: formatMoney(paid) },
-          { label: 'Balance', value: formatMoney(balance) },
+          { label: 'Total', value: formatAmount(p.total) },
+          { label: 'Paid', value: formatAmount(paid) },
+          { label: 'Balance', value: formatAmount(balance) },
         ],
         fileStem: 'Purchase-Bill',
         fileId: p.purchaseNumber,
         timezone,
         columns: [
           { key: 'item', label: 'Item' },
+          { key: 'sku', label: 'SKU' },
           { key: 'qty', label: 'Received', align: 'center' },
+          { key: 'batch', label: 'Batch' },
+          ...(showBatchExpiry ? [{ key: 'expiry', label: 'Expiry' }] : []),
           { key: 'trade', label: 'Trade', align: 'right' },
           { key: 'tax', label: 'Tax', align: 'right' },
           { key: 'amt', label: 'Amount', align: 'right' },
         ],
         rows: p.items.map((item) => ({
           item: item.productName,
-          qty:
-            (Number(item.looseQty) || 0) > 0
-              ? `${item.receivedQty ?? item.quantity} Pack + ${item.looseQty} Loose`
-              : String(item.receivedQty ?? item.quantity),
-          trade: formatMoney(item.tradePrice),
-          tax: (Number(item.tax) || 0) > 0 ? formatMoney(item.tax) : '—',
-          amt: formatMoney(item.total),
+          sku: item.sku || '—',
+          qty: purchaseLineQtyLabel(item),
+          batch: item.batchNo?.trim() || '—',
+          expiry: item.expiryDate ? formatDate(item.expiryDate, 'short') : '—',
+          trade: formatAmount(item.tradePrice),
+          tax: purchaseLineTaxLabel(item, formatAmount) || '—',
+          amt: formatAmount(item.total),
         })),
         footerNote: [
-          `Subtotal ${formatMoney(p.subtotal)}`,
+          `Subtotal ${formatAmount(p.subtotal)}`,
           p.discount
             ? `${discountLabel(
                 discountMode,
                 discountPercentOfSubtotal(p.discount, p.subtotal)
-              )} ${formatMoney(p.discount)}`
+              )} ${formatAmount(p.discount)}`
             : '',
-          (Number(p.tax) || 0) > 0 ? `Tax ${formatMoney(p.tax)}` : '',
+          (Number(p.tax) || 0) > 0 ? `Tax ${formatAmount(Number(p.tax) || 0)}` : '',
+          paid > 0.001 && p.payMethod ? `Paid via ${paymentMethodLabel(p.payMethod)}` : '',
           p.dueDate ? `Due ${formatDate(p.dueDate, 'short')}` : '',
           p.notes || '',
         ]
@@ -1121,7 +1154,7 @@ export default function Purchases() {
                   size="sm"
                   className="h-8"
                   onClick={() => {
-                    setCreateReturnPurchase(null);
+                    setCreateReturnPurchase(returnPurchase);
                     setCreateReturnOpen(true);
                   }}
                 >
@@ -1145,11 +1178,8 @@ export default function Purchases() {
           }
         />
         <PurchaseReturnsPanel
-          initialPurchase={
-            createReturnOpen
-              ? createReturnPurchase
-              : createReturnPurchase ?? returnPurchase
-          }
+          initialPurchase={returnPurchase ?? createReturnPurchase}
+          focusHistory={returnFocusHistory}
           createOpen={createReturnOpen}
           onCreateOpenChange={(open) => {
             setCreateReturnOpen(open);
@@ -1157,12 +1187,14 @@ export default function Purchases() {
           }}
           onClearInitial={() => {
             setCreateReturnPurchase(null);
-            setReturnPurchase(null);
-            returnPurchaseIdRef.current = null;
-            setReturnQuery(null);
+          }}
+          onOpenPurchase={(id) => {
+            backToPurchases();
+            setSelectedId(id);
+            void loadHistory();
           }}
           onSaved={() => {
-            /* history reloads inside panel */
+            void loadHistory();
           }}
         />
       </PageShell>
@@ -1208,24 +1240,15 @@ export default function Purchases() {
                 Returns history
               </Button>
             )}
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-8"
-              onClick={() => navigate('/suppliers')}
-            >
-              <Users className="h-3.5 w-3.5 mr-1" />
-              Suppliers
-            </Button>
           </>
         }
       />
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
-        <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.15fr)]">
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 flex flex-col gap-1.5">
           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-            <span className="text-xs font-bold uppercase text-muted-foreground">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
               Purchase Register · {historyTotal}
               {historyLoading ? ' · …' : ''}
             </span>
@@ -1284,8 +1307,7 @@ export default function Purchases() {
             </div>
           </div>
         </div>
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden md:grid-cols-2">
-          <div className="min-h-0 flex flex-col overflow-hidden border-b md:border-b-0 md:border-r">
+          <div className="min-h-0 flex flex-1 flex-col overflow-hidden">
             <div className="min-h-0 flex-1 overflow-auto">
               <Table>
                 <TableHeader>
@@ -1320,10 +1342,23 @@ export default function Purchases() {
                             selectedId === p.id && 'bg-primary/10 hover:bg-primary/15'
                           )}
                         >
-                          <TableCell className="py-1.5 font-mono text-xs">{p.purchaseNumber}</TableCell>
+                          <TableCell className="py-1.5 font-mono text-xs">
+                            <span className="inline-flex items-center gap-1">
+                              {p.purchaseNumber}
+                              {(p.returnCredit || 0) > 0.001 ? (
+                                <Badge
+                                  variant="secondary"
+                                  className="h-5 gap-0.5 px-1.5 text-[10px] font-semibold text-orange-700 dark:text-orange-400"
+                                  title={`Returns ${formatAmount(p.returnCredit || 0)}`}
+                                >
+                                  <RotateCcw className="h-2.5 w-2.5" />
+                                </Badge>
+                              ) : null}
+                            </span>
+                          </TableCell>
                           <TableCell className="py-1.5">{p.supplierName}</TableCell>
                           <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                            {formatMoney(p.total)}
+                            {formatAmount(p.total)}
                           </TableCell>
                           <TableCell className="py-1.5">
                             <Badge
@@ -1340,7 +1375,7 @@ export default function Purchases() {
                             </Badge>
                           </TableCell>
                           <TableCell className="py-1.5 text-right tabular-nums text-xs hidden md:table-cell">
-                            {formatMoney(balance)}
+                            {formatAmount(balance)}
                           </TableCell>
                           <TableCell className="py-1.5 text-xs text-muted-foreground hidden lg:table-cell">
                             {p.dueDate ? formatDate(p.dueDate, 'short') : '—'}
@@ -1401,158 +1436,121 @@ export default function Purchases() {
               </div>
             )}
           </div>
-          <div className="min-h-0 overflow-auto p-3 text-sm">
-            {selectedPurchase ? (
-              <>
-                <div className="flex justify-between gap-2 mb-2">
-                  <div>
-                    <p className="font-bold">{selectedPurchase.purchaseNumber}</p>
-                    <p className="text-xs text-muted-foreground">{selectedPurchase.supplierName}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-bold tabular-nums">{formatMoney(selectedPurchase.total)}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {formatDate(selectedPurchase.createdAt, 'short')}
-                    </p>
-                  </div>
+        </div>
+
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">
+          <div className="flex shrink-0 items-center justify-between border-b bg-muted/50 px-3 py-1.5">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+              Purchase Detail
+            </span>
+            {selectedPurchase && (
+              <Badge variant="outline" className="font-mono text-[10px]">
+                {selectedPurchase.purchaseNumber}
+              </Badge>
+            )}
+          </div>
+
+          {!selectedPurchase ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-muted-foreground">
+              <Eye className="h-8 w-8 opacity-40" />
+              <p className="text-sm font-medium">Select a purchase</p>
+              <p className="text-xs text-center">Click a row to view full bill detail.</p>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2 border-b p-3 text-sm">
+                <div>
+                  <p className="text-[10px] uppercase text-muted-foreground">Supplier</p>
+                  <p className="font-semibold truncate">{selectedPurchase.supplierName}</p>
                 </div>
-                <div className="mb-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs sm:grid-cols-4">
-                  <div>
-                    <span className="text-muted-foreground">Status</span>
-                    <p className="font-semibold capitalize">{selectedPurchase.status || 'paid'}</p>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground">Paid</span>
-                    <p className="font-semibold tabular-nums">
-                      {formatMoney(selectedPurchase.paidAmount ?? 0)}
-                    </p>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground">Bill balance</span>
-                    <p className="font-semibold tabular-nums">
-                      {formatMoney(
-                        selectedPurchase.balanceDue ??
-                          Math.max(
-                            0,
-                            selectedPurchase.total - (selectedPurchase.paidAmount ?? 0)
-                          )
-                      )}
-                    </p>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground">Due</span>
-                    <p className="font-semibold">
-                      {selectedPurchase.dueDate
-                        ? formatDate(selectedPurchase.dueDate, 'short')
-                        : '—'}
-                    </p>
-                  </div>
-                </div>
-                {((selectedPurchase.returnCredit || 0) > 0.001 ||
-                  selectedPurchase.payMethod) && (
-                  <p className="mb-2 text-[11px] text-muted-foreground">
-                    {(selectedPurchase.returnCredit || 0) > 0.001 && (
-                      <>
-                        Returns on bill {formatMoney(selectedPurchase.returnCredit || 0)}
-                        {' · '}
-                        Net after returns{' '}
-                        {formatMoney(
-                          selectedPurchase.netAfterReturns ??
-                            Math.max(
-                              0,
-                              (selectedPurchase.balanceDue ?? 0) -
-                                (selectedPurchase.returnCredit || 0)
-                            )
-                        )}
-                        . Payables uses full return credit.
-                      </>
-                    )}
-                    {selectedPurchase.payMethod && (selectedPurchase.paidAmount || 0) > 0 && (
-                      <>
-                        {(selectedPurchase.returnCredit || 0) > 0.001 ? ' · ' : ''}
-                        Paid via {selectedPurchase.payMethod}
-                      </>
-                    )}
+                <div className="text-right">
+                  <p className="text-[10px] uppercase text-muted-foreground">Date</p>
+                  <p className="font-medium text-xs">
+                    {formatDate(selectedPurchase.createdAt, 'datetime')}
                   </p>
-                )}
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/30 hover:bg-muted/30">
-                      <TableHead className="h-7 text-xs">Item</TableHead>
-                      <TableHead className="h-7 text-xs text-center">Qty</TableHead>
-                      <TableHead className="h-7 text-xs text-right">Trade</TableHead>
-                      <TableHead className="h-7 text-xs text-right">Tax</TableHead>
-                      <TableHead className="h-7 text-xs text-right">Amt</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {selectedPurchase.items.map((item, i) => (
-                      <TableRow key={`${item.productId}-${i}`}>
-                        <TableCell className="py-1 text-xs">{item.productName}</TableCell>
-                        <TableCell className="py-1 text-center tabular-nums">
-                          {(Number(item.looseQty) || 0) > 0
-                            ? `${item.receivedQty ?? item.quantity} Pack + ${item.looseQty} Loose`
-                            : item.receivedQty ?? item.quantity}
-                        </TableCell>
-                        <TableCell className="py-1 text-right tabular-nums">
-                          {formatMoney(item.tradePrice)}
-                        </TableCell>
-                        <TableCell className="py-1 text-right tabular-nums text-muted-foreground">
-                          {(Number(item.tax) || 0) > 0
-                            ? `${formatMoney(item.tax)}${
-                                Number(item.taxRatePercent) > 0 ? ` (${item.taxRatePercent}%)` : ''
-                              }`
-                            : '—'}
-                        </TableCell>
-                        <TableCell className="py-1 text-right font-medium tabular-nums">
-                          {formatMoney(item.total)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-                <div className="mt-2 space-y-1 border-t pt-2 text-xs">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-muted-foreground">Subtotal</span>
-                    <span className="font-semibold tabular-nums">
-                      {formatMoney(selectedPurchase.subtotal)}
-                    </span>
-                  </div>
-                  {(Number(selectedPurchase.discount) || 0) > 0 && (
-                    <div className="flex justify-between gap-2">
-                      <span className="text-muted-foreground">
-                        {discountLabel(
-                          discountMode,
-                          discountPercentOfSubtotal(
-                            selectedPurchase.discount,
-                            selectedPurchase.subtotal
-                          )
-                        )}
-                      </span>
-                      <span className="font-semibold tabular-nums">
-                        −{formatMoney(selectedPurchase.discount)}
-                      </span>
-                    </div>
-                  )}
-                  {(Number(selectedPurchase.tax) || 0) > 0 && (
-                    <div className="flex justify-between gap-2">
-                      <span className="text-muted-foreground">GST / tax</span>
-                      <span className="font-semibold tabular-nums">
-                        {formatMoney(selectedPurchase.tax)}
-                      </span>
-                    </div>
-                  )}
-                  <div className="flex justify-between gap-2 border-t pt-1">
-                    <span className="font-medium">Total</span>
-                    <span className="font-bold tabular-nums">
-                      {formatMoney(selectedPurchase.total)}
-                    </span>
-                  </div>
                 </div>
-                {selectedPurchase.notes && (
-                  <p className="mt-2 text-xs text-muted-foreground">{selectedPurchase.notes}</p>
+                <div>
+                  <p className="text-[10px] uppercase text-muted-foreground">Status</p>
+                  <Badge
+                    variant={
+                      selectedStatus === 'paid'
+                        ? 'secondary'
+                        : selectedStatus === 'partial'
+                          ? 'outline'
+                          : 'destructive'
+                    }
+                    className="mt-0.5 text-[10px] px-1.5 py-0 h-5 capitalize"
+                  >
+                    {selectedStatus}
+                  </Badge>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] uppercase text-muted-foreground">Payment</p>
+                  <p className="font-medium text-xs truncate">
+                    {selectedPaid > 0.001 && selectedPurchase.payMethod
+                      ? paymentMethodLabel(selectedPurchase.payMethod)
+                      : selectedPaid > 0.001
+                        ? 'Paid'
+                        : 'Unpaid'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase text-muted-foreground">Due</p>
+                  <p className="font-medium text-xs">
+                    {selectedPurchase.dueDate
+                      ? formatDate(selectedPurchase.dueDate, 'short')
+                      : '—'}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] uppercase text-muted-foreground">Items</p>
+                  <p className="font-medium text-xs tabular-nums">
+                    {selectedPurchase.items.length}
+                  </p>
+                </div>
+                {selectedReturnCredit > 0.001 && (
+                  <>
+                    <div>
+                      <p className="text-[10px] uppercase text-muted-foreground">Returns</p>
+                      <p className="font-medium text-xs tabular-nums">
+                        {formatAmount(selectedReturnCredit)}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[10px] uppercase text-muted-foreground">
+                        Net after returns
+                      </p>
+                      <p className="font-medium text-xs tabular-nums">
+                        {formatAmount(selectedNetAfter)}
+                      </p>
+                    </div>
+                  </>
                 )}
-                <div className="flex flex-wrap gap-1.5 pt-2">
+              </div>
+
+              <PurchaseDetailLines
+                items={selectedPurchase.items}
+                subtotal={selectedPurchase.subtotal}
+                discount={selectedPurchase.discount}
+                tax={selectedPurchase.tax}
+                total={selectedPurchase.total}
+                paid={selectedPaid}
+                balance={selectedBalance}
+                notes={selectedPurchase.notes}
+                discountLabelText={discountLabel(
+                  discountMode,
+                  discountPercentOfSubtotal(
+                    selectedPurchase.discount,
+                    selectedPurchase.subtotal
+                  )
+                )}
+                formatAmount={formatAmount}
+                formatDate={formatDate}
+                showBatchExpiry={showBatchExpiry}
+              />
+
+              <div className="shrink-0 border-t bg-muted/30 p-3 space-y-1.5 text-sm">
+                <div className="flex flex-wrap gap-1.5">
                   <Button
                     size="sm"
                     variant="outline"
@@ -1562,6 +1560,20 @@ export default function Purchases() {
                     <Eye className="h-3.5 w-3.5 mr-1" />
                     Preview
                   </Button>
+                  {showReturns && selectedReturnCredit > 0.001 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() => startReturnDetails(selectedPurchase)}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                      View returns
+                      <Badge variant="secondary" className="ml-1.5 h-5 px-1.5 text-[10px] tabular-nums">
+                        {formatAmount(selectedReturnCredit)}
+                      </Badge>
+                    </Button>
+                  )}
                   {can('purchaseReturns.create') && showReturns && (
                     <Button
                       size="sm"
@@ -1585,13 +1597,9 @@ export default function Purchases() {
                     </Button>
                   )}
                 </div>
-              </>
-            ) : (
-              <p className="text-muted-foreground text-center py-10 text-sm">
-                Select a purchase to view lines.
-              </p>
-            )}
-          </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -1600,7 +1608,9 @@ export default function Purchases() {
         onOpenChange={(open) => {
           setCreateOpen(open);
           if (!open) resetCreateForm();
-          else window.setTimeout(() => searchRef.current?.focus(), 50);
+          else if (receivingPoId) {
+            window.setTimeout(() => searchRef.current?.focus(), 50);
+          }
         }}
       >
         <DialogContent
@@ -1617,7 +1627,7 @@ export default function Purchases() {
             <DialogDescription>
               {receivingPoId
                 ? 'Qty / batch / expiry from supplier delivery · save to update stock and PO status.'
-                : 'Buy stock · F2 item search · F8 clear · F9 save. Long lists scroll inside the dialog.'}
+                : 'Select supplier, then scan or search items · F2 search · F8 clear · F9 save.'}
             </DialogDescription>
           </DialogHeader>
           <DialogSelectPortal className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
@@ -1656,6 +1666,7 @@ export default function Purchases() {
               tone="inbound"
               title="Purchase Entry"
               icon={Truck}
+              className="relative z-30 overflow-visible"
               headerRight={
                 lines.length > 0 ? (
                   <Badge variant="secondary" className="ml-1 normal-case font-normal">
@@ -1663,24 +1674,23 @@ export default function Purchases() {
                   </Badge>
                 ) : null
               }
-              bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5"
+              bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-2.5 overflow-visible"
             >
-                <Field label="Supplier" className="col-span-2 md:col-span-1 relative z-[600]">
+                <Field label="Supplier" className="col-span-2 relative z-[600]">
                   <Select
-                    value={supplierId || '__walkin__'}
-                    disabled={!!receivingPoId}
+                    value={supplierId || undefined}
+                    disabled={!!receivingPoId || suppliers.length === 0}
                     onValueChange={(v) => {
-                      if (v === '__walkin__') {
-                        setSupplierId('');
-                        if (paidAmount === '0') setPaidAmount('');
-                      } else {
-                        setSupplierId(v);
-                        if (paidAmount.trim() === '') setPaidAmount('0');
-                      }
+                      setSupplierId(v);
+                      if (v && paidAmount.trim() === '') setPaidAmount('0');
                     }}
                   >
                     <SelectTrigger className="h-9">
-                      <SelectValue placeholder="Select supplier" />
+                      <SelectValue
+                        placeholder={
+                          suppliers.length === 0 ? 'No suppliers yet' : 'Select supplier'
+                        }
+                      />
                     </SelectTrigger>
                     <SelectContent position="popper" className="max-h-72">
                       {supplierOptions.map((opt) => (
@@ -1690,20 +1700,15 @@ export default function Purchases() {
                       ))}
                     </SelectContent>
                   </Select>
+                  {suppliers.length === 0 ? (
+                    <p className="mt-0.5 text-[10px] text-muted-foreground">
+                      Add a supplier from the Suppliers page first.
+                    </p>
+                  ) : null}
                 </Field>
-                {!supplierId && (
-                  <Field label="Supplier Name" className="col-span-2 md:col-span-1">
-                    <Input
-                      value={walkInName}
-                      onChange={(e) => setWalkInName(e.target.value)}
-                      placeholder="Optional name"
-                      className="h-9"
-                    />
-                  </Field>
-                )}
                 <Field
                   label={`Discount (${discountMode === 'percent' ? '%' : currency})`}
-                  className={`relative ${supplierId ? 'col-span-1' : 'col-span-1'}`}
+                  className="relative"
                 >
                   <Input
                     type="text"
@@ -1716,7 +1721,7 @@ export default function Purchases() {
                   />
                   {can('discount.apply') && discountMode === 'percent' && discountNum > 0 ? (
                     <p className="pointer-events-none absolute left-0 top-full z-10 mt-0.5 whitespace-nowrap px-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">
-                      = {formatMoney(discountNum)}
+                      = {formatAmount(discountNum)}
                     </p>
                   ) : null}
                 </Field>
@@ -1726,7 +1731,7 @@ export default function Purchases() {
                     inputMode="decimal"
                     value={paidAmount}
                     onChange={(e) => setPaidAmount(sanitizeDecimalTyping(e.target.value))}
-                    placeholder={supplierId ? '0.00 (credit / unpaid)' : '0.00'}
+                    placeholder="0.00 (credit / unpaid)"
                     className="no-spinner h-9"
                   />
                 </Field>
@@ -1735,8 +1740,7 @@ export default function Purchases() {
                     value={payMethod}
                     onValueChange={(v) => setPayMethod((v as 'cash' | 'card' | 'bank') || 'cash')}
                     disabled={
-                      (paidAmount.trim() === '' ? (supplierId ? 0 : total) : parseFloat(paidAmount) || 0) <=
-                      0
+                      (paidAmount.trim() === '' ? 0 : parseFloat(paidAmount) || 0) <= 0
                     }
                   >
                     <SelectTrigger className="h-9">
@@ -1757,7 +1761,7 @@ export default function Purchases() {
                     className="h-9"
                   />
                 </Field>
-                <Field label="Item search" className="col-span-2 md:col-span-2 relative">
+                <Field label="Item search" className="col-span-2 md:col-span-2 relative z-50">
                   <div className="relative">
                     <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                     <Input
@@ -1779,7 +1783,7 @@ export default function Purchases() {
                     )}
                   </div>
                   {searchTerm.trim() && productMatches.length > 0 && (
-                    <div className="absolute z-20 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-56 overflow-auto">
+                    <div className="absolute z-50 left-0 right-0 top-full mt-1 rounded-md border bg-popover shadow-md max-h-56 overflow-auto">
                       {productMatches.map((p) => (
                         <button
                           key={p.id}
@@ -1795,7 +1799,7 @@ export default function Purchases() {
                             </span>
                           </span>
                           <span className="text-xs tabular-nums text-muted-foreground shrink-0">
-                            Stock {formatProductStockLabel(p)} · TP {formatMoney(p.costPrice)}
+                            Stock {formatProductStockLabel(p)} · TP {formatAmount(p.costPrice)}
                           </span>
                         </button>
                       ))}
@@ -1816,17 +1820,17 @@ export default function Purchases() {
               <div className="shrink-0 border-b bg-muted/50 px-3 py-1.5 text-xs font-bold uppercase text-muted-foreground flex justify-between">
                 <span>Purchase Items</span>
                 <span className="normal-case font-semibold tabular-nums">
-                  Subtotal {formatMoney(subtotal)}
+                  Subtotal {formatAmount(subtotal)}
                   {discountNum > 0
                     ? ` · ${discountLabel(
                         discountMode,
                         discountMode === 'percent'
                           ? discountInput
                           : discountPercentOfSubtotal(discountNum, subtotal)
-                      )} −${formatMoney(discountNum)}`
+                      )} −${formatAmount(discountNum)}`
                     : ''}
-                  {taxAmount > 0 ? ` · Tax ${formatMoney(taxAmount)}` : ''}{' '}
-                  · Total {formatMoney(total)}
+                  {taxAmount > 0 ? ` · Tax ${formatAmount(taxAmount)}` : ''}{' '}
+                  · Total {formatAmount(total)}
                 </span>
               </div>
               <div className="app-h-scroll min-h-0 flex-1">
@@ -2037,13 +2041,13 @@ export default function Purchases() {
                               placeholder="0.00"
                               title={
                                 (Number(line.tax) || 0) > 0
-                                  ? `Tax ${formatMoney(line.tax)}`
+                                  ? `Tax ${formatAmount(Number(line.tax) || 0)}`
                                   : 'e.g. 1 medicine / 18 other'
                               }
                             />
                             {(Number(line.tax) || 0) > 0 ? (
                               <div className="text-[10px] text-muted-foreground text-right tabular-nums leading-tight">
-                                {formatMoney(line.tax)}
+                                {formatAmount(Number(line.tax) || 0)}
                               </div>
                             ) : null}
                           </TableCell>
@@ -2090,7 +2094,7 @@ export default function Purchases() {
                             />
                           </TableCell>
                           <TableCell className="py-1.5 text-right font-semibold tabular-nums">
-                            {formatMoney(line.total)}
+                            {formatAmount(line.total)}
                           </TableCell>
                           <TableCell className="py-1.5">
                             <Button
@@ -2123,7 +2127,7 @@ export default function Purchases() {
                 type="button"
                 size="sm"
                 className="h-8 font-bold"
-                disabled={saving || lines.length === 0 || (dayClosed && !isAdmin)}
+                disabled={saving || !supplierId || lines.length === 0 || (dayClosed && !isAdmin)}
                 onClick={() => void handleSave()}
               >
                 {saving ? (
@@ -2145,6 +2149,7 @@ export default function Purchases() {
           if (!open) setCreateReturnPurchase(null);
         }}
         initialPurchase={createReturnPurchase}
+        onSaved={() => void loadHistory()}
       />
 
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>

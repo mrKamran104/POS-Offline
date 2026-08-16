@@ -38,7 +38,7 @@ export function UnitQtyHelpIcon({
         <button
           type="button"
           className={cn(
-            'inline-flex shrink-0 rounded-full text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+            'inline-flex shrink-0 rounded-full text-muted-foreground hover:text-foreground focus:outline-none',
             className
           )}
           aria-label={kind === 'units' ? 'Units help' : 'Loose quantity help'}

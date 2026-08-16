@@ -16,7 +16,7 @@ export function FormFieldTip({ text, side = 'top' }: Props) {
         <button
           type="button"
           tabIndex={-1}
-          className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground/70 hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground/70 hover:text-muted-foreground focus-visible:outline-none"
           aria-label="Field help"
         >
           <Info className="h-3 w-3" />
