@@ -7,6 +7,7 @@ import {
   invoiceTaxAmount,
   invoiceLineCogs,
   invoiceLineNetRevenue,
+  proportionalReturnTax,
 } from '../reportHelpers.js';
 import { dayCloseMetaFromRow } from '../dayCloseAudit.js';
 import { invoiceAuditMeta, productAuditMeta } from '../auditMeta.js';
@@ -123,6 +124,98 @@ export function registerReportFinanceRoutes(app, {
           amount: e.amount || 0,
           method: e.method || '',
         })),
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/reports/tax-register', attachUser, requirePage('profitLoss'), async (req, res) => {
+    try {
+      if (!reportingRepository) {
+        return res.status(500).json({ error: 'Reporting service unavailable' });
+      }
+      const from = req.query.from || null;
+      const to = req.query.to || null;
+      const tz = reportTz(req);
+      const { startSql, endSql } = shopRangeUtcSql(from, to, tz);
+      const [invoices, saleReturns, purchases, purchaseReturns] = await Promise.all([
+        reportingRepository.listInvoices({ startSql, endSql }),
+        reportingRepository.listSaleReturns({ startSql, endSql }),
+        reportingRepository.listPurchases({ startSql, endSql }),
+        reportingRepository.listPurchaseReturns({ startSql, endSql }),
+      ]);
+
+      const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+      const storedTax = (row) => {
+        const n = Number(row?.tax);
+        return Number.isFinite(n) && n >= 0 && row?.tax != null ? round2(n) : 0;
+      };
+      const saleRetTax = (ret) => {
+        const n = Number(ret?.tax);
+        if (Number.isFinite(n) && n >= 0 && ret?.tax != null) return round2(n);
+        return proportionalReturnTax(
+          {
+            subtotal: ret.invoice_subtotal,
+            discount: ret.invoice_discount,
+            tax: ret.invoice_tax,
+          },
+          Number(ret.subtotal) || Number(ret.total) || 0
+        );
+      };
+
+      const dayMap = new Map();
+      const bump = (at, field, amount) => {
+        const key = toDateKeyInTz(at, tz);
+        if (!key) return;
+        let row = dayMap.get(key);
+        if (!row) {
+          row = {
+            day: key,
+            saleTax: 0,
+            saleReturnTax: 0,
+            purchaseTax: 0,
+            purchaseReturnTax: 0,
+          };
+          dayMap.set(key, row);
+        }
+        row[field] = round2(row[field] + amount);
+      };
+
+      for (const inv of invoices) bump(inv.created_at, 'saleTax', invoiceTaxAmount(inv));
+      for (const ret of saleReturns) bump(ret.created_at, 'saleReturnTax', saleRetTax(ret));
+      for (const p of purchases) bump(p.created_at, 'purchaseTax', storedTax(p));
+      for (const r of purchaseReturns) bump(r.created_at, 'purchaseReturnTax', storedTax(r));
+
+      const days = Array.from(dayMap.values())
+        .map((d) => ({
+          ...d,
+          netSaleTax: round2(d.saleTax - d.saleReturnTax),
+          netPurchaseTax: round2(d.purchaseTax - d.purchaseReturnTax),
+        }))
+        .sort((a, b) => a.day.localeCompare(b.day));
+
+      const sum = (field) => round2(days.reduce((s, d) => s + (Number(d[field]) || 0), 0));
+      const saleTax = sum('saleTax');
+      const saleReturnTax = sum('saleReturnTax');
+      const purchaseTax = sum('purchaseTax');
+      const purchaseReturnTax = sum('purchaseReturnTax');
+      const netSaleTax = round2(saleTax - saleReturnTax);
+      const netPurchaseTax = round2(purchaseTax - purchaseReturnTax);
+
+      res.json({
+        from,
+        to,
+        summary: {
+          saleTax,
+          saleReturnTax,
+          netSaleTax,
+          purchaseTax,
+          purchaseReturnTax,
+          netPurchaseTax,
+          netPayable: round2(netSaleTax - netPurchaseTax),
+        },
+        days,
       });
     } catch (error) {
       res.status(500).json({ error: error.message });

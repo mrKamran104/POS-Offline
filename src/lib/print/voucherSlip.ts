@@ -45,11 +45,40 @@ function voucherCss(paperWidth: '58mm' | '80mm') {
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+    .brand-row {
+      text-align: center;
+      margin-bottom: 2px;
+    }
+    .brand-row.has-logo {
+      display: flex;
+      align-items: stretch;
+      justify-content: flex-start;
+      gap: 6px;
+      text-align: left;
+    }
+    .logo-slot {
+      position: relative;
+      flex: 0 0 ${is58 ? '42px' : '54px'};
+      width: ${is58 ? '42px' : '54px'};
+      align-self: stretch;
+      min-height: 1px;
+    }
+    .logo-slot .logo {
+      position: absolute;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      object-position: left center;
+    }
+    .brand-copy { min-width: 0; text-align: center; }
+    .brand-row.has-logo .brand-copy { flex: 1; text-align: left; }
     .contact {
       font-size: ${small}px;
       line-height: 1.2;
       margin-bottom: 1px;
-      text-align: center;
+      text-align: inherit;
       overflow-wrap: anywhere;
     }
     .label {
@@ -117,19 +146,30 @@ export function renderVoucherSlipHtml(
 
   const lines: string[] = [];
   lines.push(`<div class="shop">${escapeHtml(settings.companyName)}</div>`);
-  if (logoUrl && tpl.thermal.showLogo) {
-    lines.push(
-      `<div class="contact"><img src="${escapeHtml(logoUrl)}" alt="" style="max-height:36px;max-width:100%;" /></div>`
-    );
-  }
+  const brandBits: string[] = [];
   if (tpl.thermal.showAddress && settings.address) {
-    lines.push(`<div class="contact">${multilineHtml(settings.address)}</div>`);
+    brandBits.push(`<div class="contact">${multilineHtml(settings.address)}</div>`);
   }
   if (tpl.thermal.showPhone && settings.phone) {
-    lines.push(`<div class="contact">Tel: ${escapeHtml(settings.phone)}</div>`);
+    brandBits.push(`<div class="contact">Tel: ${escapeHtml(settings.phone)}</div>`);
   }
   if (tpl.thermal.showEmail && settings.email) {
-    lines.push(`<div class="contact">${escapeHtml(settings.email)}</div>`);
+    brandBits.push(`<div class="contact">${escapeHtml(settings.email)}</div>`);
+  }
+  const showLogo = Boolean(logoUrl && tpl.thermal.showLogo);
+  if (showLogo || brandBits.length) {
+    lines.push(`<div class="brand-row${showLogo ? ' has-logo' : ''}">`);
+    if (showLogo) {
+      lines.push(
+        `<div class="logo-slot"><img class="logo" src="${escapeHtml(logoUrl!)}" alt="" /></div>`
+      );
+    }
+    if (brandBits.length) {
+      lines.push('<div class="brand-copy">');
+      lines.push(...brandBits);
+      lines.push('</div>');
+    }
+    lines.push('</div>');
   }
 
   lines.push('<div class="divider-bold"></div>');

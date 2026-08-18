@@ -74,13 +74,13 @@ export function sanitizeTemplateConfig(raw) {
   } else if (tpl.shopType !== undefined) {
     tpl.showBatchExpiry = defaultShowBatchExpiry(tpl.shopType);
   }
-  // Shop type is chosen once at setup — fill any missing defaults, never override an explicit value.
+  // Shop type is chosen once at setup — fill missing defaults; suppliers/purchases/quotes stay on.
   applyShopTypeDefaults(tpl);
+  tpl.enableSuppliers = true;
+  tpl.enablePurchases = true;
+  tpl.enableQuotations = true;
   if (tpl.enableCustomers !== undefined) {
     tpl.enableCustomers = Boolean(tpl.enableCustomers);
-  }
-  if (tpl.enableQuotations !== undefined) {
-    tpl.enableQuotations = Boolean(tpl.enableQuotations);
   }
   if (tpl.enableDayClose !== undefined) {
     tpl.enableDayClose = Boolean(tpl.enableDayClose);

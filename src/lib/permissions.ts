@@ -188,9 +188,9 @@ export const PERMISSION_SECTIONS: {
       { id: 'stockReport', label: 'Stock Report', hint: 'Qty & valuation' },
       { id: 'purchaseReport', label: 'Purchase Report', hint: 'Purchases by date/supplier' },
       { id: 'itemProfit', label: 'Item Profit Report', hint: 'Profit by item / category' },
-      { id: 'agingReport', label: 'Customer Aging', hint: 'Customers → Aging overview (receivables by days)' },
+      { id: 'profitLoss', label: 'Profit & Loss', hint: 'Period P&L · Tax Register is a tab on this page' },
+      { id: 'agingReport', label: 'Customer Aging', hint: 'Reports → Customer Aging, or Customers → Aging' },
       { id: 'salePurchaseReport', label: 'Sale & Purchase', hint: 'Sales Report → Compare tab' },
-      { id: 'profitLoss', label: 'Profit & Loss', hint: 'Period P&L summary' },
       { id: 'auditReport', label: 'Audit Log', hint: 'User actions log' },
       { id: 'expenses', label: 'Expenses', hint: 'Shop expenses' },
       { id: 'labels', label: 'Barcode Labels tab', hint: 'Products → Labels (print thermal labels)' },
@@ -205,13 +205,13 @@ export const PERMISSION_SECTIONS: {
       { id: 'profile', label: 'Profile', hint: 'Own account settings' },
       { id: 'users', label: 'Users', hint: 'Admin setup · create cashiers & page access' },
       { id: 'templates', label: 'Invoice Setup', hint: 'Thermal receipts and A4 invoices (from Settings)' },
-      { id: 'settings', label: 'Settings', hint: 'Admin setup · currency, tax, day close, stock alerts' },
+      { id: 'settings', label: 'Settings', hint: 'Admin setup · tax, day close, stock alerts' },
     ],
   },
   {
     id: 'actions',
     title: 'Actions & data',
-    description: 'Module actions — grouped like Abuzar rights (create / edit / delete per area).',
+    description: 'Create / edit / delete per area.',
     items: [
       { id: 'products.create', label: 'Create products' },
       { id: 'products.edit', label: 'Edit products' },
@@ -257,7 +257,7 @@ export const PERMISSION_SECTIONS: {
   },
 ];
 
-/** Abuzar-style module grouping for the actions access sheet. */
+/** Grouped module actions for the access sheet. */
 export const PERMISSION_ACTION_MODULES: { module: string; ids: ActionId[] }[] = [
   {
     module: 'Products & pricing',
@@ -322,6 +322,7 @@ const ROUTE_PAGES: Record<string, PageId> = {
   '/purchase-report': 'purchaseReport',
   '/item-profit': 'itemProfit',
   '/profit-loss': 'profitLoss',
+  '/tax-register': 'profitLoss',
   '/audit-log': 'auditReport',
   '/expenses': 'expenses',
   '/quotations': 'quotations',
@@ -411,6 +412,7 @@ const PAGE_ROUTES: Partial<Record<PageId, string>> = {
   labels: '/products?tab=labels',
   priceList: '/products?tab=rates',
   salePurchaseReport: '/sales-report?tab=compare',
+  profitLoss: '/profit-loss',
 };
 
 export function getDefaultRoute(

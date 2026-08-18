@@ -431,7 +431,7 @@ async function migrationV4(prisma) {
   console.log('Migration v4: purchase_orders + purchases.purchase_order_id');
 }
 
-/** Per-user bill confirm PIN (Abuzar-style shared counter). */
+/** Per-user bill confirm PIN (shared counter). */
 async function migrationV5(prisma) {
   const cols = await queryRaw(prisma, `PRAGMA table_info(users)`);
   const names = new Set((cols || []).map((c) => String(c.name || '')));

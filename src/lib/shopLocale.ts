@@ -18,11 +18,11 @@ const CURRENCY_OPTIONS = [
 export const DEFAULT_TIMEZONE = TIMEZONE_OPTIONS[0].value;
 export const DEFAULT_CURRENCY = CURRENCY_OPTIONS[0].value;
 
-export function formatMoney(amount: number, symbol: string = DEFAULT_CURRENCY): string {
-  return `${symbol} ${amount.toFixed(2)}`;
+export function formatMoney(amount: number, _symbol: string = DEFAULT_CURRENCY): string {
+  return formatAmount(amount);
 }
 
-/** Amount without currency — for dense tables where the symbol is shown once. */
+/** Amount without a currency prefix. */
 export function formatAmount(amount: number): string {
   return (Number(amount) || 0).toFixed(2);
 }

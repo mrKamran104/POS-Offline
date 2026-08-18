@@ -33,7 +33,7 @@ describe('qtyAdjustDirection / applyQtyAdjustKey', () => {
 });
 
 describe('handlePosCartCellKeyDown', () => {
-  it('Enter on Qty returns to search (Abuzar loop)', () => {
+  it('Enter on Qty returns to search', () => {
     const onLeaveGrid = vi.fn();
     const e = makeEvent('Enter');
     const handled = handlePosCartCellKeyDown(e, {

@@ -20,6 +20,7 @@ import {
   resolveSetupShopType,
   enforceEditionShopType,
   resolveEditionFooterText,
+  applyShopTypeDefaults,
 } from '../shopType.js';
 import { publicTemplateConfig, applyManagerPinToTemplate } from '../managerPin.js';
 import {
@@ -80,6 +81,7 @@ export function registerSettingsRoutes(app, {
       const beforeJson = JSON.stringify(templateConfig);
       const beforeFooter = settings.footer_text || '';
       if (shopTypeLocked) enforceEditionShopType(templateConfig, shopTypeMode);
+      applyShopTypeDefaults(templateConfig);
       const effectiveType = shopTypeLocked
         ? shopTypeMode
         : normalizeShopType(templateConfig.shopType);

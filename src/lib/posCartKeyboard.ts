@@ -1,4 +1,4 @@
-/** Abuzar-style POS cart grid: Qty · Disc% navigation + +/- qty bump. */
+/** POS cart grid: Qty · Disc% navigation + +/- qty bump. */
 
 export type PosCartField = 'qty' | 'rate' | 'disc';
 
@@ -47,7 +47,7 @@ export type PosCartNavOpts = {
 
 /**
  * Handle arrow / Tab / Enter on a cart cell.
- * Abuzar daily loop: Enter on Qty → back to item search; Tab/←→ for Rate/Disc.
+ * Daily loop: Enter on Qty → back to item search; Tab/←→ for Rate/Disc.
  */
 export function handlePosCartCellKeyDown(
   e: { key: string; shiftKey: boolean; preventDefault: () => void },
@@ -93,7 +93,7 @@ export function handlePosCartCellKeyDown(
     return goTo(row - 1, col);
   }
 
-  // Enter on Qty = line done → search next item (Abuzar).
+  // Enter on Qty = line done → search next item.
   // Enter on Rate/Disc = next field, then search.
   if (key === 'Enter' && !e.shiftKey) {
     e.preventDefault();

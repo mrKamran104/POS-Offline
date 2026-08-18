@@ -50,6 +50,7 @@ export function getShopTypeDefaults(shopType: ShopType = DEFAULT_SHOP_TYPE): Pic
   | 'enableCustomers'
   | 'enableSuppliers'
   | 'enablePurchases'
+  | 'enableQuotations'
   | 'taxEnabled'
   | 'taxLabel'
 > {
@@ -60,8 +61,9 @@ export function getShopTypeDefaults(shopType: ShopType = DEFAULT_SHOP_TYPE): Pic
       showBatchExpiry: true,
       expiryWarnDays: 60,
       lowStockThreshold: 15,
-      enableSuppliers: false,
-      enablePurchases: false,
+      enableSuppliers: true,
+      enablePurchases: true,
+      enableQuotations: true,
       enableCustomers: false,
       taxEnabled: false,
       taxLabel: 'Sales Tax',
@@ -74,6 +76,7 @@ export function getShopTypeDefaults(shopType: ShopType = DEFAULT_SHOP_TYPE): Pic
     lowStockThreshold: 10,
     enableSuppliers: true,
     enablePurchases: true,
+    enableQuotations: true,
     enableCustomers: true,
     taxEnabled: false,
     taxLabel: 'VAT',

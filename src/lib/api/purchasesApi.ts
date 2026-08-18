@@ -219,6 +219,7 @@ export const purchasesApi = {
     amount: number;
     method?: string;
     notes?: string;
+    kind?: 'payment' | 'refund';
   }) {
     return fetchAPI('/payables/payments', { method: 'POST', body: JSON.stringify(data) });
   },

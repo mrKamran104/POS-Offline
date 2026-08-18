@@ -1,9 +1,17 @@
 import { getErrorMessage } from '@/lib/errors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Loader2,
   RefreshCw,
@@ -39,6 +47,9 @@ import { ReportStudioAsideHeader } from '@/components/ReportStudioAsideHeader';
 import {
   ReportStudioAsideScroll,
   ReportStudioFilterSection,
+  ReportFilterField,
+  reportFilterInputClass,
+  reportFilterSelectContentClass,
 } from '@/components/ReportStudioAsideLayout';
 import { ReportPeriodSelect } from '@/components/ReportPeriodSelect';
 import { ReportMultiFilter } from '@/components/ReportMultiFilter';
@@ -54,6 +65,7 @@ import {
   reportDateTimeColMeta,
   formatReportDateTime,
   formatReportPeriod,
+  formatReportDate,
   reportTimestampCells,
   reportAppliedFiltersLine,
   withReportSerial,
@@ -78,6 +90,7 @@ const DEFAULT_EXPENSE_COLS: ExpenseColKey[] = [
   'sn',
   'category',
   'description',
+  'method',
   'dateTime',
   'amount',
 ];
@@ -127,7 +140,32 @@ type ProfitLossData = {
   }[];
 };
 
+type TaxRegisterData = {
+  from: string | null;
+  to: string | null;
+  summary: {
+    saleTax: number;
+    saleReturnTax: number;
+    netSaleTax: number;
+    purchaseTax: number;
+    purchaseReturnTax: number;
+    netPurchaseTax: number;
+    netPayable: number;
+  };
+  days: {
+    day: string;
+    saleTax: number;
+    saleReturnTax: number;
+    purchaseTax: number;
+    purchaseReturnTax: number;
+    netSaleTax: number;
+    netPurchaseTax: number;
+  }[];
+};
+
 export default function ProfitLoss() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isTax = searchParams.get('view') === 'tax';
   const { canViewProfit } = usePermissions();
   const {
     formatAmount,
@@ -144,6 +182,7 @@ export default function ProfitLoss() {
   const { from, to } = period;
 
   const [data, setData] = useState<ProfitLossData | null>(null);
+  const [taxData, setTaxData] = useState<TaxRegisterData | null>(null);
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
   const [visibleExpenseCols, setVisibleExpenseCols] = useState<ExpenseColKey[]>(() => [
@@ -175,12 +214,23 @@ export default function ProfitLoss() {
     setLoading(true);
     setCategoryFilter([]);
     try {
-      const result = (await api.getProfitLossReport({ from, to, tz: timezone })) as ProfitLossData;
-      if (requestIdRef.current === requestId) setData(result);
+      if (isTax) {
+        const result = (await api.getTaxRegisterReport({ from, to, tz: timezone })) as TaxRegisterData;
+        if (requestIdRef.current === requestId) {
+          setTaxData(result);
+          setData(null);
+        }
+      } else {
+        const result = (await api.getProfitLossReport({ from, to, tz: timezone })) as ProfitLossData;
+        if (requestIdRef.current === requestId) {
+          setData(result);
+          setTaxData(null);
+        }
+      }
     } catch (error: unknown) {
       if (requestIdRef.current === requestId) {
         toast({
-          title: 'Failed to load profit / loss',
+          title: isTax ? 'Failed to load tax register' : 'Failed to load profit / loss',
           description: getErrorMessage(error),
           variant: 'destructive',
         });
@@ -188,7 +238,7 @@ export default function ProfitLoss() {
     } finally {
       if (requestIdRef.current === requestId) setLoading(false);
     }
-  }, [from, to, timezone, toast]);
+  }, [from, to, timezone, toast, isTax]);
 
   useEffect(() => {
     void load();
@@ -261,8 +311,104 @@ export default function ProfitLoss() {
     );
   };
 
-  const reportPayload = useMemo((): JsreportTablePayload | null => {
-    if (!data || !s) return null;
+  const taxReportPayload = useMemo((): JsreportTablePayload | null => {
+    if (!isTax || !taxData) return null;
+    const period = formatReportPeriod(from, to);
+    const sm = taxData.summary;
+    const days = taxData.days;
+    const showPurch = enablePurchases;
+    const columns = [
+      { key: 'day', label: 'Day' },
+      { key: 'saleTax', label: 'Sale tax', align: 'right' as const, hug: true },
+      { key: 'saleReturnTax', label: 'Sale ret. tax', align: 'right' as const, hug: true },
+      { key: 'netSaleTax', label: 'Net sale tax', align: 'right' as const, hug: true },
+      ...(showPurch
+        ? [
+            { key: 'purchaseTax', label: 'Purchase tax', align: 'right' as const, hug: true },
+            { key: 'purchaseReturnTax', label: 'Pur. ret. tax', align: 'right' as const, hug: true },
+            { key: 'netPurchaseTax', label: 'Net pur. tax', align: 'right' as const, hug: true },
+          ]
+        : []),
+    ];
+    return simpleA4ToJsreport({
+      title: 'Tax Register',
+      period,
+      shopName: settings?.companyName || getEditionShopFallback(shopType),
+      shopAddress: settings?.address || null,
+      shopPhone: settings?.phone || null,
+      shopEmail: settings?.email || null,
+      logoUrl,
+      subtitle: showPurch
+        ? 'Sale tax minus sale-return tax, versus purchase tax minus purchase-return tax.'
+        : 'Sale tax minus sale-return tax for the period.',
+      kpis: [
+        { label: 'Sale tax', value: formatMoney(sm.saleTax) },
+        { label: 'Sale return tax', value: formatMoney(sm.saleReturnTax) },
+        { label: 'Net sale tax', value: formatMoney(sm.netSaleTax) },
+        ...(showPurch
+          ? [
+              { label: 'Purchase tax', value: formatMoney(sm.purchaseTax) },
+              { label: 'Net purchase tax', value: formatMoney(sm.netPurchaseTax) },
+              {
+                label: 'Net payable',
+                value: formatMoney(sm.netPayable),
+                hint: 'Sale tax − purchase tax',
+              },
+            ]
+          : []),
+      ],
+      tableTitle: 'Day-wise tax',
+      columns,
+      rows: days.map((d) => ({
+        day: formatReportDate(d.day),
+        saleTax: formatAmount(d.saleTax),
+        saleReturnTax: formatAmount(d.saleReturnTax),
+        netSaleTax: formatAmount(d.netSaleTax),
+        ...(showPurch
+          ? {
+              purchaseTax: formatAmount(d.purchaseTax),
+              purchaseReturnTax: formatAmount(d.purchaseReturnTax),
+              netPurchaseTax: formatAmount(d.netPurchaseTax),
+            }
+          : {}),
+      })),
+      totalsRow: days.length
+        ? {
+            day: 'Total',
+            saleTax: formatAmount(sm.saleTax),
+            saleReturnTax: formatAmount(sm.saleReturnTax),
+            netSaleTax: formatAmount(sm.netSaleTax),
+            ...(showPurch
+              ? {
+                  purchaseTax: formatAmount(sm.purchaseTax),
+                  purchaseReturnTax: formatAmount(sm.purchaseReturnTax),
+                  netPurchaseTax: formatAmount(sm.netPurchaseTax),
+                }
+              : {}),
+          }
+        : undefined,
+      printedAt: formatReportDateTime(new Date()),
+      orientation: pageOrientation,
+    });
+  }, [
+    isTax,
+    taxData,
+    from,
+    to,
+    enablePurchases,
+    settings?.companyName,
+    settings?.address,
+    settings?.phone,
+    settings?.email,
+    shopType,
+    logoUrl,
+    formatAmount,
+    formatMoney,
+    pageOrientation,
+  ]);
+
+  const pnlReportPayload = useMemo((): JsreportTablePayload | null => {
+    if (isTax || !data || !s) return null;
     const rangeLabel = formatReportPeriod(from, to);
     const showExpense = new Set(visibleExpenseCols);
     showExpense.add('description');
@@ -406,6 +552,7 @@ export default function ProfitLoss() {
       orientation: pageOrientation,
     });
   }, [
+    isTax,
     data,
     s,
     from,
@@ -429,6 +576,8 @@ export default function ProfitLoss() {
     pageOrientation,
   ]);
 
+  const reportPayload = isTax ? taxReportPayload : pnlReportPayload;
+
   const { html: reportHtml, loading: reportRenderLoading } = useJsreportHtml(
     reportPayload,
     pageOrientation
@@ -438,7 +587,7 @@ export default function ProfitLoss() {
     if (!reportHtml) return;
     const ok = openPrintDocument(
       htmlFromPreview(previewRef.current, reportHtml),
-      titleFromPrintHtml(reportHtml, 'Profit & Loss')
+      titleFromPrintHtml(reportHtml, isTax ? 'Tax Register' : 'Profit & Loss')
     );
     if (!ok) {
       toast({
@@ -447,9 +596,42 @@ export default function ProfitLoss() {
         variant: 'destructive',
       });
     }
-  }, [reportHtml, toast]);
+  }, [reportHtml, toast, isTax]);
 
   const exportCsv = useCallback(() => {
+    if (isTax && taxData) {
+      const sm = taxData.summary;
+      const n = downloadCsv(
+        `tax-register-${from}_to_${to}.csv`,
+        [
+          { key: 'day', label: 'Day' },
+          { key: 'saleTax', label: 'Sale tax' },
+          { key: 'saleReturnTax', label: 'Sale return tax' },
+          { key: 'netSaleTax', label: 'Net sale tax' },
+          ...(enablePurchases
+            ? [
+                { key: 'purchaseTax', label: 'Purchase tax' },
+                { key: 'purchaseReturnTax', label: 'Purchase return tax' },
+                { key: 'netPurchaseTax', label: 'Net purchase tax' },
+              ]
+            : []),
+        ],
+        taxData.days.map((d) => ({
+          day: formatReportDate(d.day),
+          saleTax: d.saleTax,
+          saleReturnTax: d.saleReturnTax,
+          netSaleTax: d.netSaleTax,
+          purchaseTax: d.purchaseTax,
+          purchaseReturnTax: d.purchaseReturnTax,
+          netPurchaseTax: d.netPurchaseTax,
+        }))
+      );
+      toast({
+        title: 'CSV exported',
+        description: n ? `${n} day(s). Net payable ${sm.netPayable}` : 'No day rows',
+      });
+      return;
+    }
     if (!data || !s) return;
     const n = downloadCsv(
       `profit-loss-${from}_to_${to}.csv`,
@@ -479,6 +661,8 @@ export default function ProfitLoss() {
       description: `P&L summary (${n} lines) + expenses file`,
     });
   }, [
+    isTax,
+    taxData,
     data,
     s,
     from,
@@ -564,8 +748,27 @@ export default function ProfitLoss() {
             <ReportStudioAsideHeader />
             <ReportStudioAsideScroll>
               <ReportStudioFilterSection>
+                <ReportFilterField label="Report">
+                  <Select
+                    value={isTax ? 'tax' : 'pnl'}
+                    onValueChange={(v) => {
+                      const next = new URLSearchParams(searchParams);
+                      if (v === 'tax') next.set('view', 'tax');
+                      else next.delete('view');
+                      setSearchParams(next, { replace: true });
+                    }}
+                  >
+                    <SelectTrigger className={reportFilterInputClass}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className={reportFilterSelectContentClass}>
+                      <SelectItem value="pnl">Profit & Loss</SelectItem>
+                      <SelectItem value="tax">Tax Register</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </ReportFilterField>
                 <ReportPeriodSelect
-                  idPrefix="pnl"
+                  idPrefix={isTax ? 'tax' : 'pnl'}
                   preset={period.preset}
                   onPresetChange={period.setPreset}
                   customStart={period.customStart}
@@ -573,19 +776,23 @@ export default function ProfitLoss() {
                   onCustomStartChange={period.setCustomStart}
                   onCustomEndChange={period.setCustomEnd}
                 />
-                <ReportMultiFilter
-                  label="Expense category"
-                  options={(data?.expensesByCategory || []).map((c) => c.category).filter(Boolean)}
-                  selected={categoryFilter}
-                  onChange={setCategoryFilter}
-                />
-                <ReportColumnsCollapsible
-                  defs={EXPENSE_COL_DEFS}
-                  visible={visibleExpenseCols}
-                  onToggle={(k) => toggleExpenseCol(k as ExpenseColKey)}
-                  open={columnsOpen}
-                  onOpenChange={setColumnsOpen}
-                />
+                {!isTax && (
+                  <>
+                    <ReportMultiFilter
+                      label="Expense category"
+                      options={(data?.expensesByCategory || []).map((c) => c.category).filter(Boolean)}
+                      selected={categoryFilter}
+                      onChange={setCategoryFilter}
+                    />
+                    <ReportColumnsCollapsible
+                      defs={EXPENSE_COL_DEFS}
+                      visible={visibleExpenseCols}
+                      onToggle={(k) => toggleExpenseCol(k as ExpenseColKey)}
+                      open={columnsOpen}
+                      onOpenChange={setColumnsOpen}
+                    />
+                  </>
+                )}
               </ReportStudioFilterSection>
             </ReportStudioAsideScroll>
           </aside>
@@ -596,7 +803,7 @@ export default function ProfitLoss() {
               <ReportPreviewPageNav
                 currentPage={previewPages.currentPage}
                 totalPages={previewPages.totalPages}
-                disabled={!data}
+                disabled={isTax ? !taxData : !data}
                 onPrev={() => scrollPreviewPage(previewPages.currentPage - 1)}
                 onNext={() => scrollPreviewPage(previewPages.currentPage + 1)}
                 onGoToPage={scrollPreviewPage}
@@ -643,7 +850,7 @@ export default function ProfitLoss() {
                     <button
                       type="button"
                       className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-muted disabled:opacity-50"
-                      disabled={!data || !s}
+                      disabled={isTax ? !taxData : !data || !s}
                       onClick={() => {
                         exportCsv();
                         setExportOpen(false);
@@ -653,7 +860,9 @@ export default function ProfitLoss() {
                       CSV spreadsheet
                     </button>
                     <p className="px-2 pb-1.5 pt-1 text-[10px] leading-snug text-muted-foreground">
-                      Summary + expenses files. For PDF use Print → Save as PDF
+                      {isTax
+                        ? 'Day-wise tax. For PDF use Print → Save as PDF'
+                        : 'Summary + expenses files. For PDF use Print → Save as PDF'}
                     </p>
                   </PopoverContent>
                 </Popover>

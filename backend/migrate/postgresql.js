@@ -195,7 +195,7 @@ async function migrationV4(prisma) {
   console.log('Migration v4: purchase_orders + purchases.purchase_order_id');
 }
 
-/** Per-user bill confirm PIN (Abuzar-style shared counter). */
+/** Per-user bill confirm PIN (shared counter). */
 async function migrationV5(prisma) {
   await executeRaw(prisma, 'ALTER TABLE users ADD COLUMN IF NOT EXISTS bill_pin_hash TEXT');
   await executeRaw(prisma, 'ALTER TABLE users ADD COLUMN IF NOT EXISTS bill_pin_salt TEXT');

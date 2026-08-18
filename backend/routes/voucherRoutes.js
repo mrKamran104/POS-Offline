@@ -1,6 +1,8 @@
 /**
  * Unified payment / receipt voucher register (supplier + customer collections).
  */
+import { isSupplierRefundAlloc } from '../services/supplierPayables.js';
+
 export function registerVoucherRoutes(app, {
   attachUser,
   requirePage,
@@ -25,12 +27,16 @@ export function registerVoucherRoutes(app, {
       const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
 
       const rows = [];
-      if (type !== 'receipt' && suppliersRepository) {
+      if (suppliersRepository) {
         const supplierRows = await suppliersRepository.listRecentPayments(500);
         for (const row of supplierRows) {
+          const refund = isSupplierRefundAlloc(row.allocations);
+          const voucherType = refund ? 'receipt' : 'payment';
+          if (type === 'receipt' && voucherType !== 'receipt') continue;
+          if (type === 'payment' && voucherType !== 'payment') continue;
           rows.push({
             id: row.id,
-            voucherType: 'payment',
+            voucherType,
             voucherNumber: row.payment_number,
             partyName: row.supplier_name,
             partyId: row.supplier_id,

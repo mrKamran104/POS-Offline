@@ -4,7 +4,6 @@ import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
 import { usePermissions } from '@/hooks/usePermissions';
 import { mergePrintTemplate, DEFAULT_LOW_STOCK_THRESHOLD } from '@/lib/print/types';
 import { DEFAULT_CURRENCY, DEFAULT_TIMEZONE } from '@/lib/shopLocale';
-import { shopTypeLabel } from '@/lib/shopType';
 import { useEditionBrand } from '@/hooks/useEditionBrand';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -46,10 +45,7 @@ export default function SettingsPage() {
   const [showBatchExpiry, setShowBatchExpiry] = useState(false);
   const [lowStockThreshold, setLowStockThreshold] = useState(String(DEFAULT_LOW_STOCK_THRESHOLD));
   const [enableDayClose, setEnableDayClose] = useState(true);
-  const [enableSuppliers, setEnableSuppliers] = useState(true);
-  const [enablePurchases, setEnablePurchases] = useState(true);
-  const [enableCustomers, setEnableCustomers] = useState(true);
-  const [enableQuotations, setEnableQuotations] = useState(true);
+  const [enableCustomers, setEnableCustomers] = useState(false);
   const [confirmCashierOnBill, setConfirmCashierOnBill] = useState(true);
   const [taxEnabled, setTaxEnabled] = useState(false);
   const [taxInclusive, setTaxInclusive] = useState(false);
@@ -93,10 +89,7 @@ export default function SettingsPage() {
       showBatchExpiry: tpl.showBatchExpiry,
       lowStockThreshold: String(tpl.lowStockThreshold),
       enableDayClose: tpl.enableDayClose,
-      enableSuppliers: tpl.enableSuppliers,
-      enablePurchases: tpl.enablePurchases,
       enableCustomers: tpl.enableCustomers,
-      enableQuotations: tpl.enableQuotations,
       confirmCashierOnBill: tpl.confirmCashierOnBill,
       taxEnabled: tpl.taxEnabled,
       taxInclusive: Boolean(tpl.taxInclusive),
@@ -116,10 +109,7 @@ export default function SettingsPage() {
       showBatchExpiry !== savedSnapshot.showBatchExpiry ||
       lowStockThreshold !== savedSnapshot.lowStockThreshold ||
       enableDayClose !== savedSnapshot.enableDayClose ||
-      enableSuppliers !== savedSnapshot.enableSuppliers ||
-      enablePurchases !== savedSnapshot.enablePurchases ||
       enableCustomers !== savedSnapshot.enableCustomers ||
-      enableQuotations !== savedSnapshot.enableQuotations ||
       confirmCashierOnBill !== savedSnapshot.confirmCashierOnBill ||
       taxEnabled !== savedSnapshot.taxEnabled ||
       taxInclusive !== savedSnapshot.taxInclusive ||
@@ -135,10 +125,7 @@ export default function SettingsPage() {
     showBatchExpiry,
     lowStockThreshold,
     enableDayClose,
-    enableSuppliers,
-    enablePurchases,
     enableCustomers,
-    enableQuotations,
     confirmCashierOnBill,
     taxEnabled,
     taxInclusive,
@@ -158,10 +145,7 @@ export default function SettingsPage() {
     setShowBatchExpiry(tpl.showBatchExpiry);
     setLowStockThreshold(String(tpl.lowStockThreshold));
     setEnableDayClose(tpl.enableDayClose);
-    setEnableSuppliers(tpl.enableSuppliers);
-    setEnablePurchases(tpl.enablePurchases);
     setEnableCustomers(tpl.enableCustomers);
-    setEnableQuotations(tpl.enableQuotations);
     setConfirmCashierOnBill(tpl.confirmCashierOnBill);
     setTaxEnabled(tpl.taxEnabled);
     setTaxInclusive(Boolean(tpl.taxInclusive));
@@ -272,10 +256,10 @@ export default function SettingsPage() {
           showBatchExpiry: tpl.shopType === 'pharmacy' ? true : showBatchExpiry,
           lowStockThreshold: parsedThreshold,
           enableDayClose,
-          enableSuppliers,
-          enablePurchases,
+          enableSuppliers: true,
+          enablePurchases: true,
           enableCustomers,
-          enableQuotations,
+          enableQuotations: true,
           confirmCashierOnBill,
           taxEnabled,
           taxInclusive: taxEnabled ? taxInclusive : false,
@@ -343,8 +327,6 @@ export default function SettingsPage() {
     : 0;
   const taxPreviewAmount =
     taxPreviewRate > 0 ? Math.round(((1000 * taxPreviewRate) / 100) * 100) / 100 : 0;
-  const currentTpl = mergePrintTemplate(invoiceSettings.templateConfig);
-  const currencySymbol = currentTpl.currencySymbol || DEFAULT_CURRENCY;
 
   const shopEdition = buildEdition;
   // Lock batch/expiry from the installed edition — not a possibly-stale DB shopType.
@@ -404,7 +386,7 @@ export default function SettingsPage() {
           <form id="shop-settings-form" onSubmit={handleSubmit} className="min-w-0 space-y-2">
             <SetupPanel
               title="Sales & modules"
-              description="How sales work day to day — close the day, customers, quotes, tax, and stock rules."
+              description="How sales work day to day — close the day, customers, tax, and stock rules."
             >
               <div>
                 <SetupToggleRow
@@ -415,32 +397,11 @@ export default function SettingsPage() {
                   onCheckedChange={setEnableDayClose}
                 />
                 <SetupToggleRow
-                  id="enableSuppliers"
-                  label="Suppliers"
-                  hint="Supplier master and supplier payments"
-                  checked={enableSuppliers}
-                  onCheckedChange={setEnableSuppliers}
-                />
-                <SetupToggleRow
-                  id="enablePurchases"
-                  label="Purchases"
-                  hint="Purchases, purchase returns, and purchase report"
-                  checked={enablePurchases}
-                  onCheckedChange={setEnablePurchases}
-                />
-                <SetupToggleRow
                   id="enableCustomers"
                   label="Customer master"
                   hint="Saved customers & credit. Off = name on bill only"
                   checked={enableCustomers}
                   onCheckedChange={setEnableCustomers}
-                />
-                <SetupToggleRow
-                  id="enableQuotations"
-                  label="Quotations"
-                  hint="Estimates that convert to a sale"
-                  checked={enableQuotations}
-                  onCheckedChange={setEnableQuotations}
                 />
                 <SetupToggleRow
                   id="confirmCashierOnBill"
@@ -460,18 +421,15 @@ export default function SettingsPage() {
                   checked={taxEnabled}
                   onCheckedChange={setTaxEnabled}
                 />
-                <SetupToggleRow
-                  id="showBatchExpiry"
-                  label="Batch & expiry on items"
-                  hint={
-                    batchLockedOn
-                      ? `Locked on for ${shopTypeLabel(shopEdition)}`
-                      : 'Track batch/expiry and block bad sales'
-                  }
-                  checked={batchLockedOn ? true : showBatchExpiry}
-                  onCheckedChange={batchLockedOn ? () => undefined : setShowBatchExpiry}
-                  disabled={batchLockedOn}
-                />
+                {shopEdition !== 'pharmacy' && (
+                  <SetupToggleRow
+                    id="showBatchExpiry"
+                    label="Batch & expiry on items"
+                    hint="Track batch/expiry and block bad sales"
+                    checked={showBatchExpiry}
+                    onCheckedChange={setShowBatchExpiry}
+                  />
+                )}
               </div>
 
               {taxEnabled && (
@@ -518,16 +476,14 @@ export default function SettingsPage() {
                   <p className="text-[10px] text-muted-foreground sm:col-span-2">
                     {taxInclusive ? (
                       <>
-                        Example: {currencySymbol} 1,000 includes {taxLabel.trim() || 'VAT'}{' '}
-                        {taxPreviewRate}% ({currencySymbol}{' '}
+                        Example: 1,000 includes {taxLabel.trim() || 'VAT'} {taxPreviewRate}% (
                         {Math.round(((1000 * taxPreviewRate) / (100 + taxPreviewRate)) * 100) / 100}{' '}
-                        tax) — total stays {currencySymbol} 1,000.00
+                        tax) — total stays 1,000.00
                       </>
                     ) : (
                       <>
-                        Example: {currencySymbol} 1,000 + {taxLabel.trim() || 'VAT'} {taxPreviewRate}% ={' '}
+                        Example: 1,000 + {taxLabel.trim() || 'VAT'} {taxPreviewRate}% ={' '}
                         <span className="font-semibold text-foreground tabular-nums">
-                          {currencySymbol}{' '}
                           {(1000 + taxPreviewAmount).toLocaleString('en-US', {
                             minimumFractionDigits: 2,
                             maximumFractionDigits: 2,

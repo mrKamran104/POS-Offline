@@ -393,9 +393,9 @@ export default function Expenses() {
         ...reportShopChrome(settings, shopType, logoUrl),
         period: formatReportPeriod(from, to),
         filters: reportAppliedFiltersLine([
-          { label: categoryLabel(filterCategory), on: filterCategory !== 'all' },
-          { label: methodLabel(filterMethod), on: filterMethod !== 'all' },
-          { label: `Search “${q.trim()}”`, on: q.trim() },
+          { label: 'Category', on: filterCategory !== 'all' ? categoryLabel(filterCategory) : '' },
+          { label: 'Payment', on: filterMethod !== 'all' ? methodLabel(filterMethod) : '' },
+          { label: 'Search', on: q.trim() },
         ]),
         kpis: [
           {

@@ -42,7 +42,6 @@ if (!code.includes('createRequire') && !code.includes('__payiloCreateRequire')) 
 }
 
 const leaks = [
-  'registerAbuzarRoutes',
   'createLicenseMiddleware',
   'createAuthMiddleware',
   'DEMO_PRODUCTS',
@@ -123,7 +122,7 @@ if (builtProvider === 'postgresql') {
   }
 }
 
-const forbiddenSiblings = ['migrate.js', 'permissions.js', 'abuzarRoutes.js', 'demoSeed.js'];
+const forbiddenSiblings = ['migrate.js', 'permissions.js', 'demoSeed.js'];
 for (const name of forbiddenSiblings) {
   if (fs.existsSync(path.join(outDir, name))) {
     fail(`backend-dist must not contain plain source file ${name}`);

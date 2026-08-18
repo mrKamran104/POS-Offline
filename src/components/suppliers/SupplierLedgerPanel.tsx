@@ -175,7 +175,7 @@ export function SupplierLedgerPanel({ supplierId, supplierName }: SupplierLedger
     }
   };
 
-  const handlePay = async () => {
+  const handlePay = async (kind: 'payment' | 'refund' = 'payment') => {
     if (payingRef.current) return;
     if (!can('payables.pay') || !ledger) return;
     const amount = parseFloat(payAmount);
@@ -183,14 +183,21 @@ export function SupplierLedgerPanel({ supplierId, supplierName }: SupplierLedger
       toast({ title: 'Enter a valid amount', variant: 'destructive' });
       return;
     }
-    if (!(ledger.balance > 0.001)) {
+    const credit = Math.round(Math.abs(Math.min(0, ledger.balance)) * 100) / 100;
+    const due = kind === 'refund' ? credit : ledger.balance;
+    if (kind === 'refund') {
+      if (!(credit > 0.001)) {
+        toast({ title: 'No supplier credit to receive', variant: 'destructive' });
+        return;
+      }
+    } else if (!(ledger.balance > 0.001)) {
       toast({ title: 'No outstanding balance', variant: 'destructive' });
       return;
     }
-    if (amount > ledger.balance + 0.001) {
+    if (amount > due + 0.001) {
       toast({
         title: 'Amount exceeds balance',
-        description: `Due is ${formatAmount(ledger.balance)}`,
+        description: kind === 'refund' ? `Credit is ${formatAmount(due)}` : `Due is ${formatAmount(due)}`,
         variant: 'destructive',
       });
       return;
@@ -217,8 +224,11 @@ export function SupplierLedgerPanel({ supplierId, supplierName }: SupplierLedger
         amount,
         method: payMethod,
         notes: payNotes.trim() || undefined,
+        kind,
       });
-      toast({ title: 'Supplier payment recorded · bills updated' });
+      toast({
+        title: kind === 'refund' ? 'Refund received · credit settled' : 'Supplier payment recorded · bills updated',
+      });
       setPayAmount('');
       setPayNotes('');
       await Promise.all([loadLedger(), ensureLoaded(['purchases', 'suppliers'], true)]);
@@ -238,7 +248,7 @@ export function SupplierLedgerPanel({ supplierId, supplierName }: SupplierLedger
     if (!deletePaymentId || !can('payables.deletePayment')) return;
     if (deletingRef.current) return;
     const paymentEntry = ledger?.entries.find(
-      (e) => e.type === 'payment' && e.paymentId === deletePaymentId
+      (e) => (e.type === 'payment' || e.type === 'refund') && e.paymentId === deletePaymentId
     );
     const recordDate = paymentEntry ? dateKey(paymentEntry.createdAt) : '';
     if (recordDate) {
@@ -282,6 +292,14 @@ export function SupplierLedgerPanel({ supplierId, supplierName }: SupplierLedger
   const displayAddress = (ledger?.address || '').trim();
   const displayEmail = (ledger?.email || '').trim();
   const detailLine = [displayCompany, displayAddress, displayEmail].filter(Boolean).join(' · ');
+  const creditAmt = ledger && ledger.balance < -0.001
+    ? Math.round(Math.abs(ledger.balance) * 100) / 100
+    : 0;
+  const balanceLabel = !ledger
+    ? '—'
+    : creditAmt > 0
+      ? `Credit ${formatAmount(creditAmt)}`
+      : `Due ${formatAmount(ledger.balance)}`;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
@@ -306,7 +324,7 @@ export function SupplierLedgerPanel({ supplierId, supplierName }: SupplierLedger
         </div>
         <div className="flex items-center gap-2">
           <Badge variant="secondary" className="h-8 px-3 font-semibold tabular-nums">
-            Due {ledger ? formatAmount(ledger.balance) : '—'}
+            {balanceLabel}
           </Badge>
           <Button
             type="button"
@@ -395,6 +413,83 @@ export function SupplierLedgerPanel({ supplierId, supplierName }: SupplierLedger
             </Button>
           </div>
         </SectionPanel>
+      ) : ledger && can('payables.pay') && creditAmt > 0.001 ? (
+        <SectionPanel
+          tone="money"
+          title={`Receive refund · ${ledger.supplierName}`}
+          icon={Banknote}
+          headerRight={
+            <Badge variant="outline" className="normal-case font-semibold tabular-nums">
+              Credit {formatAmount(creditAmt)}
+            </Badge>
+          }
+          bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-2"
+        >
+          <p className="col-span-2 md:col-span-4 text-xs text-muted-foreground">
+            Return was more than what you owed. Receive cash/bank from the supplier to bring the
+            balance to 0.00 — or the next unpaid purchase will use this credit.
+          </p>
+          <div className="flex flex-col gap-1">
+            <Label className="text-xs font-semibold">Receive amount</Label>
+            <Input
+              type="number"
+              min={0}
+              step="0.01"
+              value={payAmount}
+              onChange={(e) => setPayAmount(e.target.value)}
+              placeholder={String(creditAmt)}
+              className="h-9"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label className="text-xs font-semibold">Method</Label>
+            <Select value={payMethod} onValueChange={(v) => setPayMethod(v as SupplierPaymentMethod)}>
+              <SelectTrigger className="h-9">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="cash">Cash</SelectItem>
+                <SelectItem value="card">Card</SelectItem>
+                <SelectItem value="bank">Bank</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
+            <Label className="text-xs font-semibold">Notes</Label>
+            <Input
+              value={payNotes}
+              onChange={(e) => setPayNotes(e.target.value)}
+              className="h-9"
+              placeholder="Optional"
+            />
+          </div>
+          <div className="flex items-end">
+            <Button
+              type="button"
+              className="h-9 w-full font-bold"
+              disabled={paying}
+              onClick={() => void handlePay('refund')}
+            >
+              {paying ? (
+                <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+              ) : (
+                <Banknote className="h-3.5 w-3.5 mr-1" />
+              )}
+              Receive
+            </Button>
+          </div>
+          <div className="col-span-2 md:col-span-4">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 text-xs"
+              onClick={() => setPayAmount(creditAmt.toFixed(2))}
+            >
+              Fill full credit ({formatAmount(creditAmt)})
+            </Button>
+          </div>
+        </SectionPanel>
       ) : null}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border bg-card">
@@ -445,7 +540,9 @@ export function SupplierLedgerPanel({ supplierId, supplierName }: SupplierLedger
                       {formatAmount(e.balance)}
                     </TableCell>
                     <TableCell className="py-1.5">
-                      {e.type === 'payment' && e.paymentId && can('payables.deletePayment') && (
+                      {(e.type === 'payment' || e.type === 'refund') &&
+                        e.paymentId &&
+                        can('payables.deletePayment') && (
                         <Button
                           type="button"
                           size="icon"

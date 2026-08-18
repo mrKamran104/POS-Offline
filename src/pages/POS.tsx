@@ -147,7 +147,7 @@ function newCartLineId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-/** Bill-detail line amounts — number only (no RS / currency symbol). */
+/** Bill-detail line amounts — number only (no currency symbol). */
 function formatBillAmount(amount: number): string {
   const n = Number(amount);
   if (!Number.isFinite(n)) return '—';
@@ -256,7 +256,6 @@ export default function POS() {
   const { dayClosed } = useDayClosedStatus();
   const {
     formatMoney,
-    currency,
     timezone,
     todayKey,
     enableCustomers,
@@ -339,7 +338,7 @@ export default function POS() {
   const [heldOpen, setHeldOpen] = useState(false);
   const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
-  /** Abuzar-style: Shift+V temporary invoice margin (not always on screen) */
+  /** Shift+V temporary invoice margin (not always on screen) */
   const [marginOpen, setMarginOpen] = useState(false);
   const [confirmPayOpen, setConfirmPayOpen] = useState(false);
   const [cashierConfirmOpen, setCashierConfirmOpen] = useState(false);
@@ -1332,7 +1331,7 @@ export default function POS() {
   const changeDue =
     paymentMethod === 'cash' ? Math.round((receivedValue - total) * 100) / 100 : 0;
 
-  // Keep tendered amount in sync with net total (Abuzar-style exact by default) —
+  // Keep tendered amount in sync with net total (exact cash by default) —
   // but only until the cashier has actually typed their own Received amount, so
   // adding one more item after they've entered real cash tendered doesn't silently
   // wipe it back down (and zero out the Change Due they already showed the customer).
@@ -2162,7 +2161,7 @@ export default function POS() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // Abuzar: Shift+V = invoice margin / P&L peek (works even while typing)
+      // Shift+V = invoice margin / P&L peek (works even while typing)
       if (e.shiftKey && (e.key === 'V' || e.key === 'v')) {
         e.preventDefault();
         openMarginPeek();
@@ -3082,7 +3081,7 @@ export default function POS() {
               {paymentMethod === 'cash' ? (
                 <>
                   <div className="rounded border bg-background px-2 py-1.5">
-                    <p className="text-[10px] uppercase text-muted-foreground">Received ({currency})</p>
+                    <p className="text-[10px] uppercase text-muted-foreground">Received</p>
                     <Input
                       ref={receivedRef}
                       type="text"
@@ -3253,7 +3252,7 @@ export default function POS() {
         sellingQuote={Boolean(sellingQuoteId)}
       />
 
-      {/* Abuzar-style temporary margin peek (Shift+V) */}
+      {/* Temporary margin peek (Shift+V) */}
       <Dialog open={marginOpen} onOpenChange={setMarginOpen}>
         <DialogContent className="max-w-xs p-0 gap-0 overflow-hidden">
           <DialogHeader className="border-b bg-primary/10 px-4 py-2.5">

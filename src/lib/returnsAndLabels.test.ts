@@ -48,7 +48,7 @@ describe('shelf labels — compact format', () => {
         {
           name: 'Panadol',
           sku: 'CODE-001',
-          priceLabel: 'MRP Rs 70.00',
+          priceLabel: 'MRP 70.00',
           genericName: 'Paracetamol',
           packSize: "10's",
           batchNo: 'Pana',

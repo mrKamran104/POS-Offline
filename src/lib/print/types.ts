@@ -55,16 +55,16 @@ export interface PrintTemplateConfig {
   lowStockThreshold: number;
   /** When false, Day Close is hidden from nav and POS ignores close status. */
   enableDayClose: boolean;
-  /** When false, Suppliers page and supplier payments are hidden. */
+  /** Always on — kept so older template JSON still merges. */
   enableSuppliers: boolean;
-  /** When false, Purchases flow, returns, and purchase report are hidden. */
+  /** Always on — kept so older template JSON still merges. */
   enablePurchases: boolean;
   /**
    * When false, Customers master page is hidden; POS uses bill-only guest name
    * (not saved to Customer Master). Credit sales require this on.
    */
   enableCustomers: boolean;
-  /** When false, Quotations is hidden from nav and the route redirects away. */
+  /** Always on — kept so older template JSON still merges. */
   enableQuotations: boolean;
   /** When true, POS asks for cashier email + password before each bill save (shared PC). */
   confirmCashierOnBill: boolean;
@@ -103,9 +103,9 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   enableDayClose: true,
   enableSuppliers: true,
   enablePurchases: true,
-  enableCustomers: true,
+  enableCustomers: getShopTypeDefaults(resolveBuildEdition()).enableCustomers,
   enableQuotations: true,
-  /** Shared counter — confirm cashier identity on every POS bill (Abuzar-style). */
+  /** Shared counter — confirm cashier identity on every POS bill. */
   confirmCashierOnBill: true,
   taxEnabled: false,
   taxInclusive: false,
@@ -216,22 +216,13 @@ export function mergePrintTemplate(
       typeof partial.enableDayClose === 'boolean'
         ? partial.enableDayClose
         : DEFAULT_PRINT_TEMPLATE.enableDayClose,
-    enableSuppliers:
-      typeof partial.enableSuppliers === 'boolean'
-        ? partial.enableSuppliers
-        : getShopTypeDefaults(shopType).enableSuppliers ?? DEFAULT_PRINT_TEMPLATE.enableSuppliers,
-    enablePurchases:
-      typeof partial.enablePurchases === 'boolean'
-        ? partial.enablePurchases
-        : getShopTypeDefaults(shopType).enablePurchases ?? DEFAULT_PRINT_TEMPLATE.enablePurchases,
+    enableSuppliers: true,
+    enablePurchases: true,
     enableCustomers:
       typeof partial.enableCustomers === 'boolean'
         ? partial.enableCustomers
         : getShopTypeDefaults(shopType).enableCustomers ?? DEFAULT_PRINT_TEMPLATE.enableCustomers,
-    enableQuotations:
-      typeof partial.enableQuotations === 'boolean'
-        ? partial.enableQuotations
-        : DEFAULT_PRINT_TEMPLATE.enableQuotations,
+    enableQuotations: true,
     confirmCashierOnBill:
       typeof partial.confirmCashierOnBill === 'boolean'
         ? partial.confirmCashierOnBill

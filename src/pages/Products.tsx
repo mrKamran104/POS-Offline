@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { PageShell } from '@/components/PageShell';
@@ -62,6 +62,7 @@ import {
   Upload,
   History,
   Percent,
+  Boxes,
 } from 'lucide-react';
 import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 import { useToast } from '@/hooks/use-toast';
@@ -241,6 +242,7 @@ export default function Products() {
   const isPharmacy = shopType === 'pharmacy';
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
 
   const showMaster = canAccessPage('products');
   const showRates = canAccessPage('priceList');
@@ -865,6 +867,21 @@ export default function Products() {
                     <History className="h-4 w-4 mr-1.5" />
                     Sales
                   </Button>
+                  {canAccessPage('stockReport') && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        navigate(
+                          `/stock-report?mode=ledger&productId=${encodeURIComponent(selectedId)}`
+                        )
+                      }
+                    >
+                      <Boxes className="h-4 w-4 mr-1.5" />
+                      Ledger
+                    </Button>
+                  )}
                 </>
               )}
               {can('products.delete') && (

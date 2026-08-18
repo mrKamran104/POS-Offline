@@ -187,21 +187,28 @@ function SupplierPayablesContent({
     setPayMethod('cash');
   };
 
-  const handlePay = useCallback(async () => {
+  const handlePay = useCallback(async (kind: 'payment' | 'refund' = 'payment') => {
     if (!selectedId || !can('payables.pay') || !ledger || paying || payingRef.current) return;
     const amount = parseFloat(payAmount);
     if (!amount || amount <= 0) {
       toast({ title: 'Enter a valid amount', variant: 'destructive' });
       return;
     }
-    if (!(ledger.balance > 0.001)) {
+    const credit = Math.round(Math.abs(Math.min(0, ledger.balance)) * 100) / 100;
+    const due = kind === 'refund' ? credit : ledger.balance;
+    if (kind === 'refund') {
+      if (!(credit > 0.001)) {
+        toast({ title: 'No supplier credit to receive', variant: 'destructive' });
+        return;
+      }
+    } else if (!(ledger.balance > 0.001)) {
       toast({ title: 'No outstanding balance', variant: 'destructive' });
       return;
     }
-    if (amount > ledger.balance + 0.001) {
+    if (amount > due + 0.001) {
       toast({
         title: 'Amount exceeds balance',
-        description: `Due is ${formatAmount(ledger.balance)}`,
+        description: kind === 'refund' ? `Credit is ${formatAmount(due)}` : `Due is ${formatAmount(due)}`,
         variant: 'destructive',
       });
       return;
@@ -228,8 +235,11 @@ function SupplierPayablesContent({
         amount,
         method: payMethod,
         notes: payNotes.trim() || undefined,
+        kind,
       });
-      toast({ title: 'Supplier payment recorded · bills updated' });
+      toast({
+        title: kind === 'refund' ? 'Refund received · credit settled' : 'Supplier payment recorded · bills updated',
+      });
       setPayAmount('');
       setPayNotes('');
       await Promise.all([
@@ -267,7 +277,7 @@ function SupplierPayablesContent({
   const handleDeletePayment = async () => {
     if (!deletePaymentId || !can('payables.deletePayment')) return;
     const paymentEntry = ledger?.entries.find(
-      (e) => e.type === 'payment' && e.paymentId === deletePaymentId
+      (e) => (e.type === 'payment' || e.type === 'refund') && e.paymentId === deletePaymentId
     );
     const recordDate = paymentEntry ? dateKey(paymentEntry.createdAt) : '';
     if (recordDate) {
@@ -312,12 +322,12 @@ function SupplierPayablesContent({
       if (deletePaymentId || paying || previewOpen) return;
       if (e.key === 'F9') {
         e.preventDefault();
-        void handlePay();
+        void handlePay(ledger && ledger.balance < -0.001 ? 'refund' : 'payment');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [deletePaymentId, paying, previewOpen, handlePay]);
+  }, [deletePaymentId, paying, previewOpen, handlePay, ledger]);
 
   const handlePreviewStatement = async () => {
     if (!ledger) return;
@@ -499,7 +509,13 @@ function SupplierPayablesContent({
                           )}
                         </TableCell>
                         <TableCell className="py-1.5 text-right font-bold tabular-nums">
-                          {formatAmount(row.balance)}
+                          {row.balance < -0.001 ? (
+                            <span className="text-emerald-700 dark:text-emerald-400">
+                              Cr {formatAmount(Math.abs(row.balance))}
+                            </span>
+                          ) : (
+                            formatAmount(row.balance)
+                          )}
                         </TableCell>
                       </TableRow>
                     ))
@@ -584,6 +600,85 @@ function SupplierPayablesContent({
                   </Button>
                 </div>
             </SectionPanel>
+          ) : ledger && can('payables.pay') && ledger.balance < -0.001 ? (
+            <SectionPanel
+              tone="money"
+              title={`Receive refund · ${ledger.supplierName}`}
+              icon={Banknote}
+              headerRight={
+                <Badge variant="outline" className="normal-case font-semibold tabular-nums">
+                  Credit {formatAmount(Math.abs(ledger.balance))}
+                </Badge>
+              }
+              bodyClassName="p-3 grid grid-cols-2 md:grid-cols-4 gap-2"
+            >
+                <p className="col-span-2 md:col-span-4 text-xs text-muted-foreground">
+                  Return was more than what you owed. Receive cash/bank from the supplier to bring
+                  the balance to 0.00 — or the next unpaid purchase will use this credit.
+                </p>
+                <div className="flex flex-col gap-1">
+                  <Label className="text-xs font-semibold">Receive amount</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    placeholder={String(Math.round(Math.abs(ledger.balance) * 100) / 100)}
+                    className="h-9"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <Label className="text-xs font-semibold">Method</Label>
+                  <Select value={payMethod} onValueChange={(v) => setPayMethod(v as SupplierPaymentMethod)}>
+                    <SelectTrigger className="h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="cash">Cash</SelectItem>
+                      <SelectItem value="card">Card</SelectItem>
+                      <SelectItem value="bank">Bank</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex flex-col gap-1 col-span-2 md:col-span-1">
+                  <Label className="text-xs font-semibold">Notes</Label>
+                  <Input
+                    value={payNotes}
+                    onChange={(e) => setPayNotes(e.target.value)}
+                    className="h-9"
+                    placeholder="Optional"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <Button
+                    type="button"
+                    className="h-9 w-full font-bold"
+                    disabled={paying}
+                    onClick={() => void handlePay('refund')}
+                  >
+                    {paying ? (
+                      <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                    ) : (
+                      <Banknote className="h-3.5 w-3.5 mr-1" />
+                    )}
+                    Receive
+                  </Button>
+                </div>
+                <div className="col-span-2 md:col-span-4">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-xs"
+                    onClick={() =>
+                      setPayAmount((Math.round(Math.abs(ledger.balance) * 100) / 100).toFixed(2))
+                    }
+                  >
+                    Fill full credit ({formatAmount(Math.abs(ledger.balance))})
+                  </Button>
+                </div>
+            </SectionPanel>
           ) : ledger ? (
             <div className="shrink-0 rounded-md border bg-card px-3 py-2 text-sm">
               <p className="font-semibold">{ledger.supplierName}</p>
@@ -658,7 +753,9 @@ function SupplierPayablesContent({
                           {formatAmount(e.balance)}
                         </TableCell>
                         <TableCell className="py-1.5">
-                          {e.type === 'payment' && e.paymentId && can('payables.deletePayment') && (
+                          {(e.type === 'payment' || e.type === 'refund') &&
+                            e.paymentId &&
+                            can('payables.deletePayment') && (
                             <Button
                               type="button"
                               size="icon"

@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Loader2, RefreshCw, Boxes, Download, Printer, ZoomIn, ZoomOut, Check, ChevronUp, ChevronDown, Search, X, SquarePen } from 'lucide-react';
+import { Loader2, RefreshCw, Boxes, Download, Printer, ZoomIn, ZoomOut, Check, ChevronUp, ChevronDown, ChevronLeft, Search, X, SquarePen } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import { PageShell } from '@/components/PageShell';
@@ -237,12 +237,23 @@ function inventoryDocumentTitle(filter: string, deadDays: number, expiryDays: nu
   return STOCK_DOCUMENT_TITLES[filter] || 'Stock Report';
 }
 
-type LedgerColKey = 'sn' | 'date' | 'dateTime' | 'type' | 'ref' | 'qtyIn' | 'qtyOut' | 'balance' | 'note';
+type LedgerColKey =
+  | 'sn'
+  | 'date'
+  | 'dateTime'
+  | 'type'
+  | 'ref'
+  | 'batch'
+  | 'qtyIn'
+  | 'qtyOut'
+  | 'balance'
+  | 'note';
 
 const LEDGER_COL_DEFS: { key: LedgerColKey; label: string; locked?: boolean }[] = [
   reportSnColDefEntry(),
   { key: 'type', label: 'Type' },
   { key: 'ref', label: 'Ref' },
+  { key: 'batch', label: 'Batch' },
   { key: 'qtyIn', label: 'In' },
   { key: 'qtyOut', label: 'Out' },
   { key: 'note', label: 'Note' },
@@ -255,6 +266,7 @@ const DEFAULT_VISIBLE_LEDGER_COLS: LedgerColKey[] = [
   'sn',
   'type',
   'ref',
+  'batch',
   'qtyIn',
   'qtyOut',
   'note',
@@ -359,6 +371,7 @@ type LedgerMovement = {
   ref: string;
   qtyIn: number;
   qtyOut: number;
+  batch?: string;
   note: string;
   balance: number;
 };
@@ -519,7 +532,9 @@ export default function StockReport() {
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [mode, setMode] = useState<Mode>('inventory');
+  const [mode, setMode] = useState<Mode>(() =>
+    searchParams.get('mode') === 'ledger' ? 'ledger' : 'inventory'
+  );
   const [filter, setFilter] = useState(() => {
     const f = searchParams.get('filter') || 'all';
     return STOCK_FILTERS.includes(f as (typeof STOCK_FILTERS)[number]) ? f : 'all';
@@ -552,7 +567,9 @@ export default function StockReport() {
 
   const [productCatalog, setProductCatalog] = useState<StockRow[]>([]);
   const [productSearch, setProductSearch] = useState('');
-  const [selectedProductId, setSelectedProductId] = useState('');
+  const [selectedProductId, setSelectedProductId] = useState(
+    () => searchParams.get('productId') || ''
+  );
   const ledgerPeriod = useReportPeriodRange();
   const { from: ledgerFrom, to: ledgerTo } = ledgerPeriod;
   const [ledger, setLedger] = useState<LedgerData | null>(null);
@@ -1040,12 +1057,31 @@ export default function StockReport() {
       (r) => (Number(r.unitsPerPack) || 0) > 1 || (Number(r.looseQty) || 0) > 0
     );
     const filters = reportAppliedFiltersLine([
+      {
+        label: 'Report',
+        on:
+          filter !== 'all'
+            ? INVENTORY_REPORTS.find((r) => r.value === filter)?.label || filter
+            : '',
+      },
+      { label: 'No sales', on: filter === 'dead' ? `${deadDays} days` : '' },
+      { label: 'Within', on: filter === 'expiring' ? `${expiryDays} days` : '' },
+      {
+        label: 'View',
+        on:
+          groupBy === 'location'
+            ? 'Location'
+            : groupBy === 'company'
+              ? 'Company'
+              : groupBy === 'supplier'
+                ? 'Supplier'
+                : '',
+      },
       { label: 'Category', on: categoryFilter },
       { label: 'Company', on: companyFilter },
       { label: 'Supplier', on: supplierFilter },
       { label: 'Location', on: locationFilter },
       { label: 'Search', on: inventorySearch },
-      { label: 'Group', on: groupBy !== 'none' },
       { label: 'Formula', on: formulaApplied.trim() },
     ]);
     const grouped =
@@ -1190,6 +1226,7 @@ export default function StockReport() {
     }[] = [
       { key: 'type', label: 'Type', hug: true },
       { key: 'ref', label: 'Ref', hug: true },
+      { key: 'batch', label: 'Batch', hug: true },
       { key: 'qtyIn', label: 'In', align: 'right', hug: true },
       { key: 'qtyOut', label: 'Out', align: 'right', hug: true },
       { key: 'note', label: 'Note' },
@@ -1197,7 +1234,10 @@ export default function StockReport() {
       { ...reportDateTimeColMeta(), hug: true },
       { key: 'balance', label: 'Balance', align: 'right', hug: true },
     ];
-    const cols = pickReportColumns(colMeta, show);
+    const cols = pickReportColumns(colMeta, show, (c) => {
+      if (c.key === 'batch' && !showBatchExpiry) return false;
+      return true;
+    });
     const onHand =
       Number(ledger.product.looseQty) > 0
         ? `${ledger.product.stock}P+${ledger.product.looseQty}L`
@@ -1209,6 +1249,10 @@ export default function StockReport() {
       ...reportBase,
       title: 'Stock Ledger',
       period: rangeLabel,
+      filters: reportAppliedFiltersLine([
+        { label: 'Item', on: ledger.product.name },
+        { label: 'SKU', on: ledger.product.sku || '' },
+      ]),
       subtitle: `${ledger.product.name} · SKU ${ledger.product.sku || '—'}`,
       tableTitle: 'Movement register',
       kpis: [
@@ -1222,6 +1266,7 @@ export default function StockReport() {
           ...reportTimestampCells(r.at),
           type: TYPE_LABELS[r.type] || r.type,
           ref: r.ref,
+          batch: r.batch || '',
           qtyIn: r.qtyIn ? round3(r.qtyIn) : '',
           qtyOut: r.qtyOut ? round3(r.qtyOut) : '',
           balance: round3(r.balance),
@@ -1234,13 +1279,14 @@ export default function StockReport() {
         dateTime: '',
         type: '',
         ref: '',
+        batch: '',
         qtyIn: qtyInSum ? round3(qtyInSum) : '',
         qtyOut: qtyOutSum ? round3(qtyOutSum) : '',
         balance: round3(ledger.closingBalance),
         note: '',
       },
     });
-  }, [ledger, ledgerFrom, ledgerTo, reportBase, visibleLedgerCols]);
+  }, [ledger, ledgerFrom, ledgerTo, reportBase, visibleLedgerCols, showBatchExpiry]);
 
   const { html: ledgerReportHtml, loading: ledgerReportLoading } = useJsreportHtml(
     mode === 'ledger' ? ledgerReportPayload : null,
@@ -1270,6 +1316,7 @@ export default function StockReport() {
         { key: 'date', label: 'Date' },
         { key: 'type', label: 'Type' },
         { key: 'ref', label: 'Ref' },
+        { key: 'batch', label: 'Batch' },
         { key: 'qtyIn', label: 'In' },
         { key: 'qtyOut', label: 'Out' },
         { key: 'balance', label: 'Balance' },
@@ -1279,6 +1326,7 @@ export default function StockReport() {
         date: formatStockFullDate(r.at),
         type: TYPE_LABELS[r.type] || r.type,
         ref: r.ref,
+        batch: r.batch || '',
         qtyIn: r.qtyIn ? round3(r.qtyIn) : 0,
         qtyOut: r.qtyOut ? round3(r.qtyOut) : 0,
         balance: round3(r.balance),
@@ -1337,6 +1385,9 @@ export default function StockReport() {
       ...reportBase,
       title: 'Expiry Loss Report',
       period: rangeLabel,
+      filters: reportAppliedFiltersLine([
+        { label: 'Source', on: expiryLossSource !== 'all' ? sourceLabel : '' },
+      ]),
       subtitle: sourceLabel !== 'All events' ? sourceLabel : undefined,
       tableTitle: 'Loss events',
       kpis: [
@@ -1727,6 +1778,10 @@ export default function StockReport() {
                   </div>
                 </ReportFilterField>
 
+                <p className="border-t border-border/50 pt-2.5 text-xs leading-snug text-muted-foreground">
+                  Click a preview row to open that item's stock ledger.
+                </p>
+
                 <Collapsible open={columnsOpen} onOpenChange={setColumnsOpen}>
                   <CollapsibleTrigger asChild>
                     <button
@@ -2034,6 +2089,16 @@ export default function StockReport() {
                     orientation={pageOrientation}
                     scale={previewZoom}
                     onPageInfo={setPreviewPages}
+                    onTableRowClick={(cells) => {
+                      const hit = filteredInventory.find(
+                        (r) =>
+                          (r.sku && cells.includes(r.sku)) ||
+                          (r.name && cells.includes(r.name))
+                      );
+                      if (!hit) return;
+                      setSelectedProductId(hit.id);
+                      switchMode('ledger');
+                    }}
                     className="h-full min-h-0 rounded-sm bg-transparent"
                   />
                 ) : (
@@ -2077,7 +2142,7 @@ export default function StockReport() {
                   </ReportFilterField>
                   <ReportFilterField label={REPORT_COLUMN_FILTER_LABEL} divided>
                     <div className="grid grid-cols-2 gap-x-2 gap-y-1">
-                      {LEDGER_COL_DEFS.map((c) => (
+                      {LEDGER_COL_DEFS.filter((c) => c.key !== 'batch' || showBatchExpiry).map((c) => (
                         <label
                           key={c.key}
                           className={cn(
@@ -2131,7 +2196,19 @@ export default function StockReport() {
 
             <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-200/70 dark:bg-neutral-950/50">
               <div className="grid h-9 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-border/70 bg-card px-2">
-                <div className="min-w-0" />
+                <div className="flex min-w-0 items-center">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 shrink-0 gap-0.5 px-1.5 text-xs"
+                    onClick={() => switchMode('inventory')}
+                    title="Back to inventory"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    Back
+                  </Button>
+                </div>
                 <ReportPreviewPageNav
                   currentPage={previewPages.currentPage}
                   totalPages={previewPages.totalPages}

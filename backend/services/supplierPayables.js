@@ -19,8 +19,28 @@ export function purchasePayStatus(paid, total, returnCredit = 0) {
   return 'partial';
 }
 
+export const SUPPLIER_REFUND_KIND = 'refund';
+export const SUPPLIER_REFUND_ALLOC = JSON.stringify({ kind: SUPPLIER_REFUND_KIND });
+
+/** Cash received from supplier to settle a credit (returns/overpay above dues). */
+export function isSupplierRefundAlloc(raw) {
+  if (raw == null || raw === '') return false;
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed.kind === SUPPLIER_REFUND_KIND;
+    }
+    if (Array.isArray(parsed)) {
+      return parsed.some((a) => a && a.kind === SUPPLIER_REFUND_KIND);
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
 export function parsePaymentAllocations(raw) {
-  if (!raw) return [];
+  if (!raw || isSupplierRefundAlloc(raw)) return [];
   try {
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!Array.isArray(parsed)) return [];
@@ -34,6 +54,27 @@ export function parsePaymentAllocations(raw) {
   } catch {
     return [];
   }
+}
+
+function paymentCreditEffects(rows) {
+  let unallocated = 0;
+  let refunds = 0;
+  for (const row of rows || []) {
+    const amt = Number(row.amount) || 0;
+    if (isSupplierRefundAlloc(row.allocations)) {
+      refunds += amt;
+      continue;
+    }
+    const allocated = parsePaymentAllocations(row.allocations).reduce(
+      (s, a) => s + (Number(a.amount) || 0),
+      0
+    );
+    unallocated += Math.max(0, amt - allocated);
+  }
+  return {
+    unallocated: Math.round(unallocated * 100) / 100,
+    refunds: Math.round(refunds * 100) / 100,
+  };
 }
 
 /** Line amount: strips × TP + loose × (TP / pack). */
@@ -79,16 +120,12 @@ export function createSupplierPayablesService(suppliersRepository) {
 
   async function unallocatedSupplierPayments(supplierId) {
     const rows = await suppliersRepository.listPaymentAmountRows(supplierId);
-    let unalloc = 0;
-    for (const row of rows) {
-      const amt = Number(row.amount) || 0;
-      const allocated = parsePaymentAllocations(row.allocations).reduce(
-        (s, a) => s + (Number(a.amount) || 0),
-        0
-      );
-      unalloc += Math.max(0, amt - allocated);
-    }
-    return Math.round(unalloc * 100) / 100;
+    return paymentCreditEffects(rows).unallocated;
+  }
+
+  async function supplierRefundsReceived(supplierId) {
+    const rows = await suppliersRepository.listPaymentAmountRows(supplierId);
+    return paymentCreditEffects(rows).refunds;
   }
 
   async function supplierReturnCredit(supplierId) {
@@ -101,8 +138,8 @@ export function createSupplierPayablesService(suppliersRepository) {
     const opening = Number(supplier?.opening_balance) || 0;
     const unpaid = await suppliersRepository.sumPurchasesUnpaid(supplierId);
     const returns = await supplierReturnCredit(supplierId);
-    const unallocated = await unallocatedSupplierPayments(supplierId);
-    return Math.round((opening + unpaid - returns - unallocated) * 100) / 100;
+    const effects = paymentCreditEffects(await suppliersRepository.listPaymentAmountRows(supplierId));
+    return Math.round((opening + unpaid - returns - effects.unallocated + effects.refunds) * 100) / 100;
   }
 
   async function payableBalancesForIds(supplierRows) {
@@ -117,21 +154,21 @@ export function createSupplierPayablesService(suppliersRepository) {
     ]);
     const unpaidMap = new Map(unpaidRows.map((r) => [r.sid, Number(r.t) || 0]));
     const returnsMap = new Map(returnRows.map((r) => [r.sid, Number(r.t) || 0]));
-    const unallocMap = new Map();
+    const payBySid = new Map();
     for (const row of payRows) {
-      const amt = Number(row.amount) || 0;
-      const allocated = parsePaymentAllocations(row.allocations).reduce(
-        (s, a) => s + (Number(a.amount) || 0),
-        0
-      );
-      unallocMap.set(row.sid, (unallocMap.get(row.sid) || 0) + Math.max(0, amt - allocated));
+      const sid = row.sid;
+      if (!payBySid.has(sid)) payBySid.set(sid, []);
+      payBySid.get(sid).push(row);
     }
     for (const s of rows) {
       const opening = Number(s.opening_balance) || 0;
       const unpaid = unpaidMap.get(s.id) || 0;
       const returns = Math.round((returnsMap.get(s.id) || 0) * 100) / 100;
-      const unallocated = Math.round((unallocMap.get(s.id) || 0) * 100) / 100;
-      map.set(s.id, Math.round((opening + unpaid - returns - unallocated) * 100) / 100);
+      const effects = paymentCreditEffects(payBySid.get(s.id) || []);
+      map.set(
+        s.id,
+        Math.round((opening + unpaid - returns - effects.unallocated + effects.refunds) * 100) / 100
+      );
     }
     return map;
   }
@@ -256,6 +293,7 @@ export function createSupplierPayablesService(suppliersRepository) {
     payableBalancesForIds,
     supplierReturnCredit,
     unallocatedSupplierPayments,
+    supplierRefundsReceived,
     allocateSupplierPaymentToPurchases,
     reverseSupplierPaymentAllocations,
     allocationsByPurchaseId,

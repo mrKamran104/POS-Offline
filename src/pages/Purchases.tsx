@@ -171,7 +171,6 @@ export default function Purchases() {
     formatDate,
     showBatchExpiry,
     timezone,
-    currency,
     discountMode,
     todayKey,
     subDaysFromKey,
@@ -1777,7 +1776,7 @@ export default function Purchases() {
                   ) : null}
                 </Field>
                 <Field
-                  label={`Discount (${discountMode === 'percent' ? '%' : currency})`}
+                  label={`Discount (${discountMode === 'percent' ? '%' : 'amount'})`}
                   className="relative"
                 >
                   <Input
@@ -1915,7 +1914,7 @@ export default function Purchases() {
                         <LooseTableHead className="w-20" />
                       )}
                       <TableHead className="h-8 text-xs text-right w-28">Trade</TableHead>
-                      <TableHead className="h-8 text-xs text-right w-24" title="GST % from supplier invoice. Check Inc if TP already includes tax.">
+                      <TableHead className="h-8 text-xs text-right w-32" title="GST % from supplier invoice. Check Inc if TP already includes tax.">
                         Tax%
                       </TableHead>
                       {showBatchExpiry && (
@@ -2063,74 +2062,74 @@ export default function Purchases() {
                             />
                           </TableCell>
                           <TableCell className="py-1.5">
-                            <Input
-                              type="text"
-                              inputMode="decimal"
-                              value={
-                                lineDecDraft[`tax:${line.key}`] != null
-                                  ? lineDecDraft[`tax:${line.key}`]
-                                  : line.taxRatePercent != null && Number(line.taxRatePercent) > 0
-                                    ? roundDecimal(Number(line.taxRatePercent)).toFixed(2)
-                                    : ''
-                              }
-                              onFocus={(e) => {
-                                setLineDecDraft((prev) => ({
-                                  ...prev,
-                                  [`tax:${line.key}`]:
-                                    line.taxRatePercent != null && Number(line.taxRatePercent) > 0
+                            <div className="flex items-center justify-end gap-1">
+                              <Input
+                                type="text"
+                                inputMode="decimal"
+                                value={
+                                  lineDecDraft[`tax:${line.key}`] != null
+                                    ? lineDecDraft[`tax:${line.key}`]
+                                    : line.taxRatePercent != null && Number(line.taxRatePercent) > 0
                                       ? roundDecimal(Number(line.taxRatePercent)).toFixed(2)
-                                      : '',
-                                }));
-                                e.target.select();
-                              }}
-                              onBlur={() =>
-                                setLineDecDraft((prev) => {
-                                  const next = { ...prev };
-                                  delete next[`tax:${line.key}`];
-                                  return next;
-                                })
-                              }
-                              onChange={(e) => {
-                                const raw = sanitizeDecimalTyping(e.target.value);
-                                setLineDecDraft((prev) => ({
-                                  ...prev,
-                                  [`tax:${line.key}`]: raw,
-                                }));
-                                if (raw.trim() === '') {
-                                  updateLine(line.key, { taxRatePercent: undefined, tax: 0 });
-                                  return;
+                                      : ''
                                 }
-                                const n = parseDecimalTyping(raw);
-                                if (n != null) {
-                                  updateLine(line.key, {
-                                    taxRatePercent: Math.max(0, Math.min(100, n)),
-                                  });
+                                onFocus={(e) => {
+                                  setLineDecDraft((prev) => ({
+                                    ...prev,
+                                    [`tax:${line.key}`]:
+                                      line.taxRatePercent != null && Number(line.taxRatePercent) > 0
+                                        ? roundDecimal(Number(line.taxRatePercent)).toFixed(2)
+                                        : '',
+                                  }));
+                                  e.target.select();
+                                }}
+                                onBlur={() =>
+                                  setLineDecDraft((prev) => {
+                                    const next = { ...prev };
+                                    delete next[`tax:${line.key}`];
+                                    return next;
+                                  })
                                 }
-                              }}
-                              className="no-spinner h-7 w-14 text-right px-1 mx-auto"
-                              placeholder="0.00"
-                              title={
-                                (Number(line.tax) || 0) > 0
-                                  ? `Tax ${formatAmount(Number(line.tax) || 0)}`
-                                  : 'e.g. 1 medicine / 18 other'
-                              }
-                            />
-                            <label className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-muted-foreground">
-                              <Checkbox
-                                checked={!!line.taxInclusive}
-                                disabled={!(Number(line.taxRatePercent) > 0)}
-                                onCheckedChange={(v) =>
-                                  updateLine(line.key, { taxInclusive: !!v })
+                                onChange={(e) => {
+                                  const raw = sanitizeDecimalTyping(e.target.value);
+                                  setLineDecDraft((prev) => ({
+                                    ...prev,
+                                    [`tax:${line.key}`]: raw,
+                                  }));
+                                  if (raw.trim() === '') {
+                                    updateLine(line.key, { taxRatePercent: undefined, tax: 0 });
+                                    return;
+                                  }
+                                  const n = parseDecimalTyping(raw);
+                                  if (n != null) {
+                                    updateLine(line.key, {
+                                      taxRatePercent: Math.max(0, Math.min(100, n)),
+                                    });
+                                  }
+                                }}
+                                className="no-spinner h-7 w-14 text-right px-1"
+                                placeholder="%"
+                                title={
+                                  (Number(line.tax) || 0) > 0
+                                    ? `Tax ${formatAmount(Number(line.tax) || 0)}`
+                                    : 'GST % — check Inc if TP already includes tax'
                                 }
-                                className="h-3 w-3"
                               />
-                              Inc
-                            </label>
-                            {(Number(line.tax) || 0) > 0 ? (
-                              <div className="text-[10px] text-muted-foreground text-right tabular-nums leading-tight">
-                                {formatAmount(Number(line.tax) || 0)}
-                              </div>
-                            ) : null}
+                              <label
+                                className="flex h-7 shrink-0 items-center gap-1 text-[10px] text-muted-foreground whitespace-nowrap"
+                                title="Inclusive — trade price already includes this tax"
+                              >
+                                <Checkbox
+                                  checked={!!line.taxInclusive}
+                                  disabled={!(Number(line.taxRatePercent) > 0)}
+                                  onCheckedChange={(v) =>
+                                    updateLine(line.key, { taxInclusive: !!v })
+                                  }
+                                  className="h-3.5 w-3.5"
+                                />
+                                Inc
+                              </label>
+                            </div>
                           </TableCell>
                           {showBatchExpiry && (
                             <>

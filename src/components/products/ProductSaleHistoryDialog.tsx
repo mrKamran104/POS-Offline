@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
+import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, History } from 'lucide-react';
 import type { Product } from '@/types/pos';
 
@@ -46,6 +47,7 @@ const PAGE_SIZE = 50;
 export function ProductSaleHistoryDialog({ product, open, onOpenChange }: Props) {
   const { formatAmount, formatDate } = useShopLocale();
   const { toast } = useToast();
+  const navigate = useNavigate();
   const [items, setItems] = useState<SaleLine[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -92,7 +94,19 @@ export function ProductSaleHistoryDialog({ product, open, onOpenChange }: Props)
             Sale history — {product?.name || 'Product'}
           </DialogTitle>
           <DialogDescription>
-            Recent invoice lines for this item (newest first).
+            Recent invoice lines for this item (newest first).{' '}
+            {product?.id ? (
+              <button
+                type="button"
+                className="text-primary underline-offset-2 hover:underline"
+                onClick={() => {
+                  onOpenChange(false);
+                  navigate(`/stock-report?mode=ledger&productId=${encodeURIComponent(product.id)}`);
+                }}
+              >
+                Open stock ledger
+              </button>
+            ) : null}
           </DialogDescription>
         </DialogHeader>
         <div className="relative min-h-0 flex-1 overflow-hidden">

@@ -142,6 +142,7 @@ export function registerReportStockRoutes(app, {
             ref: p.purchase_number,
             qtyIn: qty,
             qtyOut: 0,
+            batch: String(item.batchNo || '').trim(),
             note: p.supplier_name || '',
           });
         }
@@ -157,6 +158,7 @@ export function registerReportStockRoutes(app, {
             ref: r.return_number,
             qtyIn: 0,
             qtyOut: qty,
+            batch: String(item.batchNo || '').trim(),
             note: r.supplier_name || '',
           });
         }
@@ -172,6 +174,7 @@ export function registerReportStockRoutes(app, {
             ref: inv.invoice_number,
             qtyIn: 0,
             qtyOut: qty,
+            batch: String(item.batchNo || '').trim(),
             note: inv.customer_name || '',
           });
         }
@@ -187,6 +190,7 @@ export function registerReportStockRoutes(app, {
             ref: r.return_number,
             qtyIn: qty,
             qtyOut: 0,
+            batch: String(item.batchNo || '').trim(),
             note: r.customer_name || '',
           });
         }
@@ -210,6 +214,7 @@ export function registerReportStockRoutes(app, {
             ref: a.reason || 'adjust',
             qtyIn: adjQty > 0 ? adjQty : 0,
             qtyOut: adjQty < 0 ? Math.abs(adjQty) : 0,
+            batch: String(a.batch_no || '').trim(),
             note: noteParts.join(' · ') || '',
           });
         }
@@ -252,6 +257,7 @@ export function registerReportStockRoutes(app, {
           ref: 'opening',
           qtyIn: 0,
           qtyOut: 0,
+          batch: '',
           balance: Math.round(openingBalance * 1000) / 1000,
           note: 'Opening balance',
         });

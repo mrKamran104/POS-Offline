@@ -286,7 +286,7 @@ app.post('/api/auth/cashier-lookup', attachUser, async (req, res) => {
 });
 
 /**
- * Shared-counter Abuzar-style confirm: short User ID + bill PIN on each save.
+ * Shared-counter confirm: short User ID + bill PIN on each save.
  * Issues a fresh session for that cashier so created_by / permissions match.
  */
 app.post('/api/auth/confirm-cashier', attachUser, async (req, res) => {

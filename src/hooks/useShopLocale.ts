@@ -68,7 +68,7 @@ export function useShopLocale() {
       confirmCashierOnBill,
       /** When false, tax collected / ex-tax labels stay hidden on reports. */
       taxEnabled,
-      /** Shop default for discount field: amount (Rs) or percent (%). */
+      /** Shop default for discount field: amount or percent. */
       discountMode: tpl.discountMode,
       /** Prefill on new POS bills (0 = none). */
       discountDefault: tpl.discountDefault ?? 0,

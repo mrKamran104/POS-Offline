@@ -4,7 +4,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { shopRangeUtcSql } from '../utils/dateKey.js';
 import { invoicePaymentSplit } from '../services/customerCredit.js';
-import { normalizePurchasePayMethod } from '../services/supplierPayables.js';
+import { normalizePurchasePayMethod, isSupplierRefundAlloc } from '../services/supplierPayables.js';
 import { saleReturnGross } from '../reportHelpers.js';
 import { buildDayCloseAuditMeta } from '../dayCloseAudit.js';
 import { canAccessPage } from '../permissions.js';
@@ -136,18 +136,24 @@ export function registerDayCloseRoutes(app, {
     const creditCashCollected = dayCreditPay
       .filter((p) => (p.method || 'cash') === 'cash')
       .reduce((s, p) => s + (Number(p.amount) || 0), 0);
-    const supplierPaidTotal = daySupplierPay.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-    const supplierCashPaid = daySupplierPay
+    const supplierPays = daySupplierPay.filter((p) => !isSupplierRefundAlloc(p.allocations));
+    const supplierRefunds = daySupplierPay.filter((p) => isSupplierRefundAlloc(p.allocations));
+    const supplierPaidTotal = supplierPays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const supplierCashPaid = supplierPays
+      .filter((p) => (p.method || 'cash') === 'cash')
+      .reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const supplierCashRefund = supplierRefunds
       .filter((p) => (p.method || 'cash') === 'cash')
       .reduce((s, p) => s + (Number(p.amount) || 0), 0);
     const expensesTotal = dayExpenses.reduce((s, e) => s + (e.amount || 0), 0);
     const cashExpenses = dayExpenses
       .filter((e) => (e.method || 'cash') === 'cash')
       .reduce((s, e) => s + (e.amount || 0), 0);
-    // Cash in drawer: sales cash + cash credit collections − cash-portion returns − cash expenses − supplier/purchase cash
+    // Cash in drawer: sales cash + cash credit collections + supplier refunds − cash-portion returns − cash expenses − supplier/purchase cash
     const estimatedCash =
       (byPayment.cash || 0) +
-      creditCashCollected -
+      creditCashCollected +
+      supplierCashRefund -
       returnsCashTotal -
       cashExpenses -
       supplierCashPaid -
@@ -171,13 +177,13 @@ export function registerDayCloseRoutes(app, {
       creditPaymentsCount: dayCreditPay.length,
       creditCollected,
       creditCashCollected,
-      supplierPaymentsCount: daySupplierPay.length,
+      supplierPaymentsCount: supplierPays.length,
       supplierPaidTotal,
       supplierCashPaid,
       expensesCount: dayExpenses.length,
       expensesTotal,
       cashExpenses,
-      /** Cash sales + cash credit collect − cash returns − cash expenses − supplier/purchase cash out */
+      /** Cash sales + cash credit collect + supplier refunds − cash returns − cash expenses − supplier/purchase cash out */
       estimatedCash,
     };
   }

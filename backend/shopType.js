@@ -110,8 +110,9 @@ export function getShopTypeDefaults(shopType = DEFAULT_SHOP_TYPE) {
       showBatchExpiry: true,
       expiryWarnDays: 60,
       lowStockThreshold: 15,
-      enableSuppliers: false,
-      enablePurchases: false,
+      enableSuppliers: true,
+      enablePurchases: true,
+      enableQuotations: true,
       enableCustomers: false,
       /** Retail receipt tax off — GST usually on supplier purchase invoices */
       taxEnabled: false,
@@ -125,6 +126,7 @@ export function getShopTypeDefaults(shopType = DEFAULT_SHOP_TYPE) {
     lowStockThreshold: 10,
     enableSuppliers: true,
     enablePurchases: true,
+    enableQuotations: true,
     enableCustomers: true,
     taxEnabled: false,
     taxLabel: 'VAT',
@@ -201,7 +203,7 @@ export function enforceEditionShopType(tpl, mode) {
   return tpl;
 }
 
-/** Fill in shop-type defaults for any fields the client left unset. Never overrides an explicit value. */
+/** Fill unset shop-type defaults. Suppliers / purchases / quotations are always on. */
 export function applyShopTypeDefaults(tpl) {
   if (!tpl || typeof tpl !== 'object') return tpl;
   const shopType = normalizeShopType(tpl.shopType);
@@ -215,12 +217,9 @@ export function applyShopTypeDefaults(tpl) {
   if (typeof tpl.enableCustomers !== 'boolean') {
     tpl.enableCustomers = defaults.enableCustomers;
   }
-  if (typeof tpl.enableSuppliers !== 'boolean') {
-    tpl.enableSuppliers = defaults.enableSuppliers;
-  }
-  if (typeof tpl.enablePurchases !== 'boolean') {
-    tpl.enablePurchases = defaults.enablePurchases;
-  }
+  tpl.enableSuppliers = true;
+  tpl.enablePurchases = true;
+  tpl.enableQuotations = true;
   if (typeof tpl.taxEnabled !== 'boolean') {
     tpl.taxEnabled = defaults.taxEnabled === true;
   }

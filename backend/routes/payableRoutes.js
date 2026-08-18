@@ -6,6 +6,8 @@ import {
   parsePaymentAllocations,
   normalizeSupplierPayMethod,
   createSupplierPayablesService,
+  isSupplierRefundAlloc,
+  SUPPLIER_REFUND_ALLOC,
 } from '../services/supplierPayables.js';
 import { createSuppliersRepository } from '../repositories/suppliersRepository.js';
 import { paymentAuditMeta } from '../auditMeta.js';
@@ -45,6 +47,7 @@ export function registerPayableRoutes(app, {
       method: row.method || 'cash',
       notes: row.notes || undefined,
       allocations: parsePaymentAllocations(row.allocations),
+      isRefund: isSupplierRefundAlloc(row.allocations),
       createdAt: row.created_at,
     };
   }
@@ -171,13 +174,16 @@ export function registerPayableRoutes(app, {
         });
       }
       for (const pay of payments) {
+        const refund = isSupplierRefundAlloc(pay.allocations);
         events.push({
           id: `pay-${pay.id}`,
-          type: 'payment',
+          type: refund ? 'refund' : 'payment',
           ref: pay.payment_number,
-          description: `Payment (${pay.method || 'cash'})`,
-          debit: 0,
-          credit: pay.amount || 0,
+          description: refund
+            ? `Refund received (${pay.method || 'cash'})`
+            : `Payment (${pay.method || 'cash'})`,
+          debit: refund ? pay.amount || 0 : 0,
+          credit: refund ? 0 : pay.amount || 0,
           createdAt: pay.created_at,
           paymentId: pay.id,
         });
@@ -225,12 +231,13 @@ export function registerPayableRoutes(app, {
       const dayCloseError = await blockIfTodayClosed(req);
       if (dayCloseError) return res.status(400).json({ error: dayCloseError });
 
-      const { supplierId, amount, method, notes } = req.body;
+      const { supplierId, amount, method, notes, kind } = req.body;
       const supplier = await suppliersRepository.getById(supplierId);
       if (!supplier) return res.status(404).json({ error: 'Supplier not found' });
       const amt = Number(amount);
       if (!(amt > 0)) return res.status(400).json({ error: 'Amount must be greater than 0' });
       const payMethod = normalizeSupplierPayMethod(method);
+      const isRefund = String(kind || '').toLowerCase() === 'refund';
       const id = uuidv4();
 
       let allocations = [];
@@ -238,8 +245,28 @@ export function registerPayableRoutes(app, {
       const payment = await suppliersRepository.transaction(async (tx) => {
         const txRepo = createSuppliersRepository(tx);
         const txPayables = createSupplierPayablesService(txRepo);
-        // Re-check balance inside TX to avoid concurrent overpay
         const balance = await txPayables.supplierPayableBalance(supplierId);
+        if (isRefund) {
+          if (!(balance < -0.001)) {
+            throw new Error('No supplier credit to refund');
+          }
+          const credit = Math.round(Math.abs(balance) * 100) / 100;
+          if (amt > credit + 0.001) {
+            throw new Error(`Amount exceeds supplier credit (${credit})`);
+          }
+          paymentNumber = await txRepo.nextPaymentNumber('SRF');
+          return txRepo.createPayment({
+            id,
+            payment_number: paymentNumber,
+            supplier_id: supplier.id,
+            supplier_name: supplier.name,
+            amount: amt,
+            method: payMethod,
+            notes: notes || null,
+            allocations: SUPPLIER_REFUND_ALLOC,
+          });
+        }
+        // Re-check balance inside TX to avoid concurrent overpay
         if (!(balance > 0.001)) {
           throw new Error('No outstanding payable balance');
         }
@@ -262,9 +289,11 @@ export function registerPayableRoutes(app, {
 
       await writeAudit(req, {
         action: 'create',
-        entity: 'supplier_payment',
+        entity: isRefund ? 'supplier_refund' : 'supplier_payment',
         entityId: id,
-        summary: `Supplier payment ${paymentNumber} to ${supplier.name}: ${amt} (${payMethod})`,
+        summary: isRefund
+          ? `Supplier refund ${paymentNumber} from ${supplier.name}: ${amt} (${payMethod})`
+          : `Supplier payment ${paymentNumber} to ${supplier.name}: ${amt} (${payMethod})`,
         meta: {
           ...paymentAuditMeta({
             paymentNumber,
@@ -273,13 +302,17 @@ export function registerPayableRoutes(app, {
             method: payMethod,
           }),
           allocations,
+          kind: isRefund ? 'refund' : 'payment',
         },
       });
       res.status(201).json(mapSupplierPayment(payment));
     } catch (error) {
       const msg = String(error.message || '');
       const status =
-        msg.includes('exceeds') || msg.includes('No outstanding') || msg.includes('greater than')
+        msg.includes('exceeds') ||
+        msg.includes('No outstanding') ||
+        msg.includes('No supplier credit') ||
+        msg.includes('greater than')
           ? 400
           : 500;
       res.status(status).json({ error: error.message });

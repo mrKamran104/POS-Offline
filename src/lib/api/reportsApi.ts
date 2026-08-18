@@ -87,6 +87,15 @@ export const reportsApi = {
     return fetchAPI(`/reports/profit-loss${s ? `?${s}` : ''}`);
   },
 
+  async getTaxRegisterReport(params?: { from?: string; to?: string; tz?: string }) {
+    const q = new URLSearchParams();
+    if (params?.from) q.set('from', params.from);
+    if (params?.to) q.set('to', params.to);
+    if (params?.tz) q.set('tz', params.tz);
+    const s = q.toString();
+    return fetchAPI(`/reports/tax-register${s ? `?${s}` : ''}`);
+  },
+
   async getAuditReport(params?: {
     from?: string;
     to?: string;

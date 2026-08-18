@@ -51,6 +51,7 @@ import {
   ZoomOut,
   ChevronUp,
   ChevronDown,
+  ChevronLeft,
   Search,
   X,
 } from 'lucide-react';
@@ -64,7 +65,7 @@ import {
   type SaleUnit,
 } from '@/lib/looseStock';
 import { getEditionShopFallback } from '@/lib/branding';
-import { paymentMethodLabel } from '@/lib/paymentSplit';
+import { paymentMethodLabel, getInvoicePaymentSplit, PAYMENT_METHOD_OPTIONS } from '@/lib/paymentSplit';
 import {
   pickReportColumns,
   reportSnColDefEntry,
@@ -88,6 +89,8 @@ type DaywiseColKey =
   | 'returns'
   | 'returnAmount'
   | 'gross'
+  | 'discount'
+  | 'tax'
   | 'revenue'
   | 'avgBill'
   | 'profit'
@@ -99,6 +102,8 @@ const DAYWISE_COL_DEFS: { key: DaywiseColKey; label: string; locked?: boolean }[
   { key: 'returns', label: 'Ret. #' },
   { key: 'returnAmount', label: 'Returns' },
   { key: 'gross', label: 'Gross' },
+  { key: 'discount', label: 'Discount' },
+  { key: 'tax', label: 'Tax' },
   { key: 'avgBill', label: 'Avg bill' },
   { key: 'profit', label: 'GP' },
   { key: 'margin', label: 'Margin %' },
@@ -111,6 +116,8 @@ const DEFAULT_DAYWISE_COLS: DaywiseColKey[] = [
   'returns',
   'returnAmount',
   'gross',
+  'discount',
+  'tax',
   'profit',
   'revenue',
 ];
@@ -172,14 +179,34 @@ const DEFAULT_SALESMAN_DETAIL_COLS: BillColKey[] = DEFAULT_BILL_COLS.filter(
   (k) => k !== 'createdByName'
 );
 
-type ProductColKey = 'sn' | 'name' | 'qty' | 'revenue';
+type ProductColKey = 'sn' | 'name' | 'qty' | 'discount' | 'tax' | 'revenue';
 const PRODUCT_COL_DEFS: { key: ProductColKey; label: string; locked?: boolean }[] = [
   { ...reportSnColDefEntry(), locked: true },
   { key: 'name', label: 'Item', locked: true },
   { key: 'qty', label: 'Qty' },
+  { key: 'discount', label: 'Discount' },
+  { key: 'tax', label: 'Tax' },
   { key: 'revenue', label: 'Sales', locked: true },
 ];
-const DEFAULT_PRODUCT_COLS: ProductColKey[] = ['sn', 'name', 'qty', 'revenue'];
+const DEFAULT_PRODUCT_COLS: ProductColKey[] = ['sn', 'name', 'qty', 'discount', 'tax', 'revenue'];
+
+type GroupDim = 'customer' | 'company' | 'category';
+type GroupColKey = 'sn' | 'name' | 'bills' | 'qty' | 'discount' | 'tax' | 'amount';
+const GROUP_COL_DEFS: { key: GroupColKey; label: string; locked?: boolean }[] = [
+  { ...reportSnColDefEntry(), locked: true },
+  { key: 'name', label: 'Name', locked: true },
+  { key: 'bills', label: 'Bills' },
+  { key: 'qty', label: 'Qty' },
+  { key: 'discount', label: 'Discount' },
+  { key: 'tax', label: 'Tax' },
+  { key: 'amount', label: 'Amount', locked: true },
+];
+const DEFAULT_GROUP_COLS: GroupColKey[] = ['sn', 'name', 'bills', 'qty', 'discount', 'tax', 'amount'];
+const GROUP_DIM_LABEL: Record<GroupDim, string> = {
+  customer: 'Customer',
+  company: 'Company',
+  category: 'Category',
+};
 
 type CompareColKey =
   | 'day'
@@ -256,6 +283,9 @@ type TabId =
   | 'userSummary'
   | 'userDetail'
   | 'products'
+  | 'groups'
+  | 'collection'
+  | 'discounts'
   | 'trend'
   | 'returns'
   | 'compare';
@@ -286,6 +316,8 @@ interface AnalyticsTrendRow {
   transactions: number;
   /** Return document count. */
   returns: number;
+  discount?: number;
+  tax?: number;
 }
 
 interface AnalyticsTopProduct {
@@ -296,6 +328,8 @@ interface AnalyticsTopProduct {
   pack: number;
   unit: string;
   revenue: number;
+  discount?: number;
+  tax?: number;
 }
 
 function formatTopProductQty(p: AnalyticsTopProduct): string {
@@ -315,9 +349,12 @@ interface AnalyticsBillItem {
   quantity: number;
   saleUnit?: SaleUnit | string;
   unitsPerPack?: number;
+  company?: string;
+  category?: string;
   sellingPrice?: number;
   discount?: number;
   discountPercent?: number;
+  tax?: number;
   total: number;
 }
 
@@ -485,6 +522,7 @@ function mapSaleDetailLines(
     sellingPrice?: number;
     discount?: number;
     discountPercent?: number;
+    tax?: number;
     total?: number;
   }>,
   formatAmount: (n: number) => string,
@@ -493,13 +531,16 @@ function mapSaleDetailLines(
 ) {
   let subtotalSum = 0;
   let discSum = 0;
+  let taxSum = 0;
   let netSum = 0;
   const rows = (items || []).map((it, idx) => {
     const { pct, amt } = analyticsLineDiscountParts(it);
     const gross = analyticsLineGross(it);
     const net = Math.max(0, Math.round((gross - amt) * 100) / 100);
+    const tax = Math.max(0, Number(it.tax) || 0);
     subtotalSum += gross;
     discSum += amt;
+    taxSum += tax;
     netSum += net;
     return {
       name: it.productName || '—',
@@ -508,6 +549,7 @@ function mapSaleDetailLines(
       subtotal: formatAmount(gross),
       discPct: pct > 0.001 ? String(pct) : '—',
       discAmt: amt > 0.001 ? formatAmount(amt) : '—',
+      tax: tax > 0.001 ? formatAmount(tax) : '—',
       total: formatAmount(net),
       returnAmount:
         (Number(lineReturnAmounts[idx]) || 0) > 0.001
@@ -525,6 +567,7 @@ function mapSaleDetailLines(
       subtotal: formatAmount(subtotalSum),
       discPct: '',
       discAmt: formatAmount(discSum),
+      tax: formatAmount(taxSum),
       total: formatAmount(netSum),
       returnAmount: billReturnAmount > 0.001 ? formatAmount(billReturnAmount) : '',
     },
@@ -579,6 +622,7 @@ interface SaleReturnItem {
   sellingPrice?: number;
   discount?: number;
   discountPercent?: number;
+  tax?: number;
   saleUnit?: SaleUnit | string;
   unitsPerPack?: number;
 }
@@ -661,6 +705,7 @@ type DetailColKey =
   | 'subtotal'
   | 'discPct'
   | 'discAmt'
+  | 'tax'
   | 'total'
   | 'returnAmount';
 const DETAIL_COL_DEFS: { key: DetailColKey; label: string; locked?: boolean }[] = [
@@ -671,6 +716,7 @@ const DETAIL_COL_DEFS: { key: DetailColKey; label: string; locked?: boolean }[] 
   { key: 'subtotal', label: 'Subtotal' },
   { key: 'discPct', label: 'Disc%' },
   { key: 'discAmt', label: 'DiscAmnt' },
+  { key: 'tax', label: 'Tax' },
   { key: 'total', label: 'Total', locked: true },
   { key: 'returnAmount', label: 'Returns' },
 ];
@@ -682,6 +728,7 @@ const DEFAULT_DETAIL_COLS: DetailColKey[] = [
   'subtotal',
   'discPct',
   'discAmt',
+  'tax',
   'total',
   'returnAmount',
 ];
@@ -697,21 +744,33 @@ const DEFAULT_RETURN_LINE_COLS: ReturnLineColKey[] = DEFAULT_DETAIL_COLS.filter(
   (k) => k !== 'returnAmount'
 );
 
-type UserSummaryColKey = 'sn' | 'user' | 'bills' | 'returnAmount' | 'total';
+type UserSummaryColKey = 'sn' | 'user' | 'bills' | 'discount' | 'tax' | 'returnAmount' | 'total';
 const USER_SUMMARY_COL_DEFS: { key: UserSummaryColKey; label: string; locked?: boolean }[] = [
   reportSnColDefEntry(),
   { key: 'user', label: 'User', locked: true },
   { key: 'bills', label: 'Bills' },
+  { key: 'discount', label: 'Discount' },
+  { key: 'tax', label: 'Tax' },
   { key: 'returnAmount', label: 'Returns' },
   { key: 'total', label: 'Total', locked: true },
 ];
-const DEFAULT_USER_SUMMARY_COLS: UserSummaryColKey[] = ['sn', 'user', 'bills', 'returnAmount', 'total'];
+const DEFAULT_USER_SUMMARY_COLS: UserSummaryColKey[] = [
+  'sn',
+  'user',
+  'bills',
+  'discount',
+  'tax',
+  'returnAmount',
+  'total',
+];
 
-type SalesmanSummaryColKey = 'sn' | 'salesman' | 'bills' | 'returnAmount' | 'total';
+type SalesmanSummaryColKey = 'sn' | 'salesman' | 'bills' | 'discount' | 'tax' | 'returnAmount' | 'total';
 const SALESMAN_SUMMARY_COL_DEFS: { key: SalesmanSummaryColKey; label: string; locked?: boolean }[] = [
   reportSnColDefEntry(),
   { key: 'salesman', label: 'Salesman', locked: true },
   { key: 'bills', label: 'Bills' },
+  { key: 'discount', label: 'Discount' },
+  { key: 'tax', label: 'Tax' },
   { key: 'returnAmount', label: 'Returns' },
   { key: 'total', label: 'Total', locked: true },
 ];
@@ -719,6 +778,8 @@ const DEFAULT_SALESMAN_SUMMARY_COLS: SalesmanSummaryColKey[] = [
   'sn',
   'salesman',
   'bills',
+  'discount',
+  'tax',
   'returnAmount',
   'total',
 ];
@@ -732,6 +793,9 @@ const SALES_REPORTS: { id: TabId; label: string; purchases?: boolean }[] = [
   { id: 'userSummary', label: 'User Summary' },
   { id: 'userDetail', label: 'User Detail' },
   { id: 'products', label: 'Product Wise' },
+  { id: 'groups', label: 'Customer / Company' },
+  { id: 'collection', label: 'Collection' },
+  { id: 'discounts', label: 'Discounts' },
   { id: 'trend', label: 'Day-wise' },
   { id: 'returns', label: 'Sale Returns' },
   { id: 'compare', label: 'Sale / Purchase Summary', purchases: true },
@@ -747,6 +811,189 @@ function parseTab(raw: string | null, allowCompare = true): TabId {
   return 'bills';
 }
 
+function groupKeyForItem(item: AnalyticsBillItem, dim: GroupDim): string {
+  if (dim === 'company') return String(item.company || '').trim() || 'Unspecified';
+  if (dim === 'category') return String(item.category || '').trim() || 'Unspecified';
+  return '';
+}
+
+function aggregateSaleGroups(bills: AnalyticsBill[], dim: GroupDim) {
+  const map = new Map<
+    string,
+    { name: string; bills: Set<string>; qty: number; amount: number; discount: number; tax: number }
+  >();
+  const bump = (
+    name: string,
+    billId: string,
+    qty: number,
+    amount: number,
+    discount: number,
+    tax: number
+  ) => {
+    let row = map.get(name);
+    if (!row) {
+      row = { name, bills: new Set(), qty: 0, amount: 0, discount: 0, tax: 0 };
+      map.set(name, row);
+    }
+    row.bills.add(billId);
+    row.qty += qty;
+    row.amount += amount;
+    row.discount += discount;
+    row.tax += tax;
+  };
+  for (const b of bills) {
+    if (dim === 'customer') {
+      const name = String(b.customerName || '').trim() || 'Walk-in';
+      const qty = (b.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+      bump(name, b.id, qty, Number(b.total) || 0, Number(b.discount) || 0, Number(b.tax) || 0);
+      continue;
+    }
+    for (const it of b.items || []) {
+      bump(
+        groupKeyForItem(it, dim),
+        b.id,
+        Number(it.quantity) || 0,
+        Number(it.total) || 0,
+        Number(it.discount) || 0,
+        Number(it.tax) || 0
+      );
+    }
+  }
+  return Array.from(map.values())
+    .map((r) => ({
+      name: r.name,
+      bills: r.bills.size,
+      qty: Math.round(r.qty * 1000) / 1000,
+      amount: Math.round(r.amount * 100) / 100,
+      discount: Math.round(r.discount * 100) / 100,
+      tax: Math.round(r.tax * 100) / 100,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+}
+
+function aggregateCollections(bills: AnalyticsBill[]) {
+  const map = new Map<string, { method: string; bills: number; amount: number }>();
+  for (const b of bills) {
+    const split = getInvoicePaymentSplit(b as Parameters<typeof getInvoicePaymentSplit>[0]);
+    for (const opt of PAYMENT_METHOD_OPTIONS) {
+      const amount = Number(split[opt.id]) || 0;
+      if (amount <= 0.001) continue;
+      const prev = map.get(opt.label) || { method: opt.label, bills: 0, amount: 0 };
+      prev.bills += 1;
+      prev.amount += amount;
+      map.set(opt.label, prev);
+    }
+  }
+  const order = PAYMENT_METHOD_OPTIONS.map((o) => o.label);
+  return Array.from(map.values())
+    .map((r) => ({ ...r, amount: Math.round(r.amount * 100) / 100 }))
+    .sort((a, b) => order.indexOf(a.method) - order.indexOf(b.method));
+}
+
+function billMatchesSidebar(
+  b: AnalyticsBill,
+  pay: Set<string>,
+  salesmen: Set<string>,
+  users: Set<string>,
+  customers: Set<string>
+) {
+  if (pay.size && !pay.has(paymentMethodLabel(b.paymentMethod))) return false;
+  if (salesmen.size && !salesmen.has(namedOrFallback(b.salesman, 'No salesman'))) return false;
+  if (users.size && !users.has(namedOrFallback(b.createdByName, 'No user'))) return false;
+  if (customers.size && !customers.has(namedOrFallback(b.customerName, 'Walk-in'))) return false;
+  return true;
+}
+
+function aggregateProductsFromBills(bills: AnalyticsBill[]): AnalyticsTopProduct[] {
+  const map = new Map<string, AnalyticsTopProduct>();
+  for (const b of bills) {
+    for (const it of b.items || []) {
+      const id = it.productId || it.productName || '';
+      if (!id) continue;
+      let row = map.get(id);
+      if (!row) {
+        row = {
+          productId: it.productId,
+          name: it.productName || 'Item',
+          quantity: 0,
+          quantityTablets: 0,
+          pack: Number(it.unitsPerPack) || 0,
+          unit: 'Pcs',
+          revenue: 0,
+          discount: 0,
+          tax: 0,
+        };
+        map.set(id, row);
+      }
+      const qty = Number(it.quantity) || 0;
+      row.quantity += qty;
+      row.quantityTablets += qty;
+      row.revenue += Number(it.total) || 0;
+      row.discount = (row.discount || 0) + (Number(it.discount) || 0);
+      row.tax = (row.tax || 0) + (Number(it.tax) || 0);
+      if (!row.pack && Number(it.unitsPerPack) > 1) row.pack = Number(it.unitsPerPack) || 0;
+    }
+  }
+  return Array.from(map.values())
+    .map((r) => ({
+      ...r,
+      quantity: Math.round(r.quantity * 1000) / 1000,
+      quantityTablets: Math.round(r.quantityTablets * 1000) / 1000,
+      revenue: Math.round(r.revenue * 100) / 100,
+    }))
+    .sort((a, b) => b.revenue - a.revenue);
+}
+
+function trendFromBills(
+  bills: AnalyticsBill[],
+  dateKeyFn: (d: Date | string) => string,
+  returnRows: SaleReturnRow[]
+): AnalyticsTrendRow[] {
+  const map = new Map<string, AnalyticsTrendRow>();
+  const bump = (key: string) => {
+    let row = map.get(key);
+    if (!row) {
+      row = {
+        key,
+        gross: 0,
+        returnAmount: 0,
+        revenue: 0,
+        profit: 0,
+        transactions: 0,
+        returns: 0,
+        discount: 0,
+        tax: 0,
+      };
+      map.set(key, row);
+    }
+    return row;
+  };
+  for (const b of bills) {
+    const row = bump(dateKeyFn(b.createdAt));
+    const total = Number(b.total) || 0;
+    row.gross = (row.gross || 0) + total;
+    row.revenue += total;
+    row.profit += Number(b.profit) || 0;
+    row.discount = (row.discount || 0) + (Number(b.discount) || 0);
+    row.tax = (row.tax || 0) + (Number(b.tax) || 0);
+    row.transactions += 1;
+  }
+  const invoiceKeys = new Set(
+    bills.map((b) => (b.invoiceNumber || '').trim().toLowerCase()).filter(Boolean)
+  );
+  for (const r of returnRows) {
+    const inv = (r.invoiceNumber || '').trim().toLowerCase();
+    if (invoiceKeys.size && inv && !invoiceKeys.has(inv)) continue;
+    const row = bump(dateKeyFn(r.createdAt));
+    const refund = Number(r.total) || 0;
+    row.returnAmount = (row.returnAmount || 0) + refund;
+    row.revenue -= refund;
+    row.profit -= Number(r.profitReversed) || 0;
+    row.returns += 1;
+  }
+  return Array.from(map.values()).sort((a, b) => a.key.localeCompare(b.key));
+}
+
 export default function Analytics() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { settings, logoUrl } = usePrintAssets();
@@ -756,6 +1003,7 @@ export default function Analytics() {
     formatMoney,
     formatAmount,
     timezone,
+    dateKey,
     enablePurchases,
     shopType,
     taxEnabled,
@@ -798,6 +1046,14 @@ export default function Analytics() {
   const [visibleProductCols, setVisibleProductCols] = useState<ProductColKey[]>(() => [
     ...DEFAULT_PRODUCT_COLS,
   ]);
+  const [visibleGroupCols, setVisibleGroupCols] = useState<GroupColKey[]>(() => [
+    ...DEFAULT_GROUP_COLS,
+  ]);
+  const [groupDim, setGroupDim] = useState<GroupDim>('customer');
+  const [drillDay, setDrillDay] = useState<string | null>(null);
+  const [drillInvoice, setDrillInvoice] = useState<string | null>(null);
+  const [drillGroup, setDrillGroup] = useState<string | null>(null);
+  const [drillOrigin, setDrillOrigin] = useState<TabId | null>(null);
   const [visibleDetailCols, setVisibleDetailCols] = useState<DetailColKey[]>(() => [
     ...DEFAULT_DETAIL_COLS,
   ]);
@@ -835,6 +1091,13 @@ export default function Analytics() {
     setActiveTab(t);
   }, [searchParams, enablePurchases]);
 
+  useEffect(() => {
+    setDrillDay(null);
+    setDrillInvoice(null);
+    setDrillGroup(null);
+    setDrillOrigin(null);
+  }, [range.from, range.to]);
+
   const visibleTabs = useMemo(
     () => SALES_REPORTS.filter((t) => !t.purchases || enablePurchases),
     [enablePurchases]
@@ -862,6 +1125,35 @@ export default function Analytics() {
     },
     [activeTab, closePreviewFind, searchParams, setSearchParams]
   );
+
+  const exitDrill = useCallback(() => {
+    const origin = drillOrigin;
+    setDrillDay(null);
+    setDrillInvoice(null);
+    setDrillGroup(null);
+    setDrillOrigin(null);
+    if (origin) setTab(origin);
+  }, [drillOrigin, setTab]);
+
+  const popDrill = useCallback(() => {
+    if (drillInvoice) {
+      setDrillInvoice(null);
+      if (activeTab === 'detail' || activeTab === 'invoice') {
+        const fromList =
+          drillOrigin === 'discounts' ||
+          drillOrigin === 'salesmanDetail' ||
+          drillOrigin === 'userDetail';
+        if (fromList && drillOrigin) {
+          setTab(drillOrigin);
+          setDrillOrigin(null);
+        } else {
+          setTab('bills');
+        }
+      }
+      return;
+    }
+    exitDrill();
+  }, [drillInvoice, activeTab, drillOrigin, setTab, exitDrill]);
 
   useEffect(() => {
     if (!enablePurchases && activeTab === 'compare') {
@@ -902,7 +1194,10 @@ export default function Analytics() {
       activeTab !== 'salesmanSummary' &&
       activeTab !== 'salesmanDetail' &&
       activeTab !== 'userSummary' &&
-      activeTab !== 'userDetail'
+      activeTab !== 'userDetail' &&
+      activeTab !== 'trend' &&
+      activeTab !== 'products' &&
+      activeTab !== 'groups'
     ) {
       return;
     }
@@ -995,6 +1290,8 @@ export default function Analytics() {
     toggleColKey(key, BILL_COL_DEFS, setVisibleSalesmanDetailCols);
   const toggleProductCol = (key: ProductColKey) =>
     toggleColKey(key, PRODUCT_COL_DEFS, setVisibleProductCols);
+  const toggleGroupCol = (key: GroupColKey) =>
+    toggleColKey(key, GROUP_COL_DEFS, setVisibleGroupCols);
   const toggleDetailCol = (key: DetailColKey) =>
     toggleColKey(key, DETAIL_COL_DEFS, setVisibleDetailCols);
   const toggleReturnCol = (key: ReturnLineColKey) =>
@@ -1013,9 +1310,11 @@ export default function Analytics() {
   } | null => {
     if (activeTab === 'trend') {
       return {
-        defs: DAYWISE_COL_DEFS.filter(
-          (c) => showProfit || (c.key !== 'profit' && c.key !== 'margin')
-        ),
+        defs: DAYWISE_COL_DEFS.filter((c) => {
+          if (!showProfit && (c.key === 'profit' || c.key === 'margin')) return false;
+          if (!taxEnabled && c.key === 'tax') return false;
+          return true;
+        }),
         visible: visibleDayCols,
         toggle: (k) => toggleDayCol(k as DaywiseColKey),
       };
@@ -1046,37 +1345,46 @@ export default function Analytics() {
     }
     if (activeTab === 'detail' || activeTab === 'invoice') {
       return {
-        defs: DETAIL_COL_DEFS,
+        defs: DETAIL_COL_DEFS.filter((c) => taxEnabled || c.key !== 'tax'),
         visible: visibleDetailCols,
         toggle: (k) => toggleDetailCol(k as DetailColKey),
       };
     }
     if (activeTab === 'returns') {
       return {
-        defs: RETURN_LINE_COL_DEFS,
+        defs: RETURN_LINE_COL_DEFS.filter((c) => taxEnabled || c.key !== 'tax'),
         visible: visibleReturnCols,
         toggle: (k) => toggleReturnCol(k as Exclude<DetailColKey, 'returnAmount'>),
       };
     }
     if (activeTab === 'salesmanSummary') {
       return {
-        defs: SALESMAN_SUMMARY_COL_DEFS,
+        defs: SALESMAN_SUMMARY_COL_DEFS.filter((c) => taxEnabled || c.key !== 'tax'),
         visible: visibleSalesmanSummaryCols,
         toggle: (k) => toggleSalesmanSummaryCol(k as SalesmanSummaryColKey),
       };
     }
     if (activeTab === 'userSummary') {
       return {
-        defs: USER_SUMMARY_COL_DEFS,
+        defs: USER_SUMMARY_COL_DEFS.filter((c) => taxEnabled || c.key !== 'tax'),
         visible: visibleUserSummaryCols,
         toggle: (k) => toggleUserSummaryCol(k as UserSummaryColKey),
       };
     }
     if (activeTab === 'products') {
       return {
-        defs: PRODUCT_COL_DEFS,
+        defs: PRODUCT_COL_DEFS.filter((c) => taxEnabled || c.key !== 'tax'),
         visible: visibleProductCols,
         toggle: (k) => toggleProductCol(k as ProductColKey),
+      };
+    }
+    if (activeTab === 'groups') {
+      return {
+        defs: GROUP_COL_DEFS.filter((c) => taxEnabled || c.key !== 'tax').map((c) =>
+          c.key === 'name' ? { ...c, label: GROUP_DIM_LABEL[groupDim] } : c
+        ),
+        visible: visibleGroupCols,
+        toggle: (k) => toggleGroupCol(k as GroupColKey),
       };
     }
     if (activeTab === 'compare' && enablePurchases) {
@@ -1094,6 +1402,8 @@ export default function Analytics() {
     visibleBillCols,
     visibleSalesmanDetailCols,
     visibleProductCols,
+    visibleGroupCols,
+    groupDim,
     visibleDetailCols,
     visibleReturnCols,
     visibleSalesmanSummaryCols,
@@ -1110,21 +1420,45 @@ export default function Analytics() {
     activeTab === 'salesmanSummary' ||
     activeTab === 'salesmanDetail' ||
     activeTab === 'userSummary' ||
-    activeTab === 'userDetail';
+    activeTab === 'userDetail' ||
+    activeTab === 'products' ||
+    activeTab === 'groups' ||
+    activeTab === 'collection' ||
+    activeTab === 'discounts' ||
+    activeTab === 'trend' ||
+    activeTab === 'returns';
   const showSalesmanFilter =
     activeTab === 'bills' ||
     activeTab === 'detail' ||
     activeTab === 'invoice' ||
     activeTab === 'salesmanSummary' ||
-    activeTab === 'salesmanDetail';
+    activeTab === 'salesmanDetail' ||
+    activeTab === 'products' ||
+    activeTab === 'groups' ||
+    activeTab === 'collection' ||
+    activeTab === 'discounts' ||
+    activeTab === 'trend';
   const showUserFilter =
     activeTab === 'bills' ||
     activeTab === 'detail' ||
     activeTab === 'invoice' ||
     activeTab === 'userSummary' ||
-    activeTab === 'userDetail';
+    activeTab === 'userDetail' ||
+    activeTab === 'products' ||
+    activeTab === 'groups' ||
+    activeTab === 'collection' ||
+    activeTab === 'discounts' ||
+    activeTab === 'trend';
   const showCustomerFilter =
-    activeTab === 'bills' || activeTab === 'detail' || activeTab === 'invoice';
+    activeTab === 'bills' ||
+    activeTab === 'detail' ||
+    activeTab === 'invoice' ||
+    activeTab === 'products' ||
+    activeTab === 'groups' ||
+    activeTab === 'collection' ||
+    activeTab === 'discounts' ||
+    activeTab === 'trend' ||
+    activeTab === 'returns';
   const showListSearch =
     activeTab === 'bills' ||
     activeTab === 'detail' ||
@@ -1132,20 +1466,43 @@ export default function Analytics() {
     activeTab === 'salesmanDetail' ||
     activeTab === 'userDetail' ||
     activeTab === 'returns' ||
-    activeTab === 'products';
+    activeTab === 'products' ||
+    activeTab === 'groups' ||
+    activeTab === 'collection' ||
+    activeTab === 'discounts';
+
+  const sidebarBills = useMemo(() => {
+    const pay = new Set(paymentFilter);
+    const salesmen = new Set(salesmanFilter);
+    const users = new Set(userFilter);
+    const customers = new Set(customerFilter);
+    if (!pay.size && !salesmen.size && !users.size && !customers.size) return periodBills;
+    return periodBills.filter((b) => billMatchesSidebar(b, pay, salesmen, users, customers));
+  }, [periodBills, paymentFilter, salesmanFilter, userFilter, customerFilter]);
+
+  const scopedBills = useMemo(() => {
+    if (!drillDay) return sidebarBills;
+    return sidebarBills.filter((b) => dateKey(b.createdAt) === drillDay);
+  }, [sidebarBills, drillDay, dateKey]);
+
+  const hasSidebarFilters =
+    paymentFilter.length > 0 ||
+    salesmanFilter.length > 0 ||
+    userFilter.length > 0 ||
+    customerFilter.length > 0;
 
   const filteredBills = useMemo(() => {
     const q = listSearch.trim().toLowerCase();
-    const pay = new Set(showPaymentFilter ? paymentFilter : []);
-    const salesmen = new Set(showSalesmanFilter ? salesmanFilter : []);
-    const users = new Set(showUserFilter ? userFilter : []);
-    const customers = new Set(showCustomerFilter ? customerFilter : []);
-    return periodBills.filter((b) => {
-      if (pay.size && !pay.has(paymentMethodLabel(b.paymentMethod))) return false;
-      if (salesmen.size && !salesmen.has(namedOrFallback(b.salesman, 'No salesman'))) return false;
-      if (users.size && !users.has(namedOrFallback(b.createdByName, 'No user'))) return false;
-      if (customers.size && !customers.has(namedOrFallback(b.customerName, 'Walk-in'))) {
-        return false;
+    return scopedBills.filter((b) => {
+      if (drillInvoice && b.invoiceNumber !== drillInvoice) return false;
+      if (drillGroup) {
+        if (groupDim === 'customer') {
+          const name = String(b.customerName || '').trim() || 'Walk-in';
+          if (name !== drillGroup) return false;
+        } else {
+          const hit = (b.items || []).some((it) => groupKeyForItem(it, groupDim) === drillGroup);
+          if (!hit) return false;
+        }
       }
       if (!q || !showListSearch) return true;
       return (
@@ -1156,18 +1513,38 @@ export default function Analytics() {
       );
     });
   }, [
-    periodBills,
+    scopedBills,
     listSearch,
-    paymentFilter,
-    salesmanFilter,
-    userFilter,
-    customerFilter,
-    showPaymentFilter,
-    showSalesmanFilter,
-    showUserFilter,
-    showCustomerFilter,
     showListSearch,
+    drillInvoice,
+    drillGroup,
+    groupDim,
   ]);
+
+  const salesFilterLine = useMemo(
+    () =>
+      reportAppliedFiltersLine([
+        { label: 'Payment', on: paymentFilter },
+        { label: 'Salesman', on: salesmanFilter },
+        { label: 'User', on: userFilter },
+        { label: 'Customer', on: customerFilter },
+        { label: 'Search', on: listSearch },
+        { label: 'Day', on: drillDay ? formatReportDate(drillDay) : '' },
+        { label: GROUP_DIM_LABEL[groupDim], on: drillGroup || '' },
+        { label: 'Invoice', on: drillInvoice || '' },
+      ]),
+    [
+      paymentFilter,
+      salesmanFilter,
+      userFilter,
+      customerFilter,
+      listSearch,
+      drillDay,
+      drillGroup,
+      drillInvoice,
+      groupDim,
+    ]
+  );
 
   const paymentOptions = useMemo(
     () => uniqueSorted(periodBills.map((b) => paymentMethodLabel(b.paymentMethod))),
@@ -1187,7 +1564,25 @@ export default function Analytics() {
   );
 
   const filteredReturns = useMemo(() => {
-    const rows = saleReturns?.rows || [];
+    let rows = saleReturns?.rows || [];
+    if (hasSidebarFilters) {
+      const inv = new Set(
+        sidebarBills.map((b) => (b.invoiceNumber || '').trim().toLowerCase()).filter(Boolean)
+      );
+      rows = rows.filter((r) => {
+        const key = (r.invoiceNumber || '').trim().toLowerCase();
+        return Boolean(key && inv.has(key));
+      });
+    }
+    if (customerFilter.length) {
+      const set = new Set(customerFilter);
+      rows = rows.filter((r) => set.has(namedOrFallback(r.customerName, 'Walk-in')));
+    }
+    if (drillDay) rows = rows.filter((r) => dateKey(r.createdAt) === drillDay);
+    if (drillInvoice) {
+      const inv = drillInvoice.trim().toLowerCase();
+      rows = rows.filter((r) => (r.invoiceNumber || '').trim().toLowerCase() === inv);
+    }
     const q = listSearch.trim().toLowerCase();
     if (!q) return rows;
     return rows.filter(
@@ -1196,18 +1591,59 @@ export default function Analytics() {
         (r.invoiceNumber || '').toLowerCase().includes(q) ||
         (r.customerName || '').toLowerCase().includes(q)
     );
-  }, [saleReturns, listSearch]);
+  }, [
+    saleReturns,
+    listSearch,
+    hasSidebarFilters,
+    sidebarBills,
+    customerFilter,
+    drillDay,
+    drillInvoice,
+    dateKey,
+  ]);
 
   const filteredProducts = useMemo(() => {
+    const source =
+      hasSidebarFilters || drillDay || drillGroup || drillInvoice
+        ? aggregateProductsFromBills(filteredBills)
+        : topProducts;
     const q = listSearch.trim().toLowerCase();
-    if (!q) return topProducts;
-    return topProducts.filter((p) => p.name.toLowerCase().includes(q));
-  }, [topProducts, listSearch]);
+    if (!q) return source;
+    return source.filter((p) => p.name.toLowerCase().includes(q));
+  }, [
+    topProducts,
+    listSearch,
+    hasSidebarFilters,
+    drillDay,
+    drillGroup,
+    drillInvoice,
+    filteredBills,
+  ]);
+
+  const filteredGroups = useMemo(() => {
+    const q = listSearch.trim().toLowerCase();
+    return aggregateSaleGroups(scopedBills, groupDim).filter(
+      (r) => !q || r.name.toLowerCase().includes(q)
+    );
+  }, [scopedBills, groupDim, listSearch]);
+
+  const collectionRows = useMemo(() => aggregateCollections(filteredBills), [filteredBills]);
+  const discountBills = useMemo(
+    () => filteredBills.filter((b) => (Number(b.discount) || 0) > 0.001),
+    [filteredBills]
+  );
+
+  const displayTrend = useMemo(() => {
+    if (hasSidebarFilters) {
+      return trendFromBills(sidebarBills, dateKey, saleReturns?.rows || []);
+    }
+    return data?.trend ?? [];
+  }, [hasSidebarFilters, sidebarBills, dateKey, saleReturns, data?.trend]);
 
   const reportPayload = useMemo((): JsreportTablePayload | null => {
     if (activeTab === 'returns') {
       if (!saleReturns) return null;
-      const rows = listSearch.trim() ? filteredReturns : saleReturns.rows;
+      const rows = filteredReturns;
       if (!rows.length) return null;
       const lineCols = pickReportColumns(
         [
@@ -1217,6 +1653,7 @@ export default function Analytics() {
           { key: 'subtotal' as const, label: 'Subtotal', align: 'right' as const, hug: true },
           { key: 'discPct' as const, label: 'Disc%', align: 'right' as const, hug: true },
           { key: 'discAmt' as const, label: 'DiscAmnt', align: 'right' as const, hug: true },
+          ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const, hug: true }] : []),
           { key: 'total' as const, label: 'Total', align: 'right' as const, hug: true },
         ],
         new Set(visibleReturnCols)
@@ -1224,9 +1661,7 @@ export default function Analytics() {
       return simpleA4ToJsreport({
         ...reportBase,
         title: 'Sale Returns Report',
-        filters: reportAppliedFiltersLine([
-          { label: 'Search', on: showListSearch ? listSearch : '' },
-        ]),
+        filters: salesFilterLine,
         kpis: [
           { label: 'Returns', value: String(saleReturns.totals.count) },
           { label: 'Return value', value: formatMoney(saleReturns.totals.total) },
@@ -1323,11 +1758,14 @@ export default function Analytics() {
       const colMeta: { key: ProductColKey; label: string; align?: 'left' | 'right'; hug?: boolean }[] = [
         { key: 'name', label: 'Item' },
         { key: 'qty', label: 'Qty', align: 'right', hug: true },
+        { key: 'discount', label: 'Discount', align: 'right', hug: true },
+        ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const, hug: true }] : []),
         { key: 'revenue', label: 'Sales', align: 'right', hug: true },
       ];
       return simpleA4ToJsreport({
         ...reportBase,
         title: 'Product Wise Report',
+        filters: salesFilterLine,
         tableTitle: 'Ranked by sales amount',
         kpis: [
           { label: 'Items listed', value: String(filteredProducts.length) },
@@ -1338,6 +1776,8 @@ export default function Analytics() {
           filteredProducts.map((p) => ({
             name: p.name,
             qty: formatTopProductQty(p),
+            discount: formatAmount(p.discount || 0),
+            tax: formatAmount(p.tax || 0),
             revenue: formatAmount(p.revenue),
           }))
         ),
@@ -1345,9 +1785,156 @@ export default function Analytics() {
           sn: '',
           name: 'Total',
           qty: '',
+          discount: formatAmount(
+            filteredProducts.reduce((s, p) => s + (Number(p.discount) || 0), 0)
+          ),
+          tax: formatAmount(filteredProducts.reduce((s, p) => s + (Number(p.tax) || 0), 0)),
           revenue: formatAmount(revTotal),
         },
         footerNote: 'For cost and margin by item, open Item Profit.',
+      });
+    }
+
+    if (activeTab === 'groups') {
+      if (!filteredGroups.length) return null;
+      const show = new Set(visibleGroupCols);
+      show.add('sn');
+      const dimLabel = GROUP_DIM_LABEL[groupDim];
+      const uniqueBills = scopedBills.filter((b) => {
+        if (groupDim === 'customer') {
+          const name = String(b.customerName || '').trim() || 'Walk-in';
+          return filteredGroups.some((g) => g.name === name);
+        }
+        return (b.items || []).some((it) =>
+          filteredGroups.some((g) => g.name === groupKeyForItem(it, groupDim))
+        );
+      }).length;
+      const qtySum = filteredGroups.reduce((s, r) => s + r.qty, 0);
+      const amtSum = filteredGroups.reduce((s, r) => s + r.amount, 0);
+      const discSumG = filteredGroups.reduce((s, r) => s + r.discount, 0);
+      const taxSumG = filteredGroups.reduce((s, r) => s + r.tax, 0);
+      return simpleA4ToJsreport({
+        ...reportBase,
+        title: `${dimLabel} Sale Report`,
+        filters: salesFilterLine,
+        kpis: [
+          {
+            label:
+              groupDim === 'customer'
+                ? 'Customers'
+                : groupDim === 'company'
+                  ? 'Companies'
+                  : 'Categories',
+            value: String(filteredGroups.length),
+          },
+          { label: 'Amount', value: formatMoney(amtSum) },
+        ],
+        columns: pickReportColumns(
+          [
+            { key: 'name' as const, label: dimLabel },
+            { key: 'bills' as const, label: 'Bills', align: 'right' as const, hug: true },
+            { key: 'qty' as const, label: 'Qty', align: 'right' as const, hug: true },
+            { key: 'discount' as const, label: 'Discount', align: 'right' as const, hug: true },
+            ...(taxEnabled
+              ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const, hug: true }]
+              : []),
+            { key: 'amount' as const, label: 'Amount', align: 'right' as const, hug: true },
+          ],
+          show
+        ),
+        rows: withReportSerial(
+          filteredGroups.map((r) => ({
+            name: r.name,
+            bills: r.bills,
+            qty: String(r.qty),
+            discount: formatAmount(r.discount),
+            tax: formatAmount(r.tax),
+            amount: formatAmount(r.amount),
+          }))
+        ),
+        totalsRow: {
+          sn: '',
+          name: 'Total',
+          bills: uniqueBills,
+          qty: String(Math.round(qtySum * 1000) / 1000),
+          discount: formatAmount(discSumG),
+          tax: formatAmount(taxSumG),
+          amount: formatAmount(amtSum),
+        },
+      });
+    }
+
+    if (activeTab === 'collection') {
+      if (!collectionRows.length) return null;
+      const billCount = filteredBills.length;
+      const amtSum = collectionRows.reduce((s, r) => s + r.amount, 0);
+      return simpleA4ToJsreport({
+        ...reportBase,
+        title: 'Collection Report',
+        filters: salesFilterLine,
+        kpis: [
+          { label: 'Bills', value: String(billCount) },
+          { label: 'Methods', value: String(collectionRows.length) },
+          { label: 'Collected', value: formatMoney(amtSum) },
+        ],
+        columns: [
+          { key: 'method', label: 'Payment' },
+          { key: 'bills', label: 'Bills', align: 'right', hug: true },
+          { key: 'amount', label: 'Amount', align: 'right', hug: true },
+        ],
+        rows: collectionRows.map((r) => ({
+          method: r.method,
+          bills: r.bills,
+          amount: formatAmount(r.amount),
+        })),
+        totalsRow: {
+          method: 'Total',
+          bills: billCount,
+          amount: formatAmount(amtSum),
+        },
+        footerNote: 'Mixed bills split across methods. Bill count is per method that received money.',
+      });
+    }
+
+    if (activeTab === 'discounts') {
+      if (!discountBills.length) return null;
+      const discSum = discountBills.reduce((s, b) => s + (Number(b.discount) || 0), 0);
+      const taxSum = discountBills.reduce((s, b) => s + (Number(b.tax) || 0), 0);
+      const totSum = discountBills.reduce((s, b) => s + (Number(b.total) || 0), 0);
+      return simpleA4ToJsreport({
+        ...reportBase,
+        title: 'Discount Report',
+        filters: salesFilterLine,
+        kpis: [
+          { label: 'Discounted bills', value: String(discountBills.length) },
+          { label: 'Discount', value: formatMoney(discSum) },
+        ],
+        columns: [
+          { key: 'invoiceNumber', label: 'Invoice #' },
+          { key: 'customerName', label: 'Customer' },
+          { key: 'createdByName', label: 'User' },
+          { key: 'discount', label: 'Discount', align: 'right', hug: true },
+          ...(taxEnabled
+            ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const, hug: true }]
+            : []),
+          { key: 'total', label: 'Total', align: 'right', hug: true },
+        ],
+        rows: discountBills.map((b) => ({
+          invoiceNumber: b.invoiceNumber,
+          customerName: b.customerName || 'Walk-in',
+          createdByName: b.createdByName || '—',
+          discount: formatAmount(b.discount || 0),
+          tax: formatAmount(b.tax || 0),
+          total: formatAmount(b.total),
+        })),
+        totalsRow: {
+          invoiceNumber: 'Total',
+          customerName: '',
+          createdByName: '',
+          discount: formatAmount(discSum),
+          tax: formatAmount(taxSum),
+          total: formatAmount(totSum),
+        },
       });
     }
 
@@ -1362,7 +1949,7 @@ export default function Analytics() {
     if (billFamily) {
       if (!data) return null;
       const invoiceRows = filteredBills;
-      const periodReturnRows = saleReturns?.rows || [];
+      const periodReturnRows = filteredReturns;
       if (!invoiceRows.length && !(activeTab === 'bills' && periodReturnRows.length)) return null;
       const returnAmountByInvoice = new Map<string, number>();
       for (const r of periodReturnRows) {
@@ -1440,13 +2027,7 @@ export default function Analytics() {
           dateTime: '',
         };
       };
-      const filterLine = reportAppliedFiltersLine([
-        { label: 'Payment', on: showPaymentFilter ? paymentFilter : [] },
-        { label: 'Salesman', on: showSalesmanFilter ? salesmanFilter : [] },
-        { label: 'User', on: showUserFilter ? userFilter : [] },
-        { label: 'Customer', on: showCustomerFilter ? customerFilter : [] },
-        { label: 'Search', on: showListSearch ? listSearch : '' },
-      ]);
+      const filterLine = salesFilterLine;
       const listedTotal = invoiceRows.reduce((s, b) => s + (Number(b.total) || 0), 0);
 
       const listedReturnTotal = invoiceRows.reduce((s, b) => s + billReturnAmount(b), 0);
@@ -1479,6 +2060,9 @@ export default function Analytics() {
         { key: 'subtotal', label: 'Subtotal', align: 'right', ...(lineHug ? { hug: true } : {}) },
         { key: 'discPct', label: 'Disc%', align: 'right', ...(lineHug ? { hug: true } : {}) },
         { key: 'discAmt', label: 'DiscAmnt', align: 'right', ...(lineHug ? { hug: true } : {}) },
+        ...(taxEnabled
+          ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const, ...(lineHug ? { hug: true } : {}) }]
+          : []),
         { key: 'total', label: 'Total', align: 'right', ...(lineHug ? { hug: true } : {}) },
         { key: 'returnAmount', label: 'Returns', align: 'right', ...(lineHug ? { hug: true } : {}) },
       ];
@@ -1571,13 +2155,18 @@ export default function Analytics() {
 
       if (activeTab === 'salesmanSummary') {
         const show = new Set(visibleSalesmanSummaryCols);
-        const map = new Map<string, { bills: number; total: number; returnAmount: number }>();
+        const map = new Map<
+          string,
+          { bills: number; total: number; returnAmount: number; discount: number; tax: number }
+        >();
         for (const b of invoiceRows) {
           const key = (b.salesman || '').trim() || 'No salesman';
-          const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0 };
+          const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0, discount: 0, tax: 0 };
           prev.bills += 1;
           prev.total += Number(b.total) || 0;
           prev.returnAmount += billReturnAmount(b);
+          prev.discount += Number(b.discount) || 0;
+          prev.tax += Number(b.tax) || 0;
           map.set(key, prev);
         }
         const rows = Array.from(map.entries())
@@ -1585,11 +2174,15 @@ export default function Analytics() {
           .map(([salesman, v]) => ({
             salesman,
             bills: v.bills,
+            discount: formatAmount(v.discount),
+            tax: formatAmount(v.tax),
             returnAmount: formatAmount(v.returnAmount),
             total: formatAmount(v.total),
             _total: v.total,
             _bills: v.bills,
             _returnAmount: v.returnAmount,
+            _discount: v.discount,
+            _tax: v.tax,
           }));
         const billsSum = rows.reduce((s, r) => s + r._bills, 0);
         const totalSum = rows.reduce((s, r) => s + r._total, 0);
@@ -1609,18 +2202,24 @@ export default function Analytics() {
             [
               { key: 'salesman' as const, label: 'Salesman', hug: false },
               { key: 'bills' as const, label: 'Bills', align: 'right' as const, hug: true },
+              { key: 'discount' as const, label: 'Discount', align: 'right' as const, hug: true },
+              ...(taxEnabled
+                ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const, hug: true }]
+                : []),
               { key: 'returnAmount' as const, label: 'Returns', align: 'right' as const, hug: true },
               { key: 'total' as const, label: 'Total', align: 'right' as const, hug: true },
             ],
             show
           ),
           rows: withReportSerial(
-            rows.map(({ _total, _bills, _returnAmount, ...row }) => row)
+            rows.map(({ _total, _bills, _returnAmount, _discount, _tax, ...row }) => row)
           ),
           totalsRow: {
             sn: '',
             salesman: 'Total',
             bills: billsSum,
+            discount: formatAmount(rows.reduce((s, r) => s + r._discount, 0)),
+            tax: formatAmount(rows.reduce((s, r) => s + r._tax, 0)),
             returnAmount: formatAmount(returnSum),
             total: formatAmount(totalSum),
           },
@@ -1635,13 +2234,18 @@ export default function Analytics() {
 
       if (activeTab === 'userSummary') {
         const show = new Set(visibleUserSummaryCols);
-        const map = new Map<string, { bills: number; total: number; returnAmount: number }>();
+        const map = new Map<
+          string,
+          { bills: number; total: number; returnAmount: number; discount: number; tax: number }
+        >();
         for (const b of invoiceRows) {
           const key = (b.createdByName || '').trim() || 'No user';
-          const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0 };
+          const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0, discount: 0, tax: 0 };
           prev.bills += 1;
           prev.total += Number(b.total) || 0;
           prev.returnAmount += billReturnAmount(b);
+          prev.discount += Number(b.discount) || 0;
+          prev.tax += Number(b.tax) || 0;
           map.set(key, prev);
         }
         const rows = Array.from(map.entries())
@@ -1649,11 +2253,15 @@ export default function Analytics() {
           .map(([user, v]) => ({
             user,
             bills: v.bills,
+            discount: formatAmount(v.discount),
+            tax: formatAmount(v.tax),
             returnAmount: formatAmount(v.returnAmount),
             total: formatAmount(v.total),
             _total: v.total,
             _bills: v.bills,
             _returnAmount: v.returnAmount,
+            _discount: v.discount,
+            _tax: v.tax,
           }));
         const billsSum = rows.reduce((s, r) => s + r._bills, 0);
         const totalSum = rows.reduce((s, r) => s + r._total, 0);
@@ -1673,18 +2281,24 @@ export default function Analytics() {
             [
               { key: 'user' as const, label: 'User', hug: false },
               { key: 'bills' as const, label: 'Bills', align: 'right' as const, hug: true },
+              { key: 'discount' as const, label: 'Discount', align: 'right' as const, hug: true },
+              ...(taxEnabled
+                ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const, hug: true }]
+                : []),
               { key: 'returnAmount' as const, label: 'Returns', align: 'right' as const, hug: true },
               { key: 'total' as const, label: 'Total', align: 'right' as const, hug: true },
             ],
             show
           ),
           rows: withReportSerial(
-            rows.map(({ _total, _bills, _returnAmount, ...row }) => row)
+            rows.map(({ _total, _bills, _returnAmount, _discount, _tax, ...row }) => row)
           ),
           totalsRow: {
             sn: '',
             user: 'Total',
             bills: billsSum,
+            discount: formatAmount(rows.reduce((s, r) => s + r._discount, 0)),
+            tax: formatAmount(rows.reduce((s, r) => s + r._tax, 0)),
             returnAmount: formatAmount(returnSum),
             total: formatAmount(totalSum),
           },
@@ -1807,7 +2421,7 @@ export default function Analytics() {
 
     // Day-wise
     if (activeTab !== 'trend') return null;
-    const trend = data?.trend ?? [];
+    const trend = displayTrend;
     if (!trend.length) return null;
     const dayRows = [...trend].reverse();
     const show = new Set(visibleDayCols);
@@ -1822,6 +2436,8 @@ export default function Analytics() {
       const profit = Number(row.profit) || 0;
       const transactions = Number(row.transactions) || 0;
       const returns = Number(row.returns) || 0;
+      const discount = Number(row.discount) || 0;
+      const tax = Number(row.tax) || 0;
       const avgBill = transactions > 0 ? revenue / transactions : 0;
       const margin = revenue > 0 && showProfit ? (profit / revenue) * 100 : 0;
       return {
@@ -1830,6 +2446,8 @@ export default function Analytics() {
         returns,
         returnAmount: formatAmount(returnAmount),
         gross: formatAmount(gross),
+        discount: formatAmount(discount),
+        tax: formatAmount(tax),
         revenue: formatAmount(revenue),
         avgBill: formatAmount(avgBill),
         profit: formatAmount(profit),
@@ -1839,6 +2457,8 @@ export default function Analytics() {
         _revenue: revenue,
         _profit: profit,
         _avgBill: avgBill,
+        _discount: discount,
+        _tax: tax,
       };
     });
 
@@ -1848,6 +2468,8 @@ export default function Analytics() {
     const grossSum = enriched.reduce((s, r) => s + r._gross, 0);
     const salesSum = enriched.reduce((s, r) => s + r._revenue, 0);
     const profitSum = enriched.reduce((s, r) => s + r._profit, 0);
+    const discountSum = enriched.reduce((s, r) => s + r._discount, 0);
+    const taxSum = enriched.reduce((s, r) => s + r._tax, 0);
     const avgBillTotal = billsSum > 0 ? salesSum / billsSum : 0;
     const marginTotal = salesSum > 0 && showProfit ? (profitSum / salesSum) * 100 : 0;
 
@@ -1861,6 +2483,10 @@ export default function Analytics() {
       { key: 'returns', label: 'Ret. #', align: 'right' },
       { key: 'returnAmount', label: 'Returns', align: 'right' },
       { key: 'gross', label: 'Gross', align: 'right' },
+      { key: 'discount', label: 'Discount', align: 'right' },
+      ...(taxEnabled
+        ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const }]
+        : []),
       { key: 'avgBill', label: 'Avg bill', align: 'right' },
       ...(showProfit
         ? [
@@ -1872,45 +2498,76 @@ export default function Analytics() {
     ];
     const columns = colMeta.filter((c) => show.has(c.key));
     const tableRows = enriched.map(
-      ({ _gross: _g, _returnAmount: _ra, _revenue: _rv, _profit: _p, _avgBill: _ab, ...row }) =>
-        row
+      ({
+        _gross: _g,
+        _returnAmount: _ra,
+        _revenue: _rv,
+        _profit: _p,
+        _avgBill: _ab,
+        _discount: _d,
+        _tax: _t,
+        ...row
+      }) => row
     );
 
     return simpleA4ToJsreport({
       ...reportBase,
       title: 'Day-wise Sales Report',
-      subtitle: `Avg bill ${formatMoney(metrics.avgTransactionValue)} · Net items ${
-        metrics.itemsSold - metrics.itemsReturned
-      }`,
+      filters: salesFilterLine,
+      subtitle: hasSidebarFilters
+        ? undefined
+        : `Avg bill ${formatMoney(metrics.avgTransactionValue)} · Net items ${
+            metrics.itemsSold - metrics.itemsReturned
+          }`,
       tableTitle: 'Day-wise sales',
-      kpis: [
-        { label: 'Gross sales', value: formatMoney(metrics.grossRevenue) },
-        {
-          label: 'Returns',
-          value: formatMoney(metrics.totalRefunds),
-          hint: `${metrics.totalReturns} return(s)`,
-        },
-        {
-          label: 'Net sales',
-          value: formatMoney(metrics.totalRevenue),
-          hint: vsPriorHint,
-        },
-        { label: 'Bills', value: String(metrics.totalTransactions) },
-        ...(showProfit
-          ? [
-              {
-                label: 'Profit after return',
-                value: formatMoney(metrics.totalProfit),
-                hint: `${metrics.profitMargin.toFixed(1)}% margin`,
-              },
-            ]
-          : [
-              {
-                label: 'Avg bill',
-                value: formatMoney(metrics.avgTransactionValue),
-              },
-            ]),
-      ],
+      kpis: hasSidebarFilters
+        ? [
+            { label: 'Gross sales', value: formatMoney(grossSum) },
+            {
+              label: 'Returns',
+              value: formatMoney(returnAmtSum),
+              hint: `${returnsSum} return(s)`,
+            },
+            { label: 'Net sales', value: formatMoney(salesSum) },
+            { label: 'Bills', value: String(billsSum) },
+            ...(showProfit
+              ? [
+                  {
+                    label: 'Profit after return',
+                    value: formatMoney(profitSum),
+                    hint: `${marginTotal.toFixed(1)}% margin`,
+                  },
+                ]
+              : [{ label: 'Avg bill', value: formatMoney(avgBillTotal) }]),
+          ]
+        : [
+            { label: 'Gross sales', value: formatMoney(metrics.grossRevenue) },
+            {
+              label: 'Returns',
+              value: formatMoney(metrics.totalRefunds),
+              hint: `${metrics.totalReturns} return(s)`,
+            },
+            {
+              label: 'Net sales',
+              value: formatMoney(metrics.totalRevenue),
+              hint: vsPriorHint,
+            },
+            { label: 'Bills', value: String(metrics.totalTransactions) },
+            ...(showProfit
+              ? [
+                  {
+                    label: 'Profit after return',
+                    value: formatMoney(metrics.totalProfit),
+                    hint: `${metrics.profitMargin.toFixed(1)}% margin`,
+                  },
+                ]
+              : [
+                  {
+                    label: 'Avg bill',
+                    value: formatMoney(metrics.avgTransactionValue),
+                  },
+                ]),
+          ],
       columns,
       rows: tableRows,
       totalsRow: {
@@ -1919,6 +2576,8 @@ export default function Analytics() {
         returns: returnsSum,
         returnAmount: formatAmount(returnAmtSum),
         gross: formatAmount(grossSum),
+        discount: formatAmount(discountSum),
+        tax: formatAmount(taxSum),
         revenue: formatAmount(salesSum),
         avgBill: formatAmount(avgBillTotal),
         profit: showProfit ? formatAmount(profitSum) : '',
@@ -1935,6 +2594,9 @@ export default function Analytics() {
     enablePurchases,
     compare,
     filteredProducts,
+    filteredGroups,
+    collectionRows,
+    discountBills,
     data,
     listSearch,
     filteredBills,
@@ -1945,6 +2607,9 @@ export default function Analytics() {
     visibleBillCols,
     visibleSalesmanDetailCols,
     visibleProductCols,
+    visibleGroupCols,
+    groupDim,
+    drillDay,
     visibleDetailCols,
     visibleReturnCols,
     visibleSalesmanSummaryCols,
@@ -1960,6 +2625,10 @@ export default function Analytics() {
     showPaymentFilter,
     showSalesmanFilter,
     showUserFilter,
+    salesFilterLine,
+    displayTrend,
+    hasSidebarFilters,
+    scopedBills,
   ]);
 
   const { html: reportHtml, loading: reportRenderLoading } = useJsreportHtml(
@@ -2007,6 +2676,8 @@ export default function Analytics() {
           { key: 'user', label: 'User' },
           { key: 'payment', label: 'Payment' },
           { key: 'items', label: 'Lines' },
+          { key: 'discount', label: 'Discount' },
+          ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax' }] : []),
           { key: 'total', label: 'Total' },
           { key: 'returnAmount', label: 'Returns' },
         ],
@@ -2018,6 +2689,8 @@ export default function Analytics() {
           user: inv.createdByName || '',
           payment: paymentMethodLabel(inv.paymentMethod),
           items: inv.itemCount,
+          discount: inv.discount || 0,
+          tax: inv.tax || 0,
           total: inv.total,
           returnAmount: retAmt(inv),
         }))
@@ -2036,6 +2709,8 @@ export default function Analytics() {
             item: it.productName || '',
             qty: it.quantity ?? '',
             rate: it.sellingPrice ?? '',
+            discount: it.discount ?? '',
+            tax: it.tax ?? '',
             total: it.total ?? '',
             returnAmount: '',
           });
@@ -2049,6 +2724,8 @@ export default function Analytics() {
             item: 'Returns',
             qty: '',
             rate: '',
+            discount: '',
+            tax: '',
             total: '',
             returnAmount: ra,
           });
@@ -2063,6 +2740,8 @@ export default function Analytics() {
           { key: 'item', label: 'Item' },
           { key: 'qty', label: 'Qty' },
           { key: 'rate', label: 'Rate' },
+          { key: 'discount', label: 'Discount' },
+          ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax' }] : []),
           { key: 'total', label: 'Total' },
           { key: 'returnAmount', label: 'Returns' },
         ],
@@ -2072,13 +2751,18 @@ export default function Analytics() {
       return;
     }
     if (activeTab === 'salesmanSummary') {
-      const map = new Map<string, { bills: number; total: number; returnAmount: number }>();
+      const map = new Map<
+        string,
+        { bills: number; total: number; returnAmount: number; discount: number; tax: number }
+      >();
       for (const b of filteredBills) {
         const key = (b.salesman || '').trim() || 'No salesman';
-        const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0 };
+        const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0, discount: 0, tax: 0 };
         prev.bills += 1;
         prev.total += Number(b.total) || 0;
         prev.returnAmount += retAmt(b);
+        prev.discount += Number(b.discount) || 0;
+        prev.tax += Number(b.tax) || 0;
         map.set(key, prev);
       }
       const n = downloadCsv(
@@ -2086,6 +2770,8 @@ export default function Analytics() {
         [
           { key: 'salesman', label: 'Salesman' },
           { key: 'bills', label: 'Bills' },
+          { key: 'discount', label: 'Discount' },
+          ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax' }] : []),
           { key: 'returnAmount', label: 'Returns' },
           { key: 'total', label: 'Total' },
         ],
@@ -2095,13 +2781,18 @@ export default function Analytics() {
       return;
     }
     if (activeTab === 'userSummary') {
-      const map = new Map<string, { bills: number; total: number; returnAmount: number }>();
+      const map = new Map<
+        string,
+        { bills: number; total: number; returnAmount: number; discount: number; tax: number }
+      >();
       for (const b of filteredBills) {
         const key = (b.createdByName || '').trim() || 'No user';
-        const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0 };
+        const prev = map.get(key) || { bills: 0, total: 0, returnAmount: 0, discount: 0, tax: 0 };
         prev.bills += 1;
         prev.total += Number(b.total) || 0;
         prev.returnAmount += retAmt(b);
+        prev.discount += Number(b.discount) || 0;
+        prev.tax += Number(b.tax) || 0;
         map.set(key, prev);
       }
       const n = downloadCsv(
@@ -2109,6 +2800,8 @@ export default function Analytics() {
         [
           { key: 'user', label: 'User' },
           { key: 'bills', label: 'Bills' },
+          { key: 'discount', label: 'Discount' },
+          ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax' }] : []),
           { key: 'returnAmount', label: 'Returns' },
           { key: 'total', label: 'Total' },
         ],
@@ -2124,20 +2817,84 @@ export default function Analytics() {
           { key: 'sn', label: 'S.#' },
           { key: 'name', label: 'Product' },
           { key: 'qty', label: 'Qty' },
+          { key: 'discount', label: 'Discount' },
+          ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax' }] : []),
           { key: 'revenue', label: 'Revenue' },
         ],
         filteredProducts.map((p, i) => ({
           sn: i + 1,
           name: p.name,
           qty: formatTopProductQty(p),
+          discount: p.discount || 0,
+          tax: p.tax || 0,
           revenue: p.revenue,
         }))
       );
       toast({ title: 'CSV exported', description: `${n} product(s)` });
       return;
     }
+    if (activeTab === 'groups') {
+      const dimLabel = GROUP_DIM_LABEL[groupDim];
+      const n = downloadCsv(
+        `sales-${groupDim}-${todayCsvStamp()}.csv`,
+        [
+          { key: 'name', label: dimLabel },
+          { key: 'bills', label: 'Bills' },
+          { key: 'qty', label: 'Qty' },
+          { key: 'discount', label: 'Discount' },
+          ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax' }] : []),
+          { key: 'amount', label: 'Amount' },
+        ],
+        filteredGroups.map((r) => ({
+          name: r.name,
+          bills: r.bills,
+          qty: r.qty,
+          discount: r.discount,
+          tax: r.tax,
+          amount: r.amount,
+        }))
+      );
+      toast({ title: 'CSV exported', description: `${n} row(s)` });
+      return;
+    }
+    if (activeTab === 'collection') {
+      const n = downloadCsv(
+        `sales-collection-${todayCsvStamp()}.csv`,
+        [
+          { key: 'method', label: 'Payment' },
+          { key: 'bills', label: 'Bills' },
+          { key: 'amount', label: 'Amount' },
+        ],
+        collectionRows
+      );
+      toast({ title: 'CSV exported', description: `${n} method(s)` });
+      return;
+    }
+    if (activeTab === 'discounts') {
+      const n = downloadCsv(
+        `sales-discounts-${todayCsvStamp()}.csv`,
+        [
+          { key: 'invoiceNumber', label: 'Invoice #' },
+          { key: 'customer', label: 'Customer' },
+          { key: 'user', label: 'User' },
+          { key: 'discount', label: 'Discount' },
+          ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax' }] : []),
+          { key: 'total', label: 'Total' },
+        ],
+        discountBills.map((b) => ({
+          invoiceNumber: b.invoiceNumber,
+          customer: b.customerName || '',
+          user: b.createdByName || '',
+          discount: b.discount || 0,
+          tax: b.tax || 0,
+          total: b.total,
+        }))
+      );
+      toast({ title: 'CSV exported', description: `${n} bill(s)` });
+      return;
+    }
     if (activeTab === 'returns' && saleReturns) {
-      const rows = listSearch.trim() ? filteredReturns : saleReturns.rows;
+      const rows = filteredReturns;
       const n = downloadCsv(
         `sale-returns-${todayCsvStamp()}.csv`,
         [
@@ -2186,12 +2943,14 @@ export default function Analytics() {
       return;
     }
     if (activeTab !== 'trend') return;
-    const trend = data?.trend ?? [];
+    const trend = displayTrend;
     const n = downloadCsv(
       `sales-trend-${todayCsvStamp()}.csv`,
       [
         { key: 'day', label: 'Day' },
         { key: 'gross', label: 'Gross' },
+        { key: 'discount', label: 'Discount' },
+        ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax' }] : []),
         { key: 'returnAmount', label: 'Returns' },
         { key: 'returnCount', label: 'Ret. #' },
         { key: 'revenue', label: 'Net sales' },
@@ -2216,6 +2975,8 @@ export default function Analytics() {
         return {
           day: formatFullDate(r.key),
           gross,
+          discount: Number(r.discount) || 0,
+          tax: Number(r.tax) || 0,
           returnAmount,
           returnCount: r.returns,
           revenue,
@@ -2231,6 +2992,9 @@ export default function Analytics() {
     activeTab,
     filteredBills,
     filteredProducts,
+    filteredGroups,
+    collectionRows,
+    discountBills,
     filteredReturns,
     listSearch,
     data,
@@ -2238,8 +3002,45 @@ export default function Analytics() {
     enablePurchases,
     compare,
     showProfit,
+    groupDim,
+    displayTrend,
+    taxEnabled,
     toast,
   ]);
+
+  const handlePreviewRowClick = useCallback(
+    (cells: string[]) => {
+      if (activeTab === 'trend') {
+        const hit = displayTrend.find((row) => cells.includes(formatReportDate(row.key)));
+        if (!hit) return;
+        setDrillOrigin((prev) => prev ?? 'trend');
+        setDrillDay(hit.key);
+        setDrillInvoice(null);
+        setDrillGroup(null);
+        setTab('bills');
+        return;
+      }
+      if (activeTab === 'groups') {
+        const hit = filteredGroups.find((r) => cells.includes(r.name));
+        if (!hit) return;
+        setDrillOrigin((prev) => prev ?? 'groups');
+        setDrillGroup(hit.name);
+        setDrillInvoice(null);
+        setTab('bills');
+        return;
+      }
+      if (activeTab === 'bills' || activeTab === 'salesmanDetail' || activeTab === 'userDetail' || activeTab === 'discounts') {
+        const hit = (activeTab === 'discounts' ? discountBills : filteredBills).find(
+          (b) => b.invoiceNumber && cells.includes(b.invoiceNumber)
+        );
+        if (!hit) return;
+        setDrillOrigin((prev) => prev ?? activeTab);
+        setDrillInvoice(hit.invoiceNumber);
+        setTab('detail');
+      }
+    },
+    [activeTab, displayTrend, filteredGroups, filteredBills, discountBills, setTab]
+  );
 
   const tabLoading =
     activeTab === 'returns'
@@ -2263,10 +3064,16 @@ export default function Analytics() {
         ? !!compare?.days.length
         : activeTab === 'products'
           ? filteredProducts.length > 0
-          : activeTab === 'trend'
-            ? (data?.trend?.length ?? 0) > 0
-            : filteredBills.length > 0 ||
-              (activeTab === 'bills' && !!saleReturns?.rows.length);
+          : activeTab === 'groups'
+            ? filteredGroups.length > 0
+            : activeTab === 'collection'
+              ? collectionRows.length > 0
+              : activeTab === 'discounts'
+                ? discountBills.length > 0
+                : activeTab === 'trend'
+              ? (data?.trend?.length ?? 0) > 0
+              : filteredBills.length > 0 ||
+                (activeTab === 'bills' && !!saleReturns?.rows.length);
 
   const nudgePreviewZoom = (dir: -1 | 1) => {
     const idx = PREVIEW_ZOOM_STEPS.indexOf(previewZoom);
@@ -2330,9 +3137,15 @@ export default function Analytics() {
           ? 'No activity in range'
           : activeTab === 'products'
             ? 'No item sales in this period'
-            : activeTab === 'trend'
-              ? 'No day-wise data'
-              : 'No bills in selected period';
+            : activeTab === 'groups'
+              ? `No ${GROUP_DIM_LABEL[groupDim].toLowerCase()} sales in this period`
+              : activeTab === 'collection'
+                ? 'No collections in this period'
+                : activeTab === 'discounts'
+                  ? 'No discounted bills in this period'
+                  : activeTab === 'trend'
+                ? 'No day-wise data'
+                : 'No bills in selected period';
 
   return (
     <PageShell fillViewport className="flex min-h-0 flex-col gap-2">
@@ -2367,6 +3180,26 @@ export default function Analytics() {
                   onCustomStartChange={period.setCustomStart}
                   onCustomEndChange={period.setCustomEnd}
                 />
+                {activeTab === 'groups' && (
+                  <ReportFilterField label="Group by">
+                    <Select
+                      value={groupDim}
+                      onValueChange={(v) => {
+                        setGroupDim(v as GroupDim);
+                        setDrillGroup(null);
+                      }}
+                    >
+                      <SelectTrigger className={reportFilterInputClass}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className={reportFilterSelectContentClass}>
+                        <SelectItem value="customer">Customer</SelectItem>
+                        <SelectItem value="company">Company</SelectItem>
+                        <SelectItem value="category">Category</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </ReportFilterField>
+                )}
                 {showPaymentFilter && (
                   <ReportMultiFilter
                     label="Payment"
@@ -2410,7 +3243,9 @@ export default function Analytics() {
                         placeholder={
                           activeTab === 'products'
                             ? 'Item name…'
-                            : activeTab === 'returns'
+                            : activeTab === 'groups'
+                              ? `${GROUP_DIM_LABEL[groupDim]} name…`
+                              : activeTab === 'returns'
                                 ? 'Return # or customer…'
                                 : 'Invoice # or customer…'
                         }
@@ -2437,13 +3272,98 @@ export default function Analytics() {
                     </Link>
                   </p>
                 )}
+                {(activeTab === 'trend' ||
+                  activeTab === 'groups' ||
+                  activeTab === 'bills' ||
+                  activeTab === 'salesmanDetail' ||
+                  activeTab === 'userDetail' ||
+                  activeTab === 'discounts') && (
+                  <p className="border-t border-border/50 pt-2.5 text-xs leading-snug text-muted-foreground">
+                    Click a preview row to open the next report.
+                  </p>
+                )}
+                {(drillDay || drillInvoice || drillGroup) && (
+                  <p className="border-t border-border/50 pt-2.5 text-xs leading-snug text-muted-foreground">
+                    Back goes to the previous report. Period / X clears the drill.
+                  </p>
+                )}
               </ReportStudioFilterSection>
             </ReportStudioAsideScroll>
           </aside>
 
           <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-neutral-200/70 dark:bg-neutral-950/50">
             <div className="grid h-9 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 border-b border-border/70 bg-card px-2">
-              <div className="min-w-0" />
+              <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+                {(drillDay || drillInvoice || drillGroup) && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 shrink-0 gap-0.5 px-1.5 text-xs"
+                      onClick={popDrill}
+                      title="Back one step"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Back
+                    </Button>
+                    <button
+                      type="button"
+                      className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                      onClick={exitDrill}
+                    >
+                      Period
+                    </button>
+                    {drillDay ? (
+                      <>
+                        <span className="shrink-0 text-xs text-muted-foreground">›</span>
+                        <button
+                          type="button"
+                          className="truncate text-xs text-foreground underline-offset-2 hover:underline"
+                          onClick={() => {
+                            setDrillInvoice(null);
+                            setDrillGroup(null);
+                            if (activeTab === 'detail' || activeTab === 'invoice') setTab('bills');
+                          }}
+                        >
+                          {formatReportDate(drillDay)}
+                        </button>
+                      </>
+                    ) : null}
+                    {drillGroup ? (
+                      <>
+                        <span className="shrink-0 text-xs text-muted-foreground">›</span>
+                        <button
+                          type="button"
+                          className="truncate text-xs text-foreground underline-offset-2 hover:underline"
+                          onClick={() => {
+                            setDrillInvoice(null);
+                            if (activeTab === 'detail' || activeTab === 'invoice') setTab('bills');
+                          }}
+                        >
+                          {drillGroup}
+                        </button>
+                      </>
+                    ) : null}
+                    {drillInvoice ? (
+                      <>
+                        <span className="shrink-0 text-xs text-muted-foreground">›</span>
+                        <span className="truncate text-xs text-foreground">{drillInvoice}</span>
+                      </>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 w-7 shrink-0 px-0"
+                      onClick={exitDrill}
+                      title="Clear drill-down"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </>
+                )}
+              </div>
               <ReportPreviewPageNav
                 currentPage={previewPages.currentPage}
                 totalPages={previewPages.totalPages}
@@ -2638,6 +3558,16 @@ export default function Analytics() {
                   orientation={pageOrientation}
                   scale={previewZoom}
                   onPageInfo={setPreviewPages}
+                  onTableRowClick={
+                    activeTab === 'trend' ||
+                    activeTab === 'groups' ||
+                    activeTab === 'bills' ||
+                    activeTab === 'salesmanDetail' ||
+                    activeTab === 'userDetail' ||
+                    activeTab === 'discounts'
+                      ? handlePreviewRowClick
+                      : undefined
+                  }
                   className="h-full min-h-0 rounded-sm bg-transparent"
                 />
               ) : (

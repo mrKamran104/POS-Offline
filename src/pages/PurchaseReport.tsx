@@ -132,6 +132,7 @@ type PurchaseLineColKey =
   | 'subtotal'
   | 'discPct'
   | 'discAmt'
+  | 'tax'
   | 'total'
   | 'returnAmount';
 const PURCHASE_LINE_COL_DEFS: { key: PurchaseLineColKey; label: string; locked?: boolean }[] = [
@@ -142,6 +143,7 @@ const PURCHASE_LINE_COL_DEFS: { key: PurchaseLineColKey; label: string; locked?:
   { key: 'subtotal', label: 'Subtotal' },
   { key: 'discPct', label: 'Disc%' },
   { key: 'discAmt', label: 'DiscAmnt' },
+  { key: 'tax', label: 'Tax' },
   { key: 'total', label: 'Total', locked: true },
   { key: 'returnAmount', label: 'Returns' },
 ];
@@ -153,6 +155,7 @@ const DEFAULT_PURCHASE_LINE_COLS: PurchaseLineColKey[] = [
   'subtotal',
   'discPct',
   'discAmt',
+  'tax',
   'total',
   'returnAmount',
 ];
@@ -367,6 +370,7 @@ function mapPurchaseDetailLines(
   let allocated = 0;
   let subtotalSum = 0;
   let discSum = 0;
+  let taxSum = 0;
   let netSum = 0;
   const rows = list.map((it, i) => {
     const gross = Math.round((grosses[i] || 0) * 100) / 100;
@@ -380,8 +384,10 @@ function mapPurchaseDetailLines(
     }
     const pct = gross > 0.001 && amt > 0.001 ? Math.round((amt / gross) * 10000) / 100 : 0;
     const net = Math.max(0, Math.round((gross - amt) * 100) / 100);
+    const tax = Math.max(0, Number(it.tax) || 0);
     subtotalSum += gross;
     discSum += amt;
+    taxSum += tax;
     netSum += net;
     return {
       productName: it.productName || '—',
@@ -390,6 +396,7 @@ function mapPurchaseDetailLines(
       subtotal: formatAmount(gross),
       discPct: pct > 0.001 ? String(pct) : '—',
       discAmt: amt > 0.001 ? formatAmount(amt) : '—',
+      tax: tax > 0.001 ? formatAmount(tax) : '—',
       total: formatAmount(net),
       returnAmount: '',
     };
@@ -404,6 +411,7 @@ function mapPurchaseDetailLines(
       subtotal: formatAmount(subtotalSum),
       discPct: '',
       discAmt: formatAmount(discSum),
+      tax: formatAmount(taxSum),
       total: formatAmount(netSum),
       returnAmount: billReturnAmount > 0.001 ? formatAmount(billReturnAmount) : '',
     },
@@ -842,6 +850,7 @@ export default function PurchaseReport() {
         { key: 'subtotal', label: 'Subtotal', align: 'right', hug: true },
         { key: 'discPct', label: 'Disc%', align: 'right', hug: true },
         { key: 'discAmt', label: 'DiscAmnt', align: 'right', hug: true },
+        { key: 'tax', label: 'Tax', align: 'right', hug: true },
         { key: 'total', label: 'Total', align: 'right', hug: true },
         { key: 'returnAmount', label: 'Returns', align: 'right', hug: true },
       ];
@@ -1184,6 +1193,7 @@ export default function PurchaseReport() {
         { key: 'subtotal' as const, label: 'Subtotal', align: 'right' as const, hug: true },
         { key: 'discPct' as const, label: 'Disc%', align: 'right' as const, hug: true },
         { key: 'discAmt' as const, label: 'DiscAmnt', align: 'right' as const, hug: true },
+        { key: 'tax' as const, label: 'Tax', align: 'right' as const, hug: true },
         { key: 'total' as const, label: 'Total', align: 'right' as const, hug: true },
       ],
       new Set(visiblePurchaseLineCols)

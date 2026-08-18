@@ -23,6 +23,7 @@ import {
   FilePenLine,
   ScrollText,
   CircleDollarSign,
+  Clock,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -94,6 +95,7 @@ const NAV_GROUPS: NavGroup[] = [
       { name: 'Purchase Report', href: '/purchase-report', icon: ClipboardList, page: 'purchaseReport' },
       { name: 'Profit & Loss', href: '/profit-loss', icon: CircleDollarSign, page: 'profitLoss' },
       { name: 'Item Profit', href: '/item-profit', icon: TrendingUp, page: 'itemProfit' },
+      { name: 'Customer Aging', href: '/customers?view=aging', icon: Clock, page: 'agingReport' },
       { name: 'Audit Log', href: '/audit-log', icon: ScrollText, page: 'auditReport' },
     ],
   },
@@ -108,6 +110,23 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
 ];
+
+function navHrefActive(pathname: string, search: string, href: string): boolean {
+  const qIndex = href.indexOf('?');
+  const path = qIndex >= 0 ? href.slice(0, qIndex) : href;
+  const query = qIndex >= 0 ? href.slice(qIndex + 1) : '';
+  if (pathname !== path) return false;
+  const have = new URLSearchParams(search);
+  if (!query) {
+    if (path === '/customers') return have.get('view') !== 'aging';
+    return true;
+  }
+  const want = new URLSearchParams(query);
+  for (const [k, v] of want.entries()) {
+    if (have.get(k) !== v) return false;
+  }
+  return true;
+}
 
 function navClass(active: boolean, collapsed: boolean) {
   return cn(
@@ -162,6 +181,7 @@ function MenuDotToggle({
 type NavContentProps = {
   groups: NavGroup[];
   pathname: string;
+  search: string;
   collapsed?: boolean;
   onNavigate?: () => void;
   user: { fullName?: string | null; email?: string | null } | null;
@@ -176,6 +196,7 @@ type NavContentProps = {
 function NavContent({
   groups,
   pathname,
+  search,
   collapsed = false,
   onNavigate,
   user,
@@ -224,7 +245,7 @@ function NavContent({
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const isActive =
-                  pathname === item.href ||
+                  navHrefActive(pathname, search, item.href) ||
                   (item.page === 'settings' &&
                     (pathname === '/settings' || pathname === '/templates')) ||
                   (item.page === 'suppliers' &&
@@ -480,6 +501,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
           if (item.page === 'analytics') {
             return canAccessPage('analytics') || canAccessPage('salePurchaseReport');
           }
+          if (item.page === 'agingReport') {
+            return enableCustomers && canAccessPage('agingReport');
+          }
           if (item.page === 'customers') {
             return (
               canAccessPage('customers') ||
@@ -512,6 +536,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const navProps = {
     groups,
     pathname: location.pathname,
+    search: location.search,
     user,
     role,
     isAdmin,

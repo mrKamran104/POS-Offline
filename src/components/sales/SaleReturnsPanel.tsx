@@ -128,7 +128,7 @@ export function SaleReturnsPanel({
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [returnedQty, setReturnedQty] = useState<Record<string, number>>({});
   const [invoiceReturnDiscount, setInvoiceReturnDiscount] = useState(0);
-  /** Per invoice-line return qty (Abuzar-style: edit on the bill grid). */
+  /** Per invoice-line return qty (edit on the bill grid). */
   const [returnQtyByLine, setReturnQtyByLine] = useState<Record<string, number>>({});
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);

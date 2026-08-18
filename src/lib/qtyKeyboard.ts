@@ -1,5 +1,5 @@
 /**
- * Keyboard +/- for quantity (and similar numeric) fields — Abuzar-style bump.
+ * Keyboard +/- for quantity (and similar numeric) fields.
  * Used on POS, Purchases, Returns, Quotations, etc.
  */
 

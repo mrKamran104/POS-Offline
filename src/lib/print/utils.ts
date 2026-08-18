@@ -15,16 +15,11 @@ export function multilineHtml(text: string | null | undefined): string {
   return escapeHtml(text).replace(/\n/g, '<br>');
 }
 
-export function formatMoney(amount: number, symbol: string): string {
-  const formatted = Math.abs(amount).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  const prefix = amount < 0 ? '-' : '';
-  return `${prefix}${symbol} ${formatted}`;
+export function formatMoney(amount: number, _symbol?: string): string {
+  return formatPlainAmount(amount);
 }
 
-/** Amount only — no currency symbol (thermal receipts). */
+/** Amount only — no currency prefix. */
 export function formatPlainAmount(amount: number): string {
   const formatted = Math.abs(amount).toLocaleString('en-US', {
     minimumFractionDigits: 2,

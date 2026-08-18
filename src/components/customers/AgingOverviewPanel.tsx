@@ -130,7 +130,7 @@ export const AgingOverviewPanel = forwardRef<AgingOverviewHandle, AgingOverviewP
           ...reportShopChrome(settings, shopType, logoUrl),
           filters: reportAppliedFiltersLine([
             { label: 'Search', on: search },
-            { label: 'Bucket', on: bucketFilter !== 'all' },
+            { label: 'Bucket', on: bucketFilter !== 'all' ? bucketFilter : '' },
             { label: 'Min balance', on: minBalance },
           ]),
           kpis: [

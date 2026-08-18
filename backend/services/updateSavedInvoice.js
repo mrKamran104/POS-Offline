@@ -1,5 +1,5 @@
 /**
- * Modify a saved invoice (Abuzar-style printed bill edit).
+ * Modify a saved invoice (printed bill edit).
  * Restores old stock, applies new lines, keeps invoice # and created_at.
  */
 import {

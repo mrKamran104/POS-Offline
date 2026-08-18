@@ -424,6 +424,8 @@ export function registerReportSalesRoutes(app, {
         profit: 0,
         transactions: 0,
         returns: 0,
+        discount: 0,
+        tax: 0,
       });
       const trendMap = {};
       for (const inv of invoices) {
@@ -434,6 +436,8 @@ export function registerReportSalesRoutes(app, {
         trendMap[key].gross += total;
         trendMap[key].revenue += total;
         trendMap[key].profit += showProfit ? Number(inv.profit) || 0 : 0;
+        trendMap[key].discount += Number(inv.discount) || 0;
+        trendMap[key].tax += Number(inv.tax) || 0;
         trendMap[key].transactions += 1;
       }
       for (const ret of returns) {
@@ -477,12 +481,16 @@ export function registerReportSalesRoutes(app, {
               pack: 0,
               unit: product?.unit || '',
               revenue: 0,
+              discount: 0,
+              tax: 0,
             };
           }
           productSales[id].quantity += Number(item.quantity) || 0;
           productSales[id].quantityTablets += tablets;
           if (pack) productSales[id].pack = pack;
           productSales[id].revenue += invoiceLineNetRevenue(item, inv);
+          productSales[id].discount += Number(item.discount) || 0;
+          productSales[id].tax += Number(item.tax) || 0;
         }
       }
       for (const ret of returns) {
@@ -498,6 +506,8 @@ export function registerReportSalesRoutes(app, {
             item,
             inv || { subtotal: 0, discount: 0 }
           );
+          productSales[id].discount -= Number(item.discount) || 0;
+          productSales[id].tax -= Number(item.tax) || 0;
         }
       }
       const topProducts = Object.values(productSales)
@@ -529,18 +539,24 @@ export function registerReportSalesRoutes(app, {
           easypaisaAmount: Number(inv.easypaisa_amount) || 0,
           notes: inv.notes || undefined,
           itemCount: items.length,
-          items: items.map((it) => ({
-            productId: it.productId,
-            productName: it.productName,
-            lineId: it.lineId,
-            quantity: it.quantity,
-            saleUnit: it.saleUnit,
-            unitsPerPack: it.unitsPerPack,
-            sellingPrice: Number(it.sellingPrice) || 0,
-            discount: Number(it.discount) || 0,
-            discountPercent: Number(it.discountPercent) || 0,
-            total: it.total,
-          })),
+          items: items.map((it) => {
+            const product = analyticsProductById[it.productId];
+            return {
+              productId: it.productId,
+              productName: it.productName,
+              lineId: it.lineId,
+              quantity: it.quantity,
+              saleUnit: it.saleUnit,
+              unitsPerPack: it.unitsPerPack,
+              company: product?.company || '',
+              category: product?.category || '',
+              sellingPrice: Number(it.sellingPrice) || 0,
+              discount: Number(it.discount) || 0,
+              discountPercent: Number(it.discountPercent) || 0,
+              tax: Number(it.tax) || 0,
+              total: it.total,
+            };
+          }),
         };
       });
 

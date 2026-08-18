@@ -112,21 +112,31 @@ function joinReportFilterLine(
   return bits.length ? bits.join(' · ') : undefined;
 }
 
-/** Applied filter names only — "Payment, Customer, User" (print adds "Filters:"). */
+/** Applied filters — "Payment Cash, Customer Ahmed" (print adds "Filters:"). */
 export function reportAppliedFiltersLine(
   filters: Array<{ label: string; on?: boolean | string | string[] | null }>
 ): string | undefined {
-  const names = filters
-    .filter((f) => {
+  const parts = filters
+    .map((f) => {
+      const label = f.label.trim();
+      if (!label) return null;
       const on = f.on;
-      if (Array.isArray(on)) return on.length > 0;
-      if (typeof on === 'string') return on.trim().length > 0;
-      return Boolean(on);
+      if (Array.isArray(on)) {
+        const vals = on.map((v) => String(v).trim()).filter(Boolean);
+        if (!vals.length) return null;
+        return `${label} ${vals.join(' · ')}`;
+      }
+      if (typeof on === 'string') {
+        const s = on.trim();
+        if (!s) return null;
+        return `${label} ${s}`;
+      }
+      if (!on) return null;
+      return label;
     })
-    .map((f) => f.label.trim())
     .filter(Boolean);
-  if (!names.length) return undefined;
-  return names.join(', ');
+  if (!parts.length) return undefined;
+  return parts.join(', ');
 }
 
 /** Bill/return heading: bold id + plain meta (customer · payment · date). */

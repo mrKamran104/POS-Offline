@@ -224,6 +224,11 @@ function AppRoutes() {
           <AppPage><ProfitLoss /></AppPage>
         </ProtectedRoute>
       } />
+      <Route path="/tax-register" element={
+        <ProtectedRoute page="profitLoss">
+          <Navigate to="/profit-loss?view=tax" replace />
+        </ProtectedRoute>
+      } />
       <Route path="/audit-log" element={
         <ProtectedRoute page="auditReport">
           <AppPage><AuditReport /></AppPage>
