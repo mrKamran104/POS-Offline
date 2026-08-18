@@ -96,6 +96,7 @@ type FormState = {
   batchNo: string;
   expiryDate: string;
   description: string;
+  taxRatePercent: string;
 };
 
 const EMPTY_FORM: FormState = {
@@ -119,6 +120,7 @@ const EMPTY_FORM: FormState = {
   batchNo: '',
   expiryDate: '',
   description: '',
+  taxRatePercent: '',
 };
 
 /** Products page — Pack / Loose stock labels for pack-capable items. */
@@ -179,6 +181,10 @@ function productToForm(p: Product, defaultReorder: number): FormState {
     batchNo: p.batchNo || '',
     expiryDate: toDateInputValue(p.expiryDate),
     description: p.description || '',
+    taxRatePercent:
+      p.taxRatePercent == null || !Number.isFinite(Number(p.taxRatePercent))
+        ? ''
+        : String(p.taxRatePercent),
   };
 }
 
@@ -230,7 +236,7 @@ function Field({
 export default function Products() {
   const { mergeProducts, removeProduct } = usePOS();
   const { can, canViewCostPrice, canViewProfit, canAccessPage } = usePermissions();
-  const { formatAmount, defaultReorderLevel, isProductLowStock: isLowStockItem, showBatchExpiry, shopType, todayKey } =
+  const { formatAmount, defaultReorderLevel, isProductLowStock: isLowStockItem, showBatchExpiry, shopType, todayKey, taxEnabled } =
     useShopLocale();
   const isPharmacy = shopType === 'pharmacy';
   const { toast } = useToast();
@@ -620,6 +626,7 @@ export default function Products() {
       category: form.category.trim(),
       location: form.location.trim(),
       description: form.description.trim(),
+      taxRatePercent: form.taxRatePercent.trim() === '' ? null : Number(form.taxRatePercent),
     };
 
     if (batchStockLocked) {
@@ -1086,6 +1093,23 @@ export default function Products() {
                 className="h-9"
               />
             </Field>
+            {taxEnabled && (
+              <Field
+                label="Sale tax %"
+                tip="Blank = shop default. 0 = exempt. Used only when Tax on sale bills is ON."
+              >
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  value={form.taxRatePercent}
+                  onChange={(e) => setField('taxRatePercent', e.target.value)}
+                  placeholder="Shop default"
+                  className="h-9 tabular-nums"
+                />
+              </Field>
+            )}
             {!isPharmacy && (
               <Field label="Wholesale">
                 <Input

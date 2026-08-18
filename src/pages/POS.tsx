@@ -6,7 +6,7 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { printThermalReceipt } from '@/lib/print';
-import { computeBillTax } from '@/lib/tax';
+import { computeSaleBillTax, saleTaxCaption } from '@/lib/tax';
 import { discountLabel, discountPercentOfSubtotal, discountDefaultFieldValue, resolveLineDiscount, sumLineDiscounts } from '@/lib/discount';
 import { checkPosExpirySaleForDate, findBlockedCartLines, isExpiredProduct, posExpiryBlockMessage, posExpiryBlockTitle } from '@/lib/expiry';
 import { mergePrintTemplate } from '@/lib/print/types';
@@ -754,6 +754,9 @@ export default function POS() {
               batchFefoBypass: batchFefoBypass || undefined,
               saleUnit,
               unitsPerPack: pack && pack > 1 ? pack : undefined,
+              ...(product.taxRatePercent != null && Number.isFinite(Number(product.taxRatePercent))
+                ? { taxRatePercent: Number(product.taxRatePercent) }
+                : {}),
             },
             discountMode
           ),
@@ -1284,19 +1287,30 @@ export default function POS() {
     [cartLineKeys, cartEditFields, focusSearchHome]
   );
   const taxTpl = mergePrintTemplate(settings?.templateConfig);
-  const billTax = computeBillTax({
-    subtotal,
+  const billTax = computeSaleBillTax({
+    lines: cart.map((item) => ({
+      total: item.total,
+      discount: item.discount,
+      taxRatePercent: item.taxRatePercent,
+    })),
     discount: discountValue,
     taxEnabled: taxTpl.taxEnabled,
     taxRatePercent: taxTpl.taxRatePercent,
+    taxInclusive: taxTpl.taxInclusive,
   });
   const taxAmount = billTax.tax;
   const total = billTax.total;
   const totalCost = cart.reduce((sum, item) => sum + item.costPrice * item.quantity, 0);
-  const profit = billTax.taxable - totalCost;
-  const profitPct = billTax.taxable > 0 ? (profit / billTax.taxable) * 100 : 0;
+  const profit = billTax.netExTax - totalCost;
+  const profitPct = billTax.netExTax > 0 ? (profit / billTax.netExTax) * 100 : 0;
   const totalQty = cart.reduce((sum, item) => sum + item.quantity, 0);
   const taxLabel = taxTpl.taxLabel || 'VAT';
+  const taxCaption = saleTaxCaption(taxLabel, {
+    shopRate: taxTpl.taxRatePercent,
+    inclusive: billTax.inclusive,
+    mixedRates: billTax.mixedRates,
+    items: cart,
+  });
 
   const openMarginPeek = () => {
     if (!canViewProfit) {
@@ -1741,6 +1755,7 @@ export default function POS() {
           unitsPerPack: item.unitsPerPack,
           lineId: item.lineId || newCartLineId(),
           rateLocked: true,
+          ...(item.taxRatePercent != null ? { taxRatePercent: item.taxRatePercent } : {}),
         }));
         setCart(hydrateLineDiscounts(lines, raw.discount || 0, discountMode, canApplyDiscount));
         if (quoteSellMode) {
@@ -1852,6 +1867,7 @@ export default function POS() {
           batchId: item.batchId,
           lineId: item.lineId || newCartLineId(),
           rateLocked: true,
+          ...(item.taxRatePercent != null ? { taxRatePercent: item.taxRatePercent } : {}),
         }));
         setCart(hydrateLineDiscounts(lines, raw.discount || 0, discountMode, canApplyDiscount));
         setEditingInvoiceId(raw.id);
@@ -3058,7 +3074,7 @@ export default function POS() {
               {taxAmount > 0 && (
                 <div className="rounded border bg-background px-2 py-1.5">
                   <p className="text-[10px] uppercase text-muted-foreground">
-                    {taxLabel} ({taxTpl.taxRatePercent}%)
+                    {taxCaption}
                   </p>
                   <p className="text-sm font-semibold tabular-nums">{formatMoney(taxAmount)}</p>
                 </div>
@@ -3257,7 +3273,7 @@ export default function POS() {
             {taxAmount > 0 && (
               <div className="flex justify-between gap-4">
                 <span className="text-muted-foreground">
-                  {taxLabel} ({taxTpl.taxRatePercent}%)
+                  {taxCaption}
                 </span>
                 <span className="font-semibold tabular-nums">{formatMoney(taxAmount)}</span>
               </div>

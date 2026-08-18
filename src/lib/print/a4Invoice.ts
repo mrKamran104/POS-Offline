@@ -6,7 +6,7 @@ import { mergePrintTemplate } from './types';
 import { A4_BASE_CSS } from './styles';
 import { escapeHtml, formatPlainAmount, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 import { buildA4InvoiceTableRows } from './invoiceBatchPrint';
-import { discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
+import { saleTaxCaption } from '@/lib/tax';
 import { productLineLabel } from '@/lib/shopType';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
 export const A4_INVOICE_CSS = `
@@ -269,9 +269,13 @@ export function renderA4InvoiceHtml(
           }
           ${
             taxAmt > 0
-              ? `<div class="totals-row"><span>${escapeHtml(taxLabel)}${
-                  tpl.taxRatePercent > 0 ? ` (${tpl.taxRatePercent}%)` : ''
-                }</span><span>${formatPlainAmount(taxAmt)}</span></div>`
+              ? `<div class="totals-row"><span>${escapeHtml(
+                  saleTaxCaption(taxLabel, {
+                    shopRate: tpl.taxRatePercent,
+                    inclusive: tpl.taxInclusive,
+                    items: invoice.items,
+                  })
+                )}</span><span>${formatPlainAmount(taxAmt)}</span></div>`
               : ''
           }
           <div class="totals-row grand"><span>Total</span><span>${formatPlainAmount(invoice.total)}</span></div>

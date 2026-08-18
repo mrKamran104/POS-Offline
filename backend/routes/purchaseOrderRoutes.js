@@ -4,7 +4,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { canPerformAction } from '../permissions.js';
 import { linePurchaseAmount } from '../services/supplierPayables.js';
-import { lineExclusiveTax } from '../reportHelpers.js';
+import { lineTaxSplit } from '../reportHelpers.js';
 import { resolveUnitsPerPack } from '../looseStock.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
 import {
@@ -85,17 +85,18 @@ export function registerPurchaseOrderRoutes(app, {
         throw Object.assign(new Error(`${product.name}: ordered qty must be > 0`), { statusCode: 400 });
       }
       const tradePrice = Math.max(0, Number(item.tradePrice) || 0);
-      const lineTotal = linePurchaseAmount(
+      const entered = linePurchaseAmount(
         { receivedQty: ordered, looseQty: 0, tradePrice },
         pack
       );
       const taxRatePercent = Math.max(0, Math.min(100, Number(item.taxRatePercent) || 0));
-      const lineTax =
-        taxRatePercent > 0
-          ? lineExclusiveTax(lineTotal, taxRatePercent)
-          : lineExclusiveTax(lineTotal, 0, item.tax);
-      subtotal += lineTotal;
-      taxAmt += lineTax;
+      const inclusive = Boolean(item.taxInclusive) && taxRatePercent > 0;
+      const split = lineTaxSplit(entered, taxRatePercent, {
+        inclusive,
+        explicitTax: taxRatePercent > 0 ? null : item.tax,
+      });
+      subtotal += split.net;
+      taxAmt += split.tax;
       normalized.push({
         productId: product.id,
         productName: item.productName || product.name,
@@ -103,9 +104,10 @@ export function registerPurchaseOrderRoutes(app, {
         quantity: ordered,
         receivedQty: 0,
         tradePrice,
-        total: lineTotal,
+        total: split.net,
         taxRatePercent: taxRatePercent > 0 ? taxRatePercent : undefined,
-        tax: lineTax,
+        tax: split.tax,
+        taxInclusive: inclusive || undefined,
         unitsPerPack: pack > 1 ? pack : undefined,
       });
     }
@@ -396,6 +398,7 @@ export function registerPurchaseOrderRoutes(app, {
               receivedQty: rem,
               tradePrice: Number(it.tradePrice) || 0,
               taxRatePercent: it.taxRatePercent,
+              taxInclusive: it.taxInclusive,
               unitsPerPack: it.unitsPerPack,
               total: 0,
             };

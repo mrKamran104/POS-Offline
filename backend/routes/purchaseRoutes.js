@@ -5,7 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { createCommercialRepository } from '../repositories/commercialRepository.js';
 import { canPerformAction } from '../permissions.js';
 import { purchasePayStatus, linePurchaseAmount, normalizePurchasePayMethod } from '../services/supplierPayables.js';
-import { lineExclusiveTax } from '../reportHelpers.js';
+import { lineTaxSplit, exTaxUnitPrice } from '../reportHelpers.js';
 import { purchaseAuditMeta, linesAuditMeta } from '../auditMeta.js';
 import { isMissingExpiry } from '../expiry.js';
 import { resolveUnitsPerPack, productTabletsAvailable } from '../looseStock.js';
@@ -244,18 +244,18 @@ export function registerPurchaseRoutes(app, {
           throw new Error(`Expiry date required for ${product.name}`);
         }
 
-        const lineTotal = linePurchaseAmount(
+        const entered = linePurchaseAmount(
           { receivedQty: received, looseQty, tradePrice },
           pack
         );
         const taxRatePercent = Math.max(0, Math.min(100, Number(item.taxRatePercent) || 0));
-        // Prefer rate when set (recompute); else accept explicit line tax from supplier bill.
-        const lineTax =
-          taxRatePercent > 0
-            ? lineExclusiveTax(lineTotal, taxRatePercent)
-            : lineExclusiveTax(lineTotal, 0, item.tax);
-        subtotal += lineTotal;
-        taxAmt += lineTax;
+        const inclusive = Boolean(item.taxInclusive) && taxRatePercent > 0;
+        const split = lineTaxSplit(entered, taxRatePercent, {
+          inclusive,
+          explicitTax: taxRatePercent > 0 ? null : item.tax,
+        });
+        subtotal += split.net;
+        taxAmt += split.tax;
         normalizedItems.push({
           ...item,
           productId: product.id,
@@ -265,9 +265,10 @@ export function registerPurchaseRoutes(app, {
           receivedQty: received,
           looseQty,
           tradePrice,
-          total: lineTotal,
+          total: split.net,
           taxRatePercent: taxRatePercent > 0 ? taxRatePercent : undefined,
-          tax: lineTax,
+          tax: split.tax,
+          taxInclusive: inclusive || undefined,
           batchNo: batchNo || '',
           expiryDate: expiryDate || null,
           updateTradePrice: !!item.updateTradePrice,
@@ -325,7 +326,9 @@ export function registerPurchaseRoutes(app, {
             item.updateTradePrice &&
             !Number.isNaN(tradePrice) &&
             (req.user.role === 'admin' || canPerformAction(req.perms, 'view.costPrice'));
-          const nextCost = canUpdateTp ? tradePrice : product.cost_price;
+          const nextCost = canUpdateTp
+            ? exTaxUnitPrice(tradePrice, item.taxRatePercent, item.taxInclusive)
+            : product.cost_price;
           const batchNo = item.batchNo || '';
           const expiryDate = item.expiryDate || null;
           const pack = resolveUnitsPerPack(product) || 0;
@@ -342,7 +345,7 @@ export function registerPurchaseRoutes(app, {
             if (canUpdateTp) {
               await tx.products.update({
                 where: { id: item.productId },
-                data: { cost_price: tradePrice, updated_at: nowSqlText() },
+                data: { cost_price: nextCost, updated_at: nowSqlText() },
               });
             }
             storedItems.push({ ...item, batchId, looseQty });

@@ -236,6 +236,15 @@ async function migrationV7(prisma) {
   console.log('Migration v7: purchases.created_by');
 }
 
+/** Optional per-item sale tax % (null = shop default when sale tax is on). */
+async function migrationV8(prisma) {
+  await executeRaw(
+    prisma,
+    'ALTER TABLE products ADD COLUMN IF NOT EXISTS tax_rate_percent DOUBLE PRECISION'
+  );
+  console.log('Migration v8: products.tax_rate_percent');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -244,6 +253,7 @@ const MIGRATIONS = {
   5: migrationV5,
   6: migrationV6,
   7: migrationV7,
+  8: migrationV8,
 };
 
 export async function runPostgresqlMigrations(prisma) {

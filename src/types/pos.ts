@@ -32,6 +32,8 @@ export interface Product {
   batchNo?: string;
   /** ISO date YYYY-MM-DD, optional */
   expiryDate?: string | null;
+  /** Sale tax % when shop tax is on. null = shop default. 0 = exempt. */
+  taxRatePercent?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -89,6 +91,8 @@ export interface PurchaseItem {
   taxRatePercent?: number;
   /** Exclusive tax amount for this line */
   tax?: number;
+  /** True when trade price already includes this line's tax. */
+  taxInclusive?: boolean;
   batchNo?: string;
   expiryDate?: string | null;
   updateTradePrice?: boolean;
@@ -157,6 +161,7 @@ export interface PurchaseOrderItem {
   total: number;
   taxRatePercent?: number;
   tax?: number;
+  taxInclusive?: boolean;
   unitsPerPack?: number;
 }
 
@@ -202,6 +207,10 @@ export interface InvoiceItem {
   discount?: number;
   /** Discount % used to compute line discount (when set) */
   discountPercent?: number;
+  /** Sale tax % for this line when shop tax is on (0 = exempt). */
+  taxRatePercent?: number;
+  /** Exclusive or extracted tax amount for this line */
+  tax?: number;
   batchId?: string;
   batchAllocations?: BatchAllocation[];
   expiryOverride?: boolean;

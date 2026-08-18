@@ -215,6 +215,7 @@ export function PurchaseOrdersPanel({
         tradePrice: Number(it.tradePrice) || 0,
         total: Number(it.total) || 0,
         taxRatePercent: it.taxRatePercent,
+        taxInclusive: it.taxInclusive,
         unitsPerPack: it.unitsPerPack,
       }))
     );
@@ -372,6 +373,7 @@ export function PurchaseOrdersPanel({
           quantity: l.quantity,
           tradePrice: l.tradePrice,
           taxRatePercent: l.taxRatePercent,
+          taxInclusive: l.taxInclusive,
         })),
         notes: notes.trim() || undefined,
         expectedDate: expectedDate.trim() || undefined,

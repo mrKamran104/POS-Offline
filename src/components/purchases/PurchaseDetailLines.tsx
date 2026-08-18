@@ -21,12 +21,14 @@ export function purchaseLineQtyLabel(
 
 /** Preview / detail tax cell — `37.50 (5%)` or empty. */
 export function purchaseLineTaxLabel(
-  item: Pick<PurchaseItem, 'tax' | 'taxRatePercent'>,
+  item: Pick<PurchaseItem, 'tax' | 'taxRatePercent' | 'taxInclusive'>,
   formatAmount: (n: number) => string
 ): string {
   const tax = Number(item.tax) || 0;
   const pct = Number(item.taxRatePercent) || 0;
-  if (tax > 0 && pct > 0) return `${formatAmount(tax)} (${pct}%)`;
+  if (tax > 0 && pct > 0) {
+    return `${formatAmount(tax)} (${pct}%${item.taxInclusive ? ' incl.' : ''})`;
+  }
   if (tax > 0) return formatAmount(tax);
   if (pct > 0) return `${pct}%`;
   return '';

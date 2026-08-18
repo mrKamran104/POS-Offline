@@ -23,6 +23,10 @@ export function mapProduct(p) {
     description: p.description,
     batchNo: p.batch_no || '',
     expiryDate: p.expiry_date || null,
+    taxRatePercent:
+      p.tax_rate_percent == null || p.tax_rate_percent === ''
+        ? null
+        : Number(p.tax_rate_percent),
     createdAt: p.created_at,
     updatedAt: p.updated_at,
   };

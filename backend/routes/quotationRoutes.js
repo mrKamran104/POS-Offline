@@ -10,7 +10,7 @@ import { attemptManagerPin } from '../managerPin.js';
 import { quotationAuditMeta, invoiceAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
-import { shopTodayKey, shopRangeUtcSql } from '../utils/dateKey.js';
+import { applyShopSaleTax, productSaleTaxRate } from '../reportHelpers.js';
 
 export function registerQuotationRoutes(app, {
   attachUser,
@@ -88,33 +88,23 @@ export function registerQuotationRoutes(app, {
     };
   }
 
-  function shopTaxFromTaxable(taxable, tpl) {
-    const taxEnabled = Boolean(tpl?.taxEnabled);
-    const taxRatePercent = Number(tpl?.taxRatePercent) || 0;
-    if (!taxEnabled || !(taxRatePercent > 0)) return 0;
-    return Math.round(((taxable * Math.min(100, Math.max(0, taxRatePercent))) / 100) * 100) / 100;
-  }
-
-  async function assertQuotationTaxTotals({ sub, disc, clientTax, clientTotal }) {
+  async function assertQuotationTaxTotals({ items, sub, disc, clientTax, clientTotal }) {
     const tpl = await getTemplateConfig();
-    const taxable = Math.max(0, Math.round((sub - disc) * 100) / 100);
-    const serverTax = shopTaxFromTaxable(taxable, tpl);
-    const taxEnabled = Boolean(tpl.taxEnabled);
-    const taxAmt = taxEnabled ? serverTax : 0;
-    const expectedTotal = Math.round((taxable + taxAmt) * 100) / 100;
+    const taxResult = applyShopSaleTax(items || [], tpl, disc);
+    const taxAmt = taxResult.tax;
+    const expectedTotal = taxResult.total;
 
     if (clientTax !== undefined && clientTax !== null) {
       const sentTax = Math.max(0, Number(clientTax) || 0);
-      if (!taxEnabled && sentTax > 0.02) {
+      if (!tpl.taxEnabled && sentTax > 0.02) {
         throw Object.assign(new Error('Tax is disabled in Settings — send tax as 0'), {
           statusCode: 400,
         });
       }
-      if (taxEnabled && Math.abs(sentTax - serverTax) > 0.05) {
-        const rate = Number(tpl.taxRatePercent) || 0;
+      if (tpl.taxEnabled && Math.abs(sentTax - taxAmt) > 0.05) {
         throw Object.assign(
           new Error(
-            `Tax (${sentTax.toFixed(2)}) does not match shop rate ${rate}% (${serverTax.toFixed(2)})`
+            `Tax (${sentTax.toFixed(2)}) does not match line rates (${taxAmt.toFixed(2)})`
           ),
           { statusCode: 400 }
         );
@@ -130,7 +120,7 @@ export function registerQuotationRoutes(app, {
         );
       }
     }
-    return { taxable, taxAmt, tot: expectedTotal };
+    return { taxAmt, tot: expectedTotal, items: taxResult.items };
   }
 
   function assertQuotationCatalogPrice(product, raw, req) {
@@ -187,6 +177,12 @@ export function registerQuotationRoutes(app, {
           : Math.round(qty * sell * 100) / 100;
       const lineDisc = Math.max(0, Number(raw.discount) || 0);
       const lineDiscPct = Math.max(0, Number(raw.discountPercent) || 0);
+      const productRate = productSaleTaxRate(product);
+      const sentRate = raw.taxRatePercent;
+      const lineRate =
+        sentRate != null && Number.isFinite(Number(sentRate))
+          ? Number(sentRate)
+          : productRate;
       items.push({
         productId,
         productName: raw.productName || product.name,
@@ -199,6 +195,7 @@ export function registerQuotationRoutes(app, {
         ...(raw.lineId ? { lineId: String(raw.lineId) } : {}),
         ...(lineDisc > 0 ? { discount: Math.round(lineDisc * 100) / 100 } : {}),
         ...(lineDiscPct > 0 ? { discountPercent: Math.round(lineDiscPct * 100) / 100 } : {}),
+        ...(lineRate != null ? { taxRatePercent: lineRate } : {}),
       });
     }
     return items;
@@ -309,7 +306,8 @@ export function registerQuotationRoutes(app, {
       let taxAmt;
       let tot;
       try {
-        ({ taxAmt, tot } = await assertQuotationTaxTotals({
+        ({ taxAmt, tot, items } = await assertQuotationTaxTotals({
+          items,
           sub,
           disc,
           clientTax: tax,
@@ -425,7 +423,8 @@ export function registerQuotationRoutes(app, {
       let taxAmt;
       let tot;
       try {
-        ({ taxAmt, tot } = await assertQuotationTaxTotals({
+        ({ taxAmt, tot, items } = await assertQuotationTaxTotals({
+          items,
           sub,
           disc,
           clientTax: tax != null ? tax : existing.tax,
@@ -546,14 +545,10 @@ export function registerQuotationRoutes(app, {
       }
 
       const tpl = await getTemplateConfig();
-      const taxEnabled = Boolean(tpl.taxEnabled);
-      const taxRatePercent = Number(tpl.taxRatePercent) || 0;
-      const taxable = Math.max(0, Math.round((subtotal - discount) * 100) / 100);
-      const tax =
-        taxEnabled && taxRatePercent > 0
-          ? Math.round(((taxable * Math.min(100, Math.max(0, taxRatePercent))) / 100) * 100) / 100
-          : 0;
-      const total = Math.round((taxable + tax) * 100) / 100;
+      const taxResult = applyShopSaleTax(normalized, tpl, discount);
+      const tax = taxResult.tax;
+      const total = taxResult.total;
+      const billedItems = taxResult.items;
 
       const allowedMethods = [
         'cash',
@@ -636,7 +631,7 @@ export function registerQuotationRoutes(app, {
         return { ok: true };
       };
 
-      for (const item of normalized) {
+      for (const item of billedItems) {
         const product = await productsRepository.getById(item.productId);
         const check = await validateSaleItemExpiry(
           stockService,
@@ -667,7 +662,7 @@ export function registerQuotationRoutes(app, {
       const { invoice, invoiceNumber, id } = await stockService.transaction(async (ops) => {
         const sale = await createSaleWithStock(ops, {
           uuidv4,
-          items: normalized,
+          items: billedItems,
           customerId,
           customerName: existing.customer_name || 'Walk-in',
           subtotal,

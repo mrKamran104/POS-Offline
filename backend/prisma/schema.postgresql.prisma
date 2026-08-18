@@ -191,6 +191,8 @@ model products {
   units_per_pack    Int?                @default(0)
   loose_qty         Float?              @default(0)
   location          String?             @default("")
+  /** Sale tax % when shop tax is on. Null = shop default. 0 = exempt. */
+  tax_rate_percent  Float?
   product_batches   product_batches[]
   stock_adjustments stock_adjustments[]
 

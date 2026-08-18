@@ -88,6 +88,12 @@ export function sanitizeTemplateConfig(raw) {
   if (tpl.confirmCashierOnBill !== undefined) {
     tpl.confirmCashierOnBill = Boolean(tpl.confirmCashierOnBill);
   }
+  if (tpl.taxEnabled !== undefined) {
+    tpl.taxEnabled = Boolean(tpl.taxEnabled);
+  }
+  if (tpl.taxInclusive !== undefined) {
+    tpl.taxInclusive = Boolean(tpl.taxInclusive);
+  }
   if (tpl.discountMode !== undefined) {
     tpl.discountMode = tpl.discountMode === 'percent' ? 'percent' : 'amount';
   }

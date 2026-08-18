@@ -132,6 +132,7 @@ export function registerSettingsRoutes(app, {
     'enableSuppliers',
     'enablePurchases',
     'taxEnabled',
+    'taxInclusive',
     'taxRatePercent',
     'taxLabel',
     'expiryWarnDays',

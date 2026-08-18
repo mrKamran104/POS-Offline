@@ -126,6 +126,41 @@ describe('API purchases & suppliers', () => {
     expect(Number(line?.taxRatePercent)).toBe(1);
   });
 
+  it('extracts GST when line TP is tax-inclusive', async () => {
+    const res = await t
+      .request()
+      .post('/api/purchases')
+      .set(authHeaders(token))
+      .send({
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        items: [
+          {
+            productId: product.id,
+            productName: product.name,
+            quantity: 10,
+            receivedQty: 10,
+            tradePrice: 40,
+            total: 400,
+            taxRatePercent: 18,
+            taxInclusive: true,
+            batchNo: 'INC1',
+            expiryDate: '2031-06-30',
+          },
+        ],
+        discount: 0,
+        paidAmount: 400,
+        payMethod: 'cash',
+      });
+    expect(res.status).toBe(201);
+    expect(Number(res.body.tax)).toBe(61.02);
+    expect(Number(res.body.total)).toBe(400);
+    const line = (res.body.items || [])[0];
+    expect(Number(line?.tax)).toBe(61.02);
+    expect(Number(line?.total)).toBe(338.98);
+    expect(line?.taxInclusive).toBe(true);
+  });
+
   it('sums different per-line GST rates', async () => {
     const p2 = await createProduct(t.request(), token, {
       name: 'Herbal Item',

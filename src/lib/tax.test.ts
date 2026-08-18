@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeBillTax,
+  computeSaleBillTax,
+  exTaxUnitPrice,
   isTaxInvoice,
   lineExclusiveTax,
+  lineTaxSplit,
   proportionalLineDiscount,
   proportionalLineTax,
   proportionalReturnTax,
   prorateBillDiscount,
+  saleTaxCaption,
 } from '@/lib/tax';
 
 describe('tax — lineExclusiveTax', () => {
@@ -26,6 +30,20 @@ describe('tax — proportionalLineTax', () => {
   });
 });
 
+describe('tax — lineTaxSplit inclusive', () => {
+  it('extracts GST from a tax-inclusive amount', () => {
+    const s = lineTaxSplit(118, 18, { inclusive: true });
+    expect(s.net).toBe(100);
+    expect(s.tax).toBe(18);
+    expect(s.inclusive).toBe(true);
+  });
+
+  it('exTaxUnitPrice strips tax from inclusive TP', () => {
+    expect(exTaxUnitPrice(118, 18, true)).toBe(100);
+    expect(exTaxUnitPrice(118, 18, false)).toBe(118);
+  });
+});
+
 describe('tax — computeBillTax', () => {
   it('returns taxable = subtotal − discount when tax off', () => {
     expect(computeBillTax({ subtotal: 140, discount: 20, taxEnabled: false })).toEqual({
@@ -33,6 +51,9 @@ describe('tax — computeBillTax', () => {
       tax: 0,
       taxRatePercent: 0,
       total: 120,
+      netExTax: 120,
+      inclusive: false,
+      mixedRates: false,
     });
   });
 
@@ -46,7 +67,22 @@ describe('tax — computeBillTax', () => {
     expect(r.taxable).toBe(900);
     expect(r.tax).toBe(153);
     expect(r.total).toBe(1053);
+    expect(r.netExTax).toBe(900);
     expect(r.taxRatePercent).toBe(17);
+  });
+
+  it('extracts inclusive tax without adding to total', () => {
+    const r = computeBillTax({
+      subtotal: 1180,
+      discount: 0,
+      taxEnabled: true,
+      taxRatePercent: 18,
+      taxInclusive: true,
+    });
+    expect(r.tax).toBe(180);
+    expect(r.total).toBe(1180);
+    expect(r.netExTax).toBe(1000);
+    expect(r.inclusive).toBe(true);
   });
 
   it('never goes negative on over-discount', () => {
@@ -54,6 +90,51 @@ describe('tax — computeBillTax', () => {
     expect(r.taxable).toBe(0);
     expect(r.tax).toBe(0);
     expect(r.total).toBe(0);
+  });
+});
+
+describe('tax — computeSaleBillTax', () => {
+  it('sums mixed line rates after line discounts', () => {
+    const r = computeSaleBillTax({
+      taxEnabled: true,
+      taxRatePercent: 18,
+      lines: [
+        { total: 400, discount: 0, taxRatePercent: 1 },
+        { total: 100, discount: 0, taxRatePercent: 18 },
+      ],
+    });
+    expect(r.tax).toBe(22);
+    expect(r.total).toBe(522);
+    expect(r.mixedRates).toBe(true);
+    expect(r.lineTaxes).toEqual([4, 18]);
+  });
+
+  it('treats omitted line rate as shop default and 0 as exempt', () => {
+    const r = computeSaleBillTax({
+      taxEnabled: true,
+      taxRatePercent: 18,
+      lines: [{ total: 100 }, { total: 100, taxRatePercent: 0 }],
+    });
+    expect(r.tax).toBe(18);
+    expect(r.resolvedRates).toEqual([18, 0]);
+  });
+
+  it('is zero when sale tax is off even with product rates', () => {
+    const r = computeSaleBillTax({
+      taxEnabled: false,
+      taxRatePercent: 18,
+      lines: [{ total: 100, taxRatePercent: 18 }],
+    });
+    expect(r.tax).toBe(0);
+    expect(r.total).toBe(100);
+  });
+});
+
+describe('tax — saleTaxCaption', () => {
+  it('shows shop rate, mixed, and inclusive', () => {
+    expect(saleTaxCaption('GST', { shopRate: 18 })).toBe('GST (18%)');
+    expect(saleTaxCaption('GST', { mixedRates: true })).toBe('GST');
+    expect(saleTaxCaption('GST', { shopRate: 18, inclusive: true })).toBe('GST (18% incl.)');
   });
 });
 

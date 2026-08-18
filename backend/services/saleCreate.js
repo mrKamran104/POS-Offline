@@ -147,7 +147,12 @@ export async function createSaleWithStock(ops, {
     }
   }
 
-  const invForProfit = { subtotal: clientSubtotal, discount: discountNum };
+  const invForProfit = {
+    subtotal: clientSubtotal,
+    discount: discountNum,
+    tax: Number(tax) || 0,
+    total: Number(total) || 0,
+  };
   let serverProfit = 0;
   for (const line of storedItems) {
     const netRev = invoiceLineNetRevenue(line, invForProfit);

@@ -55,6 +55,7 @@ const AUDIT_FIELD_LABELS: Record<string, string> = {
   enableSuppliers: 'Suppliers',
   enablePurchases: 'Purchases',
   taxEnabled: 'Tax enabled',
+  taxInclusive: 'Prices include tax',
   taxRatePercent: 'Tax rate %',
   taxLabel: 'Tax label',
   expiryWarnDays: 'Expiry warn days',

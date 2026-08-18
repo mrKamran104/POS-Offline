@@ -37,15 +37,158 @@ export function proportionalLineDiscount(soldLine, returnQty) {
   return Math.round((qty / soldQty) * soldDisc * 100) / 100;
 }
 
+function round2(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+function clampRate(raw) {
+  return Math.max(0, Math.min(100, Number(raw) || 0));
+}
+
+/** Split a line amount into net + tax. Inclusive extracts GST from the typed amount. */
+export function lineTaxSplit(lineAmount, taxRatePercent, opts = {}) {
+  const gross = Math.max(0, Number(lineAmount) || 0);
+  const rate = clampRate(taxRatePercent);
+  if (rate > 0 && gross > 0) {
+    if (opts.inclusive) {
+      const tax = round2((gross * rate) / (100 + rate));
+      return { net: round2(gross - tax), tax, inclusive: true };
+    }
+    return { net: gross, tax: round2((gross * rate) / 100), inclusive: false };
+  }
+  if (opts.explicitTax != null && Number.isFinite(Number(opts.explicitTax))) {
+    return { net: gross, tax: Math.max(0, round2(opts.explicitTax)), inclusive: false };
+  }
+  return { net: gross, tax: 0, inclusive: false };
+}
+
 /** Exclusive tax on a purchase line from rate or explicit amount. */
 export function lineExclusiveTax(lineAmount, taxRatePercent, taxAmount) {
-  const gross = Math.max(0, Number(lineAmount) || 0);
-  if (taxAmount != null && Number.isFinite(Number(taxAmount))) {
-    return Math.max(0, Math.round(Number(taxAmount) * 100) / 100);
+  return lineTaxSplit(lineAmount, taxRatePercent, { inclusive: false, explicitTax: taxAmount }).tax;
+}
+
+/** Trade price stored on the item master / batch (always ex-tax). */
+export function exTaxUnitPrice(tradePrice, taxRatePercent, inclusive) {
+  const tp = Math.max(0, Number(tradePrice) || 0);
+  const rate = clampRate(taxRatePercent);
+  if (!inclusive || !(rate > 0) || !(tp > 0)) return tp;
+  return round2((tp * 100) / (100 + rate));
+}
+
+export function resolveSaleLineRate(lineRate, defaultRate) {
+  if (lineRate != null && Number.isFinite(Number(lineRate))) {
+    return clampRate(lineRate);
   }
-  const rate = Math.max(0, Math.min(100, Number(taxRatePercent) || 0));
-  if (!(rate > 0) || !(gross > 0)) return 0;
-  return Math.round(((gross * rate) / 100) * 100) / 100;
+  return clampRate(defaultRate);
+}
+
+/** Product master sale tax % (null = shop default). */
+export function productSaleTaxRate(productRow) {
+  const raw = productRow?.tax_rate_percent;
+  if (raw == null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? clampRate(n) : null;
+}
+
+/** Per-line sale tax (shop default, product/line override, optional inclusive). */
+export function computeSaleBillTax({
+  lines = [],
+  discount = 0,
+  taxEnabled = false,
+  taxRatePercent = 0,
+  taxInclusive = false,
+} = {}) {
+  const list = Array.isArray(lines) ? lines : [];
+  const subtotal = round2(list.reduce((s, l) => s + Math.max(0, Number(l.total) || 0), 0));
+  const lineDiscSum = round2(list.reduce((s, l) => s + Math.max(0, Number(l.discount) || 0), 0));
+  const billDisc = Math.max(0, Number(discount) || 0);
+  const extraDisc = lineDiscSum > 0.001 ? 0 : Math.min(billDisc, subtotal);
+  const enabled = Boolean(taxEnabled);
+  const defaultRate = enabled ? clampRate(taxRatePercent) : 0;
+  const inclusive = enabled && Boolean(taxInclusive);
+
+  let allocated = 0;
+  const nets = list.map((l, i) => {
+    const gross = Math.max(0, Number(l.total) || 0);
+    const ownDisc = Math.max(0, Number(l.discount) || 0);
+    let extra = 0;
+    if (extraDisc > 0.001 && subtotal > 0.001) {
+      extra =
+        i === list.length - 1
+          ? round2(extraDisc - allocated)
+          : round2((extraDisc * gross) / subtotal);
+      allocated += extra;
+    }
+    return Math.max(0, round2(gross - ownDisc - extra));
+  });
+
+  const taxable = round2(nets.reduce((s, n) => s + n, 0));
+  const zeros = list.map(() => 0);
+  if (!enabled) {
+    return {
+      taxable,
+      tax: 0,
+      taxRatePercent: 0,
+      total: taxable,
+      netExTax: taxable,
+      inclusive: false,
+      mixedRates: false,
+      lineTaxes: zeros,
+      resolvedRates: zeros,
+    };
+  }
+
+  const resolvedRates = list.map((l) => resolveSaleLineRate(l.taxRatePercent, defaultRate));
+  const mixedRates = new Set(resolvedRates).size > 1;
+  const lineTaxes = nets.map((net, i) => {
+    const rate = resolvedRates[i];
+    if (!(rate > 0) || !(net > 0)) return 0;
+    if (inclusive) return round2((net * rate) / (100 + rate));
+    return round2((net * rate) / 100);
+  });
+  const tax = round2(lineTaxes.reduce((s, t) => s + t, 0));
+  const displayRate = mixedRates ? 0 : resolvedRates[0] ?? defaultRate;
+  return {
+    taxable,
+    tax,
+    taxRatePercent: displayRate,
+    total: inclusive ? taxable : round2(taxable + tax),
+    netExTax: inclusive ? round2(taxable - tax) : taxable,
+    inclusive,
+    mixedRates,
+    lineTaxes,
+    resolvedRates,
+  };
+}
+
+/** Stamp resolved rate + tax onto sale lines and return bill tax totals. */
+export function applyShopSaleTax(items, tpl, extraDiscount) {
+  const list = Array.isArray(items) ? items : [];
+  const result = computeSaleBillTax({
+    lines: list.map((it) => ({
+      total: Number(it.total) || 0,
+      discount: Number(it.discount) || 0,
+      taxRatePercent: it.taxRatePercent,
+    })),
+    discount: extraDiscount,
+    taxEnabled: Boolean(tpl?.taxEnabled),
+    taxRatePercent: Number(tpl?.taxRatePercent) || 0,
+    taxInclusive: Boolean(tpl?.taxInclusive),
+  });
+  const stamped = list.map((it, i) => {
+    if (!tpl?.taxEnabled) {
+      const next = { ...it };
+      delete next.tax;
+      delete next.taxRatePercent;
+      return next;
+    }
+    return {
+      ...it,
+      taxRatePercent: result.resolvedRates[i],
+      tax: result.lineTaxes[i],
+    };
+  });
+  return { ...result, items: stamped };
 }
 
 /** Credit GST for a return line from the original purchase line tax. */
@@ -62,6 +205,18 @@ export function saleReturnNetItems(ret) {
   const subtotal = Math.max(0, Number(ret?.subtotal) || Number(ret?.total) || 0);
   const discount = Math.max(0, Number(ret?.discount) || 0);
   return Math.max(0, Math.round((subtotal - discount) * 100) / 100);
+}
+
+/** True when bill total already includes tax (MRP-inclusive), not added on top. */
+export function invoiceLooksInclusive(invoice) {
+  const tax = Number(invoice?.tax) || 0;
+  if (!(tax > 0.001)) return false;
+  const sub = Math.max(0, Number(invoice?.subtotal) || 0);
+  const disc = Math.max(0, Number(invoice?.discount) || 0);
+  const total = Number(invoice?.total) || 0;
+  const taxable = Math.max(0, Math.round((sub - disc) * 100) / 100);
+  const exclusiveTotal = Math.round((taxable + tax) * 100) / 100;
+  return Math.abs(total - taxable) < 0.06 && Math.abs(total - exclusiveTotal) > 0.05;
 }
 
 /**
@@ -165,12 +320,21 @@ export function invoiceLineCogs(item) {
 export function invoiceLineNetRevenue(item, invoice) {
   const lineRev = Number(item.total) || 0;
   const lineDisc = Number(item.discount);
+  let net;
   if (Number.isFinite(lineDisc) && lineDisc >= 0) {
-    return Math.max(0, Math.round((lineRev - lineDisc) * 100) / 100);
+    net = Math.max(0, Math.round((lineRev - lineDisc) * 100) / 100);
+  } else {
+    const invSub = Number(invoice?.subtotal) || 0;
+    const invDisc = Math.max(0, Number(invoice?.discount) || 0);
+    if (invSub <= 0 || invDisc <= 0) net = lineRev;
+    else {
+      const share = (lineRev / invSub) * invDisc;
+      net = Math.round((lineRev - share) * 100) / 100;
+    }
   }
-  const invSub = Number(invoice?.subtotal) || 0;
-  const invDisc = Math.max(0, Number(invoice?.discount) || 0);
-  if (invSub <= 0 || invDisc <= 0) return lineRev;
-  const share = (lineRev / invSub) * invDisc;
-  return Math.round((lineRev - share) * 100) / 100;
+  const lineTax = Number(item.tax) || 0;
+  if (lineTax > 0.001 && invoiceLooksInclusive(invoice)) {
+    net = Math.max(0, Math.round((net - lineTax) * 100) / 100);
+  }
+  return net;
 }

@@ -18,6 +18,14 @@ import { productAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { mapProduct } from '../mappers/productMapper.js';
 
+function parseProductTaxRate(raw) {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(100, Math.round(n * 100) / 100));
+}
+
 export function registerProductRoutes(app, {
   attachUser,
   requireAction,
@@ -168,6 +176,7 @@ export function registerProductRoutes(app, {
         description,
         batchNo,
         expiryDate,
+        taxRatePercent,
       } = req.body;
 
       const nameVal = String(name || '').trim();
@@ -267,6 +276,7 @@ export function registerProductRoutes(app, {
           description: description || null,
           batch_no: batchNoVal,
           expiry_date: expiryDate || null,
+          tax_rate_percent: parseProductTaxRate(taxRatePercent) ?? null,
         });
 
         if (batchMode && (stockVal > 0 || looseQtyVal > 0)) {
@@ -392,6 +402,9 @@ export function registerProductRoutes(app, {
             ? String(req.body.location || '').trim()
             : existing.location || '';
         const description = pick('description');
+        const taxRateParsed = parseProductTaxRate(req.body.taxRatePercent);
+        const tax_rate_percent =
+          req.body.taxRatePercent !== undefined ? taxRateParsed : existing.tax_rate_percent;
 
         /** When batches exist, stock/batch qty is managed via Purchases & Stock Adjust — not item master. */
         const looseQty = hasBatches
@@ -480,6 +493,7 @@ export function registerProductRoutes(app, {
           description,
           batch_no: batchNo || '',
           expiry_date: expiryDate,
+          tax_rate_percent,
         });
 
         if (batchMode && !hasBatches) {

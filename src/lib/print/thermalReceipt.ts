@@ -5,6 +5,7 @@ import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { escapeHtml, formatPlainAmount, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 import { formatSaleQtyLabel } from '@/lib/looseStock';
+import { saleTaxCaption } from '@/lib/tax';
 import { renderThermalItemBatchHtml } from './invoiceBatchPrint';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
 
@@ -318,9 +319,13 @@ export function renderThermalReceiptHtml(
     );
   }
   if (taxAmt > 0) {
-    const rateHint = tpl.taxRatePercent > 0 ? ` (${tpl.taxRatePercent}%)` : '';
+    const caption = saleTaxCaption(taxLabel, {
+      shopRate: tpl.taxRatePercent,
+      inclusive: tpl.taxInclusive,
+      items: invoice.items,
+    });
     lines.push(
-      `<div class="totals-line"><span>${escapeHtml(taxLabel)}${rateHint}:</span><span>${formatPlainAmount(taxAmt)}</span></div>`
+      `<div class="totals-line"><span>${escapeHtml(caption)}:</span><span>${formatPlainAmount(taxAmt)}</span></div>`
     );
   }
   lines.push(

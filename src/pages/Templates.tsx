@@ -52,6 +52,7 @@ import { useShopBrand } from '@/contexts/ShopBrandContext';
 import { isLockedShopField } from '@/lib/shopBrand';
 import { cn } from '@/lib/utils';
 import { type ShopType } from '@/lib/shopType';
+import { computeBillTax } from '@/lib/tax';
 
 type TemplateTab = 'thermal' | 'a4';
 
@@ -393,13 +394,18 @@ export default function TemplatesPage() {
     const sample = sampleInvoiceFor(templateForm.shopType);
     const taxBase = () => {
       if (!templateForm.taxEnabled || templateForm.taxRatePercent <= 0) return sample;
-      const taxable = sample.subtotal - sample.discount;
-      const tax = Math.round(((taxable * templateForm.taxRatePercent) / 100) * 100) / 100;
+      const billed = computeBillTax({
+        subtotal: sample.subtotal,
+        discount: sample.discount,
+        taxEnabled: true,
+        taxRatePercent: templateForm.taxRatePercent,
+        taxInclusive: templateForm.taxInclusive,
+      });
       return {
         ...sample,
-        tax,
-        total: taxable + tax,
-        cashAmount: taxable + tax,
+        tax: billed.tax,
+        total: billed.total,
+        cashAmount: billed.total,
       };
     };
     const base = taxBase();
@@ -421,6 +427,7 @@ export default function TemplatesPage() {
     templateForm.shopType,
     templateForm.taxEnabled,
     templateForm.taxRatePercent,
+    templateForm.taxInclusive,
     templateForm.a4.showBatchExpiry,
   ]);
 

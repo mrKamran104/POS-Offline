@@ -70,6 +70,8 @@ export interface PrintTemplateConfig {
   confirmCashierOnBill: boolean;
   /** Add exclusive tax on (subtotal − discount). Usually off for pharmacy retail receipts. */
   taxEnabled: boolean;
+  /** When tax is on: selling prices already include tax (extract, do not add). */
+  taxInclusive: boolean;
   /**
    * Default discount field on POS / Quotes / Purchases.
    * Bills still store the resolved currency amount.
@@ -106,6 +108,7 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   /** Shared counter — confirm cashier identity on every POS bill (Abuzar-style). */
   confirmCashierOnBill: true,
   taxEnabled: false,
+  taxInclusive: false,
   /** Default discount input mode; shops can switch to amount in Settings. */
   discountMode: 'percent',
   discountDefault: 0,
@@ -237,6 +240,10 @@ export function mergePrintTemplate(
       typeof partial.taxEnabled === 'boolean'
         ? partial.taxEnabled
         : DEFAULT_PRINT_TEMPLATE.taxEnabled,
+    taxInclusive:
+      typeof partial.taxInclusive === 'boolean'
+        ? partial.taxInclusive
+        : DEFAULT_PRINT_TEMPLATE.taxInclusive,
     discountMode: normalizeDiscountMode(
       partial.discountMode ?? DEFAULT_PRINT_TEMPLATE.discountMode
     ),

@@ -13,7 +13,7 @@ import {
   invoiceCreditPortion,
 } from '../services/customerCredit.js';
 import { shopRangeUtcSql } from '../utils/dateKey.js';
-import { invoiceLineCogs, invoiceLineNetRevenue } from '../reportHelpers.js';
+import { invoiceLineCogs, invoiceLineNetRevenue, applyShopSaleTax, productSaleTaxRate } from '../reportHelpers.js';
 import { resolveLineDiscount, sumLineDiscounts } from '../lineDiscount.js';
 import {
   resolveUnitsPerPack,
@@ -356,12 +356,19 @@ export function registerInvoiceRoutes(app, {
           return res.status(403).json({ error: 'Discount not allowed for this account' });
         }
         expectedSubtotal += lineGross;
+        const productRate = productSaleTaxRate(productRow);
+        const sentRate = item.taxRatePercent;
+        const lineRate =
+          sentRate != null && Number.isFinite(Number(sentRate))
+            ? Number(sentRate)
+            : productRate;
         normalizedItems.push({
           ...item,
           sellingPrice: sentPrice,
           total: lineGross,
           discount: lineDisc,
           ...(discountPercent != null && discountPercent > 0 ? { discountPercent } : {}),
+          ...(lineRate != null ? { taxRatePercent: lineRate } : {}),
         });
       }
       const clientSubtotal = Number(subtotal) || 0;
@@ -390,28 +397,21 @@ export function registerInvoiceRoutes(app, {
         return res.status(403).json({ error: 'Discount not allowed for this account' });
       }
 
-      // Use normalized lines (with server-resolved discounts) for stock + persistence
-      items.splice(0, items.length, ...normalizedItems);
-
+      // Use normalized lines (with server-resolved discounts + tax) for stock + persistence
       const tplForTax = await getTemplateConfig();
-      const taxEnabled = Boolean(tplForTax.taxEnabled);
-      const taxRatePercent = Number(tplForTax.taxRatePercent) || 0;
-      const taxable = Math.max(0, Math.round((clientSubtotal - discountNum) * 100) / 100);
-      const serverTax =
-        taxEnabled && taxRatePercent > 0
-          ? Math.round(((taxable * Math.min(100, Math.max(0, taxRatePercent))) / 100) * 100) / 100
-          : 0;
+      const taxResult = applyShopSaleTax(normalizedItems, tplForTax, discountNum);
       const clientTax = Math.max(0, Number(tax) || 0);
-      if (!taxEnabled && clientTax > 0.02) {
+      if (!tplForTax.taxEnabled && clientTax > 0.02) {
         return res.status(400).json({ error: 'Tax is disabled in Settings — send tax as 0' });
       }
-      if (taxEnabled && Math.abs(clientTax - serverTax) > 0.05) {
+      if (tplForTax.taxEnabled && Math.abs(clientTax - taxResult.tax) > 0.05) {
         return res.status(400).json({
-          error: `Tax (${clientTax.toFixed(2)}) does not match shop rate ${taxRatePercent}% (${serverTax.toFixed(2)})`,
+          error: `Tax (${clientTax.toFixed(2)}) does not match line rates (${taxResult.tax.toFixed(2)})`,
         });
       }
-      const taxAmount = taxEnabled ? serverTax : 0;
-      const expectedTotal = Math.round((clientSubtotal - discountNum + taxAmount) * 100) / 100;
+      const taxAmount = taxResult.tax;
+      const expectedTotal = taxResult.total;
+      items.splice(0, items.length, ...taxResult.items);
       const clientTotal = Number(total) || 0;
       if (Math.abs(expectedTotal - clientTotal) > 0.05) {
         return res.status(400).json({
@@ -681,7 +681,12 @@ export function registerInvoiceRoutes(app, {
           }
         }
 
-        const invForProfit = { subtotal: clientSubtotal, discount: discountNum };
+        const invForProfit = {
+          subtotal: clientSubtotal,
+          discount: discountNum,
+          tax: taxAmount,
+          total,
+        };
         let serverProfit = 0;
         for (const line of storedItems) {
           const netRev = invoiceLineNetRevenue(line, invForProfit);

@@ -227,6 +227,8 @@ type LineItem = {
   unitsPerPack?: number;
   tradePrice?: number;
   total?: number;
+  tax?: number;
+  taxRatePercent?: number;
   unit?: string;
   batchNo?: string;
   expiryDate?: string | null;
@@ -408,10 +410,43 @@ function mapPurchaseDetailLines(
   };
 }
 
+function purchaseTaxKpis(
+  rows: PurchaseReportRow[],
+  formatAmount: (n: number) => string
+): { label: string; value: string; hint?: string }[] {
+  const taxSum = rows.reduce((s, r) => s + (Number(r.tax) || 0), 0);
+  const taxable = rows.reduce((s, r) => {
+    const sub = Number(r.subtotal) || 0;
+    const disc = Number(r.discount) || 0;
+    return s + Math.max(0, sub - disc);
+  }, 0);
+  const byRate = new Map<number, number>();
+  for (const r of rows) {
+    for (const it of r.items || []) {
+      const tax = Number(it.tax) || 0;
+      if (tax <= 0) continue;
+      const rate = Number(it.taxRatePercent) || 0;
+      byRate.set(rate, (byRate.get(rate) || 0) + tax);
+    }
+  }
+  const rateHint =
+    byRate.size > 1
+      ? [...byRate.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([rate, amt]) => `${rate > 0 ? `${rate}%` : 'other'} ${formatAmount(amt)}`)
+          .join(' · ')
+      : undefined;
+  if (taxSum <= 0.001) return [];
+  return [
+    { label: 'Taxable', value: formatAmount(taxable) },
+    { label: 'Tax', value: formatAmount(taxSum), hint: rateHint },
+  ];
+}
+
 export default function PurchaseReport() {
   useEnsurePOSData('suppliers');
   const { suppliers } = usePOS();
-  const { formatAmount, showBatchExpiry, timezone, shopType, taxEnabled } = useShopLocale();
+  const { formatAmount, showBatchExpiry, timezone, shopType } = useShopLocale();
   const period = useReportPeriodRange();
   const { from, to } = period;
   const { settings, logoUrl } = usePrintAssets();
@@ -490,7 +525,6 @@ export default function PurchaseReport() {
     }
     return {
       defs: PURCHASE_COL_DEFS.filter((c) => {
-        if (c.key === 'tax' && !taxEnabled) return false;
         if (tab === 'userDetail' && c.key === 'createdByName') return false;
         if (tab === 'supplierDetail' && c.key === 'supplierName') return false;
         return true;
@@ -504,7 +538,6 @@ export default function PurchaseReport() {
     visiblePurchaseLineCols,
     visibleRestockCols,
     showBatchExpiry,
-    taxEnabled,
   ]);
 
   const showSupplierFilter = tab !== 'restock';
@@ -747,7 +780,7 @@ export default function PurchaseReport() {
         { key: 'itemCount', label: 'Lines', align: 'right', hug: true },
         { key: 'subtotal', label: 'Subtotal', align: 'right', hug: true },
         { key: 'discount', label: 'Discount', align: 'right', hug: true },
-        ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const, hug: true }] : []),
+        { key: 'tax' as const, label: 'Tax', align: 'right' as const, hug: true },
         { key: 'returnAmount', label: 'Returns', align: 'right', hug: true },
         { ...reportDateColMeta(), hug: true },
         { ...reportDateTimeColMeta(), hug: true },
@@ -794,6 +827,7 @@ export default function PurchaseReport() {
           dateTime: '',
         };
       };
+      const taxKpis = purchaseTaxKpis(rows, formatAmount);
       const listedTotal = rows.reduce((s, r) => s + (Number(r.total) || 0), 0);
       const listedReturnTotal = rows.reduce((s, r) => s + billReturnAmount(r), 0);
       const returnsKpi =
@@ -844,6 +878,7 @@ export default function PurchaseReport() {
           kpis: [
             { label: 'Bills', value: String(rows.length) },
             { label: 'Listed total', value: formatAmount(listedTotal) },
+            ...taxKpis,
             ...returnsKpi,
           ],
           columns: [],
@@ -860,6 +895,7 @@ export default function PurchaseReport() {
           kpis: [
             { label: 'Bills', value: String(rows.length) },
             { label: 'Total', value: formatAmount(listedTotal) },
+            ...taxKpis,
             ...returnsKpi,
           ],
           columns: [],
@@ -941,6 +977,7 @@ export default function PurchaseReport() {
           kpis: [
             { label: 'Bills listed', value: String(rows.length) },
             { label: 'Listed total', value: formatAmount(listedTotal) },
+            ...taxKpis,
             ...returnsKpi,
           ],
           columns: [],
@@ -1023,6 +1060,7 @@ export default function PurchaseReport() {
           kpis: [
             { label: 'Bills listed', value: String(rows.length) },
             { label: 'Listed total', value: formatAmount(listedTotal) },
+            ...taxKpis,
             ...returnsKpi,
           ],
           columns: [],
@@ -1098,6 +1136,7 @@ export default function PurchaseReport() {
         kpis: [
           { label: 'Bills listed', value: String(rows.length) },
           { label: 'Listed total', value: formatAmount(listedTotal) },
+          ...taxKpis,
           {
             label: 'Returns',
             value: formatAmount(returnsData?.totals.total ?? summaryReturnTotal),
@@ -1197,7 +1236,6 @@ export default function PurchaseReport() {
     showSupplierFilter,
     showUserFilter,
     showBillSearch,
-    taxEnabled,
   ]);
 
   const { html: reportHtml, loading: reportRenderLoading } = useJsreportHtml(
@@ -1360,6 +1398,7 @@ export default function PurchaseReport() {
         { key: 'supplier', label: 'Supplier' },
         { key: 'user', label: 'User' },
         { key: 'items', label: 'Lines' },
+        { key: 'tax', label: 'Tax' },
         { key: 'total', label: 'Total' },
         { key: 'returnAmount', label: 'Returns' },
       ],
@@ -1369,6 +1408,7 @@ export default function PurchaseReport() {
         supplier: r.supplierName || '',
         user: r.createdByName || '',
         items: r.items?.length ?? 0,
+        tax: r.tax ?? 0,
         total: r.total,
         returnAmount: retAmt(r),
       }))

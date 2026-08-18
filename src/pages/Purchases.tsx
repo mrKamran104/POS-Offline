@@ -77,7 +77,7 @@ import { paymentMethodLabel } from '@/lib/paymentSplit';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { resolveDiscountAmount, discountLabel, discountPercentOfSubtotal } from '@/lib/discount';
-import { lineExclusiveTax } from '@/lib/tax';
+import { lineTaxSplit } from '@/lib/tax';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { ReportPreviewDialog } from '@/components/ReportPreviewDialog';
@@ -121,18 +121,23 @@ function lineBillAmount(
   return Math.round(amt * 1000) / 1000;
 }
 
-function withLineTax<T extends Pick<Line, 'taxRatePercent' | 'tax'> & { total: number }>(
+function withLineTax<T extends Pick<Line, 'taxRatePercent' | 'tax' | 'taxInclusive'> & { total: number }>(
   line: T,
   opts?: { keepExplicitTax?: boolean }
 ): T {
   const rate = Math.max(0, Math.min(100, Number(line.taxRatePercent) || 0));
-  const tax =
-    rate > 0
-      ? lineExclusiveTax(line.total, rate)
-      : opts?.keepExplicitTax
-        ? lineExclusiveTax(line.total, 0, line.tax)
-        : 0;
-  return { ...line, taxRatePercent: rate > 0 ? rate : undefined, tax };
+  const inclusive = Boolean(line.taxInclusive) && rate > 0;
+  const split = lineTaxSplit(line.total, rate, {
+    inclusive,
+    explicitTax: !rate && opts?.keepExplicitTax ? line.tax : null,
+  });
+  return {
+    ...line,
+    total: split.net,
+    taxRatePercent: rate > 0 ? rate : undefined,
+    tax: split.tax,
+    taxInclusive: inclusive || undefined,
+  };
 }
 
 function Field({
@@ -407,7 +412,7 @@ export default function Purchases() {
     [suppliers]
   );
 
-  const subtotal = useMemo(() => lines.reduce((sum, l) => sum + lineBillAmount(l), 0), [lines]);
+  const subtotal = useMemo(() => lines.reduce((sum, l) => sum + (Number(l.total) || 0), 0), [lines]);
   const showLooseCol = usesLooseQtyColumn(lines);
   const purchaseItemColSpan = (showBatchExpiry ? 12 : 10) - (showLooseCol ? 0 : 1);
   const discountInput = Math.max(0, parseFloat(discount) || 0);
@@ -770,6 +775,7 @@ export default function Purchases() {
             total: 0,
             taxRatePercent: it.taxRatePercent,
             tax: 0,
+            taxInclusive: Boolean(it.taxInclusive),
             batchNo: product?.batchNo || '',
             expiryDate: product?.expiryDate || null,
             updateTradePrice: false,
@@ -907,6 +913,7 @@ export default function Purchases() {
           total: lineTotal,
           taxRatePercent: lineTaxRate,
           tax: lineTax,
+          taxInclusive: lineTaxInclusive,
           batchNo,
           expiryDate,
           updateTradePrice,
@@ -921,6 +928,7 @@ export default function Purchases() {
           total: lineTotal,
           taxRatePercent: Number(lineTaxRate) > 0 ? Number(lineTaxRate) : undefined,
           tax: Number(lineTax) || 0,
+          taxInclusive: Boolean(lineTaxInclusive) && Number(lineTaxRate) > 0 ? true : undefined,
           batchNo: batchNo || undefined,
           expiryDate: expiryDate || null,
           updateTradePrice:
@@ -1907,7 +1915,7 @@ export default function Purchases() {
                         <LooseTableHead className="w-20" />
                       )}
                       <TableHead className="h-8 text-xs text-right w-28">Trade</TableHead>
-                      <TableHead className="h-8 text-xs text-right w-20" title="GST % from supplier invoice">
+                      <TableHead className="h-8 text-xs text-right w-24" title="GST % from supplier invoice. Check Inc if TP already includes tax.">
                         Tax%
                       </TableHead>
                       {showBatchExpiry && (
@@ -2099,7 +2107,7 @@ export default function Purchases() {
                                   });
                                 }
                               }}
-                              className="no-spinner h-7 w-16 text-right px-1 mx-auto"
+                              className="no-spinner h-7 w-14 text-right px-1 mx-auto"
                               placeholder="0.00"
                               title={
                                 (Number(line.tax) || 0) > 0
@@ -2107,6 +2115,17 @@ export default function Purchases() {
                                   : 'e.g. 1 medicine / 18 other'
                               }
                             />
+                            <label className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-muted-foreground">
+                              <Checkbox
+                                checked={!!line.taxInclusive}
+                                disabled={!(Number(line.taxRatePercent) > 0)}
+                                onCheckedChange={(v) =>
+                                  updateLine(line.key, { taxInclusive: !!v })
+                                }
+                                className="h-3 w-3"
+                              />
+                              Inc
+                            </label>
                             {(Number(line.tax) || 0) > 0 ? (
                               <div className="text-[10px] text-muted-foreground text-right tabular-nums leading-tight">
                                 {formatAmount(Number(line.tax) || 0)}
@@ -2155,7 +2174,14 @@ export default function Purchases() {
                               }
                             />
                           </TableCell>
-                          <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                          <TableCell
+                            className="py-1.5 text-right font-semibold tabular-nums"
+                            title={
+                              line.taxInclusive
+                                ? `Entered ${formatAmount(lineBillAmount(line))} incl. tax`
+                                : undefined
+                            }
+                          >
                             {formatAmount(line.total)}
                           </TableCell>
                           <TableCell className="py-1.5">

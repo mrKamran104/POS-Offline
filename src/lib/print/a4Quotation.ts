@@ -4,7 +4,7 @@ import { a4FooterPromoMetaHtml } from './brandingFooter';
 import { mergePrintTemplate } from './types';
 import { A4_INVOICE_CSS } from './a4Invoice';
 import { escapeHtml, formatPlainAmount, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
-import { lineGrossAmount, lineNetAmount, resolveLineDiscount } from '@/lib/discount';
+import { saleTaxCaption } from '@/lib/tax';
 import { productLineLabel } from '@/lib/shopType';
 import { formatSaleQtyLabel } from '@/lib/looseStock';
 import { formatPosSaleQtyLabel, isPharmacyPos } from '@/lib/posPharmacy';
@@ -136,9 +136,13 @@ export function renderA4QuotationHtml(
           }
           ${
             taxAmt > 0
-              ? `<div class="totals-row"><span>${escapeHtml(taxLabel)}${
-                  tpl.taxRatePercent > 0 ? ` (${tpl.taxRatePercent}%)` : ''
-                }</span><span>${formatPlainAmount(taxAmt)}</span></div>`
+              ? `<div class="totals-row"><span>${escapeHtml(
+                  saleTaxCaption(taxLabel, {
+                    shopRate: tpl.taxRatePercent,
+                    inclusive: tpl.taxInclusive,
+                    items: quote.items,
+                  })
+                )}</span><span>${formatPlainAmount(taxAmt)}</span></div>`
               : ''
           }
           <div class="totals-row grand"><span>Total</span><span>${formatPlainAmount(quote.total)}</span></div>

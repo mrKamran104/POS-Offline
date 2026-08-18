@@ -52,6 +52,7 @@ export default function SettingsPage() {
   const [enableQuotations, setEnableQuotations] = useState(true);
   const [confirmCashierOnBill, setConfirmCashierOnBill] = useState(true);
   const [taxEnabled, setTaxEnabled] = useState(false);
+  const [taxInclusive, setTaxInclusive] = useState(false);
   const [discountDefault, setDiscountDefault] = useState('');
   const [taxRatePercent, setTaxRatePercent] = useState('0');
   const [taxLabel, setTaxLabel] = useState('VAT');
@@ -98,6 +99,7 @@ export default function SettingsPage() {
       enableQuotations: tpl.enableQuotations,
       confirmCashierOnBill: tpl.confirmCashierOnBill,
       taxEnabled: tpl.taxEnabled,
+      taxInclusive: Boolean(tpl.taxInclusive),
       discountDefault: (tpl.discountDefault ?? 0) > 0 ? String(tpl.discountDefault) : '',
       taxRatePercent: String(tpl.taxRatePercent),
       taxLabel: tpl.taxLabel || 'VAT',
@@ -120,6 +122,7 @@ export default function SettingsPage() {
       enableQuotations !== savedSnapshot.enableQuotations ||
       confirmCashierOnBill !== savedSnapshot.confirmCashierOnBill ||
       taxEnabled !== savedSnapshot.taxEnabled ||
+      taxInclusive !== savedSnapshot.taxInclusive ||
       (discountDefault.trim() || '') !== (savedSnapshot.discountDefault || '') ||
       taxRateDirty ||
       (taxLabel.trim() || 'VAT') !== savedSnapshot.taxLabel ||
@@ -138,6 +141,7 @@ export default function SettingsPage() {
     enableQuotations,
     confirmCashierOnBill,
     taxEnabled,
+    taxInclusive,
     discountDefault,
     taxRatePercent,
     taxLabel,
@@ -160,6 +164,7 @@ export default function SettingsPage() {
     setEnableQuotations(tpl.enableQuotations);
     setConfirmCashierOnBill(tpl.confirmCashierOnBill);
     setTaxEnabled(tpl.taxEnabled);
+    setTaxInclusive(Boolean(tpl.taxInclusive));
     // Settings only configures a default % — amount mode is not offered here.
     setDiscountDefault(
       tpl.discountMode === 'percent' && (tpl.discountDefault ?? 0) > 0
@@ -273,6 +278,7 @@ export default function SettingsPage() {
           enableQuotations,
           confirmCashierOnBill,
           taxEnabled,
+          taxInclusive: taxEnabled ? taxInclusive : false,
           discountMode: 'percent',
           discountDefault: parsedDiscountDefault,
           taxRatePercent: rateToKeep,
@@ -510,17 +516,46 @@ export default function SettingsPage() {
                     />
                   </SetupField>
                   <p className="text-[10px] text-muted-foreground sm:col-span-2">
-                    Example: {currencySymbol} 1,000 + {taxLabel.trim() || 'VAT'} {taxPreviewRate}% ={' '}
-                    <span className="font-semibold text-foreground tabular-nums">
-                      {currencySymbol}{' '}
-                      {(1000 + taxPreviewAmount).toLocaleString('en-US', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </span>
+                    {taxInclusive ? (
+                      <>
+                        Example: {currencySymbol} 1,000 includes {taxLabel.trim() || 'VAT'}{' '}
+                        {taxPreviewRate}% ({currencySymbol}{' '}
+                        {Math.round(((1000 * taxPreviewRate) / (100 + taxPreviewRate)) * 100) / 100}{' '}
+                        tax) — total stays {currencySymbol} 1,000.00
+                      </>
+                    ) : (
+                      <>
+                        Example: {currencySymbol} 1,000 + {taxLabel.trim() || 'VAT'} {taxPreviewRate}% ={' '}
+                        <span className="font-semibold text-foreground tabular-nums">
+                          {currencySymbol}{' '}
+                          {(1000 + taxPreviewAmount).toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </span>
+                      </>
+                    )}
                   </p>
+                  <label className="flex items-start gap-2 sm:col-span-2 text-sm">
+                    <Checkbox
+                      checked={taxInclusive}
+                      onCheckedChange={(v) => setTaxInclusive(!!v)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="font-medium">Prices include tax</span>
+                      <span className="block text-[10px] text-muted-foreground">
+                        MRP already has GST — extract a tax line instead of adding on top
+                      </span>
+                    </span>
+                  </label>
                 </div>
               )}
+
+              <p className="mt-2 text-[10px] text-muted-foreground">
+                FBR Digital Invoicing / QR is not in this app. Use FBR&apos;s portal if you need
+                e-invoices.
+              </p>
 
               <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-border/60 pt-2.5">
                 <div className="min-w-0">

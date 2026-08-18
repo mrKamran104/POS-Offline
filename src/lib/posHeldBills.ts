@@ -82,6 +82,8 @@ export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
       expiryOverride,
       saleUnit,
       unitsPerPack,
+      taxRatePercent,
+      tax,
     }) => ({
       productId,
       productName,
@@ -96,6 +98,10 @@ export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
       ...(expiryOverride ? { expiryOverride: true } : {}),
       ...(saleUnit ? { saleUnit } : {}),
       ...(unitsPerPack ? { unitsPerPack } : {}),
+      ...(taxRatePercent != null && Number.isFinite(Number(taxRatePercent))
+        ? { taxRatePercent: Number(taxRatePercent) }
+        : {}),
+      ...(Number(tax) > 0 ? { tax: Number(tax) } : {}),
     })
   );
 }
