@@ -6,7 +6,7 @@ import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
-import { renderThermalReceiptHtml, renderA4InvoiceHtml } from '@/lib/print';
+import { renderThermalReceiptHtml, renderA4InvoiceHtml, bumpThermalReprintCount } from '@/lib/print';
 import { mergePrintTemplate } from '@/lib/print/types';
 import { formatPaymentSplitLabel, cashReceivedAndChange, stripSaleNoteMeta, PAYMENT_METHOD_OPTIONS, paymentMethodLabel } from '@/lib/paymentSplit';
 import { api } from '@/lib/api';
@@ -405,7 +405,7 @@ export default function Invoices() {
     }
     setPreviewTitle(`Receipt ${invoice.invoiceNumber}`);
     setPreviewVariant('thermal');
-    setPreviewHtml(renderThermalReceiptHtml(invoice, settings, logoUrl));
+    setPreviewHtml(renderThermalReceiptHtml(invoice, settings, logoUrl, { reprint: true }));
     setPreviewOpen(true);
   };
 
@@ -877,13 +877,15 @@ export default function Invoices() {
                   <p className="text-[10px] uppercase text-muted-foreground">Date</p>
                   <p className="font-medium text-xs">{formatDate(selected.createdAt, 'long')}</p>
                 </div>
-                {selected.salesman?.trim() && (
+                {(selected.createdByName || selected.salesman)?.trim() && (
                   <div>
-                    <p className="text-[10px] uppercase text-muted-foreground">Salesman</p>
-                    <p className="font-medium truncate">{selected.salesman.trim()}</p>
+                    <p className="text-[10px] uppercase text-muted-foreground">Cashier</p>
+                    <p className="font-medium truncate">
+                      {(selected.createdByName || selected.salesman || '').trim()}
+                    </p>
                   </div>
                 )}
-                <div className={selected.salesman?.trim() ? 'text-right' : undefined}>
+                <div className={(selected.createdByName || selected.salesman)?.trim() ? 'text-right' : undefined}>
                   <p className="text-[10px] uppercase text-muted-foreground">Payment</p>
                   <p className="font-medium text-xs truncate">
                     {formatPaymentSplitLabel(selected, formatMoney)}
@@ -984,6 +986,11 @@ export default function Invoices() {
         html={previewHtml}
         variant={previewVariant}
         paperWidth={thermalWidth}
+        onPrinted={() => {
+          if (previewVariant === 'thermal' && selected?.id) {
+            bumpThermalReprintCount(selected.id);
+          }
+        }}
       />
 
       <SaleReturnDialog

@@ -835,11 +835,11 @@ export function SaleReturnsPanel({
         >
           <span className="flex items-center gap-2">
             <RotateCcw className={cn('h-3.5 w-3.5 shrink-0', sectionIconClass('return'))} aria-hidden />
-            Bill lines · enter Return qty
+            Bill items · enter Return qty
           </span>
           <div className="flex items-center gap-2">
             <span className="text-xs text-muted-foreground normal-case font-normal">
-              Lines <b className="text-foreground">{returnLines.length}</b> · Qty{' '}
+              Items <b className="text-foreground">{returnLines.length}</b> · Qty{' '}
               <b className="text-foreground">{itemsCount}</b>
             </span>
             {selectedInvoice && canCreate && (
@@ -1218,7 +1218,7 @@ export function SaleReturnsPanel({
           </p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
-          <p className="text-[10px] uppercase text-muted-foreground">Lines</p>
+          <p className="text-[10px] uppercase text-muted-foreground">Items</p>
           <p className="text-lg font-bold tabular-nums">{historySummary.lines}</p>
         </div>
         <div className="rounded border bg-muted/30 px-3 py-2">
@@ -1393,7 +1393,7 @@ export function SaleReturnsPanel({
                   <p className="font-mono font-semibold truncate">{selectedReturn.invoiceNumber}</p>
                 </div>
                 <div className="text-right">
-                  <p className="text-[10px] uppercase text-muted-foreground">Lines</p>
+                  <p className="text-[10px] uppercase text-muted-foreground">Items</p>
                   <p className="font-medium tabular-nums">
                     {selectedReturn.items.length}
                     <span className="ml-1 text-xs font-normal text-muted-foreground">

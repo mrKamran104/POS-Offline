@@ -34,6 +34,8 @@ type Props = {
   scale?: number;
   /** Show a rendering state instead of "Nothing to preview". */
   loading?: boolean;
+  /** Called after the print dialog/job is sent (not when merely opening preview). */
+  onPrinted?: () => void;
 };
 
 /** On-screen preview — Print only after review. */
@@ -48,6 +50,7 @@ export function ReportPreviewDialog({
   onOrientationChange,
   scale = 1,
   loading = false,
+  onPrinted,
 }: Props) {
   const previewRef = useRef<PrintPreviewHandle>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
@@ -121,7 +124,8 @@ export function ReportPreviewDialog({
 
   const handlePrint = () => {
     if (!html) return;
-    openPrintDocument(htmlFromPreview(previewRef.current, html), titleFromPrintHtml(html, title));
+    const ok = openPrintDocument(htmlFromPreview(previewRef.current, html), titleFromPrintHtml(html, title));
+    if (ok) onPrinted?.();
   };
 
   const scrollPreviewPage = (page: number) => {

@@ -1,6 +1,7 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
-import { formatShopDate } from '@/lib/shopLocale';
+import { parseStoredTimestamp } from '@/lib/shopLocale';
 import { getReceiptPromoLine } from '@/lib/branding';
+import { stripSaleNoteMeta } from '@/lib/paymentSplit';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { escapeHtml, formatPlainAmount, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
@@ -8,6 +9,14 @@ import { formatSaleQtyLabel } from '@/lib/looseStock';
 import { saleTaxCaption } from '@/lib/tax';
 import { renderThermalItemBatchHtml } from './invoiceBatchPrint';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
+
+export type ThermalReceiptOptions = {
+  /** Saved-bill print (Sales / F10) — shows Reprint (n) + reprint time at the top. */
+  reprint?: boolean;
+  /** Explicit copy number; otherwise incremented per invoice on this device. */
+  reprintCount?: number;
+  reprintedAt?: Date | string;
+};
 
 function compactQty(item: Invoice['items'][number]): string {
   if (item.saleUnit && item.unitsPerPack && item.unitsPerPack > 1) {
@@ -17,13 +26,70 @@ function compactQty(item: Invoice['items'][number]): string {
   return Number.isInteger(q) ? String(q) : q.toFixed(2);
 }
 
+function totalQtyLabel(items: Invoice['items']): string {
+  const sum = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+  const rounded = Math.round(sum * 1000) / 1000;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+function formatReceiptDateTime(date: Date | string, timeZone: string): string {
+  const d = date instanceof Date ? date : parseStoredTimestamp(date);
+  if (Number.isNaN(d.getTime())) return '—';
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  }).formatToParts(d);
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value || '';
+  const dayPeriod = get('dayPeriod').toLowerCase();
+  return `${get('day')}-${get('month')}-${get('year')}, ${get('hour')}:${get('minute')}:${get('second')} ${dayPeriod}`;
+}
+
+function reprintStorageKey(invoiceId: string) {
+  return `payilo.thermalReprint.${invoiceId}`;
+}
+
+function peekReprintCount(invoiceId: string): number {
+  if (typeof localStorage === 'undefined') return 0;
+  if (!invoiceId || invoiceId === 'preview') return 0;
+  try {
+    return Math.max(0, Number(localStorage.getItem(reprintStorageKey(invoiceId))) || 0);
+  } catch {
+    return 0;
+  }
+}
+
+/** Persist after a successful print so opening preview does not advance the copy number. */
+export function bumpThermalReprintCount(invoiceId: string): number {
+  const n = peekReprintCount(invoiceId) + 1;
+  if (typeof localStorage === 'undefined') return n;
+  if (!invoiceId || invoiceId === 'preview') return n;
+  try {
+    localStorage.setItem(reprintStorageKey(invoiceId), String(n));
+  } catch {
+    /* private mode */
+  }
+  return n;
+}
+
+function nextReprintCount(invoiceId: string, explicit?: number): number {
+  if (explicit != null && explicit > 0) return explicit;
+  return peekReprintCount(invoiceId) + 1;
+}
+
 function thermalCss(paperWidth: '58mm' | '80mm') {
   const is58 = paperWidth === '58mm';
   const base = is58 ? 9 : 10;
-  const shop = is58 ? 11 : 12;
+  const shop = is58 ? 16 : 18;
   const small = is58 ? 8 : 9;
   const table = is58 ? 7.5 : 8.5;
-  const total = is58 ? 10.5 : 12;
+  const grand = small + 2;
 
   return `
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -40,16 +106,30 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       width: ${paperWidth};
       max-width: ${paperWidth};
       margin: 0 auto;
-      padding: 2mm 1.5mm;
+      padding: 2.5mm 1.5mm 3mm;
       background: #fff;
       overflow-x: hidden;
     }
     .center { text-align: center; }
+    .reprint {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: ${small}px;
+      font-weight: 400;
+      margin: 0 0 3px;
+      min-width: 0;
+    }
+    .reprint .val {
+      text-align: right;
+      font-weight: 400;
+      min-width: 0;
+    }
     .shop {
       font-size: ${shop}px;
       font-weight: 700;
-      line-height: 1.15;
-      margin-bottom: 2px;
+      line-height: 1.1;
+      margin: 0 0 2px;
       text-align: center;
       overflow-wrap: anywhere;
       word-break: break-word;
@@ -102,6 +182,8 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
     }
     .divider { border-top: 1px dashed #000; margin: 3px 0; }
     .divider-bold { border-top: 1.5px solid #000; margin: 3px 0; }
+    .rule { border-top: 1px solid #000; margin: 3px 0; }
+    .h { font-weight: 700; }
     .row {
       display: flex;
       justify-content: space-between;
@@ -110,12 +192,20 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       font-size: ${small}px;
       min-width: 0;
     }
-    .row > span:first-child { flex-shrink: 0; }
+    .row > span:first-child { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
     .row .val {
-      font-weight: 600;
+      font-weight: 400;
       text-align: right;
       min-width: 0;
       max-width: 58%;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .party .val { font-weight: 400; max-width: 48%; }
+    .remarks {
+      font-size: ${small}px;
+      font-weight: 400;
+      margin: 1px 0 2px;
       overflow-wrap: anywhere;
       word-break: break-word;
     }
@@ -139,8 +229,10 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       vertical-align: top;
       line-height: 1.15;
     }
+    .items-table .col-sn { width: ${is58 ? '8%' : '7%'}; text-align: center; }
+    .items-table th.col-sn { text-align: center; }
     .items-table .col-name {
-      width: ${is58 ? '36%' : '38%'};
+      width: ${is58 ? '32%' : '35%'};
       overflow-wrap: anywhere;
       word-break: break-word;
     }
@@ -149,9 +241,9 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
     .items-table th.col-disc,
     .items-table th.col-amt { text-align: right; }
     .items-table .col-qty { width: ${is58 ? '11%' : '10%'}; text-align: right; }
-    .items-table .col-rate { width: ${is58 ? '18%' : '17%'}; text-align: right; }
-    .items-table .col-disc { width: ${is58 ? '15%' : '14%'}; text-align: right; }
-    .items-table .col-amt { width: ${is58 ? '20%' : '21%'}; text-align: right; font-weight: bold; }
+    .items-table .col-rate { width: ${is58 ? '17%' : '16%'}; text-align: right; }
+    .items-table .col-disc { width: ${is58 ? '14%' : '13%'}; text-align: right; }
+    .items-table .col-amt { width: ${is58 ? '18%' : '19%'}; text-align: right; }
     .items-table .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
     .item-batch-row td {
       font-size: ${Math.max(6.5, table - 0.5)}px;
@@ -164,6 +256,22 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       margin-top: 2px;
       font-size: ${small}px;
     }
+    .qty-sub {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin: 1px 0 2px;
+      font-size: ${small}px;
+      font-weight: 400;
+    }
+    .qty-sub .sub-right {
+      display: flex;
+      gap: 6px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .qty-sub .sub-right span:last-child { min-width: ${is58 ? '56px' : '64px'}; text-align: right; }
     .totals-line {
       display: flex;
       justify-content: flex-end;
@@ -177,12 +285,30 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       font-variant-numeric: tabular-nums;
     }
     .grand-total {
-      font-size: ${total}px;
+      font-size: ${grand}px;
       font-weight: 700;
       margin-top: 1px;
-      padding-top: 2px;
-      border-top: 1.5px solid #000;
     }
+    .pay-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 4px 6px;
+      margin: 3px 0;
+      font-size: ${small}px;
+    }
+    .pay-cell {
+      flex: 1 1 28%;
+      min-width: 0;
+      text-align: center;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      font-variant-numeric: tabular-nums;
+    }
+    .pay-cell:first-child { text-align: left; }
+    .pay-cell:last-child { text-align: right; }
+    .pay-cell:only-child { text-align: left; }
     .thank {
       text-align: left;
       font-weight: normal;
@@ -196,15 +322,15 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
     .branding {
       text-align: center;
       font-size: ${Math.max(7, small - 1)}px;
-      margin-top: 4px;
+      margin-top: 2px;
       line-height: 1.2;
       color: #333;
       overflow-wrap: anywhere;
       word-break: break-word;
       max-width: 100%;
     }
-    @media print {
-      body { padding: 0 1mm; }
+      @media print {
+      body { padding: 2mm 1mm 2.5mm; }
       @page { size: ${paperWidth} auto; margin: 0; }
     }
   `;
@@ -213,15 +339,26 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
 export function renderThermalReceiptHtml(
   invoice: Invoice,
   settings: InvoiceSettings,
-  logoUrl?: string | null
+  logoUrl?: string | null,
+  options?: ThermalReceiptOptions
 ): string {
   const tpl = mergePrintTemplate(settings.templateConfig);
   const w = tpl.thermal.paperWidth;
   const taxAmt = Number(invoice.tax) || 0;
   const docLabel = tpl.thermal.receiptLabel;
   const taxLabel = tpl.taxLabel || 'VAT';
+  const reprintCount = options?.reprint ? nextReprintCount(invoice.id, options.reprintCount) : 0;
+  const reprintAt = options?.reprintedAt || new Date();
 
   const lines: string[] = [];
+  if (reprintCount > 0) {
+    lines.push(
+      `<div class="reprint"><span>Reprint (${reprintCount})</span><span class="val">${escapeHtml(
+        formatReceiptDateTime(reprintAt, tpl.timezone)
+      )}</span></div>`
+    );
+  }
+
   const brandBits: string[] = [];
   if (tpl.thermal.showAddress && settings.address) {
     brandBits.push(`<div class="contact">${multilineHtml(settings.address)}</div>`);
@@ -253,28 +390,38 @@ export function renderThermalReceiptHtml(
 
   lines.push('<div class="divider-bold"></div>');
 
-  lines.push(`<div class="row"><span>Receipt #</span><span class="val">${escapeHtml(invoice.invoiceNumber)}</span></div>`);
-  lines.push(`<div class="row"><span>Date</span><span class="val">${formatShopDate(invoice.createdAt, tpl.timezone, 'datetime')}</span></div>`);
+  lines.push(
+    `<div class="row"><span><span class="h">Invoice #:</span> ${escapeHtml(
+      invoice.invoiceNumber
+    )}</span><span class="val">${escapeHtml(
+      formatReceiptDateTime(invoice.createdAt, tpl.timezone)
+    )}</span></div>`
+  );
 
-  if (tpl.thermal.showCustomer) {
-    lines.push(`<div class="row"><span>Customer</span><span class="val">${escapeHtml(invoice.customerName)}</span></div>`);
-  }
-
-  if (tpl.thermal.showSalesman && invoice.salesman?.trim()) {
+  const customer = tpl.thermal.showCustomer ? (invoice.customerName || '').trim() : '';
+  const cashier =
+    tpl.thermal.showCashierLine || tpl.thermal.showSalesman
+      ? (invoice.createdByName || '').trim()
+      : '';
+  if (customer || cashier) {
+    const left = customer
+      ? `<span class="h">Customer:</span> ${escapeHtml(customer)}`
+      : '';
     lines.push(
-      `<div class="row"><span>Salesman</span><span class="val">${escapeHtml(invoice.salesman.trim())}</span></div>`
+      `<div class="row party"><span>${left}</span><span class="val">${escapeHtml(cashier)}</span></div>`
     );
-  } else if (tpl.thermal.showCashierLine) {
-    const cashier = invoice.createdByName?.trim() || '';
-    if (cashier) {
-      lines.push(
-        `<div class="row"><span>Cashier</span><span class="val">${escapeHtml(cashier)}</span></div>`
-      );
-    }
   }
+
+  const remarks = stripSaleNoteMeta(invoice.notes);
+  lines.push(
+    `<div class="remarks"><span class="h">Remarks:</span>${
+      remarks ? ` ${multilineHtml(remarks)}` : ''
+    }</div>`
+  );
 
   lines.push('<div class="divider"></div>');
   lines.push('<table class="items-table"><thead><tr>');
+  lines.push('<th class="col-sn">#</th>');
   lines.push('<th class="col-name">Name</th>');
   lines.push('<th class="col-qty num">Qty</th>');
   lines.push('<th class="col-rate num">Rate</th>');
@@ -282,11 +429,12 @@ export function renderThermalReceiptHtml(
   lines.push('<th class="col-amt num">Total</th>');
   lines.push('</tr></thead><tbody>');
 
-  invoice.items.forEach((item) => {
+  invoice.items.forEach((item, idx) => {
     const lineDisc = Math.max(0, Number(item.discount) || 0);
     const lineNet = Math.max(0, Math.round(((Number(item.total) || 0) - lineDisc) * 100) / 100);
     const discCell = lineDisc > 0.001 ? formatPlainAmount(lineDisc) : '—';
     lines.push('<tr>');
+    lines.push(`<td class="col-sn num">${idx + 1}</td>`);
     lines.push(`<td class="col-name">${escapeHtml(item.productName)}</td>`);
     lines.push(`<td class="col-qty num">${escapeHtml(compactQty(item))}</td>`);
     lines.push(`<td class="col-rate num">${formatPlainAmount(item.sellingPrice)}</td>`);
@@ -301,18 +449,17 @@ export function renderThermalReceiptHtml(
           .replace(/<\/div>/g, ' · ')
           .replace(/ · $/, '')
           .trim();
-        lines.push(`<tr class="item-batch-row"><td colspan="5">${batchText}</td></tr>`);
+        lines.push(`<tr class="item-batch-row"><td colspan="6">${batchText}</td></tr>`);
       }
     }
   });
 
   lines.push('</tbody></table>');
   lines.push('<div class="divider"></div>');
-
-  lines.push('<div class="totals">');
   lines.push(
-    `<div class="totals-line"><span>Sub Total:</span><span>${formatPlainAmount(invoice.subtotal)}</span></div>`
+    `<div class="qty-sub"><span>Total Qty: ${escapeHtml(totalQtyLabel(invoice.items))}</span><span class="sub-right"><span>Sub Total:</span><span>${formatPlainAmount(invoice.subtotal)}</span></span></div>`
   );
+  lines.push('<div class="totals">');
   if (invoice.discount > 0.001) {
     lines.push(
       `<div class="totals-line"><span>Discount:</span><span>-${formatPlainAmount(invoice.discount)}</span></div>`
@@ -332,17 +479,18 @@ export function renderThermalReceiptHtml(
     `<div class="totals-line grand-total"><span>Grand Total:</span><span>${formatPlainAmount(invoice.total)}</span></div>`
   );
   lines.push('</div>');
-  lines.push('<div class="divider-bold"></div>');
+  lines.push('<div class="rule"></div>');
 
   if (tpl.thermal.showPayment) {
     lines.push(paymentRowsHtml(invoice, 'thermal'));
-    lines.push('<div class="divider"></div>');
   }
 
   if (settings.footerText?.trim()) {
+    lines.push('<div class="divider"></div>');
     lines.push(`<div class="thank">${multilineHtml(settings.footerText.trim())}</div>`);
   }
 
+  lines.push('<div class="divider"></div>');
   lines.push(`<div class="branding">${escapeHtml(getReceiptPromoLine(tpl.shopType, 'thermal'))}</div>`);
 
   const fileTitle = buildPrintFileTitle(PRINT_FILE_STEMS.saleReceipt, {
@@ -363,9 +511,10 @@ export type PrintReceiptResult = {
 export async function printThermalReceipt(
   invoice: Invoice,
   settings: InvoiceSettings,
-  logoUrl?: string | null
+  logoUrl?: string | null,
+  options?: ThermalReceiptOptions
 ): Promise<PrintReceiptResult> {
-  const html = renderThermalReceiptHtml(invoice, settings, logoUrl);
+  const html = renderThermalReceiptHtml(invoice, settings, logoUrl, options);
   const tpl = mergePrintTemplate(settings.templateConfig);
   const fileTitle = titleFromPrintHtml(html, `Receipt ${invoice.invoiceNumber}`);
   const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
@@ -391,6 +540,10 @@ export async function printThermalReceipt(
     }
   } else {
     result = { ok: openPrintDocument(html, fileTitle) };
+  }
+
+  if (result.ok && options?.reprint) {
+    bumpThermalReprintCount(invoice.id);
   }
 
   if (result.ok && tpl.thermal.openCashDrawer && api?.openCashDrawer) {

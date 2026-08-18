@@ -110,19 +110,23 @@ export const A4_INVOICE_CSS = `
   }
   .notes { flex: 1; max-width: 360px; font-size: 12px; color: #555; line-height: 1.5; }
   .notes h4 { font-size: 11px; text-transform: uppercase; color: #666; margin-bottom: 6px; }
+  .qty-total {
+    flex: 1;
+    font-size: 13px;
+    padding: 6px 0;
+  }
   .totals { width: 240px; flex-shrink: 0; }
   .totals-row {
     display: flex;
     justify-content: space-between;
     padding: 6px 0;
-    border-bottom: 1px solid #ddd;
     font-size: 13px;
   }
+  .totals-row.subtotal { border-bottom: 1px solid #ddd; }
   .totals-row.grand {
     font-size: 16px;
     font-weight: bold;
     border-top: 2px solid #111;
-    border-bottom: none;
     padding-top: 10px;
     margin-top: 4px;
   }
@@ -154,7 +158,7 @@ export function renderA4InvoiceHtml(
   if (a4.showPhone && settings.phone) contactBits.push(`Tel: ${escapeHtml(settings.phone)}`);
   if (a4.showEmail && settings.email) contactBits.push(escapeHtml(settings.email));
 
-  const salesman = invoice.salesman?.trim();
+  const cashier = (invoice.createdByName || invoice.salesman || '').trim();
   const showBatch = tpl.a4.showBatchExpiry;
   const lineLabel = productLineLabel(tpl.shopType);
 
@@ -192,8 +196,8 @@ export function renderA4InvoiceHtml(
           <p><strong>No:</strong> ${escapeHtml(invoice.invoiceNumber)}</p>
           <p><strong>Date:</strong> ${formatShopDate(invoice.createdAt, tpl.timezone, 'long')}</p>
           ${
-            a4.showSalesman && salesman
-              ? `<p><strong>Salesman:</strong> ${escapeHtml(salesman)}</p>`
+            a4.showSalesman && cashier
+              ? `<p><strong>Cashier:</strong> ${escapeHtml(cashier)}</p>`
               : ''
           }
           ${a4.showPayment ? paymentRowsHtml(invoice, 'a4') : ''}
@@ -252,19 +256,12 @@ export function renderA4InvoiceHtml(
       </table>
 
       <div class="bottom">
-        <div></div>
+        <div class="qty-total">Total Qty: ${escapeHtml(totalQtyLabel(invoice.items))}</div>
         <div class="totals">
-          <div class="totals-row"><span>Subtotal</span><span>${formatPlainAmount(invoice.subtotal)}</span></div>
+          <div class="totals-row subtotal"><span>Subtotal</span><span>${formatPlainAmount(invoice.subtotal)}</span></div>
           ${
             invoice.discount > 0
-              ? `<div class="totals-row"><span>${escapeHtml(
-                  showLineDisc
-                    ? 'Discount (lines)'
-                    : discountLabel(
-                        tpl.discountMode,
-                        discountPercentOfSubtotal(invoice.discount, invoice.subtotal)
-                      )
-                )}</span><span>-${formatPlainAmount(invoice.discount)}</span></div>`
+              ? `<div class="totals-row"><span>Discount</span><span>-${formatPlainAmount(invoice.discount)}</span></div>`
               : ''
           }
           ${
@@ -297,6 +294,12 @@ export function renderA4InvoiceHtml(
   });
 
   return wrapPrintDocument(fileTitle, body, A4_INVOICE_CSS);
+}
+
+function totalQtyLabel(items: Invoice['items']): string {
+  const sum = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+  const rounded = Math.round(sum * 1000) / 1000;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
 }
 
 export function printA4Invoice(

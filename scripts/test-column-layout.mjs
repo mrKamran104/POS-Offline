@@ -167,7 +167,7 @@ function showLayout(label, columns, rows) {
     { key: 'returnNumber', label: 'Return #' },
     { key: 'invoiceNumber', label: 'Invoice #' },
     { key: 'paymentMethod', label: 'Payment' },
-    { key: 'itemCount', label: 'Lines', align: 'right' },
+    { key: 'itemCount', label: 'Items', align: 'right' },
     { key: 'customerName', label: 'Customer' },
     { key: 'total', label: 'Total', align: 'right' },
   ];
@@ -199,7 +199,7 @@ function showLayout(label, columns, rows) {
     { key: 'sn', label: 'S.#' },
     { key: 'purchaseNumber', label: 'Bill #', hug: true },
     { key: 'payMethod', label: 'Payment', hug: true },
-    { key: 'itemCount', label: 'Lines', align: 'right', hug: true },
+    { key: 'itemCount', label: 'Items', align: 'right', hug: true },
     { key: 'total', label: 'Total', align: 'right', hug: true },
   ];
   const { columns: enriched, colgroup } = showLayout('SUPPLIER DETAIL (no fill col)', columns, [

@@ -1507,6 +1507,7 @@ export default function POS() {
         profit: netProfit,
         ...tender,
         salesman: invoiceSalesman,
+        createdByName: salesmanName || undefined,
         createdAt: new Date().toISOString(),
         notes,
       };
@@ -1605,7 +1606,7 @@ export default function POS() {
       return;
     }
     setLastInvoice(inv);
-    const printed = await printThermalReceipt(inv, settings, logoUrl);
+    const printed = await printThermalReceipt(inv, settings, logoUrl, { reprint: true });
     if (!printed.ok) {
       toast({
         title: 'Print blocked',

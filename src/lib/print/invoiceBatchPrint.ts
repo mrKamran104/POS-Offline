@@ -93,7 +93,7 @@ export function renderThermalItemBatchHtml(item: InvoiceItem, timezone: string):
     .map((a) => {
       const batch = a.batchNo?.trim() || '—';
       const exp = formatExpiryDateOnly(a.expiryDate, timezone);
-      return `<div class="item-batch">${escapeHtml(batch)} · Exp ${escapeHtml(exp)} · ×${a.qty}</div>`;
+      return `<div class="item-batch">${escapeHtml(batch)} · Exp ${escapeHtml(exp)}</div>`;
     })
     .join('');
 }

@@ -82,7 +82,7 @@ const AUDIT_FIELD_LABELS: Record<string, string> = {
   expenseNumber: 'Expense #',
   paymentNumber: 'Payment #',
   adjustmentNumber: 'Adjustment #',
-  itemCount: 'Line items',
+  itemCount: 'Items',
   created: 'Created',
   updated: 'Updated',
   skipped: 'Skipped',

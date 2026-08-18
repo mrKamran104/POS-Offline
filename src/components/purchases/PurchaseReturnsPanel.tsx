@@ -1206,7 +1206,7 @@ export function PurchaseReturnsPanel({
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-[10px] uppercase text-muted-foreground">Lines</p>
+                  <p className="text-[10px] uppercase text-muted-foreground">Items</p>
                   <p className="font-medium tabular-nums">{selectedReturn.items.length}</p>
                 </div>
               </div>

@@ -48,12 +48,14 @@ function buildPaymentDetailRows(invoice: Invoice): { label: string; value: strin
 export function paymentRowsHtml(invoice: Invoice, mode: 'thermal' | 'a4'): string {
   const rows = buildPaymentDetailRows(invoice);
   if (mode === 'thermal') {
-    return rows
+    if (!rows.length) return '';
+    const cells = rows
       .map(
         (r) =>
-          `<div class="row"><span>${escapeHtml(r.label)}</span><span class="val">${escapeHtml(r.value)}</span></div>`
+          `<span class="pay-cell">${escapeHtml(r.label)}: ${escapeHtml(r.value)}</span>`
       )
-      .join('\n');
+      .join('');
+    return `<div class="pay-row">${cells}</div>`;
   }
   return rows.map((r) => `<p><strong>${escapeHtml(r.label)}:</strong> ${escapeHtml(r.value)}</p>`).join('\n');
 }

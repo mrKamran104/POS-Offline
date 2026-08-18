@@ -72,6 +72,8 @@ const SAMPLE_INVOICE_GENERAL: Invoice = {
   paymentMethod: 'cash',
   cashAmount: 3000,
   salesman: 'Cashier 1',
+  createdByName: 'Cashier 1',
+  notes: 'Handle with care',
   createdAt: new Date().toISOString(),
 };
 
@@ -122,6 +124,8 @@ const SAMPLE_INVOICE_PHARMACY: Invoice = {
   paymentMethod: 'cash',
   cashAmount: 350,
   salesman: 'Cashier 1',
+  createdByName: 'Cashier 1',
+  notes: 'Take after meal',
   createdAt: new Date().toISOString(),
 };
 
@@ -837,7 +841,7 @@ export default function TemplatesPage() {
                     onCheckedChange={(c) => updateThermal({ showCustomer: c })}
                   />
                   <SetupToggleRow
-                    label="Cashier / salesman"
+                    label="Cashier"
                     checked={templateForm.thermal.showCashierLine || templateForm.thermal.showSalesman}
                     onCheckedChange={(c) => updateThermal({ showCashierLine: c, showSalesman: c })}
                   />
@@ -904,7 +908,7 @@ export default function TemplatesPage() {
                       onCheckedChange={(c) => updateA4({ showCustomer: c })}
                     />
                     <SetupToggleRow
-                      label="Salesman"
+                      label="Cashier"
                       checked={templateForm.a4.showSalesman}
                       onCheckedChange={(c) => updateA4({ showSalesman: c })}
                     />

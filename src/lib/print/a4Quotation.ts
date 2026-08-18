@@ -128,7 +128,7 @@ export function renderA4QuotationHtml(
       <div class="bottom">
         <div></div>
         <div class="totals">
-          <div class="totals-row"><span>Subtotal</span><span>${formatPlainAmount(quote.subtotal)}</span></div>
+          <div class="totals-row subtotal"><span>Subtotal</span><span>${formatPlainAmount(quote.subtotal)}</span></div>
           ${
             quote.discount > 0.001
               ? `<div class="totals-row"><span>Discount</span><span>-${formatPlainAmount(quote.discount)}</span></div>`

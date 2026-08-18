@@ -95,7 +95,7 @@ export function HeldBillsDialog({
                   <TableRow className="bg-muted/30 hover:bg-muted/30">
                     <TableHead className="h-9 w-[122px] shrink-0 text-xs">Time</TableHead>
                     <TableHead className="h-9 min-w-[160px] text-xs">Label / Customer</TableHead>
-                    <TableHead className="h-9 w-16 text-xs text-center">Lines</TableHead>
+                    <TableHead className="h-9 w-16 text-xs text-center">Items</TableHead>
                     <TableHead className="h-9 w-28 text-xs text-center">Total</TableHead>
                     <TableHead className="h-9 w-[108px] text-xs text-center">Actions</TableHead>
                   </TableRow>
