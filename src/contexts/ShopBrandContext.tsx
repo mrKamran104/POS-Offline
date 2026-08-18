@@ -16,29 +16,43 @@ import {
 
 const ShopBrandContext = createContext<ShopBrandState>(EMPTY_SHOP_BRAND);
 
+function normalizeBrand(next: ShopBrandState | null | undefined): ShopBrandState {
+  if (!next || typeof next !== 'object') return EMPTY_SHOP_BRAND;
+  return {
+    locked: Boolean(next.locked && next.shop?.name),
+    shop: next.shop || null,
+    iconDataUrl: next.iconDataUrl || null,
+    error: next.error || null,
+    source: next.source || null,
+    print: next.print || null,
+  };
+}
+
 export function ShopBrandProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<ShopBrandState>(EMPTY_SHOP_BRAND);
 
   const load = useCallback(async () => {
-    if (!isDesktopApp() || !window.electronAPI?.getShopBrand) {
-      setCachedShopBrand(EMPTY_SHOP_BRAND);
-      setState(EMPTY_SHOP_BRAND);
-      return;
-    }
     try {
-      const next = await window.electronAPI.getShopBrand();
-      const normalized: ShopBrandState = {
-        locked: Boolean(next?.locked && next.shop?.name),
-        shop: next?.shop || null,
-        iconDataUrl: next?.iconDataUrl || null,
-        error: next?.error || null,
-      };
-      setCachedShopBrand(normalized);
-      setState(normalized);
+      if (isDesktopApp() && window.electronAPI?.getShopBrand) {
+        const next = await window.electronAPI.getShopBrand();
+        const normalized = normalizeBrand(next);
+        setCachedShopBrand(normalized);
+        setState(normalized);
+        return;
+      }
+      if (import.meta.env.DEV) {
+        const res = await fetch('/__shop-brand');
+        const next = (await res.json()) as ShopBrandState;
+        const normalized = normalizeBrand(next);
+        setCachedShopBrand(normalized);
+        setState(normalized);
+        return;
+      }
     } catch {
-      setCachedShopBrand(EMPTY_SHOP_BRAND);
-      setState(EMPTY_SHOP_BRAND);
+      /* fall through */
     }
+    setCachedShopBrand(EMPTY_SHOP_BRAND);
+    setState(EMPTY_SHOP_BRAND);
   }, []);
 
   useEffect(() => {

@@ -18,6 +18,7 @@ import {
   Info,
   Globe,
 } from 'lucide-react';
+import { ShopDetailsDialog } from '@/components/ShopDetailsDialog';
 import { cn } from '@/lib/utils';
 
 const FEATURE_ICONS = [ShoppingCart, Package, Truck, Wallet, BarChart3, Monitor] as const;
@@ -55,6 +56,7 @@ export default function About() {
           title="About"
           icon={Info}
           subtitle={`${brand.name} · ${brand.aboutTagline}`}
+          actions={<ShopDetailsDialog />}
         />
 
         <PageScroll>

@@ -25,6 +25,7 @@ import {
   Printer,
   LayoutTemplate,
   ArrowLeft,
+  Package,
 } from 'lucide-react';
 import { Invoice } from '@/types/pos';
 import {
@@ -49,7 +50,7 @@ import { PrintPreviewFrame } from '@/components/PrintPreviewFrame';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopBrand } from '@/contexts/ShopBrandContext';
-import { isLockedShopField } from '@/lib/shopBrand';
+import { applyBrandPrint, pickBrandPrintFromTemplate } from '@/lib/applyBrandPrint';
 import { cn } from '@/lib/utils';
 import { type ShopType } from '@/lib/shopType';
 import { computeBillTax } from '@/lib/tax';
@@ -206,6 +207,14 @@ const TABS: { id: TemplateTab; label: string; icon: typeof Receipt }[] = [
 ];
 
 export default function TemplatesPage() {
+  if (!import.meta.env.DEV) {
+    return <Navigate to="/settings" replace />;
+  }
+
+  return <BrandStudioPage />;
+}
+
+function BrandStudioPage() {
   const { canAccessPage } = usePermissions();
   const { toast } = useToast();
   const { settings, loading, loadError, updateSettings } = useInvoiceSettings();
@@ -217,12 +226,6 @@ export default function TemplatesPage() {
     refetch: refetchAbout,
   } = useAboutSettings();
   const shopBrand = useShopBrand();
-  const shop = shopBrand.shop;
-  const brandLocked = Boolean(shopBrand.locked && shop?.name);
-  const nameLocked = isLockedShopField(shop, 'name');
-  const phoneLocked = isLockedShopField(shop, 'phone');
-  const emailLocked = isLockedShopField(shop, 'email');
-  const addressLocked = isLockedShopField(shop, 'address');
 
   const [companyForm, setCompanyForm] = useState({
     companyName: '',
@@ -245,6 +248,14 @@ export default function TemplatesPage() {
   const cashDrawerAvailable =
     isWindows || platform === 'win32' || /win/i.test(typeof navigator !== 'undefined' ? navigator.platform : '');
   const [activeTab, setActiveTab] = useState<TemplateTab>('thermal');
+  const [packStem, setPackStem] = useState('');
+  const [packShortName, setPackShortName] = useState('');
+  const [packTagline, setPackTagline] = useState('');
+  const [packShortTagline, setPackShortTagline] = useState('');
+  const [packPromoThermal, setPackPromoThermal] = useState('');
+  const [packPromoA4, setPackPromoA4] = useState('');
+  const [packPromoReport, setPackPromoReport] = useState('');
+  const [exporting, setExporting] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [mountId] = useState(() => `${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const [pageRestoreTick, setPageRestoreTick] = useState(0);
@@ -284,43 +295,40 @@ export default function TemplatesPage() {
   const isDirty = useMemo(() => {
     if (!savedSnapshot) return false;
     const companyDirty =
-      (!nameLocked && companyForm.companyName !== savedSnapshot.company.companyName) ||
-      (!addressLocked && companyForm.address !== savedSnapshot.company.address) ||
-      (!phoneLocked && companyForm.phone !== savedSnapshot.company.phone) ||
-      (!emailLocked && companyForm.email !== savedSnapshot.company.email) ||
+      companyForm.companyName !== savedSnapshot.company.companyName ||
+      companyForm.address !== savedSnapshot.company.address ||
+      companyForm.phone !== savedSnapshot.company.phone ||
+      companyForm.email !== savedSnapshot.company.email ||
       companyForm.footerText !== savedSnapshot.company.footerText;
     return (
       companyDirty ||
       JSON.stringify(templateForm) !== JSON.stringify(savedSnapshot.template) ||
-      (brandLocked && shopBrand.iconDataUrl ? false : logoDirty)
+      logoDirty
     );
-  }, [
-    savedSnapshot,
-    companyForm,
-    templateForm,
-    logoDirty,
-    brandLocked,
-    shopBrand.iconDataUrl,
-    nameLocked,
-    addressLocked,
-    phoneLocked,
-    emailLocked,
-  ]);
+  }, [savedSnapshot, companyForm, templateForm, logoDirty]);
 
   const syncFormFromServer = useCallback(() => {
     const shop = shopBrand.shop;
     setCompanyForm(
       clampCompanyFields({
-        companyName: (brandLocked && shop?.name) || settings.companyName || '',
-        address: (brandLocked && shop?.address) || settings.address || '',
-        phone: (brandLocked && shop?.phone) || settings.phone || '',
-        email: (brandLocked && shop?.email) || settings.email || '',
-        footerText: settings.footerText || '',
+        companyName: shop?.name || settings.companyName || '',
+        address: shop?.address || settings.address || '',
+        phone: shop?.phone || settings.phone || '',
+        email: shop?.email || settings.email || '',
+        footerText: shop?.footerText || settings.footerText || '',
       })
     );
-    setTemplateForm(clampTemplateConfig(mergePrintTemplate(settings.templateConfig)));
+    setPackShortName(shop?.shortName || '');
+    setPackTagline(shop?.tagline || '');
+    setPackShortTagline(shop?.shortTagline || '');
+    setPackPromoThermal(shop?.promoThermal || '');
+    setPackPromoA4(shop?.promoA4 || '');
+    setPackPromoReport(shop?.promoReport || '');
+    setTemplateForm(
+      clampTemplateConfig(applyBrandPrint(settings.templateConfig, shopBrand.print))
+    );
     setHydrated(true);
-  }, [settings, brandLocked, shopBrand.shop]);
+  }, [settings, shopBrand.shop, shopBrand.print]);
 
   // Fresh sync when this page opens.
   useLayoutEffect(() => {
@@ -504,13 +512,9 @@ export default function TemplatesPage() {
 
       const companyPayload = clampCompanyFields({
         ...companyForm,
-        ...(nameLocked && shop ? { companyName: shop.name } : {}),
-        ...(addressLocked && shop ? { address: shop.address } : {}),
-        ...(phoneLocked && shop ? { phone: shop.phone } : {}),
-        ...(emailLocked && shop ? { email: shop.email } : {}),
       });
 
-      if (aboutSettings.id && logoDirty && !(brandLocked && shopBrand.iconDataUrl)) {
+      if (aboutSettings.id && logoDirty) {
         if (logoPendingDataUrl) {
           await api.uploadShopLogo({ dataUrl: logoPendingDataUrl });
           invalidateUploadedLogoCache();
@@ -550,11 +554,72 @@ export default function TemplatesPage() {
         logoHydratedRef.current = true;
       }
 
-      toast({ title: 'Invoice setup saved' });
+      toast({ title: 'Preview settings saved' });
     } catch {
       toast({ title: 'Failed to save', variant: 'destructive' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleExportPack = async () => {
+    const name = companyForm.companyName.trim();
+    if (!name) {
+      toast({ title: 'Shop name is required', variant: 'destructive' });
+      return;
+    }
+    setExporting(true);
+    try {
+      const spec: Record<string, unknown> = {
+        name,
+        print: pickBrandPrintFromTemplate(templateForm),
+      };
+      const optional: Record<string, string> = {
+        shortName: packShortName,
+        tagline: packTagline,
+        shortTagline: packShortTagline,
+        phone: companyForm.phone,
+        email: companyForm.email,
+        address: companyForm.address,
+        footerText: companyForm.footerText,
+        promoThermal: packPromoThermal,
+        promoA4: packPromoA4,
+        promoReport: packPromoReport,
+      };
+      for (const [key, value] of Object.entries(optional)) {
+        if (value.trim()) spec[key] = value.trim();
+      }
+      const res = await fetch('/__brand-studio/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stem: packStem || name,
+          spec,
+          iconDataUrl: logoPendingDataUrl || shopBrand.iconDataUrl || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        outDir?: string;
+        sourcePath?: string;
+        files?: string[];
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Export failed');
+      }
+      toast({
+        title: 'Shop pack ready',
+        description: `Paste branding.jwt (+ icon) into the shop data folder.\n${data.outDir}`,
+      });
+    } catch (err) {
+      toast({
+        title: 'Could not sign pack',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'destructive',
+      });
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -605,9 +670,9 @@ export default function TemplatesPage() {
   return (
     <PageShell fillViewport className="flex flex-col gap-2 min-h-0">
       <PageTitleBar
-        title="Invoice template"
+        title="Brand Studio"
         icon={LayoutTemplate}
-        subtitle="Shop details & how bills print"
+        subtitle="Dev only · preview bills · export signed shop pack"
         notice={
           isDirty ? (
             <span className="text-amber-700 dark:text-amber-400">Unsaved changes — click Save to apply.</span>
@@ -621,7 +686,28 @@ export default function TemplatesPage() {
                 Back to Settings
               </Link>
             </Button>
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={handleTestPrint}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 font-bold"
+              onClick={() => void handleExportPack()}
+              disabled={exporting}
+            >
+              {exporting ? (
+                <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
+              ) : (
+                <Package className="w-3.5 h-3.5 mr-1" />
+              )}
+              Export shop pack
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={handleTestPrint}
+            >
               <Printer className="w-3.5 h-3.5 mr-1" />
               {activeTab === 'thermal' ? 'Test receipt' : 'Test A4'}
             </Button>
@@ -651,11 +737,7 @@ export default function TemplatesPage() {
           <div className="flex flex-col gap-2 pb-1">
             <SetupPanel
               title="Shop details"
-              description={
-                brandLocked
-                  ? 'Some shop details are locked for this installation. Footer and receipt layout can still be edited.'
-                  : 'Name, contact and logo print on every bill.'
-              }
+              description="These fields are signed into branding.jwt. Paste that file into the shop data folder."
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <SetupField
@@ -665,7 +747,6 @@ export default function TemplatesPage() {
                 >
                   <Input
                     value={companyForm.companyName}
-                    disabled={nameLocked}
                     onChange={(e) =>
                       setCompanyForm((prev) => ({
                         ...prev,
@@ -679,7 +760,6 @@ export default function TemplatesPage() {
                 <SetupField label="Phone" {...getTextCountProps('phone', companyForm.phone.length)}>
                   <Input
                     value={companyForm.phone}
-                    disabled={phoneLocked}
                     onChange={(e) =>
                       setCompanyForm((prev) => ({
                         ...prev,
@@ -695,7 +775,6 @@ export default function TemplatesPage() {
                   <Input
                     type="email"
                     value={companyForm.email}
-                    disabled={emailLocked}
                     onChange={(e) =>
                       setCompanyForm((prev) => ({
                         ...prev,
@@ -714,7 +793,6 @@ export default function TemplatesPage() {
                   <Textarea
                     rows={2}
                     value={companyForm.address}
-                    disabled={addressLocked}
                     onChange={(e) =>
                       setCompanyForm((prev) => ({
                         ...prev,
@@ -727,7 +805,7 @@ export default function TemplatesPage() {
                 </SetupField>
                 <ShopLogoField
                   previewSrc={previewLogo}
-                  disabled={Boolean(brandLocked && shopBrand.iconDataUrl)}
+                  disabled={false}
                   onPickFile={(dataUrl) => {
                     setLogoPendingDataUrl(dataUrl);
                     setLogoRemoved(false);
@@ -756,6 +834,65 @@ export default function TemplatesPage() {
                     placeholder="Thank you for shopping with us"
                     maxLength={PRINT_FIELD_LIMITS.footerText}
                     className="min-h-[56px] resize-none"
+                  />
+                </SetupField>
+                <SetupField label="Folder name" hint="shops/out/&lt;name&gt; — used when you export" className="sm:col-span-2">
+                  <Input
+                    value={packStem}
+                    onChange={(e) => setPackStem(e.target.value)}
+                    placeholder="ali-medical"
+                    className="h-9"
+                  />
+                </SetupField>
+                <SetupField label="Short name" hint="Sidebar / window (max 24)">
+                  <Input
+                    value={packShortName}
+                    onChange={(e) => setPackShortName(e.target.value.slice(0, 24))}
+                    placeholder="Optional"
+                    maxLength={24}
+                    className="h-9"
+                  />
+                </SetupField>
+                <SetupField label="Tagline">
+                  <Input
+                    value={packTagline}
+                    onChange={(e) => setPackTagline(e.target.value.slice(0, 80))}
+                    placeholder="Optional"
+                    maxLength={80}
+                    className="h-9"
+                  />
+                </SetupField>
+                <SetupField label="Short tagline" hint="Window title">
+                  <Input
+                    value={packShortTagline}
+                    onChange={(e) => setPackShortTagline(e.target.value.slice(0, 40))}
+                    placeholder="Optional"
+                    maxLength={40}
+                    className="h-9"
+                  />
+                </SetupField>
+                <SetupField label="Promo · thermal" hint="Empty = no Payilo line on receipt" className="sm:col-span-2">
+                  <Input
+                    value={packPromoThermal}
+                    onChange={(e) => setPackPromoThermal(e.target.value.slice(0, 80))}
+                    maxLength={80}
+                    className="h-9"
+                  />
+                </SetupField>
+                <SetupField label="Promo · A4" className="sm:col-span-2">
+                  <Input
+                    value={packPromoA4}
+                    onChange={(e) => setPackPromoA4(e.target.value.slice(0, 80))}
+                    maxLength={80}
+                    className="h-9"
+                  />
+                </SetupField>
+                <SetupField label="Promo · reports" className="sm:col-span-2">
+                  <Input
+                    value={packPromoReport}
+                    onChange={(e) => setPackPromoReport(e.target.value.slice(0, 80))}
+                    maxLength={80}
+                    className="h-9"
                   />
                 </SetupField>
               </div>

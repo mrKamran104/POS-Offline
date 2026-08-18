@@ -92,9 +92,12 @@ export interface ElectronAPI {
       promoThermal: string;
       promoA4: string;
       promoReport: string;
+      footerText?: string;
     } | null;
     iconDataUrl: string | null;
     error: string | null;
+    source?: 'user' | 'bundled' | null;
+    print?: import('@/lib/applyBrandPrint').ShopBrandPrint | null;
   }>;
   getDeviceInfo: () => Promise<DeviceInfo>;
   activateLicense: (licenseKey: string, deviceLabel?: string) => Promise<LicenseStatus>;

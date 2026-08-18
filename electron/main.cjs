@@ -426,7 +426,7 @@ async function createWindow() {
 
   mainWindow.loadURL(url);
 
-  void shopBrand.loadShopBrand(getUserDataDir()).then((brand) => {
+  void shopBrand.loadShopBrand(getUserDataDir(), { bundledDir: getBundledBrandDir() }).then((brand) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const name = brand?.shop?.shortName || brand?.shop?.name;
     if (name) {
@@ -650,8 +650,14 @@ ipcMain.handle('get-license-status', async () => {
   return license.getLicenseStatus(getUserDataDir());
 });
 
+function getBundledBrandDir() {
+  const edition = EDITION_ID === 'general' ? 'general' : 'pharmacy';
+  if (IS_DEV) return path.join(__dirname, 'branding', edition);
+  return shopBrand.bundledBrandDir(process.resourcesPath, edition);
+}
+
 ipcMain.handle('get-shop-brand', async () => {
-  return shopBrand.loadShopBrand(getUserDataDir());
+  return shopBrand.loadShopBrand(getUserDataDir(), { bundledDir: getBundledBrandDir() });
 });
 
 ipcMain.handle('get-device-info', async () => {

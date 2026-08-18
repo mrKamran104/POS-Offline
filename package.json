@@ -36,6 +36,7 @@
     "license:assert-no-skip": "node scripts/electron/assert-no-license-skip.cjs",
     "license:assert-release-env": "node scripts/electron/assert-release-license-env.cjs",
     "shop-brand:sign": "node scripts/sign-shop-brand.mjs",
+    "shop-brand:bundle": "node scripts/shop-brand/sign-bundled.mjs",
     "icons:prepare": "node scripts/electron/prepare-icons.mjs",
     "electron:publish": "node scripts/electron/build-and-publish.mjs",
     "electron:build": "node scripts/electron/build-edition.mjs",
@@ -179,6 +180,11 @@
       {
         "from": ".env.license",
         "to": ".env.license"
+      },
+      {
+        "from": "electron/branding",
+        "to": "branding",
+        "filter": ["**/*.jwt", "**/*.png"]
       }
     ],
     "win": {

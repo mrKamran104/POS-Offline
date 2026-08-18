@@ -16,8 +16,50 @@ function brandingIconPath(userDataDir) {
   return path.join(userDataDir, ICON_FILE);
 }
 
+function asBool(v, fallback) {
+  return typeof v === 'boolean' ? v : fallback;
+}
+
+function clampLabel(v, max, fallback) {
+  const s = String(v ?? '').trim();
+  return s ? s.slice(0, max) : fallback;
+}
+
+function normalizePrint(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const t = raw.thermal && typeof raw.thermal === 'object' ? raw.thermal : {};
+  const a = raw.a4 && typeof raw.a4 === 'object' ? raw.a4 : {};
+  const cashier = asBool(t.showCashierLine, asBool(t.showSalesman, true));
+  return {
+    thermal: {
+      paperWidth: t.paperWidth === '58mm' ? '58mm' : '80mm',
+      receiptLabel: clampLabel(t.receiptLabel, 40, 'SALE RECEIPT'),
+      showLogo: asBool(t.showLogo, false),
+      showAddress: asBool(t.showAddress, true),
+      showPhone: asBool(t.showPhone, true),
+      showEmail: asBool(t.showEmail, false),
+      showCustomer: asBool(t.showCustomer, true),
+      showCashierLine: cashier,
+      showPayment: asBool(t.showPayment, true),
+      showSalesman: cashier,
+      showBatchExpiry: asBool(t.showBatchExpiry, false),
+    },
+    a4: {
+      invoiceTitle: clampLabel(a.invoiceTitle, 40, 'SALE INVOICE'),
+      showLogo: asBool(a.showLogo, true),
+      showAddress: asBool(a.showAddress, true),
+      showPhone: asBool(a.showPhone, true),
+      showEmail: asBool(a.showEmail, true),
+      showCustomer: asBool(a.showCustomer, true),
+      showPayment: asBool(a.showPayment, true),
+      showSalesman: asBool(a.showSalesman, true),
+      showBatchExpiry: asBool(a.showBatchExpiry, false),
+    },
+  };
+}
+
 function emptyBrand() {
-  return { locked: false, shop: null, iconDataUrl: null, error: null };
+  return { locked: false, shop: null, iconDataUrl: null, error: null, source: null, print: null };
 }
 
 function clamp(value, max) {
@@ -46,12 +88,13 @@ function normalizeShop(raw) {
     promoThermal: optionalClamp(raw, 'promoThermal', 80) || legacyPromo,
     promoA4: optionalClamp(raw, 'promoA4', 80) || legacyPromo,
     promoReport: optionalClamp(raw, 'promoReport', 80) || legacyPromo,
+    footerText: optionalClamp(raw, 'footerText', 500),
   };
 }
 
-function readIconDataUrl(userDataDir, expectedSha) {
+function readIconDataUrl(iconDir, expectedSha, iconFileName) {
   if (!expectedSha) return null;
-  const file = brandingIconPath(userDataDir);
+  const file = path.join(iconDir, iconFileName || ICON_FILE);
   if (!fs.existsSync(file)) return null;
   const buf = fs.readFileSync(file);
   if (!buf.length || buf.length > MAX_ICON_BYTES) return null;
@@ -80,27 +123,64 @@ async function verifyBrandingToken(token) {
   return payload;
 }
 
-async function loadShopBrand(userDataDir) {
-  const file = brandingTokenPath(userDataDir);
-  if (!fs.existsSync(file)) return emptyBrand();
-  try {
-    const token = fs.readFileSync(file, 'utf8').trim();
-    if (!token) return emptyBrand();
-    const payload = await verifyBrandingToken(token);
-    const shop = normalizeShop(payload.shop);
-    if (!shop) {
-      return { locked: false, shop: null, iconDataUrl: null, error: 'Branding token has no shop.name' };
-    }
-    const iconDataUrl = readIconDataUrl(userDataDir, payload.iconSha256);
-    return { locked: true, shop, iconDataUrl, error: null };
-  } catch (err) {
-    return {
-      locked: false,
-      shop: null,
-      iconDataUrl: null,
-      error: err?.message || 'Invalid branding.jwt',
-    };
+async function loadTokenFromDir(dir, source) {
+  const file = path.join(dir, TOKEN_FILE);
+  if (!fs.existsSync(file)) return null;
+  const token = fs.readFileSync(file, 'utf8').trim();
+  if (!token) return null;
+  const payload = await verifyBrandingToken(token);
+  const shop = normalizeShop(payload.shop);
+  if (!shop) {
+    throw new Error('Branding token has no shop.name');
   }
+  const iconDataUrl = readIconDataUrl(dir, payload.iconSha256, payload.iconFile);
+  return { locked: true, shop, iconDataUrl, error: null, source, print: normalizePrint(payload.print) };
+}
+
+function bundledBrandDir(resourcesRoot, editionId) {
+  const id = editionId === 'general' ? 'general' : 'pharmacy';
+  return path.join(resourcesRoot, 'branding', id);
+}
+
+/**
+ * Data-folder JWT wins (shop pack). Never copied/overwritten by the installer.
+ * If missing or invalid, use the generic Payilo JWT shipped in extraResources.
+ */
+async function loadShopBrand(userDataDir, options = {}) {
+  const bundledDir = options.bundledDir;
+  try {
+    const userBrand = await loadTokenFromDir(userDataDir, 'user');
+    if (userBrand) return userBrand;
+  } catch (err) {
+    if (!bundledDir) {
+      return {
+        locked: false,
+        shop: null,
+        iconDataUrl: null,
+        error: err?.message || 'Invalid branding.jwt',
+        source: null,
+        print: null,
+      };
+    }
+  }
+
+  if (bundledDir) {
+    try {
+      const bundled = await loadTokenFromDir(bundledDir, 'bundled');
+      if (bundled) return bundled;
+    } catch (err) {
+      return {
+        locked: false,
+        shop: null,
+        iconDataUrl: null,
+        error: err?.message || 'Invalid bundled branding.jwt',
+        source: null,
+        print: null,
+      };
+    }
+  }
+
+  return emptyBrand();
 }
 
 module.exports = {
@@ -110,4 +190,5 @@ module.exports = {
   loadShopBrand,
   brandingTokenPath,
   brandingIconPath,
+  bundledBrandDir,
 };

@@ -1,120 +1,60 @@
 # Locked shop branding (`branding.jwt`)
 
-Shop name, tagline, phone, email, address (and optional logo) are **signed**. The shop cannot change them from Invoice Setup or by editing `pos.db`. Desktop icon / app name stay Payilo Pharmacy or Payilo Retail — this only changes **inside** the app (sidebar, login, bills, reports).
+Shop name, tagline, phone, email, address, logo, and promo lines come from a **signed JWT**. They are **not** stored as the source of truth in `pos.db`. The shop cannot change them in the app.
 
-`appId` stays `com.payilo.pharmacy` (or Retail). Feature updates use the **same generic installer**. Branding lives in the data folder and is not overwritten by a new setup.
+## How the app loads branding
 
-## 1. Fill a JSON file
+1. **Data folder** `branding.jwt` (+ `branding-icon.png`) — shop pack you pasted. App updates **never overwrite** this file.
+2. Else the **generic Payilo JWT** shipped in the installer (`extraResources/branding/<edition>/`). App updates refresh this generic file.
+3. Invalid / forged data-folder JWT → fall back to bundled Payilo. Do not use the tampered name.
 
-**Pharmacy:** copy `shops/example.json`  
-**Retail:** copy `shops/example-retail.json`
+The generic JWT is **not** copied into the data folder. Paste a shop pack only when that shop should show its own name.
 
-```bash
-cp shops/example.json shops/ali-medical.json
+## Brand Studio (your laptop only)
+
+`npm run dev` or `electron:dev` → Settings → **Brand Studio**. This page is **not** in the production renderer. Signing is **not** in the POS backend (`backend-dist`).
+
+Fill shop details + receipt/A4 toggles → **Export shop pack**. Print layout (cashier, batch, paper, titles) is inside the JWT. Printer name / tax / day-close stay in Settings.
+
+```
+shops/<stem>.json                 ← your record
+shops/out/<stem>/branding.jwt
+shops/out/<stem>/branding-icon.png
+shops/out/<stem>/branding.payload.json   ← readable claims
 ```
 
-Windows:
+Private key: `shops/private.pem` or `SHOP_BRAND_PRIVATE_KEY_PATH` (same RSA key as licenses). Never copy `private.pem` to a shop PC.
 
-```bat
-copy shops\example.json shops\ali-medical.json
-```
-
-Edit `shops/ali-medical.json`:
-
-1. Change `name`, `phone`, promos, `icon` path, etc.
-2. **Delete any field the shop should type in Invoice Setup.** Example: no `"email"` key → email stays editable. Same for phone/address. `name` is required and always locked.
-3. Leave `"email": ""` out — blank or missing both mean editable.
-4. `_limits` / `_icon` / `_comment` are notes only (not signed).
-
-Then sign:
-
-```bash
-SHOP_BRAND_PRIVATE_KEY_PATH=shops/private.pem npm run shop-brand:sign -- shops/ali-medical.json
-```
-
-Sign prints `used / max` per field, or `omitted (editable in app)`.
-
-If the image is missing, tiny, huge, or unreadable, signing **skips the icon** and still writes the JWT.
-
-Legacy `"promo"` still works: it fills all three footers if the new promo fields are empty.
-
-| Field | Where it shows | Max |
-|---|---|---|
-| `name` | Login, Invoice Setup, bill/report header | 80 |
-| `shortName` | Sidebar + window title (falls back to `name`) | 24 |
-| `tagline` | Login / long copy | 80 |
-| `shortTagline` | Sidebar + window title (falls back to `tagline`) | 40 |
-| `phone` / `email` / `address` | Report / bill header | 30 / 60 / 120 |
-| `promoThermal` | Thermal receipt footer (empty = no Payilo line) | 80 |
-| `promoA4` | A4 invoice footer | 80 |
-| `promoReport` | Reports / Day Close page footer | 80 |
-| `icon` | Sidebar / bills logo (not Dock; About stays Payilo) | PNG/JPEG, 32–2048 px, source ≤4MB; output ≤800KB at ≤512×512 |
-
-## 2. Sign (your laptop — private key never on the shop PC)
-
-Same RSA key that signs licenses (PKCS8 PEM):
+CLI still works:
 
 ```bash
 SHOP_BRAND_PRIVATE_KEY_PATH=shops/private.pem npm run shop-brand:sign -- shops/ali-medical.json
 ```
 
-Key file is **only on your laptop** (`shops/private.pem` is gitignored). Same as Render `RSA_PRIVATE_KEY`. Never copy `private.pem` to the shop PC.
+## Copy onto the shop PC
 
-Output:
+Quit Payilo. Copy **only** `branding.jwt` and `branding-icon.png` into the data folder:
 
-```
-shops/out/ali-medical/branding.jwt
-shops/out/ali-medical/branding-icon.png   # only if icon was accepted
-```
+- macOS: `~/Library/Application Support/Payilo Pharmacy/`
+- Windows: `%APPDATA%\Payilo Pharmacy\`
+- Retail: `Payilo Retail` instead of `Payilo Pharmacy`
 
-Do not commit `shops/out/` or the private key.
+Settings → Software info → **Data folder** opens this path. Restart the app.
 
-## 3. Copy onto the shop PC (AnyDesk)
+## Bundled Payilo JWT (installer)
 
-Quit Payilo first. Copy **only** the signed files — not `private.pem`, not the JSON.
-
-**macOS (this machine → shop Mac):**
+After changing Payilo’s own name/tagline/logo, edit `shops/bundled-pharmacy.json` / `bundled-retail.json` (`_limits` / `_icon` are notes only). Then:
 
 ```bash
-cp shops/out/ali-medical/branding.jwt \
-  "$HOME/Library/Application Support/Payilo Pharmacy/branding.jwt"
-
-cp shops/out/ali-medical/branding-icon.png \
-  "$HOME/Library/Application Support/Payilo Pharmacy/branding-icon.png"
+SHOP_BRAND_PRIVATE_KEY_PATH=shops/private.pem npm run shop-brand:bundle
 ```
 
-If you signed on your laptop and the shop Mac is remote: copy those two files into the shop’s same folder (Finder → Go → Go to Folder → paste the path). Retail: `Payilo Retail` instead of `Payilo Pharmacy`.
+Writes `electron/branding/pharmacy/` and `electron/branding/general/`. Commit those signed files (they are not secret). Rebuild the installer.
 
-**Windows shop PC:**
+## Settings / About on the shop PC
 
-```bat
-copy shops\out\ali-medical\branding.jwt "%APPDATA%\Payilo Pharmacy\branding.jwt"
-copy shops\out\ali-medical\branding-icon.png "%APPDATA%\Payilo Pharmacy\branding-icon.png"
-```
-
-Or AnyDesk: send the two files, then on the shop PC put them in `%APPDATA%\Payilo Pharmacy\` (Retail: `Payilo Retail`).
-
-**Linux:**
-
-```bash
-cp shops/out/ali-medical/branding.jwt ~/.config/Payilo\ Pharmacy/branding.jwt
-cp shops/out/ali-medical/branding-icon.png ~/.config/Payilo\ Pharmacy/branding-icon.png
-```
-
-In the running app: **Settings → Software info → Data folder** opens this directory.
-
-Then start the app. Sidebar and prints should show the shop name. Invoice Setup shop fields are read-only.
-
-Replace `ali-medical` with whatever JSON stem you signed (`shops/out/<stem>/`).
-
-## 4. Change later (typo / new phone)
-
-Sign a new JSON, copy the new `branding.jwt` (and icon if needed) over the old files, restart the app. **Do not** change `appId`. **Do not** build a per-shop installer.
-
-## 5. If the shop edits the file
-
-The public key in the app will reject a forged JWT. Branding falls back to Payilo until a valid file is restored.
+Read-only shop card: name, phone, email, logo. Invoice designer is not in the build.
 
 ## License platform (later)
 
-You can put the same `shop` object inside the license JWT later. This file is the path that does not wait on that branch.
+The same `shop` object can live inside the license JWT. This file flow does not wait on that.

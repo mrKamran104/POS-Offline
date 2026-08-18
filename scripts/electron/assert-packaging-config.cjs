@@ -52,5 +52,20 @@ if (!fs.existsSync(fusesHook)) {
   fail('scripts/electron/after-pack-fuses.cjs missing — Phase 0 fuse harden required');
 }
 
+const brandingRes = resources.find((r) => r && r.to === 'branding');
+if (!brandingRes || brandingRes.from !== 'electron/branding') {
+  fail('extraResources must ship electron/branding → branding (generic Payilo JWT)');
+}
+
+for (const edition of ['pharmacy', 'general']) {
+  const jwt = path.join(root, 'electron', 'branding', edition, 'branding.jwt');
+  if (!fs.existsSync(jwt)) {
+    fail(
+      `electron/branding/${edition}/branding.jwt missing — run: npm run shop-brand:bundle`
+    );
+  }
+}
+
 console.log('OK: packaging config uses backend-dist (not plain backend/).');
+console.log('OK: bundled Payilo branding JWTs present.');
 console.log('OK: afterPack fuses hook configured for release.');

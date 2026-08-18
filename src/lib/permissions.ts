@@ -204,7 +204,7 @@ export const PERMISSION_SECTIONS: {
       { id: 'about', label: 'About', hint: 'Software information' },
       { id: 'profile', label: 'Profile', hint: 'Own account settings' },
       { id: 'users', label: 'Users', hint: 'Admin setup · create cashiers & page access' },
-      { id: 'templates', label: 'Invoice Setup', hint: 'Thermal receipts and A4 invoices (from Settings)' },
+      { id: 'templates', label: 'Brand Studio', hint: 'Dev only · sign shop branding JWT' },
       { id: 'settings', label: 'Settings', hint: 'Admin setup · tax, day close, stock alerts' },
     ],
   },
@@ -422,6 +422,7 @@ export function getDefaultRoute(
   if (role === 'admin') return '/pos';
   const { pages } = resolvePermissions(role, custom);
   for (const page of DEFAULT_ROUTE_PRIORITY) {
+    if (!import.meta.env.DEV && page === 'templates') continue;
     if (pages.includes(page) && PAGE_ROUTES[page]) {
       return PAGE_ROUTES[page]!;
     }

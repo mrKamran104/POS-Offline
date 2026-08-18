@@ -37,7 +37,9 @@ const Analytics = lazy(() => import("./pages/Analytics"));
 const Profile = lazy(() => import("./pages/Profile"));
 const Users = lazy(() => import("./pages/Users"));
 const SettingsPage = lazy(() => import("./pages/Settings"));
-const Templates = lazy(() => import("./pages/Templates"));
+const Templates = import.meta.env.DEV
+  ? lazy(() => import("./pages/Templates"))
+  : null;
 const Vouchers = lazy(() => import("./pages/Vouchers"));
 const About = lazy(() => import("./pages/About"));
 const Auth = lazy(() => import("./pages/Auth"));
@@ -289,15 +291,17 @@ function AppRoutes() {
         </ProtectedRoute>
       } />
       <Route path="/settings" element={
-        <ProtectedRoute page={['settings', 'templates']}>
+        <ProtectedRoute page="settings">
           <AppPage><SettingsPage /></AppPage>
         </ProtectedRoute>
       } />
+      {import.meta.env.DEV && Templates ? (
       <Route path="/templates" element={
         <ProtectedRoute page={['settings', 'templates']}>
           <AppPage><Templates /></AppPage>
         </ProtectedRoute>
       } />
+      ) : null}
       <Route
         path="*"
         element={

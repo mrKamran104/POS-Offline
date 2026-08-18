@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useInvoiceSettings } from '@/hooks/useInvoiceSettings';
 import { useAboutSettings } from '@/hooks/useAboutSettings';
 import { useShopBrand } from '@/contexts/ShopBrandContext';
-import { resolveLogoUrl } from '@/lib/logoAsset';
+import { applyBrandPrint } from '@/lib/applyBrandPrint';
 
 /** Invoice/print settings + resolved logo for receipts and A4 documents */
 export function usePrintAssets() {
@@ -16,6 +16,10 @@ export function usePrintAssets() {
       setLogoUrl(shopBrand.iconDataUrl);
       return;
     }
+    if (shopBrand.shop?.name) {
+      setLogoUrl(null);
+      return;
+    }
     let cancelled = false;
     void resolveLogoUrl(about.logoUrl).then((resolved) => {
       if (!cancelled) setLogoUrl(resolved);
@@ -23,16 +27,18 @@ export function usePrintAssets() {
     return () => {
       cancelled = true;
     };
-  }, [about.logoUrl, shopBrand.iconDataUrl]);
+  }, [about.logoUrl, shopBrand.iconDataUrl, shopBrand.shop?.name]);
 
   const mergedSettings = settings
-    ? shopBrand.locked && shopBrand.shop
+    ? shopBrand.shop?.name
       ? {
           ...settings,
           companyName: shopBrand.shop.name,
-          phone: shopBrand.shop.phone || settings.phone,
-          email: shopBrand.shop.email || settings.email,
-          address: shopBrand.shop.address || settings.address,
+          phone: shopBrand.shop.phone || '',
+          email: shopBrand.shop.email || '',
+          address: shopBrand.shop.address || '',
+          footerText: shopBrand.shop.footerText || '',
+          templateConfig: applyBrandPrint(settings.templateConfig, shopBrand.print),
         }
       : settings
     : settings;

@@ -132,10 +132,9 @@ Stop the server before copying `pos.db`. Do not delete `.wal` / `.shm` while the
 
 1. Open http://localhost:8080
 2. Click **Setup Shop** (shown when no admin exists)
-3. Step 1 — admin **Full Name ***, **Email ***, **Password ***
-4. Step 2 — **Shop Name *** (required); optional phone, shop email (receipts), address. Logo is set later under **Templates**. Edition is not chosen here — it comes from `SHOP_TYPE`.
-5. Sign in as admin
-6. **Users** → **Add Cashier** (optional; max 4 cashiers + 1 admin)
+3. Create the admin account — **Full Name ***, **Email ***, **Password ***. Shop name, phone, email, address, and logo come from the signed branding JWT (installer generic or shop pack), not this form. Edition comes from `SHOP_TYPE`.
+4. Sign in as admin
+5. **Users** → **Add Cashier** (optional; max 4 cashiers + 1 admin)
 
 ---
 

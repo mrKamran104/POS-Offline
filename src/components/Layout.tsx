@@ -467,7 +467,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             if (item.page === 'settings') {
               return {
                 ...item,
-                href: canAccessPage('settings') ? '/settings' : '/templates',
+                href: '/settings',
               };
             }
             if (item.page === 'suppliers') {
@@ -518,7 +518,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             return canAccessPage('payables') || canAccessPage('credit');
           }
           if (item.page === 'settings') {
-            return canAccessPage('settings') || canAccessPage('templates');
+            return canAccessPage('settings');
           }
           return canAccessPage(item.page);
         }),

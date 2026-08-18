@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import tailwindcss from 'tailwindcss';
 import autoprefixer from 'autoprefixer';
+import { brandStudioDevPlugin } from './scripts/dev/brand-studio-plugin.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 const srcDir = path.join(repoRoot, 'src');
@@ -48,6 +49,7 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       react(),
+      brandStudioDevPlugin(shopType),
       {
         name: 'html-branding-meta',
         transformIndexHtml(html: string) {

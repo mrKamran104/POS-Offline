@@ -1,3 +1,5 @@
+import type { ShopBrandPrint } from '@/lib/applyBrandPrint';
+
 export type LockedShopFields = {
   name: string;
   shortName: string;
@@ -9,6 +11,7 @@ export type LockedShopFields = {
   promoThermal: string;
   promoA4: string;
   promoReport: string;
+  footerText: string;
 };
 
 export type ShopBrandState = {
@@ -16,6 +19,9 @@ export type ShopBrandState = {
   shop: LockedShopFields | null;
   iconDataUrl: string | null;
   error: string | null;
+  /** user = data-folder shop pack; bundled = installer Payilo JWT */
+  source?: 'user' | 'bundled' | null;
+  print?: ShopBrandPrint | null;
 };
 
 export const EMPTY_SHOP_BRAND: ShopBrandState = {
@@ -23,6 +29,8 @@ export const EMPTY_SHOP_BRAND: ShopBrandState = {
   shop: null,
   iconDataUrl: null,
   error: null,
+  source: null,
+  print: null,
 };
 
 let cached: ShopBrandState = EMPTY_SHOP_BRAND;
@@ -35,7 +43,7 @@ export function setCachedShopBrand(next: ShopBrandState | null | undefined) {
   cached = next && typeof next === 'object' ? next : EMPTY_SHOP_BRAND;
 }
 
-/** JWT locks a field only when that value is non-empty. Omit or blank in JSON → editable in the app. `name` is always locked when branding is valid. */
+/** JWT present → field is locked when non-empty. Production has no editor; Brand Studio (dev) ignores this. */
 export function isLockedShopField(
   shop: LockedShopFields | null | undefined,
   key: keyof LockedShopFields

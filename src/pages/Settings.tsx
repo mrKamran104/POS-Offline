@@ -65,7 +65,7 @@ export default function SettingsPage() {
   const [hydrated, setHydrated] = useState(false);
   const hydratedRef = useRef(false);
   const isDesktop = isDesktopApp();
-  const allowed = canAccessPage('settings') || canAccessPage('templates');
+  const allowed = canAccessPage('settings');
   const templatesOnly = canAccessPage('templates') && !canAccessPage('settings');
 
   // After license unlock, stale loadError can remain until Retry — auto-refresh once.
@@ -172,7 +172,7 @@ export default function SettingsPage() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [isDirty]);
 
-  if (!invoiceLoading && templatesOnly) {
+  if (!invoiceLoading && templatesOnly && import.meta.env.DEV) {
     return <Navigate to="/templates" replace />;
   }
 
@@ -352,12 +352,14 @@ export default function SettingsPage() {
         }
         actions={
           <>
+            {import.meta.env.DEV ? (
             <Button type="button" variant="outline" size="sm" className="h-8" asChild>
               <Link to="/templates" onClick={confirmLeaveIfDirty}>
                 <LayoutTemplate className="mr-1.5 h-3.5 w-3.5" />
-                Invoice template
+                Brand Studio
               </Link>
             </Button>
+            ) : null}
             <Button
               type="submit"
               form="shop-settings-form"

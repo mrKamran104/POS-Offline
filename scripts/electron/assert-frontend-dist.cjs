@@ -36,4 +36,31 @@ if (maps.length) {
   fail(`dist/ must not include source maps:\n  - ${maps.slice(0, 10).join('\n  - ')}`);
 }
 
+function distContains(needle) {
+  const stack = [distDir];
+  while (stack.length) {
+    const dir = stack.pop();
+    for (const name of fs.readdirSync(dir)) {
+      const full = path.join(dir, name);
+      const st = fs.statSync(full);
+      if (st.isDirectory()) {
+        stack.push(full);
+        continue;
+      }
+      if (!/\.(js|css|html)$/.test(name)) continue;
+      const text = fs.readFileSync(full, 'utf8');
+      if (text.includes(needle)) return path.relative(distDir, full);
+    }
+  }
+  return null;
+}
+
+for (const marker of ['__brand-studio/export', 'Export shop pack']) {
+  const hit = distContains(marker);
+  if (hit) {
+    fail(`Production dist must not include Brand Studio (${marker} in ${hit})`);
+  }
+}
+
 console.log('OK: dist/ has no source maps.');
+console.log('OK: dist/ has no Brand Studio / sign UI.');
