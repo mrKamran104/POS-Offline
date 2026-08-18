@@ -1,6 +1,7 @@
 /**
  * About / support copy — product names come from branding.ts (edition-aware).
  */
+import { getCachedShopBrand } from '@/lib/shopBrand';
 import {
   BRAND,
   BRAND_WEBSITE,
@@ -10,7 +11,9 @@ import {
 } from '@/lib/branding';
 
 export const DEVELOPER = {
-  name: BRAND.shortName,
+  get name() {
+    return getCachedShopBrand()?.app?.shortName?.trim() || BRAND.shortName;
+  },
   url: BRAND_WEBSITE,
   label: BRAND_WEBSITE_LABEL,
   get shortBio() {

@@ -12,6 +12,8 @@ import path from 'path';
 import {
   prepareIconFromPath,
   REPO_ROOT,
+  resolveAppIconPath,
+  resolveShopIconPath,
   sanitizeStem,
   writeShopPack,
 } from './shop-brand/signLib.mjs';
@@ -29,15 +31,20 @@ if (!fs.existsSync(inputPath)) {
 }
 
 const spec = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
-const iconResult = await prepareIconFromPath(
-  String(spec.icon || spec.iconPath || '').trim(),
-  path.dirname(inputPath)
-);
-if (iconResult.skip) console.warn(`Icon skipped: ${iconResult.skip}`);
+const baseDir = path.dirname(inputPath);
+const iconResult = await prepareIconFromPath(resolveShopIconPath(spec), baseDir);
+if (iconResult.skip) console.warn(`Shop icon skipped: ${iconResult.skip}`);
+const appIconResult = await prepareIconFromPath(resolveAppIconPath(spec), baseDir);
+if (appIconResult.skip) console.warn(`App icon skipped: ${appIconResult.skip}`);
 
 const stem = sanitizeStem(path.basename(inputPath, path.extname(inputPath)));
 const outDir = path.join(REPO_ROOT, 'shops', 'out', stem);
-await writeShopPack({ spec, outDir, iconPng: iconResult.png });
+await writeShopPack({
+  spec,
+  outDir,
+  iconPng: iconResult.png,
+  appIconPng: appIconResult.png,
+});
 fs.writeFileSync(path.join(outDir, `${stem}.json`), `${JSON.stringify(spec, null, 2)}\n`);
-console.log('Copy branding.jwt (and branding-icon.png if present) into the shop data folder.');
+console.log('Copy branding.jwt, branding-icon.png, and branding-app-icon.png (if present) into the shop data folder.');
 console.log('See shops/README.md');

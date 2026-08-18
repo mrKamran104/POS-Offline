@@ -7,7 +7,7 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { REPO_ROOT, prepareIconBuffer, dataUrlToBuffer, prepareIconFromPath, sanitizeStem, writeShopPack } from '../shop-brand/signLib.mjs';
+import { REPO_ROOT, prepareIconBuffer, dataUrlToBuffer, prepareIconFromPath, sanitizeStem, writeShopPack, resolveShopIconPath, resolveAppIconPath } from '../shop-brand/signLib.mjs';
 
 const EXPECTED_TYP = 'payilo-shop-brand-v1';
 
@@ -70,7 +70,29 @@ async function verifyTokenFile(jwtPath, iconDir) {
       }
     }
   }
-  return { locked: true, source: 'bundled', shop, iconDataUrl, error: null, print: payload.print || null };
+  let appIconDataUrl = null;
+  const appSha = payload.appIconSha256;
+  if (appSha) {
+    const iconFile = path.join(iconDir, String(payload.appIconFile || 'branding-app-icon.png'));
+    if (fs.existsSync(iconFile)) {
+      const buf = fs.readFileSync(iconFile);
+      const crypto = await import('crypto');
+      const got = crypto.createHash('sha256').update(buf).digest('hex');
+      if (got === String(appSha).toLowerCase()) {
+        appIconDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+      }
+    }
+  }
+  return {
+    locked: true,
+    source: 'bundled',
+    shop,
+    iconDataUrl,
+    app: payload.app?.name ? payload.app : null,
+    appIconDataUrl,
+    error: null,
+    print: payload.print || null,
+  };
 }
 
 export function brandStudioDevPlugin(shopType) {
@@ -90,12 +112,14 @@ export function brandStudioDevPlugin(shopType) {
             const iconDir = override ? path.dirname(jwtPath) : dir;
             try {
               const brand = await verifyTokenFile(jwtPath, iconDir);
-              return json(res, 200, brand || { locked: false, shop: null, iconDataUrl: null, error: null, source: null });
+              return json(res, 200, brand || { locked: false, shop: null, iconDataUrl: null, app: null, appIconDataUrl: null, error: null, source: null });
             } catch (err) {
               return json(res, 200, {
                 locked: false,
                 shop: null,
                 iconDataUrl: null,
+                app: null,
+                appIconDataUrl: null,
                 error: err.message || String(err),
                 source: null,
               });
@@ -105,26 +129,50 @@ export function brandStudioDevPlugin(shopType) {
           if (req.method === 'POST' && url === '/__brand-studio/export') {
             const body = await readBody(req);
             const spec = body.spec && typeof body.spec === 'object' ? body.spec : {};
-            const stem = sanitizeStem(body.stem || spec.name);
+            const stem = sanitizeStem(body.stem || spec.shop?.name || spec.name);
             let iconPng;
             if (body.iconDataUrl) {
               const buf = dataUrlToBuffer(body.iconDataUrl);
               const prepared = buf ? await prepareIconBuffer(buf) : { skip: 'invalid icon data' };
-              if (prepared.skip) console.warn(`Icon skipped: ${prepared.skip}`);
+              if (prepared.skip) console.warn(`Shop icon skipped: ${prepared.skip}`);
               iconPng = prepared.png;
-            } else if (spec.icon) {
-              const prepared = await prepareIconFromPath(String(spec.icon), REPO_ROOT);
-              if (prepared.skip) console.warn(`Icon skipped: ${prepared.skip}`);
-              iconPng = prepared.png;
+            } else {
+              const shopIcon = resolveShopIconPath(spec);
+              if (shopIcon) {
+                const prepared = await prepareIconFromPath(shopIcon, REPO_ROOT);
+                if (prepared.skip) console.warn(`Shop icon skipped: ${prepared.skip}`);
+                iconPng = prepared.png;
+              }
+            }
+            let appIconPng;
+            if (body.appIconDataUrl) {
+              const buf = dataUrlToBuffer(body.appIconDataUrl);
+              const prepared = buf ? await prepareIconBuffer(buf) : { skip: 'invalid app icon data' };
+              if (prepared.skip) console.warn(`App icon skipped: ${prepared.skip}`);
+              appIconPng = prepared.png;
+            } else {
+              const appIcon = resolveAppIconPath(spec);
+              if (appIcon) {
+                const prepared = await prepareIconFromPath(appIcon, REPO_ROOT);
+                if (prepared.skip) console.warn(`App icon skipped: ${prepared.skip}`);
+                appIconPng = prepared.png;
+              }
             }
             const outDir = path.join(REPO_ROOT, 'shops', 'out', stem);
             const sourcePath = path.join(REPO_ROOT, 'shops', `${stem}.json`);
+            const shopBlock = spec.shop && typeof spec.shop === 'object' ? spec.shop : { ...spec };
+            delete shopBlock.app;
+            delete shopBlock.print;
+            delete shopBlock._comment;
+            delete shopBlock._limits;
+            delete shopBlock._icon;
             const source = {
-              ...spec,
-              icon: spec.icon || undefined,
+              ...(spec.app ? { app: spec.app } : {}),
+              shop: shopBlock,
+              ...(spec.print ? { print: spec.print } : {}),
             };
             fs.writeFileSync(sourcePath, `${JSON.stringify(source, null, 2)}\n`);
-            await writeShopPack({ spec: source, outDir, iconPng });
+            await writeShopPack({ spec: source, outDir, iconPng, appIconPng });
             fs.copyFileSync(sourcePath, path.join(outDir, `${stem}.json`));
             return json(res, 200, {
               ok: true,

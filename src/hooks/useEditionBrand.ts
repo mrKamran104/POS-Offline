@@ -10,8 +10,8 @@ import {
 } from '@/lib/branding';
 
 /**
- * Active product branding from the locked edition (SHOP_TYPE / app info).
- * Locked shop JWT overrides display name / tagline / window title.
+ * Product chrome from JWT `app` (sidebar / login / window title).
+ * Missing `app` → Payilo edition defaults. Receipts use `shop`, not this.
  */
 export function useEditionBrand(): EditionBrand & { edition: EditionId } {
   const { info } = useAppInfo();
@@ -22,18 +22,16 @@ export function useEditionBrand(): EditionBrand & { edition: EditionId } {
       info?.shopType || info?.shopTypeMode || resolveBuildEdition()
     );
     const brand = getEditionBrand(edition);
-    const shop = shopBrand.shop;
-    if (!shop?.name) return { ...brand, edition };
-    const tagline = shop.tagline || brand.tagline;
-    const short = shop.shortName || shop.name;
-    const shortTag = shop.shortTagline || tagline;
+    const app = shopBrand.app;
+    if (!app?.name) return { ...brand, edition };
+    const tagline = app.tagline || brand.tagline;
     return {
       ...brand,
       edition,
-      name: shop.name,
-      shortName: short,
+      name: app.name,
+      shortName: app.shortName || brand.shortName,
       tagline,
-      windowTitle: `${short} | ${shortTag}`,
+      windowTitle: `${app.name} | ${tagline}`,
     };
-  }, [info?.shopType, info?.shopTypeMode, shopBrand.shop]);
+  }, [info?.shopType, info?.shopTypeMode, shopBrand.app]);
 }

@@ -13,6 +13,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.join(__dirname, '..', '..');
 export const EXPECTED_TYP = 'payilo-shop-brand-v1';
 export const MAX_ICON_BYTES = 800 * 1024;
+export const SHOP_ICON_FILE = 'branding-icon.png';
+export const APP_ICON_FILE = 'branding-app-icon.png';
 
 const log = {
   info: (msg) => console.log(msg),
@@ -21,16 +23,20 @@ const log = {
 
 export const SHOP_LIMITS = {
   name: 80,
-  shortName: 24,
-  tagline: 80,
-  shortTagline: 40,
   phone: 30,
   email: 60,
   address: 120,
+  footerText: 500,
+};
+
+/** Sidebar / login / window title + Powered-by print line. */
+export const APP_LIMITS = {
+  name: 80,
+  shortName: 24,
+  tagline: 80,
   promoThermal: 80,
   promoA4: 80,
   promoReport: 80,
-  footerText: 500,
 };
 
 function asBool(v, fallback) {
@@ -119,19 +125,60 @@ function optionalField(spec, key, logger = log) {
   return clampField(spec, key, logger);
 }
 
+/** Nested `shop` block, or legacy flat JSON. */
+export function shopFieldsFromSpec(spec) {
+  return spec?.shop && typeof spec.shop === 'object' ? spec.shop : spec;
+}
+
+export function resolveShopIconPath(spec) {
+  const shop = shopFieldsFromSpec(spec);
+  return String(shop?.icon || spec?.icon || spec?.iconPath || '').trim();
+}
+
+export function resolveAppIconPath(spec) {
+  const app = spec?.app && typeof spec.app === 'object' ? spec.app : null;
+  return String(app?.icon || spec?.appIcon || '').trim();
+}
+
 export function buildShopFromSpec(spec, logger = log) {
-  const shop = { name: clampField(spec, 'name', logger) };
+  const src = shopFieldsFromSpec(spec);
+  const shop = { name: clampField(src, 'name', logger) };
   for (const key of Object.keys(SHOP_LIMITS)) {
     if (key === 'name') continue;
-    const value = optionalField(spec, key, logger);
+    const value = optionalField(src, key, logger);
     if (value) shop[key] = value;
   }
-  if (!shop.promoThermal && !shop.promoA4 && !shop.promoReport && spec.promo) {
-    const legacy = clamp(spec.promo, 80);
-    shop.promoThermal = shop.promoA4 = shop.promoReport = legacy;
-  }
-  if (!shop.name) throw new Error('JSON must include "name"');
+  if (!shop.name) throw new Error('JSON must include shop.name');
   return shop;
+}
+
+export function buildAppFromSpec(spec, logger = log) {
+  const raw = spec?.app && typeof spec.app === 'object' ? spec.app : null;
+  if (!raw) {
+    logger.info('app: omitted (Payilo chrome from branding.ts)');
+    return undefined;
+  }
+  const name = clamp(raw.name, APP_LIMITS.name);
+  if (!name) {
+    logger.info('app: omitted (no name)');
+    return undefined;
+  }
+  logger.info(`app.name: ${name.length} / ${APP_LIMITS.name}`);
+  const app = { name };
+  for (const key of Object.keys(APP_LIMITS)) {
+    if (key === 'name') continue;
+    const max = APP_LIMITS[key];
+    const value = clamp(raw[key], max);
+    if (value) {
+      logger.info(`app.${key}: ${value.length} / ${max}`);
+      app[key] = value;
+    }
+  }
+  if (!app.promoThermal && !app.promoA4 && !app.promoReport && raw.promo) {
+    const legacy = clamp(raw.promo, 80);
+    app.promoThermal = app.promoA4 = app.promoReport = legacy;
+  }
+  return app;
 }
 
 export async function prepareIconBuffer(raw) {
@@ -192,23 +239,34 @@ export async function signPayload(payload) {
     .sign(key);
 }
 
+function attachIcon(payload, png, fileName, shaKey, fileKey, logger, label) {
+  if (!png) return;
+  const sha = crypto.createHash('sha256').update(png).digest('hex');
+  payload[fileKey] = fileName;
+  payload[shaKey] = sha;
+  logger.info(`${label} OK → ${fileName} (${png.length} bytes)`);
+}
+
 /**
- * Write branding.jwt + optional icon + readable payload JSON.
+ * Write branding.jwt + shop/app icons + readable payload JSON.
  * Does not copy anything into a shop data folder.
  */
-export async function writeShopPack({ spec, outDir, iconPng, logger = log }) {
+export async function writeShopPack({ spec, outDir, iconPng, appIconPng, logger = log }) {
   const shop = buildShopFromSpec(spec, logger);
   const payload = { typ: EXPECTED_TYP, shop };
-  const print = sanitizePrint(spec.print, logger);
+  const app = buildAppFromSpec(spec, logger);
+  if (app) payload.app = app;
+  const print = sanitizePrint(spec.print || spec.shop?.print, logger);
   if (print) payload.print = print;
   fs.mkdirSync(outDir, { recursive: true });
 
   if (iconPng) {
-    const sha = crypto.createHash('sha256').update(iconPng).digest('hex');
-    fs.writeFileSync(path.join(outDir, 'branding-icon.png'), iconPng);
-    payload.iconFile = 'branding-icon.png';
-    payload.iconSha256 = sha;
-    logger.info(`Icon OK → branding-icon.png (${iconPng.length} bytes)`);
+    fs.writeFileSync(path.join(outDir, SHOP_ICON_FILE), iconPng);
+    attachIcon(payload, iconPng, SHOP_ICON_FILE, 'iconSha256', 'iconFile', logger, 'Shop icon');
+  }
+  if (appIconPng) {
+    fs.writeFileSync(path.join(outDir, APP_ICON_FILE), appIconPng);
+    attachIcon(payload, appIconPng, APP_ICON_FILE, 'appIconSha256', 'appIconFile', logger, 'App icon');
   }
 
   const jwt = await signPayload(payload);

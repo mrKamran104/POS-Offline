@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const PUBLIC_KEY_PATH = path.join(__dirname, 'license', 'public.pem');
 const TOKEN_FILE = 'branding.jwt';
 const ICON_FILE = 'branding-icon.png';
+const APP_ICON_FILE = 'branding-app-icon.png';
 const EXPECTED_TYP = 'payilo-shop-brand-v1';
 const MAX_ICON_BYTES = 800 * 1024;
 
@@ -58,8 +59,17 @@ function normalizePrint(raw) {
   };
 }
 
-function emptyBrand() {
-  return { locked: false, shop: null, iconDataUrl: null, error: null, source: null, print: null };
+function emptyBrand(error = null) {
+  return {
+    locked: false,
+    shop: null,
+    iconDataUrl: null,
+    app: null,
+    appIconDataUrl: null,
+    error,
+    source: null,
+    print: null,
+  };
 }
 
 function clamp(value, max) {
@@ -76,19 +86,30 @@ function normalizeShop(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const name = clamp(raw.name, 80);
   if (!name) return null;
+  return {
+    name,
+    phone: optionalClamp(raw, 'phone', 30),
+    email: optionalClamp(raw, 'email', 60),
+    address: optionalClamp(raw, 'address', 120),
+    footerText: optionalClamp(raw, 'footerText', 500),
+    promoThermal: optionalClamp(raw, 'promoThermal', 80),
+    promoA4: optionalClamp(raw, 'promoA4', 80),
+    promoReport: optionalClamp(raw, 'promoReport', 80),
+  };
+}
+
+function normalizeApp(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = clamp(raw.name, 80);
+  if (!name) return null;
   const legacyPromo = typeof raw.promo === 'string' ? clamp(raw.promo, 80) : '';
   return {
     name,
     shortName: optionalClamp(raw, 'shortName', 24),
     tagline: optionalClamp(raw, 'tagline', 80),
-    shortTagline: optionalClamp(raw, 'shortTagline', 40),
-    phone: optionalClamp(raw, 'phone', 30),
-    email: optionalClamp(raw, 'email', 60),
-    address: optionalClamp(raw, 'address', 120),
     promoThermal: optionalClamp(raw, 'promoThermal', 80) || legacyPromo,
     promoA4: optionalClamp(raw, 'promoA4', 80) || legacyPromo,
     promoReport: optionalClamp(raw, 'promoReport', 80) || legacyPromo,
-    footerText: optionalClamp(raw, 'footerText', 500),
   };
 }
 
@@ -134,7 +155,18 @@ async function loadTokenFromDir(dir, source) {
     throw new Error('Branding token has no shop.name');
   }
   const iconDataUrl = readIconDataUrl(dir, payload.iconSha256, payload.iconFile);
-  return { locked: true, shop, iconDataUrl, error: null, source, print: normalizePrint(payload.print) };
+  const app = normalizeApp(payload.app);
+  const appIconDataUrl = readIconDataUrl(dir, payload.appIconSha256, payload.appIconFile || APP_ICON_FILE);
+  return {
+    locked: true,
+    shop,
+    iconDataUrl,
+    app,
+    appIconDataUrl,
+    error: null,
+    source,
+    print: normalizePrint(payload.print),
+  };
 }
 
 function bundledBrandDir(resourcesRoot, editionId) {
@@ -153,14 +185,7 @@ async function loadShopBrand(userDataDir, options = {}) {
     if (userBrand) return userBrand;
   } catch (err) {
     if (!bundledDir) {
-      return {
-        locked: false,
-        shop: null,
-        iconDataUrl: null,
-        error: err?.message || 'Invalid branding.jwt',
-        source: null,
-        print: null,
-      };
+      return emptyBrand(err?.message || 'Invalid branding.jwt');
     }
   }
 
@@ -169,14 +194,7 @@ async function loadShopBrand(userDataDir, options = {}) {
       const bundled = await loadTokenFromDir(bundledDir, 'bundled');
       if (bundled) return bundled;
     } catch (err) {
-      return {
-        locked: false,
-        shop: null,
-        iconDataUrl: null,
-        error: err?.message || 'Invalid bundled branding.jwt',
-        source: null,
-        print: null,
-      };
+      return emptyBrand(err?.message || 'Invalid bundled branding.jwt');
     }
   }
 
@@ -186,6 +204,7 @@ async function loadShopBrand(userDataDir, options = {}) {
 module.exports = {
   TOKEN_FILE,
   ICON_FILE,
+  APP_ICON_FILE,
   EXPECTED_TYP,
   loadShopBrand,
   brandingTokenPath,

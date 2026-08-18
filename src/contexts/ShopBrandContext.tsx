@@ -22,6 +22,8 @@ function normalizeBrand(next: ShopBrandState | null | undefined): ShopBrandState
     locked: Boolean(next.locked && next.shop?.name),
     shop: next.shop || null,
     iconDataUrl: next.iconDataUrl || null,
+    app: next.app?.name ? next.app : null,
+    appIconDataUrl: next.appIconDataUrl || null,
     error: next.error || null,
     source: next.source || null,
     print: next.print || null,

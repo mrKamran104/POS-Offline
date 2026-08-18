@@ -83,18 +83,24 @@ export interface ElectronAPI {
     locked: boolean;
     shop: {
       name: string;
-      shortName: string;
-      tagline: string;
-      shortTagline: string;
       phone: string;
       email: string;
       address: string;
-      promoThermal: string;
-      promoA4: string;
-      promoReport: string;
       footerText?: string;
+      promoThermal?: string;
+      promoA4?: string;
+      promoReport?: string;
     } | null;
     iconDataUrl: string | null;
+    app: {
+      name: string;
+      shortName?: string;
+      tagline: string;
+      promoThermal?: string;
+      promoA4?: string;
+      promoReport?: string;
+    } | null;
+    appIconDataUrl: string | null;
     error: string | null;
     source?: 'user' | 'bundled' | null;
     print?: import('@/lib/applyBrandPrint').ShopBrandPrint | null;

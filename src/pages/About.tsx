@@ -43,9 +43,9 @@ function Panel({
 }
 
 export default function About() {
-  const { edition } = useEditionBrand();
+  const chrome = useEditionBrand();
   const { info } = useAppInfo();
-  const brand = getEditionBrand(edition);
+  const product = getEditionBrand(chrome.edition);
   const logoSrc = PAYILO_LOGO;
   const version = info?.appVersion || import.meta.env.VITE_APP_VERSION || '1.0.0';
 
@@ -55,7 +55,7 @@ export default function About() {
         <PageTitleBar
           title="About"
           icon={Info}
-          subtitle={`${brand.name} · ${brand.aboutTagline}`}
+          subtitle={`${chrome.name} · ${product.aboutTagline}`}
           actions={<ShopDetailsDialog />}
         />
 
@@ -66,22 +66,22 @@ export default function About() {
                 <div className="flex h-16 w-[200px] shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-background/80 px-3 py-2 shadow-sm sm:h-[72px] sm:w-[240px]">
                   <img
                     src={logoSrc}
-                    alt={brand.name}
+                    alt={chrome.name}
                     className="h-full w-full object-contain object-center"
                   />
                 </div>
                 <div className="min-w-0 flex-1 text-center sm:text-left">
                   <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
                     <p className="text-xl font-black tracking-tight text-foreground sm:text-2xl">
-                      {brand.name}
+                      {chrome.name}
                     </p>
                     <Badge className="h-5 px-1.5 py-0 text-[10px] font-semibold tabular-nums">
                       v{version}
                     </Badge>
                   </div>
-                  <p className="mt-1 text-sm font-medium text-primary">{brand.aboutTagline}</p>
+                  <p className="mt-1 text-sm font-medium text-primary">{product.aboutTagline}</p>
                   <p className="mt-2.5 max-w-2xl text-[12px] leading-relaxed text-muted-foreground">
-                    {brand.aboutBlurb}
+                    {product.aboutBlurb}
                   </p>
                   <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 sm:justify-start">
                     {SOFTWARE_HIGHLIGHTS.map((chip) => (
@@ -124,7 +124,7 @@ export default function About() {
             <Panel title="Support">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 max-w-2xl space-y-1.5 text-xs leading-relaxed text-muted-foreground">
-                  <p className="font-medium text-foreground/90">{brand.shortBio}</p>
+                  <p className="font-medium text-foreground/90">{product.shortBio}</p>
                   <p>{DEVELOPER.supportLine}</p>
                   <p className="text-[11px]">
                     Website:{' '}

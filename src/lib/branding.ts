@@ -2,7 +2,8 @@ import { getCachedShopBrand } from '@/lib/shopBrand';
 
 /**
  * Single source of truth for product branding.
- * Change names/taglines here — UI, receipts, and About pick up the edition.
+ * Change names/taglines here — fallback when JWT has no `app` block.
+ * Receipts use JWT `shop`. Sidebar / login / window title use JWT `app`.
  *
  * Editions (from SHOP_TYPE / VITE_SHOP_TYPE):
  *   pharmacy → Payilo Pharmacy  (default)
@@ -113,16 +114,22 @@ export function getEditionReceiptLine(edition?: unknown): string {
 
 export type PrintPromoKind = 'thermal' | 'a4' | 'report';
 
-/** Locked shop footer for that surface; empty hides Payilo. No lock → Payilo line. */
+/** Locked `app` promo for that surface; empty hides Payilo. No JWT → Payilo line from branding.ts. */
 export function getReceiptPromoLine(
   edition?: unknown,
   kind: PrintPromoKind = 'report'
 ): string {
-  const shop = getCachedShopBrand()?.shop;
-  if (shop?.name) {
-    if (kind === 'thermal') return shop.promoThermal || '';
-    if (kind === 'a4') return shop.promoA4 || '';
-    return shop.promoReport || '';
+  const cached = getCachedShopBrand();
+  const pick = (promoThermal?: string, promoA4?: string, promoReport?: string) => {
+    if (kind === 'thermal') return promoThermal || '';
+    if (kind === 'a4') return promoA4 || '';
+    return promoReport || '';
+  };
+  if (cached?.app?.name) {
+    return pick(cached.app.promoThermal, cached.app.promoA4, cached.app.promoReport);
+  }
+  if (cached?.shop?.name) {
+    return pick(cached.shop.promoThermal, cached.shop.promoA4, cached.shop.promoReport);
   }
   return getEditionReceiptLine(edition);
 }

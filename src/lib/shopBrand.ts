@@ -2,22 +2,32 @@ import type { ShopBrandPrint } from '@/lib/applyBrandPrint';
 
 export type LockedShopFields = {
   name: string;
-  shortName: string;
-  tagline: string;
-  shortTagline: string;
   phone: string;
   email: string;
   address: string;
+  footerText: string;
+  /** Legacy JWTs only — promo now lives on `app`. */
+  promoThermal?: string;
+  promoA4?: string;
+  promoReport?: string;
+};
+
+/** Sidebar / login / window title + Powered-by print line. Receipts use `shop`. */
+export type LockedAppFields = {
+  name: string;
+  shortName: string;
+  tagline: string;
   promoThermal: string;
   promoA4: string;
   promoReport: string;
-  footerText: string;
 };
 
 export type ShopBrandState = {
   locked: boolean;
   shop: LockedShopFields | null;
   iconDataUrl: string | null;
+  app: LockedAppFields | null;
+  appIconDataUrl: string | null;
   error: string | null;
   /** user = data-folder shop pack; bundled = installer Payilo JWT */
   source?: 'user' | 'bundled' | null;
@@ -28,6 +38,8 @@ export const EMPTY_SHOP_BRAND: ShopBrandState = {
   locked: false,
   shop: null,
   iconDataUrl: null,
+  app: null,
+  appIconDataUrl: null,
   error: null,
   source: null,
   print: null,

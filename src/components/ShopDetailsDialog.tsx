@@ -58,9 +58,6 @@ export function ShopDetailsDialog() {
             </div>
           )}
           <p className="mt-3 text-lg font-black tracking-tight text-foreground">{shop.name}</p>
-          {shop.tagline ? (
-            <p className="mt-0.5 text-sm text-muted-foreground">{shop.tagline}</p>
-          ) : null}
         </div>
         {contacts.length > 0 ? (
           <ul className="space-y-2 border-t border-border/70 pt-3">

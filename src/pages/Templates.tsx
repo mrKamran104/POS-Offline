@@ -249,12 +249,6 @@ function BrandStudioPage() {
     isWindows || platform === 'win32' || /win/i.test(typeof navigator !== 'undefined' ? navigator.platform : '');
   const [activeTab, setActiveTab] = useState<TemplateTab>('thermal');
   const [packStem, setPackStem] = useState('');
-  const [packShortName, setPackShortName] = useState('');
-  const [packTagline, setPackTagline] = useState('');
-  const [packShortTagline, setPackShortTagline] = useState('');
-  const [packPromoThermal, setPackPromoThermal] = useState('');
-  const [packPromoA4, setPackPromoA4] = useState('');
-  const [packPromoReport, setPackPromoReport] = useState('');
   const [exporting, setExporting] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [mountId] = useState(() => `${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -318,12 +312,6 @@ function BrandStudioPage() {
         footerText: shop?.footerText || settings.footerText || '',
       })
     );
-    setPackShortName(shop?.shortName || '');
-    setPackTagline(shop?.tagline || '');
-    setPackShortTagline(shop?.shortTagline || '');
-    setPackPromoThermal(shop?.promoThermal || '');
-    setPackPromoA4(shop?.promoA4 || '');
-    setPackPromoReport(shop?.promoReport || '');
     setTemplateForm(
       clampTemplateConfig(applyBrandPrint(settings.templateConfig, shopBrand.print))
     );
@@ -574,17 +562,22 @@ function BrandStudioPage() {
         name,
         print: pickBrandPrintFromTemplate(templateForm),
       };
+      if (shopBrand.app?.name) {
+        const app = shopBrand.app;
+        spec.app = {
+          name: app.name,
+          ...(app.shortName ? { shortName: app.shortName } : {}),
+          ...(app.tagline ? { tagline: app.tagline } : {}),
+          ...(app.promoThermal ? { promoThermal: app.promoThermal } : {}),
+          ...(app.promoA4 ? { promoA4: app.promoA4 } : {}),
+          ...(app.promoReport ? { promoReport: app.promoReport } : {}),
+        };
+      }
       const optional: Record<string, string> = {
-        shortName: packShortName,
-        tagline: packTagline,
-        shortTagline: packShortTagline,
         phone: companyForm.phone,
         email: companyForm.email,
         address: companyForm.address,
         footerText: companyForm.footerText,
-        promoThermal: packPromoThermal,
-        promoA4: packPromoA4,
-        promoReport: packPromoReport,
       };
       for (const [key, value] of Object.entries(optional)) {
         if (value.trim()) spec[key] = value.trim();
@@ -596,6 +589,7 @@ function BrandStudioPage() {
           stem: packStem || name,
           spec,
           iconDataUrl: logoPendingDataUrl || shopBrand.iconDataUrl || undefined,
+          appIconDataUrl: shopBrand.appIconDataUrl || undefined,
         }),
       });
       const data = (await res.json()) as {
@@ -610,7 +604,7 @@ function BrandStudioPage() {
       }
       toast({
         title: 'Shop pack ready',
-        description: `Paste branding.jwt (+ icon) into the shop data folder.\n${data.outDir}`,
+        description: `Paste branding.jwt + branding-icon.png + branding-app-icon.png into the shop data folder.\n${data.outDir}`,
       });
     } catch (err) {
       toast({
@@ -841,57 +835,6 @@ function BrandStudioPage() {
                     value={packStem}
                     onChange={(e) => setPackStem(e.target.value)}
                     placeholder="ali-medical"
-                    className="h-9"
-                  />
-                </SetupField>
-                <SetupField label="Short name" hint="Sidebar / window (max 24)">
-                  <Input
-                    value={packShortName}
-                    onChange={(e) => setPackShortName(e.target.value.slice(0, 24))}
-                    placeholder="Optional"
-                    maxLength={24}
-                    className="h-9"
-                  />
-                </SetupField>
-                <SetupField label="Tagline">
-                  <Input
-                    value={packTagline}
-                    onChange={(e) => setPackTagline(e.target.value.slice(0, 80))}
-                    placeholder="Optional"
-                    maxLength={80}
-                    className="h-9"
-                  />
-                </SetupField>
-                <SetupField label="Short tagline" hint="Window title">
-                  <Input
-                    value={packShortTagline}
-                    onChange={(e) => setPackShortTagline(e.target.value.slice(0, 40))}
-                    placeholder="Optional"
-                    maxLength={40}
-                    className="h-9"
-                  />
-                </SetupField>
-                <SetupField label="Promo · thermal" hint="Empty = no Payilo line on receipt" className="sm:col-span-2">
-                  <Input
-                    value={packPromoThermal}
-                    onChange={(e) => setPackPromoThermal(e.target.value.slice(0, 80))}
-                    maxLength={80}
-                    className="h-9"
-                  />
-                </SetupField>
-                <SetupField label="Promo · A4" className="sm:col-span-2">
-                  <Input
-                    value={packPromoA4}
-                    onChange={(e) => setPackPromoA4(e.target.value.slice(0, 80))}
-                    maxLength={80}
-                    className="h-9"
-                  />
-                </SetupField>
-                <SetupField label="Promo · reports" className="sm:col-span-2">
-                  <Input
-                    value={packPromoReport}
-                    onChange={(e) => setPackPromoReport(e.target.value.slice(0, 80))}
-                    maxLength={80}
                     className="h-9"
                   />
                 </SetupField>

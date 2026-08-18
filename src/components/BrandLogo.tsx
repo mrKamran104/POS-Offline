@@ -24,13 +24,13 @@ export function BrandLogo({
   edition,
   src,
 }: BrandLogoProps) {
-  const shop = useShopBrand();
+  const chrome = useShopBrand();
   const brand = getEditionBrand(edition ?? resolveBuildEdition());
-  const imageSrc = src || shop.iconDataUrl || BRAND_LOGO_SRC[variant];
+  const imageSrc = src || chrome.appIconDataUrl || BRAND_LOGO_SRC[variant];
   return (
     <img
       src={imageSrc}
-      alt={alt ?? shop.shop?.name ?? brand.name}
+      alt={alt ?? chrome.app?.name ?? brand.name}
       className={cn('object-contain', className)}
       decoding="async"
     />
@@ -58,10 +58,10 @@ export function BrandHeader({
   showTagline = false,
   edition,
 }: BrandHeaderProps) {
-  const shop = useShopBrand();
+  const chrome = useShopBrand();
   const brand = getEditionBrand(edition ?? resolveBuildEdition());
-  const title = shop.shop?.shortName || shop.shop?.name || brand.name;
-  const tagline = shop.shop?.shortTagline || shop.shop?.tagline || brand.tagline;
+  const title = chrome.app?.name || brand.name;
+  const tagline = chrome.app?.tagline || brand.tagline;
 
   if (layout === 'wordmark') {
     return (

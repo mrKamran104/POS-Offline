@@ -1,10 +1,9 @@
 {
-  "_comment": "Generic Payilo Retail pack (installer). Edit this file, then: npm run shop-brand:bundle. _limits / _icon are notes only — not signed.",
+  "_comment": "Generic Payilo Retail pack. app = sidebar/login/window + Powered-by line; shop = receipts/Shop details (name + contact). Edit, then: npm run shop-brand:bundle. _limits / _icon are notes only — not signed.",
   "_limits": {
     "name": 80,
     "shortName": 24,
     "tagline": 80,
-    "shortTagline": 40,
     "phone": 30,
     "email": 60,
     "address": 120,
@@ -21,18 +20,23 @@
     "maxSourceBytes": "4MB",
     "maxOutputBytes": "800KB"
   },
-  "name": "Payilo Retail",
-  "shortName": "Payilo",
-  "tagline": "Smart billing for every shop",
-  "shortTagline": "Smart billing for every shop",
-  "phone": "0300-1234567",
-  "email": "shop@payilo.com",
-  "address": "Shop 12, Main Bazaar, Lahore",
-  "footerText": "1. Refund are possible only with the receipt within 7 days.\n2. Opened, used, or perishable goods cannot be returned.\n\nThank you for shopping with us.",
-  "promoThermal": "Powered by Payilo Retail | Visit payilo.vercel.app",
-  "promoA4": "Powered by Payilo Retail | Visit payilo.vercel.app",
-  "promoReport": "Powered by Payilo Retail | Visit payilo.vercel.app",
-  "icon": "../public/PayiloLogo_1.png",
+  "app": {
+    "name": "Payilo Retail",
+    "shortName": "Payilo",
+    "tagline": "Smart billing for every shop",
+    "promoThermal": "Powered by Payilo Retail | Visit payilo.vercel.app",
+    "promoA4": "Powered by Payilo Retail | Visit payilo.vercel.app",
+    "promoReport": "Powered by Payilo Retail | Visit payilo.vercel.app",
+    "icon": "../public/PayiloLogo_1.png"
+  },
+  "shop": {
+    "name": "Payilo Retail",
+    "phone": "0300-1234567",
+    "email": "shop@payilo.com",
+    "address": "Shop 12, Main Bazaar, Lahore",
+    "footerText": "1. Refund are possible only with the receipt within 7 days.\n2. Opened, used, or perishable goods cannot be returned.\n\nThank you for shopping with us.",
+    "icon": "../public/PayiloLogo_1.png"
+  },
   "print": {
     "thermal": {
       "paperWidth": "80mm",

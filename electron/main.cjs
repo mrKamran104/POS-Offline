@@ -428,9 +428,10 @@ async function createWindow() {
 
   void shopBrand.loadShopBrand(getUserDataDir(), { bundledDir: getBundledBrandDir() }).then((brand) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    const name = brand?.shop?.shortName || brand?.shop?.name;
+    const chrome = brand?.app;
+    const name = chrome?.name;
     if (name) {
-      const tagline = brand.shop.shortTagline || brand.shop.tagline || '';
+      const tagline = chrome.tagline || '';
       mainWindow.setTitle(tagline ? `${name} | ${tagline}` : name);
     }
   });
