@@ -22,6 +22,7 @@ import { registerExpenseRoutes } from './routes/expenseRoutes.js';
 import { registerQuotationRoutes } from './routes/quotationRoutes.js';
 import { registerPriceListRoutes } from './routes/priceListRoutes.js';
 import { registerReportRoutes } from './routes/reportRoutes.js';
+import { registerVoucherRoutes } from './routes/voucherRoutes.js';
 
 const MAX_USERS = 5;
 const MAX_CASHIERS = 4;
@@ -102,6 +103,7 @@ export function registerRoutes(app, ctx, meta) {
     productsRepository,
     stockService,
     stockRepository,
+    salesRepository,
     writeAudit,
     getCachedTemplateConfig,
   });
@@ -232,6 +234,13 @@ export function registerRoutes(app, ctx, meta) {
   registerQuotationRoutes(app, sharedCommercial);
   registerPriceListRoutes(app, sharedCommercial);
   registerReportRoutes(app, sharedCommercial);
+
+  registerVoucherRoutes(app, {
+    attachUser,
+    requirePage,
+    suppliersRepository,
+    customersRepository,
+  });
 
   registerHealthRoutes(app, {
     prisma,

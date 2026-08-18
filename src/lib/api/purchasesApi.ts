@@ -144,6 +144,10 @@ export const purchasesApi = {
     return fetchAPI(`/purchase-orders/${id}`, { method: 'PUT', body: JSON.stringify(data) });
   },
 
+  async updatePurchase(id: string, data: Record<string, unknown>) {
+    return fetchAPI(`/purchases/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+  },
+
   async cancelPurchaseOrder(id: string) {
     return fetchAPI(`/purchase-orders/${id}/cancel`, { method: 'POST', body: '{}' });
   },

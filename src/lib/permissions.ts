@@ -42,6 +42,7 @@ export type ActionId =
   | 'suppliers.edit'
   | 'suppliers.delete'
   | 'purchases.create'
+  | 'purchases.edit'
   | 'purchases.delete'
   | 'purchaseOrders.create'
   | 'purchaseOrders.edit'
@@ -63,6 +64,7 @@ export type ActionId =
   | 'credit.deletePayment'
   | 'dayClose.close'
   | 'dayClose.reopen'
+  | 'invoices.edit'
   | 'invoices.delete'
   | 'returns.create'
   | 'returns.delete'
@@ -119,6 +121,7 @@ const ALL_ACTIONS: ActionId[] = [
   'suppliers.edit',
   'suppliers.delete',
   'purchases.create',
+  'purchases.edit',
   'purchases.delete',
   'purchaseOrders.create',
   'purchaseOrders.edit',
@@ -140,6 +143,7 @@ const ALL_ACTIONS: ActionId[] = [
   'credit.deletePayment',
   'dayClose.close',
   'dayClose.reopen',
+  'invoices.edit',
   'invoices.delete',
   'returns.create',
   'returns.delete',
@@ -207,7 +211,7 @@ export const PERMISSION_SECTIONS: {
   {
     id: 'actions',
     title: 'Actions & data',
-    description: 'Create, delete, and sensitive data this user can access.',
+    description: 'Module actions — grouped like Abuzar rights (create / edit / delete per area).',
     items: [
       { id: 'products.create', label: 'Create products' },
       { id: 'products.edit', label: 'Edit products' },
@@ -219,6 +223,7 @@ export const PERMISSION_SECTIONS: {
       { id: 'suppliers.edit', label: 'Edit suppliers' },
       { id: 'suppliers.delete', label: 'Delete suppliers' },
       { id: 'purchases.create', label: 'Create purchases' },
+      { id: 'purchases.edit', label: 'Edit saved purchases', hint: 'Notes, payment, due date' },
       { id: 'purchases.delete', label: 'Delete purchases' },
       { id: 'purchaseOrders.create', label: 'Create purchase orders' },
       { id: 'purchaseOrders.edit', label: 'Edit / cancel purchase orders' },
@@ -240,6 +245,7 @@ export const PERMISSION_SECTIONS: {
       { id: 'credit.deletePayment', label: 'Delete credit payments' },
       { id: 'dayClose.close', label: 'Close business day' },
       { id: 'dayClose.reopen', label: 'Reopen closed day' },
+      { id: 'invoices.edit', label: 'Modify saved invoices', hint: 'Open bill in POS to edit' },
       { id: 'invoices.delete', label: 'Delete invoices' },
       { id: 'returns.create', label: 'Create returns' },
       { id: 'returns.delete', label: 'Delete returns' },
@@ -251,6 +257,58 @@ export const PERMISSION_SECTIONS: {
   },
 ];
 
+/** Abuzar-style module grouping for the actions access sheet. */
+export const PERMISSION_ACTION_MODULES: { module: string; ids: ActionId[] }[] = [
+  {
+    module: 'Products & pricing',
+    ids: ['products.create', 'products.edit', 'products.delete', 'priceList.update'],
+  },
+  {
+    module: 'Customers & credit',
+    ids: ['customers.create', 'customers.edit', 'customers.delete', 'credit.pay', 'credit.deletePayment'],
+  },
+  {
+    module: 'Suppliers & payables',
+    ids: ['suppliers.create', 'suppliers.edit', 'suppliers.delete', 'payables.pay', 'payables.deletePayment'],
+  },
+  {
+    module: 'Purchasing',
+    ids: [
+      'purchases.create',
+      'purchases.edit',
+      'purchases.delete',
+      'purchaseOrders.create',
+      'purchaseOrders.edit',
+      'purchaseOrders.delete',
+      'purchaseReturns.create',
+      'purchaseReturns.delete',
+    ],
+  },
+  {
+    module: 'Sales & POS',
+    ids: [
+      'quotations.create',
+      'quotations.edit',
+      'quotations.delete',
+      'quotations.convert',
+      'invoices.edit',
+      'invoices.delete',
+      'returns.create',
+      'returns.delete',
+      'discount.apply',
+      'pos.wholesale',
+    ],
+  },
+  {
+    module: 'Stock & expenses',
+    ids: ['stockAdjust.create', 'stockAdjust.delete', 'expenses.create', 'expenses.delete'],
+  },
+  {
+    module: 'Day close & sensitive',
+    ids: ['dayClose.close', 'dayClose.reopen', 'view.profit', 'view.costPrice'],
+  },
+];
+
 const ROUTE_PAGES: Record<string, PageId> = {
   '/pos': 'pos',
   '/products': 'products',
@@ -258,6 +316,7 @@ const ROUTE_PAGES: Record<string, PageId> = {
   '/suppliers': 'suppliers',
   '/purchases': 'purchases',
   '/supplier-payments': 'payables',
+  '/vouchers': 'payables',
   '/stock-adjust': 'stockAdjust',
   '/stock-report': 'stockReport',
   '/purchase-report': 'purchaseReport',

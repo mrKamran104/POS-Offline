@@ -48,6 +48,7 @@ import {
   RotateCcw,
   ArrowLeft,
   Eye,
+  Pencil,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -376,6 +377,13 @@ export default function Purchases() {
   const [selectedDetail, setSelectedDetail] = useState<Purchase | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Purchase | null>(null);
+  const [editTarget, setEditTarget] = useState<Purchase | null>(null);
+  const [editNotes, setEditNotes] = useState('');
+  const [editDueDate, setEditDueDate] = useState('');
+  const [editPaid, setEditPaid] = useState('');
+  const [editPayMethod, setEditPayMethod] = useState<'cash' | 'card' | 'bank'>('cash');
+  const [editDiscount, setEditDiscount] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewTitle, setPreviewTitle] = useState('Purchase');
@@ -961,6 +969,47 @@ export default function Purchases() {
     } finally {
       savingRef.current = false;
       setSaving(false);
+    }
+  };
+
+  const openEditPurchase = (p: Purchase) => {
+    if (!can('purchases.edit')) {
+      toast({ title: 'Permission denied', variant: 'destructive' });
+      return;
+    }
+    setEditTarget(p);
+    setEditNotes(p.notes || '');
+    setEditDueDate(p.dueDate || '');
+    setEditPaid(String(p.paidAmount ?? 0));
+    setEditPayMethod((p.payMethod as 'cash' | 'card' | 'bank') || 'cash');
+    setEditDiscount(String(p.discount ?? 0));
+  };
+
+  const handleSaveEditPurchase = async () => {
+    if (!editTarget || !can('purchases.edit')) return;
+    setEditSaving(true);
+    try {
+      const updated = (await api.updatePurchase(editTarget.id, {
+        notes: editNotes.trim() || null,
+        dueDate: editDueDate.trim() || null,
+        paidAmount: Math.max(0, parseFloat(editPaid) || 0),
+        payMethod: editPayMethod,
+        discount: Math.max(0, parseFloat(editDiscount) || 0),
+      })) as Purchase;
+      toast({ title: `Updated ${updated.purchaseNumber}` });
+      setEditTarget(null);
+      if (selectedId === updated.id) {
+        setSelectedDetail(updated);
+      }
+      void loadHistory();
+    } catch (error: unknown) {
+      toast({
+        title: 'Update failed',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -1587,6 +1636,17 @@ export default function Purchases() {
                       Return
                     </Button>
                   )}
+                  {can('purchases.edit') && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() => openEditPurchase(selectedPurchase)}
+                    >
+                      <Pencil className="h-3.5 w-3.5 mr-1" />
+                      Edit
+                    </Button>
+                  )}
                   {can('purchases.delete') && (
                     <Button
                       size="sm"
@@ -2153,6 +2213,75 @@ export default function Purchases() {
         initialPurchase={createReturnPurchase}
         onSaved={() => void loadHistory()}
       />
+
+      <Dialog open={!!editTarget} onOpenChange={(open) => !open && setEditTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit {editTarget?.purchaseNumber}</DialogTitle>
+            <DialogDescription>
+              Update payment, due date, discount, or notes. Line items and stock cannot be changed here.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 py-1">
+            <div className="grid gap-1">
+              <Label className="text-xs font-semibold">Paid amount</Label>
+              <Input
+                type="text"
+                inputMode="decimal"
+                value={editPaid}
+                onChange={(e) => setEditPaid(e.target.value)}
+                className="h-9"
+              />
+            </div>
+            <div className="grid gap-1">
+              <Label className="text-xs font-semibold">Pay method</Label>
+              <Select value={editPayMethod} onValueChange={(v) => setEditPayMethod(v as typeof editPayMethod)}>
+                <SelectTrigger className="h-9">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cash">Cash</SelectItem>
+                  <SelectItem value="card">Card</SelectItem>
+                  <SelectItem value="bank">Bank</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-1">
+              <Label className="text-xs font-semibold">Due date</Label>
+              <Input
+                type="date"
+                value={editDueDate}
+                onChange={(e) => setEditDueDate(e.target.value)}
+                className="h-9"
+              />
+            </div>
+            {can('discount.apply') && (
+              <div className="grid gap-1">
+                <Label className="text-xs font-semibold">Discount</Label>
+                <Input
+                  type="text"
+                  inputMode="decimal"
+                  value={editDiscount}
+                  onChange={(e) => setEditDiscount(e.target.value)}
+                  className="h-9"
+                />
+              </div>
+            )}
+            <div className="grid gap-1">
+              <Label className="text-xs font-semibold">Notes</Label>
+              <Input value={editNotes} onChange={(e) => setEditNotes(e.target.value)} className="h-9" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setEditTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="button" size="sm" disabled={editSaving} onClick={() => void handleSaveEditPurchase()}>
+              {editSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Save'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
         <AlertDialogContent>

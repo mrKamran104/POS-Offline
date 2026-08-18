@@ -38,6 +38,7 @@ const Profile = lazy(() => import("./pages/Profile"));
 const Users = lazy(() => import("./pages/Users"));
 const SettingsPage = lazy(() => import("./pages/Settings"));
 const Templates = lazy(() => import("./pages/Templates"));
+const Vouchers = lazy(() => import("./pages/Vouchers"));
 const About = lazy(() => import("./pages/About"));
 const Auth = lazy(() => import("./pages/Auth"));
 const LicenseActivate = lazy(() => import("./pages/LicenseActivate"));
@@ -265,6 +266,11 @@ function AppRoutes() {
       <Route path="/profile" element={
         <ProtectedRoute page="profile">
           <AppPage><Profile /></AppPage>
+        </ProtectedRoute>
+      } />
+      <Route path="/vouchers" element={
+        <ProtectedRoute page={['payables', 'credit']}>
+          <AppPage><Vouchers /></AppPage>
         </ProtectedRoute>
       } />
       <Route path="/about" element={

@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   downloadUpdate: () => ipcRenderer.invoke('download-update'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
+  backupDatabase: () => ipcRenderer.invoke('backup-database'),
   getLicenseStatus: () => ipcRenderer.invoke('get-license-status'),
   getShopBrand: () => ipcRenderer.invoke('get-shop-brand'),
   getDeviceInfo: () => ipcRenderer.invoke('get-device-info'),

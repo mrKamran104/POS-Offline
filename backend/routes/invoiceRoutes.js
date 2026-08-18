@@ -26,6 +26,10 @@ import { createSalesRepository } from '../repositories/salesRepository.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
 import { createInvoiceMapper } from '../mappers/invoiceMapper.js';
 import { mapProduct } from '../mappers/productMapper.js';
+import { registerInvoiceUpdateRoute } from '../services/updateSavedInvoice.js';
+import {
+  restoreInvoiceItemsStock,
+} from '../services/invoiceStockOps.js';
 
 export function registerInvoiceRoutes(app, {
   attachUser,
@@ -782,6 +786,22 @@ export function registerInvoiceRoutes(app, {
   });
 
   // Delete invoice
+  registerInvoiceUpdateRoute(app, {
+    attachUser,
+    requireAction,
+    authRepository,
+    salesRepository,
+    productsRepository,
+    stockService,
+    customerCredit,
+    customersRepository,
+    writeAudit,
+    getTemplateConfig,
+    getShopTimezone,
+    isBusinessDateClosed,
+    toDateKeyInTz,
+  });
+
   app.delete('/api/invoices/:id', attachUser, requireAction('invoices.delete'), async (req, res) => {
     try {
       const { id } = req.params;
@@ -823,32 +843,11 @@ export function registerInvoiceRoutes(app, {
 
       const items = JSON.parse(invoice.items || '[]');
       const batchMode = await stockService.isBatchInventoryEnabled();
-      const productIds = [];
+      const productIds = items.map((item) => item.productId).filter(Boolean);
       await stockService.transaction(async (ops) => {
         const tx = ops.client;
         const txSalesRepository = createSalesRepository(tx);
-        for (const item of items) {
-          if (!item.productId || !item.quantity) continue;
-          if (batchMode && Array.isArray(item.batchAllocations) && item.batchAllocations.length > 0) {
-            await ops.restoreBatchAllocations(item.batchAllocations, item.productId);
-          } else if (batchMode) {
-            await ops.restoreSaleReturn(item, item.quantity);
-          } else {
-            const productRow = await tx.products.findUnique({ where: { id: item.productId } });
-            const pack = resolveUnitsPerPack(productRow) || Number(item.unitsPerPack) || 0;
-            const saleUnit = pickSaleUnit(item, productRow);
-            if (pack > 1) {
-              const tablets = saleQtyToTablets(item.quantity, saleUnit, pack);
-              await ops.restoreTabletsToProduct(item.productId, tablets, pack);
-            } else {
-              await tx.products.update({
-                where: { id: item.productId },
-                data: { stock: { increment: item.quantity }, updated_at: nowSqlText() },
-              });
-            }
-          }
-          productIds.push(item.productId);
-        }
+        await restoreInvoiceItemsStock(items, ops, batchMode, tx);
         await txSalesRepository.deleteInvoice(id);
       });
 

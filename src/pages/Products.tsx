@@ -9,6 +9,8 @@ import { HubTabBar } from '@/components/HubTabBar';
 import { PriceListPanel } from '@/components/products/PriceListPanel';
 import { LabelsPanel } from '@/components/products/LabelsPanel';
 import { ProductImportPanel } from '@/components/products/ProductImportPanel';
+import { ProductSaleHistoryDialog } from '@/components/products/ProductSaleHistoryDialog';
+import { ProductMarginDialog } from '@/components/products/ProductMarginDialog';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { isExpiredProduct, parseExpiryLocal } from '@/lib/expiry';
@@ -58,6 +60,8 @@ import {
   ListOrdered,
   Tags,
   Upload,
+  History,
+  Percent,
 } from 'lucide-react';
 import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 import { useToast } from '@/hooks/use-toast';
@@ -225,7 +229,7 @@ function Field({
 
 export default function Products() {
   const { mergeProducts, removeProduct } = usePOS();
-  const { can, canViewCostPrice, canAccessPage } = usePermissions();
+  const { can, canViewCostPrice, canViewProfit, canAccessPage } = usePermissions();
   const { formatAmount, defaultReorderLevel, isProductLowStock: isLowStockItem, showBatchExpiry, shopType, todayKey } =
     useShopLocale();
   const isPharmacy = shopType === 'pharmacy';
@@ -274,6 +278,8 @@ export default function Products() {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [marginOpen, setMarginOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [pageItems, setPageItems] = useState<Product[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -832,6 +838,28 @@ export default function Products() {
                 <Eraser className="h-4 w-4 mr-1.5" />
                 Clear
               </Button>
+              {selectedId && selected && (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setMarginOpen(true)}
+                  >
+                    <Percent className="h-4 w-4 mr-1.5" />
+                    Margin
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setHistoryOpen(true)}
+                  >
+                    <History className="h-4 w-4 mr-1.5" />
+                    Sales
+                  </Button>
+                </>
+              )}
               {can('products.delete') && (
                 <Button
                   type="button"
@@ -1535,6 +1563,23 @@ export default function Products() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ProductMarginDialog
+        product={selected}
+        open={marginOpen}
+        onOpenChange={setMarginOpen}
+        canViewCostPrice={canViewCostPrice}
+        canViewProfit={canViewProfit}
+        onViewHistory={() => {
+          setMarginOpen(false);
+          setHistoryOpen(true);
+        }}
+      />
+      <ProductSaleHistoryDialog
+        product={selected}
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+      />
     </PageShell>
   );
 }

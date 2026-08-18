@@ -116,6 +116,7 @@ export interface ElectronAPI {
   downloadUpdate: () => Promise<{ status: string }>;
   installUpdate: () => Promise<{ status: string }>;
   openDataFolder: () => Promise<void | { ok?: boolean; error?: string }>;
+  backupDatabase: () => Promise<{ ok: boolean; path?: string; cancelled?: boolean; error?: string }>;
   onUpdateStatus: (callback: (data: UpdateStatusPayload) => void) => () => void;
   onLicenseStatus: (callback: (data: LicenseStatus) => void) => () => void;
   listPrinters: () => Promise<{ name: string; displayName: string; isDefault: boolean }[]>;

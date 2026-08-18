@@ -178,4 +178,34 @@ export const invoicesApi = {
   async deleteInvoice(id: string) {
     return fetchAPI(`/invoices/${id}`, { method: 'DELETE' });
   },
+
+  async updateInvoice(
+    id: string,
+    invoice: {
+      customerId?: string;
+      customerName: string;
+      items: InvoiceItem[];
+      subtotal: number;
+      discount: number;
+      tax?: number;
+      total: number;
+      profit: number;
+      paymentMethod?: string;
+      cashAmount?: number;
+      cardAmount?: number;
+      creditAmount?: number;
+      bankAmount?: number;
+      chequeAmount?: number;
+      jazzcashAmount?: number;
+      easypaisaAmount?: number;
+      salesman?: string;
+      notes?: string;
+      managerOverridePin?: string;
+    }
+  ) {
+    return fetchAPI(`/invoices/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(invoice),
+    });
+  },
 };

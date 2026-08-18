@@ -7,6 +7,8 @@ export const PRINT_FILE_STEMS = {
   salesReport: 'Sales-Report',
   dayCloseReport: 'DayClose-Report',
   shelfLabels: 'Shelf-Labels',
+  paymentVoucher: 'Payment-Voucher',
+  receiptVoucher: 'Receipt-Voucher',
 } as const;
 
 /** Human report titles → Pascal file stems (table / preview reports). */
@@ -40,6 +42,8 @@ const TITLE_STEM_OVERRIDES: Record<string, string> = {
   labels: PRINT_FILE_STEMS.shelfLabels,
   quotation: 'Quotation',
   'purchase bill': 'Purchase-Bill',
+  'payment voucher': PRINT_FILE_STEMS.paymentVoucher,
+  'receipt voucher': PRINT_FILE_STEMS.receiptVoucher,
   'sales report': PRINT_FILE_STEMS.salesReport,
 };
 

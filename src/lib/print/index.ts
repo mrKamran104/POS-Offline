@@ -1,4 +1,5 @@
 export { printThermalReceipt, renderThermalReceiptHtml } from './thermalReceipt';
+export { renderVoucherSlipHtml, type VoucherSlip } from './voucherSlip';
 export { printA4Invoice, renderA4InvoiceHtml } from './a4Invoice';
 export { printA4Quotation, renderA4QuotationHtml } from './a4Quotation';
 export {

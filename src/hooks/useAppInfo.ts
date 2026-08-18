@@ -62,6 +62,18 @@ export function useAppInfo() {
     return { ok: true };
   };
 
+  const backupDatabase = async (): Promise<{
+    ok: boolean;
+    path?: string;
+    cancelled?: boolean;
+    error?: string;
+  }> => {
+    if (!window.electronAPI?.backupDatabase) {
+      return { ok: false, error: 'Desktop app required' };
+    }
+    return window.electronAPI.backupDatabase();
+  };
+
   return {
     info,
     loading,
@@ -71,6 +83,7 @@ export function useAppInfo() {
     downloadUpdate,
     installUpdate,
     openDataFolder,
+    backupDatabase,
     isDesktop: Boolean(window.electronAPI?.isDesktop),
     platform: info?.platform || (typeof navigator !== 'undefined' ? navigator.platform : undefined),
     isWindows: info?.platform === 'win32',

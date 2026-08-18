@@ -52,6 +52,7 @@ import {
   ChevronRight,
   Eraser,
   Eye,
+  Pencil,
 } from 'lucide-react';
 import { SectionPanel } from '@/components/SectionPanel';
 import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
@@ -129,6 +130,7 @@ export function PurchaseOrdersPanel({
   const [selected, setSelected] = useState<PurchaseOrder | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PurchaseOrder | null>(null);
   const [cancelTarget, setCancelTarget] = useState<PurchaseOrder | null>(null);
+  const [editTarget, setEditTarget] = useState<PurchaseOrder | null>(null);
   const reqRef = useRef(0);
 
   const [supplierId, setSupplierId] = useState('');
@@ -149,6 +151,11 @@ export function PurchaseOrdersPanel({
         label: s.company ? `${s.name} · ${s.company}` : s.name,
       })),
     [suppliers]
+  );
+
+  const poDialogOpen = createOpen || Boolean(editTarget);
+  const poLinesLocked = Boolean(
+    editTarget?.items?.some((it) => (Number(it.receivedQty) || 0) > 0)
   );
 
   const load = useCallback(async () => {
@@ -183,6 +190,43 @@ export function PurchaseOrdersPanel({
     setExpectedDate('');
     setSearchTerm('');
     setProductMatches([]);
+    setEditTarget(null);
+  };
+
+  const openEditPo = (po: PurchaseOrder) => {
+    if (!can('purchaseOrders.edit')) {
+      toast({ title: 'Permission denied', variant: 'destructive' });
+      return;
+    }
+    setEditTarget(po);
+    setSupplierId(po.supplierId || '');
+    setNotes(po.notes || '');
+    setExpectedDate(po.expectedDate || '');
+    setSearchTerm('');
+    setProductMatches([]);
+    setLines(
+      po.items.map((it) => ({
+        key: newKey(),
+        productId: it.productId,
+        productName: it.productName,
+        sku: it.sku,
+        quantity: it.quantity,
+        receivedQty: Number(it.receivedQty) || 0,
+        tradePrice: Number(it.tradePrice) || 0,
+        total: Number(it.total) || 0,
+        taxRatePercent: it.taxRatePercent,
+        unitsPerPack: it.unitsPerPack,
+      }))
+    );
+  };
+
+  const closePoDialog = () => {
+    if (editTarget) {
+      resetCreate();
+    } else {
+      onCreateOpenChange(false);
+      resetCreate();
+    }
   };
 
   useEffect(() => {
@@ -225,7 +269,7 @@ export function PurchaseOrdersPanel({
 
   useEffect(() => {
     const term = searchTerm.trim();
-    if (!term || !createOpen) {
+    if (!term || !poDialogOpen || poLinesLocked) {
       setProductMatches([]);
       setMatchesLoading(false);
       return;
@@ -246,12 +290,12 @@ export function PurchaseOrdersPanel({
       }
     }, 220);
     return () => window.clearTimeout(handle);
-  }, [searchTerm, createOpen, mergeProducts]);
+  }, [searchTerm, poDialogOpen, poLinesLocked, mergeProducts]);
 
   useEffect(() => {
-    if (!createOpen) return;
+    if (!poDialogOpen) return;
     window.setTimeout(() => searchRef.current?.focus(), 50);
-  }, [createOpen]);
+  }, [poDialogOpen]);
 
   const addLine = (product: Product, qty = 1) => {
     const tp = canViewCostPrice ? Number(product.costPrice) || 0 : 0;
@@ -304,7 +348,8 @@ export function PurchaseOrdersPanel({
   );
 
   const savePo = async () => {
-    if (!can('purchaseOrders.create')) {
+    const editing = Boolean(editTarget);
+    if (editing ? !can('purchaseOrders.edit') : !can('purchaseOrders.create')) {
       toast({ title: 'Permission denied', variant: 'destructive' });
       return;
     }
@@ -312,13 +357,13 @@ export function PurchaseOrdersPanel({
       toast({ title: 'Supplier required', variant: 'destructive' });
       return;
     }
-    if (!lines.length) {
+    if (!editing && !lines.length) {
       toast({ title: 'Add at least one item', variant: 'destructive' });
       return;
     }
     setSaving(true);
     try {
-      const created = (await api.createPurchaseOrder({
+      const payload = {
         supplierId,
         items: lines.map((l) => ({
           productId: l.productId,
@@ -330,15 +375,24 @@ export function PurchaseOrdersPanel({
         })),
         notes: notes.trim() || undefined,
         expectedDate: expectedDate.trim() || undefined,
-      })) as PurchaseOrder;
-      toast({ title: `Saved ${created.poNumber}`, description: formatAmount(created.total) });
+      };
+      const saved = editing
+        ? ((await api.updatePurchaseOrder(editTarget!.id, poLinesLocked ? {
+            notes: payload.notes,
+            expectedDate: payload.expectedDate,
+          } : payload)) as PurchaseOrder)
+        : ((await api.createPurchaseOrder(payload)) as PurchaseOrder);
+      toast({
+        title: editing ? `Updated ${saved.poNumber}` : `Saved ${saved.poNumber}`,
+        description: formatAmount(saved.total),
+      });
       resetCreate();
       onCreateOpenChange(false);
       setPage(0);
       void load();
-      setSelected(created);
+      setSelected(saved);
     } catch (err) {
-      toast({ title: 'PO failed', description: getErrorMessage(err), variant: 'destructive' });
+      toast({ title: editing ? 'Update failed' : 'PO failed', description: getErrorMessage(err), variant: 'destructive' });
     } finally {
       setSaving(false);
     }
@@ -660,6 +714,19 @@ export function PurchaseOrdersPanel({
                         size="sm"
                         variant="outline"
                         className="h-8"
+                        onClick={() => openEditPo(selected)}
+                      >
+                        <Pencil className="h-3.5 w-3.5 mr-1" />
+                        Edit
+                      </Button>
+                    )}
+                  {(selected.status === 'open' || selected.status === 'partial') &&
+                    can('purchaseOrders.edit') && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8"
                         onClick={() => setCancelTarget(selected)}
                       >
                         Cancel PO
@@ -687,10 +754,9 @@ export function PurchaseOrdersPanel({
       </div>
 
       <Dialog
-        open={createOpen}
+        open={poDialogOpen}
         onOpenChange={(open) => {
-          onCreateOpenChange(open);
-          if (!open) resetCreate();
+          if (!open) closePoDialog();
         }}
       >
         <DialogContent
@@ -702,10 +768,14 @@ export function PurchaseOrdersPanel({
           <DialogHeader className="shrink-0 space-y-1 border-b px-4 py-3 text-left">
             <DialogTitle className="flex items-center gap-2 text-base">
               <ClipboardList className="h-4 w-4" />
-              New Purchase Order
+              {editTarget ? `Edit ${editTarget.poNumber}` : 'New Purchase Order'}
             </DialogTitle>
             <DialogDescription>
-              Select supplier, then scan or search items. Stock updates when you Receive against this PO.
+              {editTarget
+                ? poLinesLocked
+                  ? 'Partial receive done — only notes and expected date can change.'
+                  : 'Update supplier, lines, or dates. Stock updates only when you Receive.'
+                : 'Select supplier, then scan or search items. Stock updates when you Receive against this PO.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -727,7 +797,7 @@ export function PurchaseOrdersPanel({
               <Field label="Supplier" className="col-span-2 relative z-[600]">
                 <Select
                   value={supplierId || undefined}
-                  disabled={suppliers.length === 0}
+                  disabled={suppliers.length === 0 || poLinesLocked}
                   onValueChange={setSupplierId}
                 >
                   <SelectTrigger className="h-9">
@@ -772,7 +842,7 @@ export function PurchaseOrdersPanel({
                     }}
                     placeholder="Scan barcode or type code / name, then Enter"
                     className="h-9 pl-9"
-                    disabled={!can('purchaseOrders.create')}
+                    disabled={poLinesLocked || !(editTarget ? can('purchaseOrders.edit') : can('purchaseOrders.create'))}
                   />
                   {matchesLoading && (
                     <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />
@@ -855,6 +925,7 @@ export function PurchaseOrdersPanel({
                               type="text"
                               inputMode="numeric"
                               value={line.quantity}
+                              disabled={poLinesLocked}
                               onChange={(e) =>
                                 updateLine(line.key, {
                                   quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
@@ -873,6 +944,7 @@ export function PurchaseOrdersPanel({
                               <Input
                                 type="text"
                                 inputMode="decimal"
+                                disabled={poLinesLocked}
                                 value={
                                   line.tradePrice ? roundDecimal(line.tradePrice).toFixed(2) : ''
                                 }
@@ -896,6 +968,7 @@ export function PurchaseOrdersPanel({
                               size="icon"
                               variant="ghost"
                               className="h-7 w-7 text-destructive"
+                              disabled={poLinesLocked}
                               onClick={() =>
                                 setLines((prev) => prev.filter((l) => l.key !== line.key))
                               }
@@ -913,16 +986,16 @@ export function PurchaseOrdersPanel({
           </DialogSelectPortal>
 
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-4 py-3">
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={resetCreate}>
+            <Button type="button" size="sm" variant="outline" className="h-8" onClick={closePoDialog}>
               <Eraser className="h-3.5 w-3.5 mr-1" />
-              Clear
+              {editTarget ? 'Close' : 'Clear'}
             </Button>
-            {can('purchaseOrders.create') && (
+            {(editTarget ? can('purchaseOrders.edit') : can('purchaseOrders.create')) && (
               <Button
                 type="button"
                 size="sm"
                 className="h-8 font-bold"
-                disabled={saving || !supplierId || lines.length === 0}
+                disabled={saving || !supplierId || (!editTarget && lines.length === 0)}
                 onClick={() => void savePo()}
               >
                 {saving ? (
@@ -930,7 +1003,7 @@ export function PurchaseOrdersPanel({
                 ) : (
                   <Save className="mr-1 h-3.5 w-3.5" />
                 )}
-                Save PO
+                {editTarget ? 'Update PO' : 'Save PO'}
               </Button>
             )}
           </div>

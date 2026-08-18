@@ -299,6 +299,13 @@ export function createCustomersRepository(prisma) {
       });
     },
 
+    listRecentCreditPayments(limit = 500) {
+      return prisma.credit_payments.findMany({
+        orderBy: { created_at: 'desc' },
+        take: limit,
+      });
+    },
+
     getCreditPayment(id) {
       return prisma.credit_payments.findUnique({ where: { id } });
     },

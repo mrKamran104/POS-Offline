@@ -147,6 +147,10 @@ export function createSalesRepository(prisma) {
       return prisma.invoices.create({ data });
     },
 
+    updateInvoice(id, data) {
+      return prisma.invoices.update({ where: { id }, data });
+    },
+
     deleteInvoice(id) {
       return prisma.invoices.delete({ where: { id } });
     },
@@ -325,6 +329,40 @@ export function createSalesRepository(prisma) {
         supplierPayments,
         expenses,
       };
+    },
+
+    async listProductSaleLines(productId, { limit = 100, offset = 0 } = {}) {
+      if (!productId) return { rows: [], total: 0 };
+      const cap = Math.min(500, Math.max(1, Number(limit) || 100));
+      const off = Math.max(0, Number(offset) || 0);
+      const countRows = await queryRaw(
+        prisma,
+        `SELECT COUNT(*) AS c
+         FROM invoices i, json_each(i.items) AS j
+         WHERE json_extract(j.value, '$.productId') = ?`,
+        productId
+      );
+      const total = Number(countRows[0]?.c) || 0;
+      const rows = await queryRaw(
+        prisma,
+        `SELECT i.id AS invoice_id,
+                i.invoice_number,
+                i.customer_name,
+                i.created_at,
+                CAST(json_extract(j.value, '$.quantity') AS REAL) AS quantity,
+                CAST(json_extract(j.value, '$.sellingPrice') AS REAL) AS selling_price,
+                CAST(json_extract(j.value, '$.total') AS REAL) AS line_total,
+                CAST(json_extract(j.value, '$.discount') AS REAL) AS line_discount,
+                json_extract(j.value, '$.saleUnit') AS sale_unit
+         FROM invoices i, json_each(i.items) AS j
+         WHERE json_extract(j.value, '$.productId') = ?
+         ORDER BY i.created_at DESC
+         LIMIT ? OFFSET ?`,
+        productId,
+        cap,
+        off
+      );
+      return { rows, total };
     },
   };
 }

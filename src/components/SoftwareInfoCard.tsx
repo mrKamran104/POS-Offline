@@ -2,7 +2,7 @@ import { useAppInfo } from '@/hooks/useAppInfo';
 import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Download, FolderOpen, RefreshCw, Loader2 } from 'lucide-react';
+import { Download, FolderOpen, RefreshCw, Loader2, HardDriveDownload } from 'lucide-react';
 
 export function SoftwareInfoCard() {
   const {
@@ -14,6 +14,7 @@ export function SoftwareInfoCard() {
     downloadUpdate,
     installUpdate,
     openDataFolder,
+    backupDatabase,
   } = useAppInfo();
   const { toast } = useToast();
 
@@ -43,6 +44,19 @@ export function SoftwareInfoCard() {
         variant: 'destructive',
       });
     }
+  };
+
+  const handleBackupDatabase = async () => {
+    const result = await backupDatabase();
+    if (result.cancelled) return;
+    if (!result.ok) {
+      toast({ title: result.error || 'Backup failed', variant: 'destructive' });
+      return;
+    }
+    toast({
+      title: 'Backup saved',
+      description: result.path ? result.path : 'Database copied successfully',
+    });
   };
 
   const dbPath =
@@ -95,6 +109,10 @@ export function SoftwareInfoCard() {
             <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void handleOpenDataFolder()}>
               <FolderOpen className="w-3 h-3 mr-1" />
               Data folder
+            </Button>
+            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void handleBackupDatabase()}>
+              <HardDriveDownload className="w-3 h-3 mr-1" />
+              Backup DB
             </Button>
           </div>
         )}

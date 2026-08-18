@@ -293,6 +293,13 @@ export function createCommercialRepository(prisma) {
       return prisma.purchases.findUnique({ where: { id } });
     },
 
+    updatePurchase(id, data) {
+      return prisma.purchases.update({
+        where: { id },
+        data: { ...data, updated_at: nowSqlText() },
+      });
+    },
+
     async purchaseReturnCredit(purchaseId) {
       if (!purchaseId) return 0;
       const rows = await queryRaw(

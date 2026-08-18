@@ -25,6 +25,7 @@ import { useToast } from '@/hooks/use-toast';
 import {
   CASHIER_DEFAULT_PERMISSIONS,
   PERMISSION_SECTIONS,
+  PERMISSION_ACTION_MODULES,
   resolvePermissions,
   type ActionId,
   type PageId,
@@ -741,7 +742,37 @@ export default function Users() {
                   <p className="text-[10px] text-muted-foreground mt-0.5">{section.description}</p>
                 </div>
                 <div className="divide-y divide-border/70">
-                  {section.items.map((item) => {
+                  {section.id === 'actions'
+                    ? PERMISSION_ACTION_MODULES.map((mod) => (
+                        <div key={mod.module}>
+                          <div className="border-b bg-muted/30 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+                            {mod.module}
+                          </div>
+                          {mod.ids.map((actionId) => {
+                            const item = section.items.find((i) => i.id === actionId);
+                            if (!item) return null;
+                            const enabled = draftActions.includes(actionId);
+                            return (
+                              <label
+                                key={item.id}
+                                className="flex items-center justify-between gap-3 px-3 py-2 cursor-pointer hover:bg-primary/[0.04]"
+                              >
+                                <span className="min-w-0">
+                                  <span className="text-xs font-medium block">{item.label}</span>
+                                  {item.hint ? (
+                                    <span className="text-[10px] text-muted-foreground">{item.hint}</span>
+                                  ) : null}
+                                </span>
+                                <Switch
+                                  checked={enabled}
+                                  onCheckedChange={(checked) => toggleAction(actionId, checked)}
+                                />
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ))
+                    : section.items.map((item) => {
                     const isPage = section.id === 'pages';
                     const id = item.id as PageId & ActionId;
                     const enabled = isPage

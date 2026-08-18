@@ -619,6 +619,33 @@ ipcMain.handle('open-data-folder', async () => {
   return { ok: true };
 });
 
+ipcMain.handle('backup-database', async () => {
+  try {
+    await assertLicenseAllowsPrivilegedIpc();
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+  try {
+    const userData = getUserDataDir();
+    const dbPath = path.join(userData, 'pos.db');
+    if (!fs.existsSync(dbPath)) {
+      return { ok: false, error: 'Database file not found' };
+    }
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const defaultName = `payilo-backup-${stamp}.db`;
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      title: 'Save database backup',
+      defaultPath: path.join(app.getPath('documents'), defaultName),
+      filters: [{ name: 'SQLite database', extensions: ['db'] }],
+    });
+    if (canceled || !filePath) return { ok: false, cancelled: true };
+    fs.copyFileSync(dbPath, filePath);
+    return { ok: true, path: filePath };
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+});
+
 ipcMain.handle('get-license-status', async () => {
   return license.getLicenseStatus(getUserDataDir());
 });

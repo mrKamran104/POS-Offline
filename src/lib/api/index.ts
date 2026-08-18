@@ -12,6 +12,7 @@ import { reportsApi } from './reportsApi';
 import { creditApi } from './creditApi';
 import { dayCloseApi } from './dayCloseApi';
 import { settingsApi } from './settingsApi';
+import { vouchersApi } from './vouchersApi';
 
 export const api = {
   ...authApi,
@@ -28,4 +29,5 @@ export const api = {
   ...creditApi,
   ...dayCloseApi,
   ...settingsApi,
+  ...vouchersApi,
 };

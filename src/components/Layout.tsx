@@ -79,6 +79,7 @@ const NAV_GROUPS: NavGroup[] = [
       { name: 'Customers', href: '/customers', icon: Users, page: 'customers' },
       { name: 'Suppliers', href: '/suppliers', icon: Truck, page: 'suppliers' },
       { name: 'Purchases', href: '/purchases', icon: PackagePlus, page: 'purchases' },
+      { name: 'Vouchers', href: '/vouchers', icon: Receipt, page: 'payables' },
       { name: 'Stock Adjust', href: '/stock-adjust', icon: SlidersHorizontal, page: 'stockAdjust' },
       { name: 'Products', href: '/products', icon: Package, page: 'products' },
       { name: 'Quotations', href: '/quotations', icon: FilePenLine, page: 'quotations' },
@@ -488,6 +489,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
           }
           if (item.page === 'suppliers') {
             return canAccessPage('suppliers') || canAccessPage('payables');
+          }
+          if (item.href === '/vouchers') {
+            return canAccessPage('payables') || canAccessPage('credit');
           }
           if (item.page === 'settings') {
             return canAccessPage('settings') || canAccessPage('templates');

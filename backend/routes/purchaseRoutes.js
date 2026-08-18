@@ -465,6 +465,119 @@ export function registerPurchaseRoutes(app, {
     }
   });
 
+  app.put('/api/purchases/:id', attachUser, requireAction('purchases.edit'), async (req, res) => {
+    try {
+      const { id } = req.params;
+      const purchase = await commercialRepository.getPurchase(id);
+      if (!purchase) return res.status(404).json({ error: 'Purchase not found' });
+
+      const purchaseBusinessDate = toDateKeyInTz(purchase.created_at, getShopTimezone());
+      if (await isBusinessDateClosed(purchaseBusinessDate) && req.user.role !== 'admin') {
+        return res.status(400).json({
+          error: `Cannot edit: ${purchaseBusinessDate} is a closed business day. Ask an admin to reopen Day Close first.`,
+        });
+      }
+
+      const linkedReturns = await commercialRepository.countPurchaseReturns(id);
+      if (linkedReturns > 0) {
+        return res.status(400).json({
+          error: `Cannot edit: ${linkedReturns} purchase return(s) linked.`,
+        });
+      }
+
+      const returnCredit = Number(await commercialRepository.purchaseReturnCredit(id)) || 0;
+      const total = Number(purchase.total) || 0;
+      const { notes, dueDate, paidAmount, payMethod, discount } = req.body || {};
+
+      let nextDiscount = Number(purchase.discount) || 0;
+      if (discount != null) {
+        nextDiscount = Math.min(Math.max(0, Number(discount) || 0), Math.max(0, Number(purchase.subtotal) || 0));
+        if (
+          nextDiscount > (Number(purchase.discount) || 0) + 0.001 &&
+          !canPerformAction(req.perms, 'discount.apply')
+        ) {
+          return res.status(403).json({ error: 'Discount permission required' });
+        }
+      }
+
+      let nextPaid = Number(purchase.paid_amount) || 0;
+      if (paidAmount != null) {
+        nextPaid = Math.min(Math.max(0, Number(paidAmount) || 0), total);
+      }
+
+      const maxPayable = Math.max(0, Math.round((total - returnCredit) * 100) / 100);
+      if (nextPaid > maxPayable + 0.001) {
+        return res.status(400).json({
+          error: `Paid amount cannot exceed net due (${maxPayable}) after returns credit`,
+        });
+      }
+
+      if (nextPaid > (Number(purchase.paid_amount) || 0) + 0.001) {
+        const payRows = await suppliersRepository.listPaymentAllocationRows(purchase.supplier_id || '');
+        for (const pay of payRows) {
+          const allocs = (() => {
+            try {
+              const p = JSON.parse(pay.allocations || '[]');
+              return Array.isArray(p) ? p : [];
+            } catch {
+              return [];
+            }
+          })();
+          if (allocs.some((a) => (a.purchaseId || a.purchase_id) === id)) {
+            return res.status(400).json({
+              error: `Cannot raise paid amount: supplier payment ${pay.payment_number} is allocated to this bill.`,
+            });
+          }
+        }
+      }
+
+      const due =
+        dueDate === null || dueDate === ''
+          ? null
+          : typeof dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dueDate)
+            ? dueDate
+            : purchase.due_date;
+
+      const status = purchasePayStatus(nextPaid, total, returnCredit);
+      const nextPayMethod =
+        nextPaid > 0.001
+          ? normalizePurchasePayMethod(payMethod != null ? payMethod : purchase.pay_method)
+          : normalizePurchasePayMethod(purchase.pay_method);
+
+      const updated = await commercialRepository.updatePurchase(id, {
+        notes: notes !== undefined ? notes || null : purchase.notes,
+        due_date: dueDate !== undefined ? due : purchase.due_date,
+        paid_amount: nextPaid,
+        pay_method: nextPayMethod,
+        discount: nextDiscount,
+        status,
+      });
+
+      await writeAudit(req, {
+        action: 'update',
+        entity: 'purchase',
+        entityId: id,
+        summary: `Purchase ${purchase.purchase_number} updated`,
+        meta: purchaseAuditMeta({
+          purchaseNumber: purchase.purchase_number,
+          supplierName: purchase.supplier_name,
+          total: purchase.total,
+          paidAmount: nextPaid,
+          status,
+          payMethod: nextPayMethod,
+          notes: updated.notes,
+        }),
+      });
+
+      res.json(await mapPurchaseAsync(updated, req.perms));
+    } catch (error) {
+      const msg = String(error.message || '');
+      const status =
+        msg.includes('Cannot') || msg.includes('linked') || msg.includes('allocated') ? 400 : 500;
+      res.status(status).json({ error: error.message });
+    }
+  });
+
   app.delete('/api/purchases/:id', attachUser, requireAction('purchases.delete'), async (req, res) => {
     try {
       const { id } = req.params;

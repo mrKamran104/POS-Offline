@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
@@ -50,6 +50,7 @@ import {
   ChevronRight,
   RotateCcw,
   ArrowLeft,
+  Pencil,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { PageShell } from '@/components/PageShell';
@@ -67,6 +68,7 @@ type DateRange = 'today' | 'yesterday' | 'week' | 'month' | 'custom';
 const PAGE_SIZE = 50;
 
 export default function Invoices() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { deleteInvoice } = usePOS();
   const { can, canAccessPage, isAdmin } = usePermissions();
@@ -944,6 +946,17 @@ export default function Invoices() {
                     >
                       <RotateCcw className="h-3.5 w-3.5 mr-1" />
                       New return
+                    </Button>
+                  )}
+                  {can('invoices.edit') && returnStatus.count === 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() => navigate(`/pos?invoice=${selected.id}`)}
+                    >
+                      <Pencil className="h-3.5 w-3.5 mr-1" />
+                      Modify
                     </Button>
                   )}
                   {can('invoices.delete') && (

@@ -24,6 +24,7 @@ export function registerProductRoutes(app, {
   productsRepository,
   stockService,
   stockRepository,
+  salesRepository,
   writeAudit,
   getCachedTemplateConfig,
 }) {
@@ -80,6 +81,45 @@ export function registerProductRoutes(app, {
         items: products.map((p) => stripProduct(mapProduct(p), req.perms)),
         total,
         limit: pageLimit,
+        offset,
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Product sale history (must be before /products/:id)
+  app.get('/api/products/:id/sale-lines', attachUser, async (req, res) => {
+    try {
+      if (!canReadProducts(req.perms)) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      const product = await productsRepository.getById(req.params.id);
+      if (!product) return res.status(404).json({ error: 'Product not found' });
+      const limitRaw = parseInt(String(req.query.limit || ''), 10);
+      const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+      const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 100;
+      const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+      const { rows, total } = await salesRepository.listProductSaleLines(req.params.id, {
+        limit,
+        offset,
+      });
+      res.json({
+        productId: product.id,
+        productName: product.name,
+        items: rows.map((r) => ({
+          invoiceId: r.invoice_id,
+          invoiceNumber: r.invoice_number,
+          customerName: r.customer_name,
+          quantity: Number(r.quantity) || 0,
+          sellingPrice: Number(r.selling_price) || 0,
+          lineTotal: Number(r.line_total) || 0,
+          lineDiscount: Number(r.line_discount) || 0,
+          saleUnit: r.sale_unit || undefined,
+          createdAt: r.created_at,
+        })),
+        total,
+        limit,
         offset,
       });
     } catch (error) {

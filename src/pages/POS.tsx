@@ -238,6 +238,7 @@ export default function POS() {
   const [searchParams, setSearchParams] = useSearchParams();
   const quoteQueryId = searchParams.get('quote');
   const quoteSellMode = searchParams.get('sell') === '1';
+  const invoiceQueryId = searchParams.get('invoice');
   const {
     products,
     customers,
@@ -277,6 +278,7 @@ export default function POS() {
   const canCreateQuotation = can('quotations.create');
   const canEditQuotation = can('quotations.edit');
   const canConvertQuotation = can('quotations.convert');
+  const canEditInvoice = can('invoices.edit');
 
   const [cart, setCart] = useState<CartLine[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState('walk-in');
@@ -328,9 +330,12 @@ export default function POS() {
   const [quoting, setQuoting] = useState(false);
   const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
   const [editingQuoteNumber, setEditingQuoteNumber] = useState<string | null>(null);
+  const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
+  const [editingInvoiceNumber, setEditingInvoiceNumber] = useState<string | null>(null);
   const [sellingQuoteId, setSellingQuoteId] = useState<string | null>(null);
   const [sellingQuoteNumber, setSellingQuoteNumber] = useState<string | null>(null);
   const quoteLoadRef = useRef<string | null>(null);
+  const invoiceLoadRef = useRef<string | null>(null);
   const [heldOpen, setHeldOpen] = useState(false);
   const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -1124,9 +1129,12 @@ export default function POS() {
     checkoutPinRef.current = undefined;
     setEditingQuoteId(null);
     setEditingQuoteNumber(null);
+    setEditingInvoiceId(null);
+    setEditingInvoiceNumber(null);
     setSellingQuoteId(null);
     setSellingQuoteNumber(null);
     quoteLoadRef.current = null;
+    invoiceLoadRef.current = null;
     searchRef.current?.focus();
   };
 
@@ -1420,6 +1428,40 @@ export default function POS() {
       const invoiceItems = toInvoiceItems(cart);
       const notes = remarks.trim() || undefined;
       const tender = buildSingleTenderAmounts(paymentMethod, netTotal, receivedValue);
+
+      if (editingInvoiceId) {
+        const data = (await api.updateInvoice(editingInvoiceId, {
+          customerId: selectedCustomer !== 'walk-in' ? selectedCustomer : undefined,
+          customerName,
+          items: invoiceItems,
+          subtotal,
+          discount: discountValue,
+          tax: taxAmount,
+          total: netTotal,
+          profit: netProfit,
+          paymentMethod,
+          ...tender,
+          salesman: invoiceSalesman,
+          notes,
+          managerOverridePin: effectivePin,
+        })) as Invoice & { products?: Product[] };
+        checkoutPinRef.current = undefined;
+        confirmedSalesmanRef.current = undefined;
+        const invoiceNumber = data.invoiceNumber || editingInvoiceNumber || '';
+        const id = data.id || editingInvoiceId;
+        if (Array.isArray(data.products) && data.products.length) {
+          mergeProducts(data.products, { overwriteStock: true });
+        }
+        clearBill();
+        setEditingInvoiceId(null);
+        setEditingInvoiceNumber(null);
+        toast({
+          title: `Updated ${invoiceNumber}`,
+          description: 'Bill modified — stock adjusted',
+        });
+        searchRef.current?.focus();
+        return;
+      }
 
       const { invoiceNumber, id, items: savedItems } = await addInvoice({
         customerId: selectedCustomer !== 'walk-in' ? selectedCustomer : undefined,
@@ -1750,6 +1792,110 @@ export default function POS() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quoteQueryId, quoteSellMode]);
+
+  useEffect(() => {
+    if (!invoiceQueryId) {
+      invoiceLoadRef.current = null;
+      return;
+    }
+    if (invoiceLoadRef.current === invoiceQueryId) return;
+
+    const dropInvoiceParams = () => {
+      const next = new URLSearchParams(searchParams);
+      next.delete('invoice');
+      setSearchParams(next, { replace: true });
+    };
+
+    if (cart.length > 0) {
+      toast({
+        title: 'Clear or save current bill first',
+        description: 'Then open the invoice again from Sales.',
+        variant: 'destructive',
+      });
+      dropInvoiceParams();
+      return;
+    }
+    if (!canEditInvoice) {
+      toast({ title: 'Permission denied', description: 'Cannot modify invoices.', variant: 'destructive' });
+      dropInvoiceParams();
+      return;
+    }
+    invoiceLoadRef.current = invoiceQueryId;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const raw = (await api.getInvoice(invoiceQueryId)) as Invoice;
+        if (cancelled) return;
+        if (!raw?.id || !raw.items?.length) {
+          toast({ title: 'Invoice not found', variant: 'destructive' });
+          return;
+        }
+        if ((raw.returnCount || 0) > 0) {
+          toast({
+            title: 'Cannot modify',
+            description: 'Delete linked return(s) first.',
+            variant: 'destructive',
+          });
+          return;
+        }
+        const lines: CartLine[] = raw.items.map((item) => ({
+          productId: item.productId,
+          productName: item.productName,
+          quantity: item.quantity,
+          sellingPrice: item.sellingPrice,
+          costPrice: Number(item.costPrice) || 0,
+          total: item.total,
+          discount: item.discount,
+          discountPercent: item.discountPercent,
+          saleUnit: item.saleUnit,
+          unitsPerPack: item.unitsPerPack,
+          batchId: item.batchId,
+          lineId: item.lineId || newCartLineId(),
+          rateLocked: true,
+        }));
+        setCart(hydrateLineDiscounts(lines, raw.discount || 0, discountMode, canApplyDiscount));
+        setEditingInvoiceId(raw.id);
+        setEditingInvoiceNumber(raw.invoiceNumber);
+        setEditingQuoteId(null);
+        setEditingQuoteNumber(null);
+        setSellingQuoteId(null);
+        setSellingQuoteNumber(null);
+        if (raw.customerId) {
+          setSelectedCustomer(raw.customerId);
+          setPickedCustomer(customers.find((c) => c.id === raw.customerId) || null);
+          setGuestName('');
+        } else {
+          setSelectedCustomer('walk-in');
+          setPickedCustomer(null);
+          const name = (raw.customerName || '').trim();
+          setGuestName(
+            name && name !== 'Walk-in' && name !== 'Walk-in Customer' ? name : ''
+          );
+        }
+        const notes = stripSaleNoteMeta(raw.notes).trim();
+        setRemarks(notes);
+        setPaymentMethod((raw.paymentMethod as PaymentMethod) || 'cash');
+        setAmountReceived(String(raw.cashAmount ?? raw.total ?? ''));
+        receivedDirtyRef.current = true;
+        toast({
+          title: `Modify ${raw.invoiceNumber}`,
+          description: 'F9 saves changes to this bill (stock will adjust)',
+        });
+      } catch (err) {
+        toast({
+          title: 'Could not open invoice',
+          description: getErrorMessage(err),
+          variant: 'destructive',
+        });
+      } finally {
+        dropInvoiceParams();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoiceQueryId]);
 
   const handleHoldBill = async () => {
     if (holdingRef.current || checkingOutRef.current) return;
@@ -2187,6 +2333,11 @@ export default function POS() {
             <p className="text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
               <FileText className="h-3 w-3" />
               Converting {sellingQuoteNumber} — Save Bill (F9) creates the sale
+            </p>
+          ) : editingInvoiceNumber ? (
+            <p className="text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
+              <FileText className="h-3 w-3" />
+              Modifying {editingInvoiceNumber} — F9 saves changes to this bill
             </p>
           ) : editingQuoteNumber ? (
             <p className="text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
@@ -3013,7 +3164,7 @@ export default function POS() {
                     onClick={() => requestSaveBill()}
                   >
                     <Printer className="mr-2 h-4 w-4" />
-                    {checkingOut ? 'Saving…' : 'Save Bill (F9)'}
+                    {checkingOut ? 'Saving…' : editingInvoiceId ? 'Update Bill (F9)' : 'Save Bill (F9)'}
                   </Button>
                 )}
               </div>
