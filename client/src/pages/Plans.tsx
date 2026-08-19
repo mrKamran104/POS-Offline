@@ -86,7 +86,7 @@ export default function Plans() {
       return;
     }
     if (!Number.isFinite(form.maxDevices) || form.maxDevices < 1) {
-      setError('Max devices must be at least 1');
+      setError('Max PCs must be at least 1');
       return;
     }
     if (form.slug.trim().toLowerCase() === 'custom') {
@@ -227,7 +227,7 @@ export default function Plans() {
               </p>
             </div>
             <div>
-              <label className="label">Max devices *</label>
+              <label className="label">Max PCs (tills) *</label>
               <input
                 type="number"
                 min={1}
@@ -300,7 +300,7 @@ export default function Plans() {
                 <thead>
                   <tr>
                     <th>Plan</th>
-                    <th>Devices</th>
+                    <th>PCs</th>
                     <th>Validation</th>
                     <th>Status</th>
                     <th></th>
@@ -383,7 +383,7 @@ export default function Plans() {
                   </div>
                   <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
                     <div>
-                      <p className="text-xs text-slate-400">Devices</p>
+                      <p className="text-xs text-slate-400">PCs</p>
                       <p className="font-medium text-slate-700">{p.maxDevices}</p>
                     </div>
                     <div>

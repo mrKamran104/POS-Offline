@@ -195,7 +195,7 @@ export default function LicenseDetail() {
       if (!selectedPlanSlug) return;
       if (isCustomPlan(selectedPlanSlug)) {
         if (!Number.isFinite(customMaxDevices) || customMaxDevices < 1) {
-          throw new Error('Max devices must be at least 1');
+          throw new Error('Max PCs must be at least 1');
         }
         await api.updateLicense(id!, {
           planName: CUSTOM_PLAN_SLUG,
@@ -509,7 +509,7 @@ export default function LicenseDetail() {
                 Custom — this license only
               </p>
               <div>
-                <label className="label">Max devices</label>
+                <label className="label">Max PCs (tills)</label>
                 <input
                   type="number"
                   min={1}
@@ -541,7 +541,7 @@ export default function LicenseDetail() {
               ) : null}
               <div className="mt-2 grid gap-3 sm:grid-cols-2">
                 <div>
-                  <p className="text-xs text-slate-500">Max devices</p>
+                  <p className="text-xs text-slate-500">Max PCs (tills)</p>
                   <p className="text-lg font-semibold text-slate-900">
                     {plans.find((p) => p.slug === selectedPlanSlug)?.maxDevices ?? license.maxDevices}
                   </p>

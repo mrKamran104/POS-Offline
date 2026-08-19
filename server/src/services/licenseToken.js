@@ -62,6 +62,7 @@ export async function signLicenseToken({
     deviceId,
     fingerprintHash,
     maxDevices,
+    maxTills: maxDevices,
     planName,
     tokenEpoch: Number(tokenEpoch) || 1,
     nextValidationAt: new Date(nextValidationAt).toISOString(),

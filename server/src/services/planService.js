@@ -14,7 +14,7 @@ export const DEFAULT_PLANS = [
     name: 'Starter',
     maxDevices: 1,
     validationPeriodDays: 14,
-    description: '1 device, 14-day validation window',
+    description: '1 PC (main till), 14-day validation window',
     sortOrder: 10,
   },
   {
@@ -22,7 +22,7 @@ export const DEFAULT_PLANS = [
     name: 'Standard',
     maxDevices: 2,
     validationPeriodDays: 30,
-    description: '2 devices, 30-day validation window',
+    description: '2 PCs (main + extra till), 30-day validation window',
     sortOrder: 20,
   },
   {
@@ -30,7 +30,7 @@ export const DEFAULT_PLANS = [
     name: 'Professional',
     maxDevices: 5,
     validationPeriodDays: 30,
-    description: '5 devices, 30-day validation window',
+    description: '5 PCs, 30-day validation window',
     sortOrder: 30,
   },
   {
@@ -38,7 +38,7 @@ export const DEFAULT_PLANS = [
     name: 'Enterprise',
     maxDevices: 10,
     validationPeriodDays: 30,
-    description: '10 devices, 30-day validation window',
+    description: '10 PCs, 30-day validation window',
     sortOrder: 40,
   },
 ];

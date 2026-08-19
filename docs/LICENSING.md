@@ -37,13 +37,15 @@ Production-grade offline-first licensing for commercial Payilo POS deployment.
 
 ## Licensing Model
 
-**1 license = X allowed devices** (not 1:1)
+**1 license = X shop PCs** (main PC + extra LAN tills). POS enforces this via `maxDevices` / `maxTills` in the license token. Extra tills do **not** each activate on this server; only the main PC binds a fingerprint.
 
-Device limits and validation windows come from **admin-defined plans** (`license_plans`). Defaults (Starter / Standard / Professional / Enterprise) are seeded on migrate/startup; you can create your own on the Plans page.
+Device limits and validation windows come from **admin-defined plans** (`license_plans`). Defaults: Starter **1 PC**, Standard **2 PCs**. Raise `max_devices` here, then the shop validates online on the **main PC**. Do not UPDATE existing plan rows blindly (`ON CONFLICT DO NOTHING`); issue 2-PC shops with `max_devices: 2`.
 
-Each device activates with the **same license key**. Server enforces `max_devices` from the assigned plan.
+The activate API still counts **online-bound fingerprints** (usually the main PC). Shop till seats are enforced in the POS Node process.
 
-**Custom plan** (`plan_name = custom`): per-license override — admin sets `maxDevices` and `validationPeriodDays` freely (not a row in `license_plans`).
+Each main PC activates with the **same license key**. Server enforces `max_devices` for activations; POS uses the same number as the till cap.
+
+**Custom plan** (`plan_name = custom`): per-license override — admin sets `maxDevices` (PCs) and `validationPeriodDays` freely (not a row in `license_plans`).
 
 ## Validation Strategy (not simple expiry)
 
