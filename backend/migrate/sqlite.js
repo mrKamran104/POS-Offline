@@ -496,6 +496,13 @@ async function migrationV8(prisma) {
   console.log('Migration v8: products.tax_rate_percent');
 }
 
+/** On-hand stock is base Pcs (tablets); pack+loose is display only. */
+async function migrationV9(prisma) {
+  const { convertOnHandToBaseUnits } = await import('./stockBaseUnits.js');
+  await convertOnHandToBaseUnits(prisma);
+  console.log('Migration v9: on-hand stock stored as Pcs');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -505,6 +512,7 @@ const MIGRATIONS = {
   6: migrationV6,
   7: migrationV7,
   8: migrationV8,
+  9: migrationV9,
 };
 
 async function configureSqlitePragmas(prisma) {

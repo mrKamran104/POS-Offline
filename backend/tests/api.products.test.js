@@ -58,6 +58,46 @@ describe('API products', () => {
     expect(list.body.some((p) => p.sku === 'PARA500')).toBe(true);
   });
 
+  it('stores pack items as Pcs and returns pack + leftover loose', async () => {
+    const created = await t
+      .request()
+      .post('/api/products')
+      .set(authHeaders(token))
+      .send({
+        name: 'Amoxil 500mg',
+        sku: 'AMOX500',
+        unit: 'Strip',
+        unitsPerPack: 10,
+        sellingPrice: 80,
+        costPrice: 50,
+        stock: 2,
+        looseQty: 3,
+        category: 'Medicine',
+        batchNo: 'B2',
+        expiryDate: '2030-12-31',
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.stock).toBe(2);
+    expect(created.body.looseQty).toBe(3);
+
+    const one = await t
+      .request()
+      .get(`/api/products/${created.body.id}`)
+      .set(authHeaders(token));
+    expect(one.status).toBe(200);
+    expect(one.body.stock).toBe(2);
+    expect(one.body.looseQty).toBe(3);
+
+    const renamed = await t
+      .request()
+      .put(`/api/products/${created.body.id}`)
+      .set(authHeaders(token))
+      .send({ sellingPrice: 85 });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.stock).toBe(2);
+    expect(renamed.body.looseQty).toBe(3);
+  });
+
   it('updates selling price', async () => {
     const res = await t
       .request()

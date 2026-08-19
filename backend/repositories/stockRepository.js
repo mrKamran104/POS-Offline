@@ -1,31 +1,19 @@
-function mapBatch(row) {
-  return {
-    id: row.id,
-    productId: row.product_id,
-    batchNo: row.batch_no || '',
-    expiryDate: row.expiry_date || null,
-    quantity: Number(row.quantity) || 0,
-    looseQty: Number(row.loose_qty) || 0,
-    costPrice: Number(row.cost_price) || 0,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
+import { mapBatchRow } from '../batchInventory.js';
+import { resolveUnitsPerPack } from '../looseStock.js';
 
 /** Prisma-backed batches and stock-adjustment reads. */
 export function createStockRepository(prisma) {
   return {
     async listBatches(productId, { inStockOnly = false } = {}) {
+      const product = await prisma.products.findUnique({ where: { id: productId } });
+      const pack = resolveUnitsPerPack(product) || 0;
       const rows = await prisma.product_batches.findMany({
         where: {
           product_id: productId,
-          ...(inStockOnly
-            ? { OR: [{ quantity: { gt: 0 } }, { loose_qty: { gt: 0 } }] }
-            : {}),
+          ...(inStockOnly ? { quantity: { gt: 0 } } : {}),
         },
         orderBy: [{ expiry_date: 'asc' }, { created_at: 'asc' }],
       });
-      // Prisma sorts null first; legacy FEFO puts missing expiry last.
       rows.sort((a, b) => {
         const aMissing = !a.expiry_date;
         const bMissing = !b.expiry_date;
@@ -35,7 +23,7 @@ export function createStockRepository(prisma) {
           String(a.created_at || '').localeCompare(String(b.created_at || ''))
         );
       });
-      return rows.map(mapBatch);
+      return rows.map((row) => mapBatchRow(row, pack));
     },
 
     pruneEmptyBatches(productId) {
@@ -43,7 +31,6 @@ export function createStockRepository(prisma) {
         where: {
           product_id: productId,
           quantity: { lte: 0 },
-          OR: [{ loose_qty: null }, { loose_qty: { lte: 0 } }],
         },
       });
     },

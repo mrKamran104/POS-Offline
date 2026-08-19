@@ -6,7 +6,7 @@
  * `stockService` `ops` object bound to a single Prisma interactive
  * transaction — Prisma only in this file.
  */
-import { resolveUnitsPerPack } from '../looseStock.js';
+import { resolveUnitsPerPack, toBaseQty, fromBaseQty } from '../looseStock.js';
 import { queryRaw, executeRaw } from '../utils/rawSql.js';
 
 function nowSqlText() {
@@ -378,8 +378,12 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
 
         const batchCount = await client.product_batches.count({ where: { product_id: existing.id } });
         const hasBatches = batchMode && batchCount > 0;
-        const prevStock = Number(existing.stock) || 0;
-        const prevLoose = Number(existing.loose_qty) || 0;
+        const pack =
+          unitsPerPack > 1
+            ? unitsPerPack
+            : Number(existing.units_per_pack) || resolveUnitsPerPack(existing) || 0;
+        const prevPcs = Number(existing.stock) || 0;
+        const prevSplit = pack > 1 ? fromBaseQty(prevPcs, pack) : { strips: prevPcs, loose: 0 };
 
         if (hasBatches && row.unit && String(unit) !== String(existing.unit)) {
           result.errors.push({
@@ -389,8 +393,8 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           continue;
         }
 
-        const newStock = row.stock != null ? Math.max(0, Math.floor(row.stock)) : prevStock;
-        if (row.stock != null && prevStock > 0 && newStock === 0) {
+        const newStock = row.stock != null ? Math.max(0, Math.floor(row.stock)) : prevSplit.strips;
+        if (row.stock != null && prevSplit.strips > 0 && newStock === 0) {
           result.errors.push({
             rowNum: row.rowNum,
             message:
@@ -398,11 +402,7 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           });
           continue;
         }
-        const newLoose = row.looseQty != null ? Math.max(0, row.looseQty) : prevLoose;
-        const pack =
-          unitsPerPack > 1
-            ? unitsPerPack
-            : Number(existing.units_per_pack) || resolveUnitsPerPack(existing) || 0;
+        const newLoose = row.looseQty != null ? Math.max(0, row.looseQty) : prevSplit.loose;
 
         if (pack > 1 && newLoose >= pack) {
           result.errors.push({
@@ -423,7 +423,7 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           }
         }
 
-        if (hasBatches && row.looseQty != null && Math.abs(newLoose - prevLoose) > 1e-9) {
+        if (hasBatches && row.looseQty != null && Math.abs(newLoose - prevSplit.loose) > 1e-9) {
           result.errors.push({
             rowNum: row.rowNum,
             message: 'Cannot set loose qty via import while batches exist — use Stock Adjust',
@@ -431,15 +431,15 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           continue;
         }
 
-        if (hasBatches && row.stock != null && newStock < prevStock) {
+        if (hasBatches && row.stock != null && newStock < prevSplit.strips) {
           result.errors.push({
             rowNum: row.rowNum,
-            message: `Cannot reduce stock via import while batches exist (${prevStock} → ${newStock}) — use Stock Adjust`,
+            message: `Cannot reduce stock via import while batches exist (${prevSplit.strips} → ${newStock}) — use Stock Adjust`,
           });
           continue;
         }
 
-        const stockDelta = hasBatches ? Math.max(0, newStock - prevStock) : 0;
+        const stockDelta = hasBatches ? Math.max(0, newStock - prevSplit.strips) : 0;
         const needsExpiry =
           (hasBatches && stockDelta > 0) ||
           (!hasBatches && batchMode && (newStock > 0 || newLoose > 0) && batchCount === 0);
@@ -462,8 +462,12 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           existing.id
         );
 
-        const stockToStore = hasBatches ? prevStock : newStock;
-        const looseToStore = hasBatches ? prevLoose : newLoose;
+        const stockToStore = hasBatches
+          ? prevPcs
+          : pack > 1
+            ? toBaseQty(newStock, newLoose, pack)
+            : newStock;
+        const looseToStore = 0;
         const packToStore = hasBatches
           ? Number(existing.units_per_pack) || pack || 0
           : pack > 1
@@ -533,8 +537,8 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
             looseQty: newLoose,
             costPrice: costToStore,
           });
-          const stripDelta = newStock - prevStock;
-          const looseDelta = newLoose - prevLoose;
+          const stripDelta = newStock - prevSplit.strips;
+          const looseDelta = newLoose - prevSplit.loose;
           if (stripDelta || looseDelta) {
             await insertOpeningAdjustment(ops, {
               uuidv4,
@@ -547,8 +551,8 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
             });
           }
         } else if (!hasBatches) {
-          const stripDelta = newStock - prevStock;
-          const looseDelta = newLoose - prevLoose;
+          const stripDelta = newStock - prevSplit.strips;
+          const looseDelta = newLoose - prevSplit.loose;
           if (stripDelta || looseDelta) {
             await insertOpeningAdjustment(ops, {
               uuidv4,
@@ -619,11 +623,11 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           generic_name: row.genericName || '',
           pack_size: packSize,
           units_per_pack: packVal,
-          loose_qty: looseVal,
+          loose_qty: 0,
           cost_price: createCost,
           selling_price: row.sellingPrice ?? 0,
           wholesale_price: createWholesale,
-          stock: stockVal,
+          stock: packVal > 1 ? toBaseQty(stockVal, looseVal, packVal) : stockVal,
           reorder_level: reorderLevel,
           max_stock: 0,
           category: row.category || '',

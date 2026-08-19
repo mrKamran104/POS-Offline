@@ -24,6 +24,12 @@ function round2(v) {
 
 export function productAuditMeta(row) {
   if (!row) return undefined;
+  const pack = Number(row.units_per_pack ?? row.unitsPerPack) || 0;
+  const pcs = num(row.stock);
+  const split =
+    pack > 1 && pcs != null
+      ? { stock: Math.floor(pcs / pack), looseQty: Math.round((pcs % pack) * 100) / 100 }
+      : { stock: pcs, looseQty: num(row.loose_qty ?? row.looseQty) };
   return pick(
     {
       name: row.name,
@@ -32,8 +38,8 @@ export function productAuditMeta(row) {
       unit: row.unit,
       company: row.company,
       category: row.category,
-      stock: num(row.stock),
-      looseQty: num(row.loose_qty ?? row.looseQty),
+      stock: split.stock,
+      looseQty: split.looseQty,
       costPrice: round2(row.cost_price ?? row.costPrice),
       sellingPrice: round2(row.selling_price ?? row.sellingPrice),
       wholesalePrice: round2(row.wholesale_price ?? row.wholesalePrice),

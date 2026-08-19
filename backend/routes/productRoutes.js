@@ -10,7 +10,7 @@ import {
   stripProduct,
   stripBatch,
 } from '../permissions.js';
-import { resolveUnitsPerPack } from '../looseStock.js';
+import { resolveUnitsPerPack, toBaseQty, fromBaseQty } from '../looseStock.js';
 import { isMissingExpiry } from '../expiry.js';
 import { getDefaultReorderLevel } from '../stockAlerts.js';
 import { importProductsCsv } from '../services/productImport.js';
@@ -264,11 +264,11 @@ export function registerProductRoutes(app, {
           generic_name: genericName || '',
           pack_size: packSizeVal,
           units_per_pack: unitsPerPackVal > 1 ? unitsPerPackVal : 0,
-          loose_qty: looseQtyVal,
+          loose_qty: 0,
           cost_price: costVal,
           selling_price: sellVal,
           wholesale_price: wholeVal,
-          stock: stockVal,
+          stock: unitsPerPackVal > 1 ? toBaseQty(stockVal, looseQtyVal, unitsPerPackVal) : stockVal,
           reorder_level: reorderLevel ?? defaultReorderLevel,
           max_stock: maxStock ?? 0,
           category: category || '',
@@ -407,12 +407,21 @@ export function registerProductRoutes(app, {
           req.body.taxRatePercent !== undefined ? taxRateParsed : existing.tax_rate_percent;
 
         /** When batches exist, stock/batch qty is managed via Purchases & Stock Adjust — not item master. */
-        const looseQty = hasBatches
-          ? existing.loose_qty
+        const prevPack = Number(existing.units_per_pack) || 0;
+        const prevSplit =
+          prevPack > 1
+            ? fromBaseQty(Number(existing.stock) || 0, prevPack)
+            : { strips: Number(existing.stock) || 0, loose: 0 };
+        const nextStock = hasBatches
+          ? prevSplit.strips
+          : req.body.stock !== undefined
+            ? Number(req.body.stock) || 0
+            : prevSplit.strips;
+        const nextLoose = hasBatches
+          ? prevSplit.loose
           : req.body.looseQty !== undefined
             ? Math.max(0, Number(req.body.looseQty) || 0)
-            : existing.loose_qty;
-        const stock = hasBatches ? existing.stock : pick('stock');
+            : prevSplit.loose;
         const batchNo = hasBatches ? existing.batch_no : pick('batchNo', 'batch_no');
         const expiryDate =
           hasBatches
@@ -421,12 +430,10 @@ export function registerProductRoutes(app, {
               ? req.body.expiryDate || null
               : existing.expiry_date;
 
-        const prevStock = Number(existing.stock) || 0;
-        const prevLoose = Number(existing.loose_qty) || 0;
-        const nextStock = Number(stock) || 0;
-        const nextLoose = Number(looseQty) || 0;
-        const stockDelta = nextStock - prevStock;
-        const looseDelta = nextLoose - prevLoose;
+        const stockDelta = nextStock - prevSplit.strips;
+        const looseDelta = nextLoose - prevSplit.loose;
+        const stockPcs =
+          unitsPerPackPick > 1 ? toBaseQty(nextStock, nextLoose, unitsPerPackPick) : nextStock;
 
         if (sku) {
           const existingSku = await txProductsRepository.getBySku(sku);
@@ -441,7 +448,7 @@ export function registerProductRoutes(app, {
           throw new Error('Tablets per strip is required for Strip / Tablet items (e.g. 10).');
         }
 
-        if (unitsPerPackPick > 1 && looseQty >= unitsPerPackPick) {
+        if (unitsPerPackPick > 1 && nextLoose >= unitsPerPackPick) {
           throw new Error(`Loose tablets must be less than ${unitsPerPackPick} (tablets per strip).`);
         }
 
@@ -481,11 +488,11 @@ export function registerProductRoutes(app, {
           generic_name: genericName || '',
           pack_size: packSize || '',
           units_per_pack: unitsPerPackPick > 1 ? unitsPerPackPick : 0,
-          loose_qty: looseQty,
+          loose_qty: 0,
           cost_price: costPrice,
           selling_price: sellingPrice,
           wholesale_price: wholesalePrice ?? 0,
-          stock,
+          stock: hasBatches ? existing.stock : stockPcs,
           reorder_level: reorderLevel ?? existing.reorder_level ?? defaultReorderLevel,
           max_stock: maxStock ?? 0,
           category,
@@ -500,8 +507,8 @@ export function registerProductRoutes(app, {
           await ops.upsertProductOpeningBatch(id, {
             batchNo: batchNo || '',
             expiryDate,
-            quantity: stock,
-            looseQty,
+            quantity: nextStock,
+            looseQty: nextLoose,
             costPrice,
           });
         } else if (batchMode && hasBatches) {
@@ -513,7 +520,7 @@ export function registerProductRoutes(app, {
           const adjId = uuidv4();
           const adjNo = await ops.nextAdjustmentNumber();
           const reason =
-            prevStock === 0 && prevLoose === 0 && (stockDelta > 0 || looseDelta > 0)
+            prevSplit.strips === 0 && prevSplit.loose === 0 && (stockDelta > 0 || looseDelta > 0)
               ? 'opening'
               : 'adjustment';
           await tx.stock_adjustments.create({
@@ -538,6 +545,8 @@ export function registerProductRoutes(app, {
         return row;
       });
 
+      const beforeMapped = mapProduct(existing);
+      const afterMapped = mapProduct(product);
       const productChanges = collectChanges(
         {
           name: existing.name,
@@ -549,11 +558,11 @@ export function registerProductRoutes(app, {
           genericName: existing.generic_name,
           packSize: existing.pack_size,
           unitsPerPack: existing.units_per_pack,
-          looseQty: existing.loose_qty,
+          looseQty: beforeMapped.looseQty,
           costPrice: existing.cost_price,
           sellingPrice: existing.selling_price,
           wholesalePrice: existing.wholesale_price,
-          stock: existing.stock,
+          stock: beforeMapped.stock,
           reorderLevel: existing.reorder_level,
           maxStock: existing.max_stock,
           category: existing.category,
@@ -572,11 +581,11 @@ export function registerProductRoutes(app, {
           genericName: product.generic_name,
           packSize: product.pack_size,
           unitsPerPack: product.units_per_pack,
-          looseQty: product.loose_qty,
+          looseQty: afterMapped.looseQty,
           costPrice: product.cost_price,
           sellingPrice: product.selling_price,
           wholesalePrice: product.wholesale_price,
-          stock: product.stock,
+          stock: afterMapped.stock,
           reorderLevel: product.reorder_level,
           maxStock: product.max_stock,
           category: product.category,
@@ -674,11 +683,12 @@ export function registerProductRoutes(app, {
       }
       const id = req.params.id;
       const refs = await productsRepository.countJsonItemRefs(id);
-      const stock = Number(existing.stock) || 0;
-      const loose = Number(existing.loose_qty) || 0;
-      if (stock > 0 || loose > 0) {
+      const pack = resolveUnitsPerPack(existing) || 0;
+      const pcs = Number(existing.stock) || 0;
+      const split = pack > 1 ? fromBaseQty(pcs, pack) : { strips: pcs, loose: 0 };
+      if (pcs > 0) {
         return res.status(400).json({
-          error: `Cannot delete: stock on hand (${stock}${loose ? ` + ${loose}t` : ''}). Adjust to zero first.`,
+          error: `Cannot delete: stock on hand (${split.strips}${split.loose ? ` + ${split.loose}t` : ''}). Adjust to zero first.`,
         });
       }
       const blockers = Object.entries(refs)

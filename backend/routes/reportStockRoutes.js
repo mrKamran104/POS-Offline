@@ -4,7 +4,7 @@ import { computeStockInsights } from '../stockInsights.js';
 import { buildStockReport } from '../stockReport.js';
 import { buildExpiryLossReport } from '../expiryLossReport.js';
 import { purchaseLineStockQty, saleLineStockQty } from '../reportHelpers.js';
-import { resolveUnitsPerPack } from '../looseStock.js';
+import { resolveUnitsPerPack, fromBaseQty } from '../looseStock.js';
 import { queryRaw } from '../utils/rawSql.js';
 import { createReportHelpers } from './reportShared.js';
 
@@ -224,10 +224,12 @@ export function registerReportStockRoutes(app, {
 
       allMovements.sort((a, b) => String(a.at).localeCompare(String(b.at)));
 
+      const onHandPcs = Number(product.stock) || 0;
       const onHand =
         pack > 1
-          ? (Number(product.stock) || 0) + (Number(product.loose_qty) || 0) / pack
-          : Number(product.stock) || 0;
+          ? onHandPcs / pack
+          : onHandPcs;
+      const split = pack > 1 ? fromBaseQty(onHandPcs, pack) : { strips: onHandPcs, loose: 0 };
 
       let openingBalance = 0;
       const inRange = [];
@@ -279,8 +281,8 @@ export function registerReportStockRoutes(app, {
           id: product.id,
           name: product.name,
           sku: product.sku || '',
-          stock: product.stock || 0,
-          looseQty: Number(product.loose_qty) || 0,
+          stock: split.strips,
+          looseQty: split.loose,
         },
         from,
         to,

@@ -2,7 +2,7 @@ import { toExpiryKey, isMissingExpiry } from './expiry.js';
 import { shopTodayKey, calendarDateKey, toDateKeyInTz } from './utils/dateKey.js';
 import { getDefaultReorderLevel, isProductLowStock, resolveReorderLevel } from './stockAlerts.js';
 import { isBatchInventoryEnabledFromTemplate } from './templateConfig.js';
-import { resolveUnitsPerPack, productTabletsAvailable } from './looseStock.js';
+import { resolveUnitsPerPack, productTabletsAvailable, fromBaseQty } from './looseStock.js';
 import { queryRaw } from './utils/rawSql.js';
 
 function daysBetweenKeys(fromKey, toKey) {
@@ -87,10 +87,9 @@ function withTradeFields(row, { lastSaleByProduct, lastSupplierByProduct, todayK
 }
 
 function mapProductRow(p, { defaultReorder, todayKey, soonKey }) {
-  const strips = Number(p.stock) || 0;
-  const loose = Number(p.loose_qty) || 0;
   const pack = resolveUnitsPerPack(p) || 0;
-  const tablets = pack > 1 ? productTabletsAvailable(p, pack) : strips;
+  const tablets = Number(p.stock) || 0;
+  const { strips, loose } = pack > 1 ? fromBaseQty(tablets, pack) : { strips: tablets, loose: 0 };
   const cost = Number(p.cost_price) || 0;
   const sell = Number(p.selling_price) || 0;
   const expiryRaw = toExpiryKey(p.expiry_date);
@@ -129,14 +128,12 @@ function mapProductRow(p, { defaultReorder, todayKey, soonKey }) {
 }
 
 function mapBatchRow(r, { defaultReorder, todayKey, soonKey }) {
-  const strips = Number(r.quantity) || 0;
-  const loose = Number(r.loose_qty) || 0;
   const pack = resolveUnitsPerPack(r) || 0;
-  const productStrips = Number(r.product_stock) || 0;
-  const productLoose = Number(r.product_loose) || 0;
-  const productTablets =
-    pack > 1 ? productStrips * pack + productLoose : productStrips;
-  const batchTablets = pack > 1 ? strips * pack + loose : strips;
+  const batchTablets = Number(r.quantity) || 0;
+  const { strips, loose } = pack > 1 ? fromBaseQty(batchTablets, pack) : { strips: batchTablets, loose: 0 };
+  const productTablets = Number(r.product_stock) || 0;
+  const productSplit =
+    pack > 1 ? fromBaseQty(productTablets, pack) : { strips: productTablets, loose: 0 };
   const cost = Number(r.cost_price) || 0;
   const sell = Number(r.selling_price) || 0;
   const expiryRaw = toExpiryKey(r.expiry_date);
@@ -163,7 +160,7 @@ function mapBatchRow(r, { defaultReorder, todayKey, soonKey }) {
     stockValue: stripEquiv * cost,
     retailValue: stripEquiv * sell,
     reorderLevel: resolveReorderLevel(r.reorder_level, defaultReorder),
-    low: isProductLowStock(productStrips, r.reorder_level, defaultReorder, productLoose, pack),
+    low: isProductLowStock(productSplit.strips, r.reorder_level, defaultReorder, productSplit.loose, pack),
     out: productTablets <= 0,
     dead: false,
     expiryDate: expiryRaw,
@@ -209,7 +206,7 @@ export async function buildStockReport(
               p.stock AS product_stock, p.loose_qty AS product_loose, p.units_per_pack, p.pack_size
        FROM product_batches b
        JOIN products p ON p.id = b.product_id
-       WHERE b.quantity > 0 OR COALESCE(b.loose_qty, 0) > 0
+       WHERE b.quantity > 0
        ORDER BY LOWER(p.name), b.expiry_date ASC, b.created_at ASC`
     );
     rows = batchRows.map((r) => withTradeFields(mapBatchRow(r, ctx), trade));

@@ -2,7 +2,7 @@ import { toExpiryKey } from './expiry.js';
 import { shopTodayKey, calendarDateKey } from './utils/dateKey.js';
 import { getDefaultReorderLevel, resolveReorderLevel, isProductLowStock } from './stockAlerts.js';
 import { isBatchInventoryEnabledFromTemplate } from './templateConfig.js';
-import { resolveUnitsPerPack, productTabletsAvailable } from './looseStock.js';
+import { resolveUnitsPerPack, productTabletsAvailable, fromBaseQty } from './looseStock.js';
 import { queryRaw } from './utils/rawSql.js';
 
 function expiryKey(raw) {
@@ -62,14 +62,14 @@ export async function computeStockInsights(
               p.id AS product_id, p.name, p.sku, p.stock, p.loose_qty AS product_loose, p.units_per_pack, p.pack_size, p.unit
        FROM product_batches b
        JOIN products p ON p.id = b.product_id
-       WHERE b.quantity > 0 OR COALESCE(b.loose_qty, 0) > 0`
+       WHERE b.quantity > 0`
     );
 
     for (const row of batches) {
       const key = expiryKey(row.expiry_date);
       const pack = resolveUnitsPerPack(row) || 0;
-      const strips = Number(row.quantity) || 0;
-      const loose = Number(row.loose_qty) || 0;
+      const pcs = Number(row.quantity) || 0;
+      const split = pack > 1 ? fromBaseQty(pcs, pack) : { strips: pcs, loose: 0 };
       if (!key) {
         counts.missingExpiry += 1;
         continue;
@@ -80,8 +80,8 @@ export async function computeStockInsights(
         productId: row.product_id,
         name: row.name,
         sku: row.sku,
-        stock: strips,
-        looseQty: loose,
+        stock: split.strips,
+        looseQty: split.loose,
         unitsPerPack: pack > 1 ? pack : undefined,
         batchNo: row.batch_no,
         expiryDate: key,
@@ -103,7 +103,7 @@ export async function computeStockInsights(
       prisma,
       `SELECT id, name, sku, stock, loose_qty, batch_no, expiry_date, units_per_pack, pack_size, unit
        FROM products
-       WHERE stock > 0 OR COALESCE(loose_qty, 0) > 0`
+       WHERE stock > 0`
     );
     for (const p of products) {
       const key = expiryKey(p.expiry_date);
@@ -114,12 +114,14 @@ export async function computeStockInsights(
       const expiry = new Date(`${key}T00:00:00`);
       const days = Math.round((expiry.getTime() - today.getTime()) / 86400000);
       const pack = resolveUnitsPerPack(p) || 0;
+      const pcs = Number(p.stock) || 0;
+      const split = pack > 1 ? fromBaseQty(pcs, pack) : { strips: pcs, loose: 0 };
       const base = mapInsightRow({
         productId: p.id,
         name: p.name,
         sku: p.sku,
-        stock: p.stock,
-        looseQty: p.loose_qty,
+        stock: split.strips,
+        looseQty: split.loose,
         unitsPerPack: pack > 1 ? pack : undefined,
         batchNo: p.batch_no,
         expiryDate: key,
@@ -144,10 +146,9 @@ export async function computeStockInsights(
   const purchaseSuggestions = [];
 
   for (const p of products) {
-    const strips = Number(p.stock) || 0;
-    const loose = Number(p.loose_qty) || 0;
     const pack = resolveUnitsPerPack(p) || 0;
-    const tablets = pack > 1 ? productTabletsAvailable(p, pack) : strips;
+    const tablets = Number(p.stock) || 0;
+    const { strips, loose } = pack > 1 ? fromBaseQty(tablets, pack) : { strips: tablets, loose: 0 };
     const stripEquiv = pack > 1 ? tablets / pack : strips;
     const reorder = resolveReorderLevel(p.reorder_level, defaultReorder);
 

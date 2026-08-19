@@ -16,7 +16,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { sanitizeTemplateConfig } from '../printLimits.js';
 import { isExpiredProduct, isMissingExpiry } from '../expiry.js';
 import { normalizeBatchKey, mapBatchRow, sliceSaleAllocationsForReturn } from '../batchInventory.js';
-import { resolveUnitsPerPack, saleQtyToTablets, productTabletsAvailable, batchTabletsAvailable } from '../looseStock.js';
+import { resolveUnitsPerPack, saleQtyToTablets, productTabletsAvailable, batchTabletsAvailable, toBaseQty, fromBaseQty } from '../looseStock.js';
 import { queryRaw, executeRaw } from '../utils/rawSql.js';
 
 const STOCK_ADJUST_REASONS = new Set(['damage', 'lost', 'opening', 'adjustment', 'expired', 'other']);
@@ -116,7 +116,7 @@ async function listBatchRowsOrdered(client, productId, { inStockOnly = false } =
   const rows = await client.product_batches.findMany({
     where: {
       product_id: productId,
-      ...(inStockOnly ? { OR: [{ quantity: { gt: 0 } }, { loose_qty: { gt: 0 } }] } : {}),
+      ...(inStockOnly ? { quantity: { gt: 0 } } : {}),
     },
   });
   rows.sort((a, b) => {
@@ -133,7 +133,9 @@ async function listBatchRowsOrdered(client, productId, { inStockOnly = false } =
 
 async function getProductBatches(client, productId, opts = {}) {
   const rows = await listBatchRowsOrdered(client, productId, opts);
-  return rows.map(mapBatchRow);
+  const product = await client.products.findUnique({ where: { id: productId } });
+  const pack = resolveUnitsPerPack(product) || 0;
+  return rows.map((row) => mapBatchRow(row, pack));
 }
 
 async function getFefoHeadBatch(client, productId) {
@@ -170,7 +172,6 @@ async function pruneEmptyBatches(client, productId) {
     where: {
       product_id: productId,
       quantity: { lte: 0 },
-      OR: [{ loose_qty: null }, { loose_qty: { lte: 0 } }],
     },
   });
 }
@@ -198,7 +199,7 @@ async function syncProductFromBatches(client, productId) {
     select: { stock: true, loose_qty: true },
   });
   await pruneEmptyBatches(client, productId);
-  return (Number(row?.stock) || 0) * pack + (Number(row?.loose_qty) || 0);
+  return Number(row?.stock) || 0;
 }
 
 async function ensureBatchesFromProduct(client, productId) {
@@ -207,8 +208,7 @@ async function ensureBatchesFromProduct(client, productId) {
   const product = await client.products.findUnique({ where: { id: productId } });
   if (!product) return;
   const stock = Number(product.stock) || 0;
-  const loose = Number(product.loose_qty) || 0;
-  if (stock <= 0 && loose <= 0) return;
+  if (stock <= 0) return;
   await client.product_batches.create({
     data: {
       id: uuidv4(),
@@ -216,7 +216,7 @@ async function ensureBatchesFromProduct(client, productId) {
       batch_no: product.batch_no || '',
       expiry_date: product.expiry_date || null,
       quantity: stock,
-      loose_qty: loose,
+      loose_qty: 0,
       cost_price: product.cost_price || 0,
     },
   });
@@ -224,57 +224,48 @@ async function ensureBatchesFromProduct(client, productId) {
 
 /** Add stock to a batch (merge same batch_no + expiry). Returns batch id. */
 async function addBatchStock(client, { productId, batchNo, expiryDate, quantity, looseQty = 0, costPrice }) {
-  const qty = Math.max(0, Math.floor(Number(quantity) || 0));
+  const qty = Math.max(0, Number(quantity) || 0);
   const loose = Math.max(0, Number(looseQty) || 0);
-  if (qty <= 0 && loose <= 0) return null;
+  const product0 = await client.products.findUnique({ where: { id: productId } });
+  const pack0 = resolveUnitsPerPack(product0) || 1;
+  const addPcs = pack0 > 1 ? toBaseQty(qty, loose, pack0) : qty;
+  if (addPcs <= 0) return null;
   const { batchNo: bn, expiryDate: exp } = normalizeBatchKey(batchNo, expiryDate);
   const cost = Number(costPrice) || 0;
   const existing = await findMatchingBatch(client, productId, bn, exp);
   if (existing) {
-    // Weighted average cost (by tablet-equivalent units), not last-write-wins —
-    // otherwise a small top-up receipt at a different trade price would silently
-    // re-price the entire remaining batch (and its COGS) at the new cost.
-    const product0 = await client.products.findUnique({ where: { id: productId } });
-    const pack0 = resolveUnitsPerPack(product0) || 1;
-    const existingUnits = (Number(existing.quantity) || 0) * pack0 + (Number(existing.loose_qty) || 0);
-    const addedUnits = qty * pack0 + loose;
+    const existingUnits = Number(existing.quantity) || 0;
     const existingCost = Number(existing.cost_price) || 0;
-    // Treat explicit 0 as a real cost (free stock), not "missing".
     const newCost = costPrice != null && costPrice !== '' ? Number(costPrice) || 0 : existingCost;
     const blendedCost =
-      existingUnits + addedUnits > 0
+      existingUnits + addPcs > 0
         ? Math.round(
-            (((existingUnits * existingCost + addedUnits * newCost) / (existingUnits + addedUnits)) || newCost) * 10000
+            (((existingUnits * existingCost + addPcs * newCost) / (existingUnits + addPcs)) || newCost) * 10000
           ) / 10000
         : newCost;
-    let newQuantity = (Number(existing.quantity) || 0) + qty;
-    let newLoose = (Number(existing.loose_qty) || 0) + loose;
-    if (loose > 0 && pack0 > 1) {
-      while (pack0 > 1 && newLoose >= pack0) {
-        newLoose -= pack0;
-        newQuantity += 1;
-      }
-    }
     await client.product_batches.update({
       where: { id: existing.id },
-      data: { quantity: newQuantity, loose_qty: newLoose, cost_price: blendedCost, updated_at: nowSqlText() },
+      data: {
+        quantity: existingUnits + addPcs,
+        loose_qty: 0,
+        cost_price: blendedCost,
+        updated_at: nowSqlText(),
+      },
     });
     await syncProductFromBatches(client, productId);
     return existing.id;
   }
   const id = uuidv4();
-  let strips = qty;
-  let lo = loose;
-  const product = await client.products.findUnique({ where: { id: productId } });
-  const pack = resolveUnitsPerPack(product) || 0;
-  if (pack > 1) {
-    while (lo >= pack) {
-      lo -= pack;
-      strips += 1;
-    }
-  }
   await client.product_batches.create({
-    data: { id, product_id: productId, batch_no: bn, expiry_date: exp, quantity: strips, loose_qty: lo, cost_price: cost },
+    data: {
+      id,
+      product_id: productId,
+      batch_no: bn,
+      expiry_date: exp,
+      quantity: addPcs,
+      loose_qty: 0,
+      cost_price: cost,
+    },
   });
   await syncProductFromBatches(client, productId);
   return id;
@@ -381,8 +372,7 @@ async function deductFromBatch(client, batchId, quantityNeeded) {
 async function validateBatchSaleItem(client, batchId, productName, { allowExpired = false } = {}) {
   const batch = await client.product_batches.findUnique({ where: { id: batchId } });
   const strips = Number(batch?.quantity) || 0;
-  const loose = Number(batch?.loose_qty) || 0;
-  if (!batch || (strips <= 0 && loose <= 0)) {
+  if (!batch || strips <= 0) {
     return { ok: false, error: `${productName} batch has no stock.` };
   }
   if (!allowExpired) {
@@ -419,14 +409,12 @@ async function restoreBatchAllocations(client, allocations, fallbackProductId = 
         const pack = resolveUnitsPerPack(product) || Number(alloc.unitsPerPack) || 0;
         const saleUnit = alloc.saleUnit || (pack > 1 ? 'loose' : 'strip');
         const tablets = pack > 1 ? saleQtyToTablets(qty, saleUnit, pack) : qty;
-        const stripsBack = pack > 1 ? Math.floor(tablets / pack) : qty;
-        const looseBack = pack > 1 ? tablets % pack : 0;
         await addBatchStock(client, {
           productId: pid,
           batchNo: 'RTN',
           expiryDate: product?.expiry_date || null,
-          quantity: stripsBack,
-          looseQty: looseBack,
+          quantity: pack > 1 ? 0 : qty,
+          looseQty: pack > 1 ? tablets : 0,
           costPrice: Number(alloc.costPrice) || product?.cost_price || 0,
         });
         touched.add(pid);
@@ -481,14 +469,17 @@ async function validateFefoSaleItem(client, productId, productName) {
 async function upsertProductOpeningBatch(client, productId, { batchNo, expiryDate, quantity, looseQty = 0, costPrice }) {
   const qty = Math.max(0, Math.floor(Number(quantity) || 0));
   const loose = Math.max(0, Number(looseQty) || 0);
+  const product = await client.products.findUnique({ where: { id: productId } });
+  const pack = resolveUnitsPerPack(product) || 0;
+  const pcs = pack > 1 ? toBaseQty(qty, loose, pack) : qty;
   const batches = await getProductBatches(client, productId);
   if (batches.length === 0) {
-    if (qty <= 0 && loose <= 0) return null;
+    if (pcs <= 0) return null;
     return addBatchStock(client, { productId, batchNo, expiryDate, quantity: qty, looseQty: loose, costPrice });
   }
   if (batches.length === 1) {
     const only = batches[0];
-    if (qty <= 0 && loose <= 0) {
+    if (pcs <= 0) {
       await client.product_batches.delete({ where: { id: only.id } });
       await syncProductFromBatches(client, productId);
       return null;
@@ -499,8 +490,8 @@ async function upsertProductOpeningBatch(client, productId, { batchNo, expiryDat
       data: {
         batch_no: bn,
         expiry_date: exp,
-        quantity: qty,
-        loose_qty: loose,
+        quantity: pcs,
+        loose_qty: 0,
         cost_price: Number(costPrice) || only.costPrice,
         updated_at: nowSqlText(),
       },
@@ -550,9 +541,9 @@ async function restoreSaleReturn(client, soldItem, returnQty, alreadyReturnedQty
   const short = needUnits - gotUnits;
   if (short > 0) {
     const fresh = await client.products.findUnique({ where: { id: soldItem.productId } });
-    const stripsBack = pack > 1 ? Math.floor(short / pack) : short;
-    const looseBack = pack > 1 ? short % pack : 0;
-    if (stripsBack > 0 || looseBack > 0) {
+        const stripsBack = pack > 1 ? 0 : short;
+        const looseBack = pack > 1 ? short : 0;
+        if (stripsBack > 0 || looseBack > 0) {
       const rtnId = await addBatchStock(client, {
         productId: soldItem.productId,
         batchNo: 'RTN',
@@ -773,10 +764,8 @@ async function consolidateSyntheticBatches(client, productId = null) {
       }
 
       if (target && target.id !== s.id) {
-        const product = await client.products.findUnique({ where: { id: pid } });
-        const pack = resolveUnitsPerPack(product) || 1;
-        const targetUnits = (Number(target.quantity) || 0) * pack + (Number(target.loose_qty) || 0);
-        const srcUnits = qty * pack + loose;
+        const targetUnits = Number(target.quantity) || 0;
+        const srcUnits = Number(s.quantity) || 0;
         const targetCost = Number(target.cost_price) || 0;
         const srcCost = Number(s.cost_price) || 0;
         const blended =
@@ -786,8 +775,8 @@ async function consolidateSyntheticBatches(client, productId = null) {
         await client.product_batches.update({
           where: { id: target.id },
           data: {
-            quantity: (Number(target.quantity) || 0) + qty,
-            loose_qty: (Number(target.loose_qty) || 0) + loose,
+            quantity: targetUnits + srcUnits,
+            loose_qty: 0,
             cost_price: blended,
             updated_at: nowSqlText(),
           },
@@ -820,14 +809,14 @@ async function consolidateSyntheticBatches(client, productId = null) {
         where: { id: prev.id },
         data: {
           quantity: (Number(prev.quantity) || 0) + (Number(b.quantity) || 0),
-          loose_qty: (Number(prev.loose_qty) || 0) + (Number(b.loose_qty) || 0),
+          loose_qty: 0,
           updated_at: nowSqlText(),
         },
       });
       seen.set(key, {
         ...prev,
         quantity: (Number(prev.quantity) || 0) + (Number(b.quantity) || 0),
-        loose_qty: (Number(prev.loose_qty) || 0) + (Number(b.loose_qty) || 0),
+        loose_qty: 0,
       });
       await client.product_batches.delete({ where: { id: b.id } });
     }
@@ -844,35 +833,14 @@ async function consolidateSyntheticBatches(client, productId = null) {
 async function deductTabletsFromBatchRow(client, batch, pack, tabletsNeeded) {
   let need = Math.max(0, Number(tabletsNeeded) || 0);
   if (need <= 0) return 0;
-
-  let loose = Number(batch.loose_qty) || 0;
-  let strips = Number(batch.quantity) || 0;
-  let taken = 0;
-
-  while (need > 0) {
-    if (loose > 0) {
-      const use = Math.min(need, loose);
-      loose -= use;
-      need -= use;
-      taken += use;
-      continue;
-    }
-    if (strips > 0 && pack > 0) {
-      strips -= 1;
-      loose += pack;
-      continue;
-    }
-    break;
-  }
-
-  if (taken <= 0) return 0;
-
+  const available = Number(batch.quantity) || 0;
+  const take = Math.min(need, available);
+  if (take <= 0) return 0;
   await client.product_batches.update({
     where: { id: batch.id },
-    data: { quantity: strips, loose_qty: loose, updated_at: nowSqlText() },
+    data: { quantity: available - take, loose_qty: 0, updated_at: nowSqlText() },
   });
-
-  return taken;
+  return take;
 }
 
 async function deductTabletsFromBatch(client, batchId, tabletsNeeded, pack) {
@@ -970,39 +938,19 @@ async function deductTabletsFromProduct(client, product, tabletsNeeded, pack) {
     });
     if (!fresh) throw new Error('Product not found');
 
-    const strips = Number(fresh.stock) || 0;
-    const loose = Number(fresh.loose_qty) || 0;
-    if (strips * packN + loose < need) {
+    if ((Number(fresh.stock) || 0) < need) {
       throw new Error('Insufficient stock for sale');
     }
 
-    let remaining = need;
-    let newStrips = strips;
-    let newLoose = loose;
-    while (remaining > 0) {
-      if (newLoose > 0) {
-        const use = Math.min(remaining, newLoose);
-        newLoose -= use;
-        remaining -= use;
-        continue;
-      }
-      if (newStrips > 0) {
-        newStrips -= 1;
-        newLoose += packN;
-        continue;
-      }
-      throw new Error('Insufficient stock for sale');
-    }
+    const newStock = (Number(fresh.stock) || 0) - need;
 
     const changed = await executeRaw(
       client,
-      `UPDATE products SET stock = ?, loose_qty = ?, updated_at = ? WHERE id = ? AND stock = ? AND COALESCE(loose_qty, 0) = ?`,
-      newStrips,
-      newLoose,
+      `UPDATE products SET stock = ?, loose_qty = 0, updated_at = ? WHERE id = ? AND stock = ?`,
+      newStock,
       nowSqlText(),
       productId,
-      strips,
-      loose
+      Number(fresh.stock) || 0
     );
 
     if (changed) return;
@@ -1018,19 +966,9 @@ async function restoreTabletsToBatch(client, batchId, tablets, pack) {
   const batch = await client.product_batches.findUnique({ where: { id: batchId } });
   if (!batch) return;
 
-  let loose = (Number(batch.loose_qty) || 0) + qty;
-  let strips = Number(batch.quantity) || 0;
-
-  if (pack > 1) {
-    while (loose >= pack) {
-      loose -= pack;
-      strips += 1;
-    }
-  }
-
   await client.product_batches.update({
     where: { id: batchId },
-    data: { quantity: strips, loose_qty: loose, updated_at: nowSqlText() },
+    data: { quantity: (Number(batch.quantity) || 0) + qty, loose_qty: 0, updated_at: nowSqlText() },
   });
 }
 
@@ -1040,43 +978,28 @@ async function restoreTabletsToProduct(client, productId, tablets, pack) {
   const product = await client.products.findUnique({ where: { id: productId } });
   if (!product) return;
 
-  let loose = (Number(product.loose_qty) || 0) + qty;
-  let strips = Number(product.stock) || 0;
-
-  if (pack > 1) {
-    while (loose >= pack) {
-      loose -= pack;
-      strips += 1;
-    }
-  }
-
   await client.products.update({
     where: { id: productId },
-    data: { stock: strips, loose_qty: loose, updated_at: nowSqlText() },
+    data: { stock: (Number(product.stock) || 0) + qty, loose_qty: 0, updated_at: nowSqlText() },
   });
 }
 
-/** Sync product.stock (strips) + loose_qty from batches. */
+/** Sync product.stock (Pcs) from batches. */
 async function syncProductLooseFromBatches(client, productId, pack) {
   const rows = await client.product_batches.findMany({
     where: { product_id: productId },
-    select: { quantity: true, loose_qty: true },
+    select: { quantity: true },
   });
-  let strips = 0;
-  let loose = 0;
+  let pcs = 0;
   for (const r of rows) {
-    strips += Number(r.quantity) || 0;
-    loose += Number(r.loose_qty) || 0;
-  }
-  if (pack > 1 && loose >= pack) {
-    strips += Math.floor(loose / pack);
-    loose = loose % pack;
+    pcs += Number(r.quantity) || 0;
   }
   await client.products.update({
     where: { id: productId },
-    data: { stock: Math.max(0, strips), loose_qty: Math.max(0, loose), updated_at: nowSqlText() },
+    data: { stock: Math.max(0, pcs), loose_qty: 0, updated_at: nowSqlText() },
   });
-  return { strips, loose };
+  const split = pack > 1 ? { strips: Math.floor(pcs / pack), loose: pcs % pack } : { strips: pcs, loose: 0 };
+  return split;
 }
 
 // ---------------------------------------------------------------------------
@@ -1086,10 +1009,13 @@ async function syncProductLooseFromBatches(client, productId, pack) {
 async function productStockSnapshot(client, productId) {
   const p = await client.products.findUnique({
     where: { id: productId },
-    select: { id: true, stock: true, loose_qty: true },
+    select: { id: true, stock: true, loose_qty: true, units_per_pack: true, unit: true, pack_size: true },
   });
   if (!p) return null;
-  return { id: p.id, stock: p.stock || 0, looseQty: Number(p.loose_qty) || 0 };
+  const pack = resolveUnitsPerPack(p) || 0;
+  const pcs = Number(p.stock) || 0;
+  const split = pack > 1 ? fromBaseQty(pcs, pack) : { strips: pcs, loose: 0 };
+  return { id: p.id, stock: split.strips, looseQty: split.loose };
 }
 
 async function nextAdjustmentNumber(client) {
@@ -1182,7 +1108,7 @@ async function createStockAdjustmentImpl(client, body) {
   }
   if (batchMode && (stripDelta < 0 || effectiveLoose < 0) && !allowUndirectedDeduct && !batchId) {
     const hasBatches = await client.product_batches.findFirst({
-      where: { product_id: product.id, OR: [{ quantity: { gt: 0 } }, { loose_qty: { gt: 0 } }] },
+      where: { product_id: product.id, quantity: { gt: 0 } },
       select: { id: true },
     });
     if (hasBatches) {
@@ -1258,7 +1184,11 @@ async function createStockAdjustmentImpl(client, body) {
         const target = await client.product_batches.findUnique({ where: { id: batchId } });
         await client.product_batches.update({
           where: { id: batchId },
-          data: { quantity: (Number(target?.quantity) || 0) + stripDelta, updated_at: nowSqlText() },
+          data: {
+            quantity: (Number(target?.quantity) || 0) + (useLoose ? stripDelta * pack : stripDelta),
+            loose_qty: 0,
+            updated_at: nowSqlText(),
+          },
         });
         await syncProductFromBatches(client, product.id);
       } else {
@@ -1374,20 +1304,13 @@ async function createStockAdjustmentImpl(client, body) {
 
     await consolidateSyntheticBatches(client, product.id);
   } else if (useLoose) {
-    if (stripDelta !== 0) {
-      const nextStock = (product.stock || 0) + stripDelta;
-      if (nextStock < 0) throw new Error('Stock cannot go below zero');
-      await client.products.update({
-        where: { id: product.id },
-        data: { stock: nextStock, updated_at: nowSqlText() },
-      });
-    }
-    if (effectiveLoose > 0) {
-      await restoreTabletsToProduct(client, product.id, effectiveLoose, pack);
-    } else if (effectiveLoose < 0) {
-      const fresh = await client.products.findUnique({ where: { id: product.id } });
-      await deductTabletsFromProduct(client, fresh, Math.abs(effectiveLoose), pack);
-    }
+    const deltaPcs = stripDelta * pack + effectiveLoose;
+    const next = productTabletsAvailable(product, pack) + deltaPcs;
+    if (next < 0) throw new Error('Stock cannot go below zero');
+    await client.products.update({
+      where: { id: product.id },
+      data: { stock: next, loose_qty: 0, updated_at: nowSqlText() },
+    });
   } else {
     const nextStock = (product.stock || 0) + stripDelta;
     if (nextStock < 0) throw new Error('Stock cannot go below zero');
@@ -1499,26 +1422,15 @@ async function reverseStockAdjustmentImpl(client, row) {
 
     await consolidateSyntheticBatches(client, row.product_id);
   } else if (useLoose) {
-    if (delta !== 0) {
-      const stock = Number(product.stock) || 0;
-      if (delta > 0 && stock + 0.001 < delta) {
-        throw new Error(`Cannot reverse ${product.name}: stock short (need ${delta}, have ${stock})`);
-      }
-      await client.products.update({
-        where: { id: row.product_id },
-        data: { stock: stock - delta, updated_at: nowSqlText() },
-      });
+    const deltaPcs = delta * pack + looseDelta;
+    const stock = productTabletsAvailable(product, pack);
+    if (deltaPcs > 0 && stock + 0.001 < deltaPcs) {
+      throw new Error(`Cannot reverse ${product.name}: stock short (need ${deltaPcs}, have ${stock})`);
     }
-    const fresh = await client.products.findUnique({ where: { id: row.product_id } });
-    if (looseDelta > 0) {
-      const avail = productTabletsAvailable(fresh, pack);
-      if (avail + 0.001 < looseDelta) {
-        throw new Error(`Cannot reverse ${product.name}: tablets short (need ${looseDelta}, have ${avail})`);
-      }
-      await deductTabletsFromProduct(client, fresh, looseDelta, pack);
-    } else if (looseDelta < 0) {
-      await restoreTabletsToProduct(client, row.product_id, Math.abs(looseDelta), pack);
-    }
+    await client.products.update({
+      where: { id: row.product_id },
+      data: { stock: stock - deltaPcs, loose_qty: 0, updated_at: nowSqlText() },
+    });
   } else {
     const stock = Number(product.stock) || 0;
     if (delta > 0 && stock + 0.001 < delta) {

@@ -1,4 +1,4 @@
-import { saleQtyToTablets } from './looseStock.js';
+import { fromBaseQty, resolveUnitsPerPack, saleQtyToTablets } from './looseStock.js';
 
 export function normalizeBatchKey(batchNo, expiryDate) {
   const bn = String(batchNo ?? '').trim();
@@ -6,15 +6,20 @@ export function normalizeBatchKey(batchNo, expiryDate) {
   return { batchNo: bn, expiryDate: expRaw };
 }
 
-export function mapBatchRow(row) {
+export function mapBatchRow(row, pack = 0) {
   if (!row) return null;
+  const pcs = Number(row.quantity) || 0;
+  const p = Number(pack) > 1 ? Number(pack) : resolveUnitsPerPack({
+    units_per_pack: pack,
+  });
+  const split = p > 1 ? fromBaseQty(pcs, p) : { strips: pcs, loose: 0 };
   return {
     id: row.id,
     productId: row.product_id,
     batchNo: row.batch_no || '',
     expiryDate: row.expiry_date || null,
-    quantity: Number(row.quantity) || 0,
-    looseQty: Number(row.loose_qty) || 0,
+    quantity: split.strips,
+    looseQty: split.loose,
     costPrice: Number(row.cost_price) || 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

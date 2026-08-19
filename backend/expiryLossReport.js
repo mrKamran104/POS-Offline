@@ -1,7 +1,7 @@
 /** Expiry loss + supplier return-by-batch report (Phase 9A). */
 
 import { toExpiryKey } from './expiry.js';
-import { resolveUnitsPerPack } from './looseStock.js';
+import { resolveUnitsPerPack, fromBaseQty } from './looseStock.js';
 import { isBatchInventoryEnabledFromTemplate } from './templateConfig.js';
 import { shopRangeWhereSql, shopTodayKey } from './utils/dateKey.js';
 import { queryRaw } from './utils/rawSql.js';
@@ -84,16 +84,17 @@ async function loadOnShelfExpired(prisma, { productId, timeZone, tpl }) {
               p.id AS product_id, p.name, p.location, p.cost_price AS product_cost, p.units_per_pack, p.pack_size, p.unit
        FROM product_batches b
        JOIN products p ON p.id = b.product_id
-       WHERE b.quantity > 0 OR COALESCE(b.loose_qty, 0) > 0
+       WHERE b.quantity > 0
        ORDER BY LOWER(p.name), b.expiry_date ASC, b.created_at ASC`
     );
     for (const r of batchRows) {
       if (productId && r.product_id !== productId) continue;
       const expiryDate = toExpiryKey(r.expiry_date);
       if (!expiryDate || expiryDate >= todayKey) continue;
-      const stripQty = Number(r.quantity) || 0;
-      const looseQty = Number(r.loose_qty) || 0;
-      if (stripQty <= 0 && looseQty <= 0) continue;
+      const pack = resolveUnitsPerPack(r) || 0;
+      const pcs = Number(r.quantity) || 0;
+      if (pcs <= 0) continue;
+      const split = pack > 1 ? fromBaseQty(pcs, pack) : { strips: pcs, loose: 0 };
       const unitCost = Number(r.cost_price) || Number(r.product_cost) || 0;
       rows.push(
         onShelfRow({
@@ -103,10 +104,10 @@ async function loadOnShelfExpired(prisma, { productId, timeZone, tpl }) {
           batchId: r.batch_id,
           batchNo: r.batch_no || undefined,
           expiryDate,
-          stripQty,
-          looseQty,
+          stripQty: split.strips,
+          looseQty: split.loose,
           unitCost,
-          pack: resolveUnitsPerPack(r) || 0,
+          pack,
           location: locOf(r),
         })
       );
@@ -117,16 +118,17 @@ async function loadOnShelfExpired(prisma, { productId, timeZone, tpl }) {
   const products = await queryRaw(
     prisma,
     `SELECT * FROM products
-     WHERE stock > 0 OR COALESCE(loose_qty, 0) > 0
+     WHERE stock > 0
      ORDER BY LOWER(name)`
   );
   for (const p of products) {
     if (productId && p.id !== productId) continue;
     const expiryDate = toExpiryKey(p.expiry_date);
     if (!expiryDate || expiryDate >= todayKey) continue;
-    const stripQty = Number(p.stock) || 0;
-    const looseQty = Number(p.loose_qty) || 0;
-    if (stripQty <= 0 && looseQty <= 0) continue;
+    const pack = resolveUnitsPerPack(p) || 0;
+    const pcs = Number(p.stock) || 0;
+    if (pcs <= 0) continue;
+    const split = pack > 1 ? fromBaseQty(pcs, pack) : { strips: pcs, loose: 0 };
     rows.push(
       onShelfRow({
         id: `on_shelf:${p.id}`,
@@ -134,10 +136,10 @@ async function loadOnShelfExpired(prisma, { productId, timeZone, tpl }) {
         productName: p.name,
         batchNo: p.batch_no || undefined,
         expiryDate,
-        stripQty,
-        looseQty,
+        stripQty: split.strips,
+        looseQty: split.loose,
         unitCost: Number(p.cost_price) || 0,
-        pack: resolveUnitsPerPack(p) || 0,
+        pack,
         location: locOf(p),
       })
     );

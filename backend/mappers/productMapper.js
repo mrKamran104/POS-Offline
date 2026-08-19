@@ -1,5 +1,10 @@
-/** Map a products DB row to the API product shape. */
+import { fromBaseQty, resolveUnitsPerPack } from '../looseStock.js';
+
+/** Map a products DB row (stock = Pcs) to the API product shape (packs + loose). */
 export function mapProduct(p) {
+  const pack = resolveUnitsPerPack(p) || Number(p.units_per_pack) || 0;
+  const pcs = Number(p.stock) || 0;
+  const split = pack > 1 ? fromBaseQty(pcs, pack) : { strips: pcs, loose: 0 };
   return {
     id: p.id,
     name: p.name,
@@ -11,11 +16,11 @@ export function mapProduct(p) {
     genericName: p.generic_name || '',
     packSize: p.pack_size || '',
     unitsPerPack: Number(p.units_per_pack) || 0,
-    looseQty: Number(p.loose_qty) || 0,
+    looseQty: split.loose,
     costPrice: p.cost_price,
     sellingPrice: p.selling_price,
     wholesalePrice: p.wholesale_price ?? 0,
-    stock: p.stock,
+    stock: split.strips,
     reorderLevel: p.reorder_level ?? 5,
     maxStock: p.max_stock ?? 0,
     category: p.category,

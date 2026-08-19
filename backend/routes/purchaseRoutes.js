@@ -8,7 +8,7 @@ import { purchasePayStatus, linePurchaseAmount, normalizePurchasePayMethod } fro
 import { lineTaxSplit, exTaxUnitPrice } from '../reportHelpers.js';
 import { purchaseAuditMeta, linesAuditMeta } from '../auditMeta.js';
 import { isMissingExpiry } from '../expiry.js';
-import { resolveUnitsPerPack, productTabletsAvailable } from '../looseStock.js';
+import { resolveUnitsPerPack, productTabletsAvailable, toBaseQty } from '../looseStock.js';
 import { resolveReportTz, shopRangeUtcSql } from '../utils/dateKey.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
 import {
@@ -349,30 +349,13 @@ export function registerPurchaseRoutes(app, {
               });
             }
             storedItems.push({ ...item, batchId, looseQty });
-          } else if (pack > 1 && looseQty > 0) {
-            let strips = (Number(product.stock) || 0) + qty;
-            let loose = (Number(product.loose_qty) || 0) + looseQty;
-            while (loose >= pack) {
-              loose -= pack;
-              strips += 1;
-            }
-            await tx.products.update({
-              where: { id: item.productId },
-              data: {
-                stock: strips,
-                loose_qty: loose,
-                cost_price: nextCost,
-                batch_no: batchNo || '',
-                expiry_date: expiryDate || null,
-                updated_at: nowSqlText(),
-              },
-            });
-            storedItems.push({ ...item, looseQty });
           } else {
+            const addPcs = pack > 1 ? toBaseQty(qty, looseQty, pack) : qty;
             await tx.products.update({
               where: { id: item.productId },
               data: {
-                stock: (Number(product.stock) || 0) + qty,
+                stock: (Number(product.stock) || 0) + addPcs,
+                loose_qty: 0,
                 cost_price: nextCost,
                 batch_no: batchNo || '',
                 expiry_date: expiryDate || null,
