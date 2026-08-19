@@ -176,7 +176,7 @@ function persistVerifiedToken(userDataDir, deviceInfo, base, response, payload) 
     deviceId: deviceInfo.deviceId,
     customerName: base.customerName || response.license?.customerName || null,
     planName: response.planName || response.license?.planName || base.planName || null,
-    maxDevices: response.maxDevices ?? response.license?.maxDevices ?? base.maxDevices ?? null,
+    maxDevices: response.maxTills ?? response.maxDevices ?? response.license?.maxDevices ?? base.maxDevices ?? null,
     activatedAt: base.activatedAt || new Date().toISOString(),
     lastTrustedTime: new Date().toISOString(),
     nextValidationAt: response.nextValidationAt,

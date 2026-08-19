@@ -137,7 +137,7 @@ export default function LicenseActivate() {
                 )}
                 {status.maxDevices != null && (
                   <div className="flex justify-between gap-4 border-b border-border/60 py-1.5 last:border-0">
-                    <span className="text-muted-foreground">Device limit</span>
+                    <span className="text-muted-foreground">PCs allowed</span>
                     <span className="font-medium">{status.maxDevices}</span>
                   </div>
                 )}

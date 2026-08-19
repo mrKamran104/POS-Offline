@@ -3,6 +3,7 @@ const { app, BrowserWindow, Menu, ipcMain, shell, dialog, powerMonitor, net, uti
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const { loadLicenseEnv } = require('./loadEnv.cjs');
 const {
   getEditionProductName,
@@ -53,6 +54,7 @@ process.env.SHOP_TYPE = EDITION_ID;
 
 const license = require('./license/index.cjs');
 const shopBrand = require('./shopBrand.cjs');
+const lanConfig = require('./lanConfig.cjs');
 license.config.setPackaged(app.isPackaged);
 
 // Dev must match vite.config.ts proxy (3001). Ignore stray PORT=4000 from the shell —
@@ -60,6 +62,23 @@ license.config.setPackaged(app.isPackaged);
 const BACKEND_PORT =
   process.env.POS_BACKEND_PORT || (IS_DEV ? '3001' : process.env.PORT || '3001');
 const APP_VERSION = app.getVersion();
+
+let lan = lanConfig.readLanConfig(app.getPath('userData'));
+
+function refreshLan() {
+  lan = lanConfig.readLanConfig(getUserDataDir());
+  return lan;
+}
+
+function isLanClient() {
+  return lan.role === 'client' && Boolean(lan.serverUrl);
+}
+
+function backendBaseUrl() {
+  if (isLanClient()) return String(lan.serverUrl).replace(/\/$/, '');
+  const port = Number(lan.port || BACKEND_PORT) || 3001;
+  return `http://127.0.0.1:${port}`;
+}
 
 let mainWindow = null;
 let backendProcess = null;
@@ -174,9 +193,28 @@ function summarizeBackendLog(raw) {
 
 function startBackend() {
   return new Promise((resolve, reject) => {
+    refreshLan();
+    if (isLanClient()) {
+      const health = `${backendBaseUrl()}/api/health`;
+      waitForHttpUrl(health, 40, 400)
+        .then(() => {
+          console.log(`[backend] LAN client — using ${backendBaseUrl()}`);
+          resolve();
+        })
+        .catch((err) => {
+          reject(
+            new Error(
+              `Cannot reach the main PC at ${backendBaseUrl()}.\n\n${err.message}\n\n` +
+                `Check that the main PC is on, “Share this PC on LAN” is enabled, and this address is correct.`
+            )
+          );
+        });
+      return;
+    }
+
     const userData = getUserDataDir();
     const { backendDir, serverEntry, distDir } = getBackendPaths();
-    const port = Number(BACKEND_PORT) || 3001;
+    const port = Number(lan.port || BACKEND_PORT) || 3001;
 
     // electron:dev starts Express itself so Vite never proxies to a dead port
     // while the utilityProcess is still booting.
@@ -215,10 +253,15 @@ function startBackend() {
       return;
     }
 
+    const deviceInfo = license.getDeviceInfo(userData);
     const backendEnv = {
       ...process.env,
       POS_DATA_DIR: userData,
       PORT: String(port),
+      POS_LAN_LISTEN: lan.lanShare ? '1' : '0',
+      HOST: lan.lanShare ? '0.0.0.0' : '127.0.0.1',
+      POS_DEVICE_ID: deviceInfo?.deviceId || '',
+      POS_DEVICE_LABEL: os.hostname(),
       APP_VERSION,
       IS_DESKTOP: '1',
       DIST_PATH: distDir,
@@ -395,7 +438,7 @@ function getAppIconPath() {
 async function createWindow() {
   const preloadPath = path.join(__dirname, 'preload.cjs');
   const iconPath = getAppIconPath();
-  const url = IS_DEV ? getDevFrontendUrl() : `http://127.0.0.1:${BACKEND_PORT}`;
+  const url = isLanClient() ? backendBaseUrl() : IS_DEV ? getDevFrontendUrl() : backendBaseUrl();
 
   if (IS_DEV) {
     console.log(`[dev] Waiting for frontend at ${url}…`);
@@ -537,7 +580,7 @@ function setupAutoUpdater() {
 ipcMain.handle('get-app-info', async () => {
   return new Promise((resolve) => {
     http
-      .get(`http://127.0.0.1:${BACKEND_PORT}/api/app/info`, (res) => {
+      .get(`${backendBaseUrl()}/api/app/info`, (res) => {
         let data = '';
         res.on('data', (chunk) => (data += chunk));
         res.on('end', () => {
@@ -547,8 +590,17 @@ ipcMain.handle('get-app-info', async () => {
               ...json,
               electronVersion: process.versions.electron,
               userDataDir: getUserDataDir(),
-              dbPath: path.join(getUserDataDir(), 'pos.db'),
+              dataDir: isLanClient() ? undefined : json.dataDir,
+              dbPath: isLanClient() ? undefined : json.dbPath,
+              dbProvider: json.dbProvider,
               platform: process.platform,
+              lanRole: lan.role,
+              lanShare: Boolean(lan.lanShare),
+              lanServerUrl: isLanClient() ? lan.serverUrl : undefined,
+              lanListenUrls:
+                lan.role === 'server' && lan.lanShare
+                  ? (lan.ipv4 || []).map((ip) => `http://${ip}:${lan.port || 3001}`)
+                  : [],
             });
           } catch {
             resolve({
@@ -599,6 +651,7 @@ ipcMain.handle('install-update', () => {
 });
 
 async function assertLicenseAllowsPrivilegedIpc() {
+  if (isLanClient()) return { valid: true, locked: false, status: 'skipped' };
   const status = await license.getLicenseStatus(getUserDataDir());
   if (!license.isLicenseUnlocked(status)) {
     const err = new Error(
@@ -616,6 +669,9 @@ ipcMain.handle('open-data-folder', async () => {
   } catch (e) {
     return { ok: false, error: e.message || String(e) };
   }
+  if (isLanClient()) {
+    return { ok: false, error: 'The database lives on the main PC. Open Data folder there.' };
+  }
   shell.openPath(getUserDataDir());
   return { ok: true };
 });
@@ -626,21 +682,68 @@ ipcMain.handle('backup-database', async () => {
   } catch (e) {
     return { ok: false, error: e.message || String(e) };
   }
+  if (isLanClient()) {
+    return { ok: false, error: 'Back up the database on the main PC (the one that stores the data).' };
+  }
   try {
-    const userData = getUserDataDir();
-    const dbPath = path.join(userData, 'pos.db');
-    if (!fs.existsSync(dbPath)) {
-      return { ok: false, error: 'Database file not found' };
-    }
+    const info = await new Promise((resolve) => {
+      http
+        .get(`${backendBaseUrl()}/api/app/info`, (res) => {
+          let data = '';
+          res.on('data', (chunk) => (data += chunk));
+          res.on('end', () => {
+            try {
+              resolve(JSON.parse(data));
+            } catch {
+              resolve({});
+            }
+          });
+        })
+        .on('error', () => resolve({}));
+    });
+    const isPg = String(info.dbProvider || '').toLowerCase() === 'postgresql';
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    const defaultName = `payilo-backup-${stamp}.db`;
+    const defaultName = isPg ? `payilo-backup-${stamp}.sql` : `payilo-backup-${stamp}.db`;
     const { canceled, filePath } = await dialog.showSaveDialog({
-      title: 'Save database backup',
+      title: isPg ? 'Save PostgreSQL backup' : 'Save SQLite backup',
       defaultPath: path.join(app.getPath('documents'), defaultName),
-      filters: [{ name: 'SQLite database', extensions: ['db'] }],
+      filters: isPg
+        ? [{ name: 'SQL dump', extensions: ['sql'] }]
+        : [{ name: 'SQLite database', extensions: ['db'] }],
     });
     if (canceled || !filePath) return { ok: false, cancelled: true };
-    fs.copyFileSync(dbPath, filePath);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    const body = JSON.stringify({ destPath: filePath });
+    const backupPath = isPg ? '/api/system/backup-postgres' : '/api/system/backup-sqlite';
+    const result = await new Promise((resolve, reject) => {
+      const u = new URL(`${backendBaseUrl()}${backupPath}`);
+      const req = http.request(
+        {
+          hostname: u.hostname,
+          port: u.port || 80,
+          path: u.pathname,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+        },
+        (res) => {
+          let data = '';
+          res.on('data', (c) => (data += c));
+          res.on('end', () => {
+            try {
+              resolve({ status: res.statusCode, json: JSON.parse(data || '{}') });
+            } catch {
+              resolve({ status: res.statusCode, json: { error: data } });
+            }
+          });
+        }
+      );
+      req.on('error', reject);
+      req.write(body);
+      req.end();
+    });
+    if (result.status !== 200 || !result.json?.ok) {
+      return { ok: false, error: result.json?.error || 'Backup failed' };
+    }
     return { ok: true, path: filePath };
   } catch (e) {
     return { ok: false, error: e.message || String(e) };
@@ -648,6 +751,14 @@ ipcMain.handle('backup-database', async () => {
 });
 
 ipcMain.handle('get-license-status', async () => {
+  if (isLanClient()) {
+    return {
+      status: 'skipped',
+      valid: true,
+      locked: false,
+      message: 'License is checked on the main PC.',
+    };
+  }
   return license.getLicenseStatus(getUserDataDir());
 });
 
@@ -658,6 +769,18 @@ function getBundledBrandDir() {
 }
 
 ipcMain.handle('get-shop-brand', async () => {
+  if (isLanClient()) {
+    return {
+      locked: false,
+      shop: null,
+      iconDataUrl: null,
+      app: null,
+      appIconDataUrl: null,
+      error: null,
+      source: null,
+      print: null,
+    };
+  }
   return shopBrand.loadShopBrand(getUserDataDir(), { bundledDir: getBundledBrandDir() });
 });
 
@@ -666,6 +789,9 @@ ipcMain.handle('get-device-info', async () => {
 });
 
 ipcMain.handle('activate-license', async (_event, licenseKey, deviceLabel) => {
+  if (isLanClient()) {
+    throw new Error('Activate the license on the main PC (the database server).');
+  }
   return license.activateLicense(getUserDataDir(), licenseKey, deviceLabel);
 });
 
@@ -683,6 +809,19 @@ ipcMain.handle('try-license-online-check', async () => {
 
 const { printHtmlSilent, listPrinters } = require('./printSilent.cjs');
 const { openCashDrawer } = require('./rawPrint.cjs');
+
+ipcMain.handle('get-lan-config', async () => refreshLan());
+
+ipcMain.handle('save-lan-config', async (_event, patch) => {
+  const result = lanConfig.writeLanConfig(getUserDataDir(), patch || {});
+  if (result.ok) lan = result.config;
+  return result;
+});
+
+ipcMain.handle('relaunch-app', async () => {
+  app.relaunch();
+  app.exit(0);
+});
 
 ipcMain.handle('list-printers', async () => {
   try {
@@ -734,19 +873,22 @@ if (!gotLock) {
       // Remove default File / Edit / View / Window / Help menu
       Menu.setApplicationMenu(null);
 
-      // Publish HMAC gate file before backend accepts /api traffic
-      await license.getLicenseStatus(getUserDataDir());
+      refreshLan();
+      if (!isLanClient()) {
+        await license.getLicenseStatus(getUserDataDir());
+      }
       await startBackend();
       await createWindow();
       setupAutoUpdater();
-      license.startOpportunisticValidation(getUserDataDir, broadcastLicenseStatus);
-
-      powerMonitor.on('resume', () => {
-        void runOpportunisticLicenseCheck(false);
-      });
-      powerMonitor.on('unlock-screen', () => {
-        void runOpportunisticLicenseCheck(false);
-      });
+      if (!isLanClient()) {
+        license.startOpportunisticValidation(getUserDataDir, broadcastLicenseStatus);
+        powerMonitor.on('resume', () => {
+          void runOpportunisticLicenseCheck(false);
+        });
+        powerMonitor.on('unlock-screen', () => {
+          void runOpportunisticLicenseCheck(false);
+        });
+      }
     } catch (err) {
       console.error(err);
       dialog.showErrorBox(

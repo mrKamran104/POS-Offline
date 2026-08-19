@@ -106,14 +106,18 @@ export function SoftwareInfoCard() {
               <RefreshCw className="w-3 h-3 mr-1" />
               Check updates
             </Button>
-            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void handleOpenDataFolder()}>
-              <FolderOpen className="w-3 h-3 mr-1" />
-              Data folder
-            </Button>
-            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void handleBackupDatabase()}>
-              <HardDriveDownload className="w-3 h-3 mr-1" />
-              Backup DB
-            </Button>
+            {info?.lanRole !== 'client' && (
+              <>
+                <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void handleOpenDataFolder()}>
+                  <FolderOpen className="w-3 h-3 mr-1" />
+                  Data folder
+                </Button>
+                <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void handleBackupDatabase()}>
+                  <HardDriveDownload className="w-3 h-3 mr-1" />
+                  {info?.dbProvider === 'postgresql' ? 'Backup PostgreSQL' : 'Backup SQLite'}
+                </Button>
+              </>
+            )}
           </div>
         )}
 
@@ -138,7 +142,17 @@ export function SoftwareInfoCard() {
           </Button>
         )}
 
-        {isDesktop && dbPath && (
+        {isDesktop && info?.lanRole === 'client' && info?.lanServerUrl && (
+          <p className="text-[10px] text-muted-foreground break-all leading-relaxed border-t border-border/70 pt-2 font-mono">
+            Main PC {info.lanServerUrl}
+          </p>
+        )}
+        {isDesktop && info?.lanRole !== 'client' && info?.dbProvider === 'postgresql' && (
+          <p className="text-[10px] text-muted-foreground break-all leading-relaxed border-t border-border/70 pt-2">
+            PostgreSQL (backup uses pg_dump on this PC)
+          </p>
+        )}
+        {isDesktop && info?.lanRole !== 'client' && info?.dbProvider !== 'postgresql' && dbPath && (
           <p className="text-[10px] text-muted-foreground break-all leading-relaxed border-t border-border/70 pt-2 font-mono">
             {dbPath}
           </p>

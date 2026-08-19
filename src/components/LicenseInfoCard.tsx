@@ -168,7 +168,14 @@ export function LicenseInfoCard() {
                   <InfoRow label="Plan" value={<span className="capitalize">{status.planName}</span>} />
                 )}
                 {status.maxDevices != null && (
-                  <InfoRow label="Device limit" value={status.maxDevices} />
+                  <InfoRow
+                    label="PCs allowed"
+                    value={
+                      <span>
+                        {status.maxDevices} (this shop: main PC + extra tills)
+                      </span>
+                    }
+                  />
                 )}
                 {status.nextValidationAt && (
                   <InfoRow

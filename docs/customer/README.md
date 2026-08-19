@@ -48,6 +48,7 @@ Screenshots: `docs/customer/assets/{retail,pharmacy}/*.png`
 | [shared/hardware-checklist.md](./shared/hardware-checklist.md) | Printer / scanner / drawer |
 | [shared/license-guide.md](./shared/license-guide.md) | Check-in (activation done by you) |
 | [shared/backup-restore.md](./shared/backup-restore.md) | Optional extra handout |
+| [../MULTI-PC.md](../MULTI-PC.md) | Two+ PCs on shop LAN (you install) |
 
 ---
 

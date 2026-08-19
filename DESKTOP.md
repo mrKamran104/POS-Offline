@@ -40,6 +40,12 @@ Your invoices, products, and users live in `pos.db` here — **not** inside the 
 
 In the app: **Settings → Software info → Data folder** opens this location.
 
+### Several PCs on the shop LAN
+
+Full steps (SQLite vs PostgreSQL, extra-till install, updates, backup): **[docs/MULTI-PC.md](./docs/MULTI-PC.md)**.
+
+Short version: one main PC shares the API; extra tills connect with **Settings → This PC on LAN**. Backup only on the main PC. PostgreSQL is a separate installer (`DB_PROVIDER`); tills still talk HTTP, not the database.
+
 Before each DB schema upgrade, a backup is created: `pos.db.backup-pre-v{N}-{timestamp}`.
 
 **Note:** Renaming the product (e.g. from a generic “Payilo POS” folder) creates a **new** data folder. Migrate by copying `pos.db` (and license files) from the old folder into the new one with the app closed.
@@ -124,7 +130,7 @@ Dev shortcut: `LICENSE_SKIP=1` in `.env.license` (unpackaged Electron / `electro
 | Control | Behavior |
 |---------|----------|
 | Session TTL | Login sessions expire after **14 days** (re-login required) |
-| API bind | Desktop backend forced to `127.0.0.1` (not LAN) |
+| API bind | Desktop defaults to `127.0.0.1`. **Share this PC on LAN** binds `0.0.0.0` for extra tills. |
 | CORS | Loopback only by default; hosted web must set `CORS_ORIGIN` |
 | DevTools | Disabled in packaged builds (shortcuts blocked) |
 | Electron fuses | `afterPack` flips `runAsNode` / Node CLI inspect off; app loads from ASAR only. Backend runs via `utilityProcess.fork` (does not need `ELECTRON_RUN_AS_NODE`). |

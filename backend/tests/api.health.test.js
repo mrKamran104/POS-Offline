@@ -15,7 +15,7 @@ describe('API health & app info', () => {
   it('GET /api/health returns ok', async () => {
     const res = await t.request().get('/api/health');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true });
+    expect(res.body.ok).toBe(true);
   });
 
   it('GET /api/app/info returns edition metadata', async () => {

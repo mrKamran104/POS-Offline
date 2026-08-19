@@ -10,7 +10,15 @@ import { fileURLToPath } from 'url';
 import { runMigrations } from './migrate.js';
 import { createPrismaClient, verifyPrismaConnection } from './prismaClient.js';
 import { resolveRuntimeDbProvider, isSqliteProvider } from './dbProvider.js';
-import { createLicenseMiddleware } from './middleware/license.js';
+import { createLicenseMiddleware, readGateFile } from './middleware/license.js';
+import { applySqliteRuntimePragmas } from './sqliteRuntime.js';
+import {
+  isLoopbackHttpOrigin,
+  isLanListenEnabled,
+  isPrivateLanHttpOrigin,
+} from './lanAccess.js';
+import { createTillLimitMiddleware, maxTillsFromGate, seedMainTill } from './lanTills.js';
+import os from 'os';
 import { resolveRuntimeShopTypeMode, isShopTypeLocked } from './shopType.js';
 import { initManagerPinLockPersist } from './managerPin.js';
 import { createAppContext } from './createAppContext.js';
@@ -19,18 +27,6 @@ import { initJsreport, closeJsreport } from './services/jsreportService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-function isLoopbackOrigin(origin) {
-  try {
-    const u = new URL(origin);
-    return (
-      (u.protocol === 'http:' || u.protocol === 'https:') &&
-      (u.hostname === '127.0.0.1' || u.hostname === 'localhost')
-    );
-  } catch {
-    return false;
-  }
-}
 
 /**
  * @param {{
@@ -59,7 +55,10 @@ export async function createApp(opts = {}) {
     cors({
       origin(origin, callback) {
         if (!origin) return callback(null, true);
-        if (isLoopbackOrigin(origin)) return callback(null, true);
+        if (isLoopbackHttpOrigin(origin)) return callback(null, true);
+        if (isLanListenEnabled() && isPrivateLanHttpOrigin(origin)) {
+          return callback(null, true);
+        }
         if (!isDesktopProcess && corsAllowlist.includes(origin)) {
           return callback(null, true);
         }
@@ -70,6 +69,13 @@ export async function createApp(opts = {}) {
   app.use(express.json({ limit: '100mb' }));
   app.use(express.urlencoded({ extended: false, limit: '100mb' }));
   app.use('/api', createLicenseMiddleware(dataDir));
+  app.use(
+    '/api',
+    createTillLimitMiddleware(dataDir, () => maxTillsFromGate(readGateFile(dataDir)))
+  );
+  seedMainTill(dataDir, process.env.POS_DEVICE_ID, {
+    hostname: process.env.POS_DEVICE_LABEL || os.hostname(),
+  });
 
   const dbProvider = resolveRuntimeDbProvider();
   const shopTypeMode = resolveRuntimeShopTypeMode();
@@ -80,6 +86,9 @@ export async function createApp(opts = {}) {
   });
 
   await runMigrations(prisma, { provider: dbProvider, dbPath });
+  if (isSqliteProvider(dbProvider)) {
+    await applySqliteRuntimePragmas(prisma);
+  }
   await verifyPrismaConnection(prisma);
 
   const ctx = createAppContext({ prisma, shopTypeMode, shopTypeLocked, dataDir });

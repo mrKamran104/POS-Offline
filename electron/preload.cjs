@@ -3,6 +3,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('electronAPI', {
   isDesktop: true,
   getAppInfo: () => ipcRenderer.invoke('get-app-info'),
+  getLanConfig: () => ipcRenderer.invoke('get-lan-config'),
+  saveLanConfig: (patch) => ipcRenderer.invoke('save-lan-config', patch),
+  relaunchApp: () => ipcRenderer.invoke('relaunch-app'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   downloadUpdate: () => ipcRenderer.invoke('download-update'),
   installUpdate: () => ipcRenderer.invoke('install-update'),

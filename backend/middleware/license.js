@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { defaultAppPepper, licenseGateSecretSuffix } from './devDefaults.js';
+import { isLoopbackRequest } from '../lanAccess.js';
 
 const GATE_FILENAME = 'license-gate.json';
 const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
@@ -19,12 +20,14 @@ function signingSecret() {
 }
 
 function signPayload(payload) {
+  const maxTills = Number(payload.maxTills ?? payload.maxDevices) || 0;
   const body = [
     payload.valid ? '1' : '0',
     payload.locked ? '1' : '0',
     payload.status || '',
     payload.nextValidationAt || '',
     payload.checkedAt || '',
+    String(maxTills),
   ].join('|');
   return crypto.createHmac('sha256', signingSecret()).update(body).digest('hex');
 }
@@ -53,7 +56,7 @@ function verifyGate(envelope) {
   return { ok: true };
 }
 
-function readGateFile(dataDir) {
+export function readGateFile(dataDir) {
   const file = path.join(dataDir, GATE_FILENAME);
   if (!fs.existsSync(file)) return null;
   try {
@@ -74,6 +77,13 @@ export function createLicenseMiddleware(dataDir) {
 
     const pathname = req.path || req.url?.split('?')[0] || '';
     if (OPEN_PATHS.has(pathname)) {
+      return next();
+    }
+    // Main-PC Electron backup posts to loopback only — never from another till.
+    if (
+      (pathname === '/system/backup-sqlite' || pathname === '/system/backup-postgres') &&
+      isLoopbackRequest(req)
+    ) {
       return next();
     }
 

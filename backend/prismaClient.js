@@ -8,6 +8,7 @@ import {
   sqliteDbPath,
   readBuiltDbProvider,
 } from './dbProvider.js';
+import { withSqliteBusyRetry } from './sqliteRuntime.js';
 
 /**
  * Prisma's SQLite connector treats everything after `file:` as a raw filesystem
@@ -49,14 +50,16 @@ export function createPrismaClient(options = {}) {
       throw new Error('createPrismaClient: dataDir is required for SQLite');
     }
     const dbPath = sqliteDbPath(dataDir);
+    const url = sqliteDatasourceUrl(dbPath);
+    const client = new PrismaClient({
+      datasources: { db: { url } },
+      log,
+    });
     return {
       provider,
       dbPath,
-      databaseUrl: sqliteDatasourceUrl(dbPath),
-      client: new PrismaClient({
-        datasources: { db: { url: sqliteDatasourceUrl(dbPath) } },
-        log,
-      }),
+      databaseUrl: url,
+      client: withSqliteBusyRetry(client),
     };
   }
 

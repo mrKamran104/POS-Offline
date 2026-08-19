@@ -2,6 +2,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { loadRootEnv } from './loadRootEnv.js';
 import { createApp } from './createApp.js';
+import { resolveListenHost, isLanListenEnabled } from './lanAccess.js';
 
 loadRootEnv();
 
@@ -9,16 +10,11 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = process.env.PORT || 3001;
-/** Loopback only — desktop POS backend must not listen on LAN. */
-let HOST = process.env.HOST || '127.0.0.1';
 const isDesktopProcess = process.env.IS_DESKTOP === '1';
-
-// Desktop builds must never expose the API on the LAN, even if HOST is mis-set.
-if (isDesktopProcess && HOST !== '127.0.0.1' && HOST !== 'localhost') {
-  console.warn(
-    `[security] Ignoring HOST=${HOST} on desktop; binding 127.0.0.1 only.`
-  );
-  HOST = '127.0.0.1';
+const lanListen = isLanListenEnabled();
+const HOST = resolveListenHost({ isDesktopProcess, lanListen });
+if (isDesktopProcess && !lanListen && process.env.HOST && process.env.HOST !== HOST) {
+  console.warn(`[security] Ignoring HOST=${process.env.HOST} on desktop; binding ${HOST} only.`);
 }
 
 let appHandle;
@@ -50,7 +46,12 @@ process.on('uncaughtException', (err) => {
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`Server running on http://${HOST}:${PORT}`);
-  console.log(`SQLite database: ${dbPath}`);
+  if (lanListen) {
+    console.log('LAN tills enabled — other PCs can use this PC as the database server.');
+  }
+  if (isSqlite) {
+    console.log(`SQLite database: ${dbPath}`);
+  }
 });
 
 server.on('error', (err) => {

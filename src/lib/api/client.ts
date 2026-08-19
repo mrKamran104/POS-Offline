@@ -4,6 +4,14 @@ import { notifyLicenseRequired } from '@/lib/licenseEvents';
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 const AUTH_STORAGE_KEY = 'pos_auth_user';
 
+let tillDeviceId = '';
+let tillDeviceLabel = '';
+
+export function setTillIdentity(deviceId?: string | null, label?: string | null) {
+  tillDeviceId = String(deviceId || '').trim();
+  tillDeviceLabel = String(label || '').trim().slice(0, 80);
+}
+
 export function getApiBaseUrl(): string {
   return API_BASE_URL.replace(/\/$/, '');
 }
@@ -21,9 +29,12 @@ function getSessionToken(): string | null {
 }
 
 export function getAuthHeaders(): HeadersInit {
+  const headers: Record<string, string> = {};
   const token = getSessionToken();
-  if (token) return { 'X-Session-Token': token };
-  return {};
+  if (token) headers['X-Session-Token'] = token;
+  if (tillDeviceId) headers['X-Pos-Device-Id'] = tillDeviceId;
+  if (tillDeviceLabel) headers['X-Pos-Device-Label'] = tillDeviceLabel;
+  return headers;
 }
 
 function clearAuthStorage() {

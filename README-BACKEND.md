@@ -3,6 +3,7 @@
 Single-shop POS: **1 admin** + up to **4 cashiers** (5 accounts max), SQLite or PostgreSQL (build-time choice), offline-ready.
 
 **Desktop installers, license, and data folder:** [DESKTOP.md](./DESKTOP.md)  
+**Multi-PC / LAN tills (SQLite or PostgreSQL):** [docs/MULTI-PC.md](./docs/MULTI-PC.md)  
 **Shop-owner docs:** [docs/customer/](./docs/customer/)  
 **All documentation index:** [docs/README.md](./docs/README.md)
 
@@ -72,6 +73,7 @@ End users **cannot** switch database at runtime. The developer sets `DB_PROVIDER
   installer. Set the real `DATABASE_URL` in the backend process environment at
   deployment/launch time as well. A packaged desktop app launched from a GUI
   needs an operator-managed launcher/service environment for this value.
+- Multi-till: extra Electron tills talk HTTP to one Node process (SQLite or PostgreSQL on that PC). Guide: [docs/MULTI-PC.md](./docs/MULTI-PC.md). SQLite uses WAL + `busy_timeout` and busy retries.
 
 ---
 

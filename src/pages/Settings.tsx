@@ -14,6 +14,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Save, Loader2, Settings, LayoutTemplate } from 'lucide-react';
 import { LicenseInfoCard } from '@/components/LicenseInfoCard';
 import { SoftwareInfoCard } from '@/components/SoftwareInfoCard';
+import { NetworkPcCard } from '@/components/NetworkPcCard';
 import { SetupPanel, SetupField, SetupToggleRow } from '@/components/setup/SetupForm';
 import {
   SETTINGS_FIELD_LIMITS,
@@ -654,6 +655,7 @@ export default function SettingsPage() {
 
           <aside className="min-w-0 w-full space-y-2 lg:sticky lg:top-0 lg:max-h-[calc(100vh-8rem)] lg:overflow-y-auto">
             <SoftwareInfoCard />
+            <NetworkPcCard />
             {isDesktop && <LicenseInfoCard />}
             {!isDesktop && (
               <p className="px-1 text-[10px] text-muted-foreground">

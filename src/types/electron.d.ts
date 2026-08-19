@@ -7,8 +7,13 @@ export interface AppInfo {
   userDataDir?: string;
   /** Absolute path to SQLite file (platform path separators). */
   dbPath?: string;
-  /** Build-time DB provider (sqlite | postgresql). */
+  /** sqlite | postgresql */
   dbProvider?: string;
+  lanListen?: boolean;
+  lanRole?: 'server' | 'client';
+  lanShare?: boolean;
+  lanServerUrl?: string;
+  lanListenUrls?: string[];
   /** Build-time shop edition: pharmacy | general. */
   shopTypeMode?: 'pharmacy' | 'general' | string;
   /** Always true — edition is locked by the build. */
@@ -78,6 +83,30 @@ export interface DeviceInfo {
 export interface ElectronAPI {
   isDesktop: boolean;
   getAppInfo: () => Promise<AppInfo>;
+  getLanConfig: () => Promise<{
+    role: 'server' | 'client';
+    lanShare: boolean;
+    port: number;
+    serverUrl: string;
+    ipv4: string[];
+  }>;
+  saveLanConfig: (patch: {
+    role?: 'server' | 'client';
+    lanShare?: boolean;
+    port?: number;
+    serverUrl?: string;
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    config?: {
+      role: 'server' | 'client';
+      lanShare: boolean;
+      port: number;
+      serverUrl: string;
+      ipv4: string[];
+    };
+  }>;
+  relaunchApp: () => Promise<void>;
   getLicenseStatus: () => Promise<LicenseStatus>;
   getShopBrand: () => Promise<{
     locked: boolean;

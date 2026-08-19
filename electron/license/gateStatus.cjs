@@ -17,12 +17,14 @@ function signingSecret() {
 }
 
 function signPayload(payload) {
+  const maxTills = Number(payload.maxTills ?? payload.maxDevices) || 0;
   const body = [
     payload.valid ? '1' : '0',
     payload.locked ? '1' : '0',
     payload.status || '',
     payload.nextValidationAt || '',
     payload.checkedAt || '',
+    String(maxTills),
   ].join('|');
   return crypto.createHmac('sha256', signingSecret()).update(body).digest('hex');
 }
@@ -38,6 +40,10 @@ function writeGateStatus(userDataDir, status) {
     status: status?.status || 'missing',
     nextValidationAt: status?.nextValidationAt || null,
     checkedAt,
+    maxDevices: Number(status?.maxDevices) > 0 ? Math.floor(Number(status.maxDevices)) : 1,
+    maxTills: Number(status?.maxTills || status?.maxDevices) > 0
+      ? Math.floor(Number(status.maxTills || status.maxDevices))
+      : 1,
   };
   payload.sig = signPayload(payload);
 
