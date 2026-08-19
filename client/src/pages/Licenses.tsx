@@ -377,7 +377,7 @@ export default function Licenses() {
                     <th>License key</th>
                     <th>Customer</th>
                     <th>Plan</th>
-                    <th>Devices</th>
+                    <th>Main / tills</th>
                     <th>Valid until</th>
                     <th>Status</th>
                     <th></th>
@@ -415,7 +415,7 @@ export default function Licenses() {
                       </td>
                       <td>
                         <span className="font-medium">{l.activeDeviceCount ?? 0}</span>
-                        <span className="text-slate-400"> / {l.maxDevices}</span>
+                        <span className="text-slate-400"> main · {l.maxDevices} tills</span>
                       </td>
                       <td>{new Date(l.currentValidationUntil).toLocaleDateString()}</td>
                       <td><LicenseStatusBadge license={l} /></td>
@@ -465,9 +465,9 @@ export default function Licenses() {
                       </p>
                     </div>
                     <div>
-                      <p className="text-xs text-slate-400">Devices</p>
+                      <p className="text-xs text-slate-400">Main / tills</p>
                       <p className="font-medium text-slate-700">
-                        {l.activeDeviceCount ?? 0} / {l.maxDevices}
+                        {l.activeDeviceCount ?? 0} · {l.maxDevices} tills
                       </p>
                     </div>
                     <div className="col-span-2">

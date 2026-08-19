@@ -15,6 +15,29 @@ export async function countActiveDevices(licenseId, client = null) {
   return result.rows[0].c;
 }
 
+/**
+ * How many main PCs may bind this key online.
+ * Extra LAN tills do not activate here — they use JWT maxDevices / maxTills.
+ * Default 1 so a 2-till shop cannot give the key to a second shop.
+ * Override with LICENSE_MAX_ACTIVATIONS only if you truly sell multiple main PCs.
+ */
+export function maxOnlineActivations() {
+  const n = Number(process.env.LICENSE_MAX_ACTIVATIONS);
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(5, Math.floor(n));
+}
+
+function assertActivationSlotAvailable(activeCount) {
+  const max = maxOnlineActivations();
+  if (activeCount >= max) {
+    const err = new Error(
+      'This license is already activated on another PC. Deactivate that device or request a transfer. Extra tills do not need a second activation.'
+    );
+    err.status = 403;
+    throw err;
+  }
+}
+
 export async function getActiveDevice(licenseId, deviceId) {
   const result = await query(
     `SELECT * FROM license_devices
@@ -119,6 +142,7 @@ export async function issueTokenForDevice(license, deviceRow) {
     jti,
     nextValidationAt: license.current_validation_until,
     maxDevices: license.max_devices,
+    maxTills: license.max_devices,
     planName: displayPlan,
     tokenEpoch: license.token_epoch ?? 1,
     activeDevices: await countActiveDevices(license.id),
@@ -127,7 +151,8 @@ export async function issueTokenForDevice(license, deviceRow) {
 
 /**
  * Register or re-activate a device under a license.
- * Uses a transaction + row lock to avoid max_devices races, and UPSERTs deactivated rows.
+ * Uses a transaction + row lock to avoid activation races, and UPSERTs deactivated rows.
+ * Cap is maxOnlineActivations() (default 1), not max_devices (shop till seats).
  */
 export async function registerDeviceOnLicense(license, payload) {
   const {
@@ -178,13 +203,7 @@ export async function registerDeviceOnLicense(license, payload) {
 
       // Deactivated row for same device_id — reactivate if under limit
       const activeCount = await countActiveDevices(license.id, client);
-      if (activeCount >= license.max_devices) {
-        const err = new Error(
-          `Device limit reached (${license.max_devices}). Deactivate a device or upgrade your plan.`
-        );
-        err.status = 403;
-        throw err;
-      }
+      assertActivationSlotAvailable(activeCount);
 
       const reactivated = await client.query(
         `UPDATE license_devices SET
@@ -226,13 +245,7 @@ export async function registerDeviceOnLicense(license, payload) {
     }
 
     const activeCount = await countActiveDevices(license.id, client);
-    if (activeCount >= license.max_devices) {
-      const err = new Error(
-        `Device limit reached (${license.max_devices}). Deactivate a device or upgrade your plan.`
-      );
-      err.status = 403;
-      throw err;
-    }
+    assertActivationSlotAvailable(activeCount);
 
     let insert;
     try {
@@ -295,6 +308,7 @@ export function formatLicense(license, activeDeviceCount) {
     planDisplayName: isCustom ? 'Custom' : license.plan_display_name || license.plan_name,
     isCustomPlan: isCustom,
     maxDevices: license.max_devices,
+    maxTills: license.max_devices,
     validationPeriodDays: license.validation_period_days,
     currentValidationUntil: license.current_validation_until,
     status: license.status,
@@ -317,6 +331,7 @@ export function formatLicensePublic(license, activeDeviceCount) {
     licenseKey: license.license_key,
     planName: isCustom ? 'Custom' : license.plan_name,
     maxDevices: license.max_devices,
+    maxTills: license.max_devices,
     validationPeriodDays: license.validation_period_days,
     currentValidationUntil: license.current_validation_until,
     status: license.status,

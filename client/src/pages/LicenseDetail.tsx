@@ -324,7 +324,7 @@ export default function LicenseDetail() {
                   : license.planDisplayName || license.planName}
               </span>
               {' '}
-              | {activeDevices.length}/{license.maxDevices} devices active
+              | {activeDevices.length} main PC bound · {license.maxDevices} shop PCs (tills)
               <span className="text-slate-400"> · {license.validationPeriodDays}d period</span>
             </p>
           </div>
@@ -583,15 +583,15 @@ export default function LicenseDetail() {
       {/* Active devices */}
       <div className="card mb-8">
         <div className="card-header">
-          <h2 className="card-title">Active devices</h2>
-          <span className="badge-brand">{activeDevices.length} active</span>
+          <h2 className="card-title">Main PC (activation)</h2>
+          <span className="badge-brand">{activeDevices.length} bound</span>
         </div>
 
         {!activeDevices.length ? (
           <EmptyState
             icon={Monitor}
-            title="No active devices"
-            description="Customer hasn't activated any device yet."
+            title="No main PC yet"
+            description="Only the shop’s main PC activates this key. Extra tills do not appear here."
           />
         ) : (
           <>

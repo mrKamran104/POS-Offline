@@ -37,15 +37,13 @@ Production-grade offline-first licensing for commercial Payilo POS deployment.
 
 ## Licensing Model
 
-**1 license = X shop PCs** (main PC + extra LAN tills). POS enforces this via `maxDevices` / `maxTills` in the license token. Extra tills do **not** each activate on this server; only the main PC binds a fingerprint.
+**1 license = X shop PCs** (main PC + extra LAN tills). POS enforces tills via JWT `maxDevices` / `maxTills` (`licenses.max_devices`). Extra tills do **not** activate on this server.
 
-Device limits and validation windows come from **admin-defined plans** (`license_plans`). Defaults: Starter **1 PC**, Standard **2 PCs**. Raise `max_devices` here, then the shop validates online on the **main PC**. Do not UPDATE existing plan rows blindly (`ON CONFLICT DO NOTHING`); issue 2-PC shops with `max_devices: 2`.
+**Online activation is 1 main PC** by default (`LICENSE_MAX_ACTIVATIONS`, default 1). A 2-till shop cannot activate the same key on a second shop’s PC. To replace hardware, deactivate/transfer the old device, then activate the new main PC.
 
-The activate API still counts **online-bound fingerprints** (usually the main PC). Shop till seats are enforced in the POS Node process.
+Device limits (tills) and validation windows come from **admin-defined plans**. Defaults: Starter **1 PC**, Standard **2 PCs** (still **one** activation). Raise `max_devices` for more tills, then the shop validates online on the **main PC**.
 
-Each main PC activates with the **same license key**. Server enforces `max_devices` for activations; POS uses the same number as the till cap.
-
-**Custom plan** (`plan_name = custom`): per-license override — admin sets `maxDevices` (PCs) and `validationPeriodDays` freely (not a row in `license_plans`).
+**Custom plan** (`plan_name = custom`): per-license override — admin sets `maxDevices` (shop PCs / tills) and `validationPeriodDays` freely.
 
 ## Validation Strategy (not simple expiry)
 
@@ -155,8 +153,9 @@ Check license status (optional online poll).
 
 | Threat | Mitigation |
 |--------|------------|
-| License sharing | Device limit + fingerprint binding in JWT |
-| Unlimited PCs | Server counts active devices per license key |
+| License sharing | One online activation (main PC) + fingerprint in JWT |
+| Extra tills without extra keys | POS till cap from `max_devices`; tills do not call `/activate` |
+| Unlimited main PCs | Server counts active `license_devices` vs `LICENSE_MAX_ACTIVATIONS` (default 1) |
 | Edit local license file | AES-256-GCM encrypted, key derived from fingerprint |
 | Copy SQLite to another PC | License bound to fingerprint hash, not DB |
 | Windows date rollback | `lastTrustedTime` anchor, lock if clock goes backward |

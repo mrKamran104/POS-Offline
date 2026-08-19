@@ -86,6 +86,7 @@ router.post('/activate', requirePosKey, async (req, res) => {
       token: tokenPayload.token,
       nextValidationAt: tokenPayload.nextValidationAt,
       maxDevices: tokenPayload.maxDevices,
+      maxTills: tokenPayload.maxTills,
       tokenEpoch: tokenPayload.tokenEpoch,
       activeDevices: tokenPayload.activeDevices,
     });
@@ -173,6 +174,7 @@ router.post('/validate', requirePosKey, async (req, res) => {
       token: tokenPayload.token,
       nextValidationAt: tokenPayload.nextValidationAt,
       maxDevices: tokenPayload.maxDevices,
+      maxTills: tokenPayload.maxTills,
       activeDevices: tokenPayload.activeDevices,
       planName: tokenPayload.planName,
       tokenEpoch: tokenPayload.tokenEpoch,

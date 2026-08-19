@@ -490,13 +490,6 @@ router.patch('/licenses/:id', async (req, res) => {
         return res.status(400).json({ error: 'Select a valid plan' });
       }
 
-      const activeCount = await countActiveDevices(id);
-      if (activeCount > plan.maxDevices) {
-        return res.status(400).json({
-          error: `Plan allows ${plan.maxDevices} device(s) but this license has ${activeCount} active. Deactivate devices first.`,
-        });
-      }
-
       nextPlanSlug = plan.slug;
       nextMaxDevices = plan.maxDevices;
       nextPeriodDays = plan.validationPeriodDays;
@@ -513,13 +506,6 @@ router.patch('/licenses/:id', async (req, res) => {
       } catch (err) {
         return res.status(err.status || 400).json({ error: err.message });
       }
-
-      const activeCount = await countActiveDevices(id);
-      if (activeCount > nextMaxDevices) {
-        return res.status(400).json({
-          error: `Cannot set max devices to ${nextMaxDevices}: license has ${activeCount} active device(s)`,
-        });
-      }
     } else if (!switchingPlan && currentlyCustom) {
       // Stay on custom — allow updating limits only
       if (maxDevices != null) {
@@ -527,12 +513,6 @@ router.patch('/licenses/:id', async (req, res) => {
           nextMaxDevices = parseMaxDevices(maxDevices);
         } catch (err) {
           return res.status(err.status || 400).json({ error: err.message });
-        }
-        const activeCount = await countActiveDevices(id);
-        if (activeCount > nextMaxDevices) {
-          return res.status(400).json({
-            error: `Cannot set max devices to ${nextMaxDevices}: license has ${activeCount} active device(s)`,
-          });
         }
       }
       if (validationPeriodDays != null) {
