@@ -1,8 +1,10 @@
 import { formatLooseStockDisplay } from '@/lib/looseStock';
 
+export type ExpiryLossSource = 'disposal' | 'supplier_return' | 'on_shelf';
+
 export type ExpiryLossRow = {
   id: string;
-  source: 'disposal' | 'supplier_return';
+  source: ExpiryLossSource;
   date: string;
   ref: string;
   productId: string;
@@ -14,6 +16,7 @@ export type ExpiryLossRow = {
   looseQty?: number;
   unitCost: number;
   value: number;
+  location?: string;
   supplierName?: string;
   purchaseNumber?: string;
   notes?: string;
@@ -28,15 +31,25 @@ export type ExpiryLossData = {
     disposalLoss: number;
     returnQty: number;
     returnValue: number;
+    onShelfQty?: number;
+    onShelfValue?: number;
     rowCount: number;
   };
 };
 
 export const EXPIRY_LOSS_SOURCE_LABELS: Record<string, string> = {
   all: 'All events',
+  on_shelf: 'Expired on shelf',
   disposal: 'Expired disposal',
   supplier_return: 'Supplier return',
 };
+
+export function expiryLossTypeLabel(source: string): string {
+  if (source === 'disposal') return 'Disposal';
+  if (source === 'supplier_return') return 'Return';
+  if (source === 'on_shelf') return 'On shelf';
+  return source;
+}
 
 export function formatExpiryLossQty(r: ExpiryLossRow): string {
   const strips = Number(r.stripQty) || 0;

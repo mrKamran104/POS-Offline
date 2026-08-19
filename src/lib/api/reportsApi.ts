@@ -13,7 +13,7 @@ export const reportsApi = {
     from?: string;
     to?: string;
     productId?: string;
-    source?: 'disposal' | 'supplier_return';
+    source?: 'all' | 'disposal' | 'supplier_return' | 'on_shelf';
     tz?: string;
   }) {
     const q = new URLSearchParams();

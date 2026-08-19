@@ -1,6 +1,6 @@
 import { getErrorMessage } from '@/lib/errors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
@@ -44,6 +44,7 @@ import { ReportMultiFilter } from '@/components/ReportMultiFilter';
 import { useReportPeriodRange } from '@/hooks/useReportPeriodRange';
 import {
   EXPIRY_LOSS_SOURCE_LABELS,
+  expiryLossTypeLabel,
   formatExpiryLossQty,
   type ExpiryLossData,
 } from '@/components/stock/ExpiryLossReportPanel';
@@ -281,6 +282,7 @@ type ExpiryLossColKey =
   | 'type'
   | 'ref'
   | 'item'
+  | 'location'
   | 'batch'
   | 'expiry'
   | 'qty'
@@ -292,6 +294,7 @@ const EXPIRY_LOSS_COL_DEFS: { key: ExpiryLossColKey; label: string; locked?: boo
   { key: 'type', label: 'Type' },
   { key: 'ref', label: 'Ref' },
   { key: 'item', label: 'Item', locked: true },
+  { key: 'location', label: 'Loc' },
   { key: 'batch', label: 'Batch' },
   { key: 'expiry', label: 'Expiry' },
   { key: 'qty', label: 'Qty' },
@@ -303,12 +306,15 @@ const EXPIRY_LOSS_COL_DEFS: { key: ExpiryLossColKey; label: string; locked?: boo
 
 const DEFAULT_VISIBLE_EXPIRY_COLS: ExpiryLossColKey[] = [
   'sn',
-  'date',
+  'type',
+  'ref',
   'item',
+  'location',
   'batch',
   'expiry',
   'qty',
   'supplier',
+  'date',
   'value',
 ];
 
@@ -577,9 +583,9 @@ export default function StockReport() {
 
   const expiryLossPeriod = useReportPeriodRange();
   const { from: expiryLossFrom, to: expiryLossTo } = expiryLossPeriod;
-  const [expiryLossSource, setExpiryLossSource] = useState<'all' | 'disposal' | 'supplier_return'>(
-    'all'
-  );
+  const [expiryLossSource, setExpiryLossSource] = useState<
+    'all' | 'on_shelf' | 'disposal' | 'supplier_return'
+  >('all');
   const [expiryLoss, setExpiryLoss] = useState<ExpiryLossData | null>(null);
   const [expiryLossLoading, setExpiryLossLoading] = useState(false);
 
@@ -933,7 +939,7 @@ export default function StockReport() {
       const res = (await api.getExpiryLossReport({
         from: expiryLossFrom || undefined,
         to: expiryLossTo || undefined,
-        source: expiryLossSource === 'all' ? undefined : expiryLossSource,
+        source: expiryLossSource,
         tz: timezone,
       })) as ExpiryLossData;
       setExpiryLoss(res);
@@ -1337,7 +1343,7 @@ export default function StockReport() {
   }, [ledger, toast]);
 
   const expiryLossReportPayload = useMemo((): JsreportTablePayload | null => {
-    if (!expiryLoss) return null;
+    if (!expiryLoss?.rows?.length) return null;
     const show = new Set(visibleExpiryCols);
     const rangeLabel = `${formatStockReportDate(expiryLossFrom || null)} → ${formatStockReportDate(expiryLossTo || null)}`;
     const sourceLabel = EXPIRY_LOSS_SOURCE_LABELS[expiryLossSource] || 'All events';
@@ -1350,6 +1356,7 @@ export default function StockReport() {
       { key: 'type', label: 'Type', hug: true },
       { key: 'ref', label: 'Ref', hug: true },
       { key: 'item', label: 'Item' },
+      { key: 'location', label: 'Loc', hug: true },
       { key: 'batch', label: 'Batch', hug: true },
       { key: 'expiry', label: 'Expiry', hug: true },
       { key: 'qty', label: 'Qty', align: 'right', hug: true },
@@ -1370,6 +1377,7 @@ export default function StockReport() {
       type: '',
       ref: '',
       item: `${expiryLoss.totals.rowCount} events`,
+      location: '',
       batch: '',
       expiry: '',
       qty: '',
@@ -1377,9 +1385,14 @@ export default function StockReport() {
     };
     if (canViewCostPrice) {
       totalsRow.value = formatAmount(
-        expiryLoss.totals.disposalLoss + expiryLoss.totals.returnValue
+        (Number(expiryLoss.totals.disposalLoss) || 0) +
+          (Number(expiryLoss.totals.returnValue) || 0) +
+          (Number(expiryLoss.totals.onShelfValue) || 0)
       );
     }
+
+    const onShelfQty = Math.round((Number(expiryLoss.totals.onShelfQty) || 0) * 100) / 100;
+    const onShelfValue = Number(expiryLoss.totals.onShelfValue) || 0;
 
     return simpleA4ToJsreport({
       ...reportBase,
@@ -1389,9 +1402,14 @@ export default function StockReport() {
         { label: 'Source', on: expiryLossSource !== 'all' ? sourceLabel : '' },
       ]),
       subtitle: sourceLabel !== 'All events' ? sourceLabel : undefined,
-      tableTitle: 'Loss events',
+      tableTitle: sourceLabel,
       kpis: [
         { label: 'Events', value: String(expiryLoss.totals.rowCount) },
+        {
+          label: 'On shelf',
+          value: canViewCostPrice ? formatMoney(onShelfValue) : String(onShelfQty),
+          hint: canViewCostPrice ? `${onShelfQty} tab-equiv.` : undefined,
+        },
         {
           label: 'Disposed',
           value: canViewCostPrice ? formatMoney(expiryLoss.totals.disposalLoss) : String(
@@ -1415,9 +1433,10 @@ export default function StockReport() {
       rows: withReportSerial(
         expiryLoss.rows.map((r) => ({
           ...reportTimestampCells(r.date),
-          type: r.source === 'disposal' ? 'Disposal' : 'Return',
+          type: expiryLossTypeLabel(r.source),
           ref: r.ref,
           item: r.productName,
+          location: r.location || '—',
           batch: r.batchNo || '—',
           expiry: r.expiryDate ? formatStockReportDate(r.expiryDate) : '—',
           qty: formatExpiryLossQty(r),
@@ -1427,7 +1446,7 @@ export default function StockReport() {
       ),
       totalsRow,
       footerNote:
-        'Expired write-offs and supplier batch returns. Overrides: see Audit Report.',
+        'On-shelf is current expired stock (not limited by the date range). Dispose to write off.',
     });
   }, [
     expiryLoss,
@@ -1468,6 +1487,7 @@ export default function StockReport() {
         { key: 'source', label: 'Type' },
         { key: 'ref', label: 'Ref' },
         { key: 'productName', label: 'Item' },
+        { key: 'location', label: 'Loc' },
         { key: 'batchNo', label: 'Batch' },
         { key: 'expiryDate', label: 'Expiry' },
         { key: 'qty', label: 'Qty' },
@@ -1482,9 +1502,10 @@ export default function StockReport() {
       ],
       rows.map((r) => ({
         date: formatStockFullDate(r.date),
-        source: r.source === 'disposal' ? 'Disposal' : 'Supplier return',
+        source: expiryLossTypeLabel(r.source),
         ref: r.ref,
         productName: r.productName,
+        location: r.location || '',
         batchNo: r.batchNo || '',
         expiryDate: r.expiryDate ? formatStockFullDate(r.expiryDate) : '',
         qty: formatExpiryLossQty(r),
@@ -2440,7 +2461,9 @@ export default function StockReport() {
                   <Select
                     value={expiryLossSource}
                     onValueChange={(v) =>
-                      setExpiryLossSource(v as 'all' | 'disposal' | 'supplier_return')
+                      setExpiryLossSource(
+                        v as 'all' | 'on_shelf' | 'disposal' | 'supplier_return'
+                      )
                     }
                   >
                     <SelectTrigger className={reportFilterInputClass}>
@@ -2448,6 +2471,7 @@ export default function StockReport() {
                     </SelectTrigger>
                     <SelectContent className={reportFilterSelectContentClass}>
                       <SelectItem value="all">{EXPIRY_LOSS_SOURCE_LABELS.all}</SelectItem>
+                      <SelectItem value="on_shelf">{EXPIRY_LOSS_SOURCE_LABELS.on_shelf}</SelectItem>
                       <SelectItem value="disposal">{EXPIRY_LOSS_SOURCE_LABELS.disposal}</SelectItem>
                       <SelectItem value="supplier_return">
                         {EXPIRY_LOSS_SOURCE_LABELS.supplier_return}
@@ -2480,11 +2504,8 @@ export default function StockReport() {
                   </div>
                 </ReportFilterField>
                 <p className="border-t border-border/50 pt-2.5 text-xs font-normal leading-snug text-muted-foreground">
-                  Expired write-offs and batch supplier returns. Manager overrides:{' '}
-                  <Link to="/audit-log" className="font-medium text-foreground hover:underline">
-                    Audit Report
-                  </Link>
-                  .
+                  Expired stock still on the shelf, write-offs after Dispose, and supplier
+                  returns. On-shelf rows ignore the date range.
                 </p>
               </ReportStudioFilterSection>
               </ReportStudioAsideScroll>
@@ -2691,7 +2712,13 @@ export default function StockReport() {
                   />
                 ) : (
                   <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                    No expiry disposals or supplier returns in this period
+                    {expiryLossSource === 'on_shelf'
+                      ? 'No expired stock on the shelf'
+                      : expiryLossSource === 'disposal'
+                        ? 'No expired disposals in this period'
+                        : expiryLossSource === 'supplier_return'
+                          ? 'No supplier returns in this period'
+                          : 'No expired stock, disposals, or supplier returns'}
                   </div>
                 )}
               </div>

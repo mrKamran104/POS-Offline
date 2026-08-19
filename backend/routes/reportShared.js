@@ -49,6 +49,7 @@ export function createReportHelpers({ getShopTimezone, canPerformAction, toDateK
         ...report.totals,
         disposalLoss: undefined,
         returnValue: undefined,
+        onShelfValue: undefined,
       },
     };
   }

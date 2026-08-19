@@ -87,12 +87,14 @@ export function registerReportStockRoutes(app, {
       const tz = reportTz(req);
       const canViewCost =
         req.user?.role === 'admin' || canPerformAction(req.perms, 'view.costPrice');
+      const tpl = await getTemplateConfig();
       const report = await buildExpiryLossReport(stockService.client, {
         from,
         to,
         productId,
         source,
         timeZone: tz,
+        tpl,
       });
       res.json(stripExpiryLossCostFields(report, canViewCost));
     } catch (error) {
