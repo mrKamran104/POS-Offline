@@ -10,6 +10,7 @@ import { attemptManagerPin } from '../managerPin.js';
 import { quotationAuditMeta, invoiceAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
+import { shopRangeUtcSql, shopTodayKey } from '../utils/dateKey.js';
 import { applyShopSaleTax, productSaleTaxRate } from '../reportHelpers.js';
 
 export function registerQuotationRoutes(app, {
@@ -196,6 +197,12 @@ export function registerQuotationRoutes(app, {
         ...(lineDisc > 0 ? { discount: Math.round(lineDisc * 100) / 100 } : {}),
         ...(lineDiscPct > 0 ? { discountPercent: Math.round(lineDiscPct * 100) / 100 } : {}),
         ...(lineRate != null ? { taxRatePercent: lineRate } : {}),
+        ...(raw.batchId ? { batchId: String(raw.batchId) } : {}),
+        ...(raw.batchNo ? { batchNo: String(raw.batchNo) } : {}),
+        ...(raw.expiryDate != null && String(raw.expiryDate).trim()
+          ? { expiryDate: String(raw.expiryDate).slice(0, 10) }
+          : {}),
+        ...(raw.batchFefoBypass ? { batchFefoBypass: true } : {}),
       });
     }
     return items;

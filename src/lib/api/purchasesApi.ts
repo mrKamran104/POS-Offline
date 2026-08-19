@@ -136,6 +136,21 @@ export const purchasesApi = {
     return fetchAPI(`/purchase-orders/${id}/remaining`);
   },
 
+  async getPurchaseOrderProjection(params?: {
+    lookbackDays?: number;
+    coverDays?: number;
+    onlyWithSales?: boolean;
+    tz?: string;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.lookbackDays != null) qs.set('lookbackDays', String(params.lookbackDays));
+    if (params?.coverDays != null) qs.set('coverDays', String(params.coverDays));
+    if (params?.onlyWithSales === false) qs.set('onlyWithSales', '0');
+    if (params?.tz) qs.set('tz', params.tz);
+    const q = qs.toString();
+    return fetchAPI(`/purchase-orders/projection${q ? `?${q}` : ''}`);
+  },
+
   async createPurchaseOrder(data: Record<string, unknown>) {
     return fetchAPI('/purchase-orders', { method: 'POST', body: JSON.stringify(data) });
   },

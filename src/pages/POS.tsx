@@ -23,6 +23,7 @@ import {
   writeLegacyLocalHeldBills,
   toInvoiceItems,
   toQuotationItems,
+  quotationItemsToCartLines,
   type CartLine,
   type HeldBill,
 } from '@/lib/posHeldBills';
@@ -54,7 +55,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import {
   AlertDialog,
@@ -99,6 +99,7 @@ import {
   Search,
   ShoppingCart,
   Printer,
+  Save,
   FileText,
   Eraser,
   PauseCircle,
@@ -318,7 +319,7 @@ export default function POS() {
   // stops the auto-sync-to-total effect from overwriting it as the cart changes.
   const receivedDirtyRef = useRef(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
-  const [printReceipt, setPrintReceipt] = useState(true);
+  const savePrintRef = useRef(false);
   const [checkingOut, setCheckingOut] = useState(false);
   // Synchronous lock — `checkingOut` state only updates on the next render, so two
   // F9/Enter presses in the same tick (before React re-renders) can both slip past
@@ -1532,7 +1533,7 @@ export default function POS() {
         }
       }
 
-      if (printReceipt) {
+      if (savePrintRef.current) {
         if (!settingsReady) {
           toast({
             title: 'Bill saved — print skipped',
@@ -1572,6 +1573,7 @@ export default function POS() {
         variant: 'destructive',
       });
     } finally {
+      savePrintRef.current = false;
       checkingOutRef.current = false;
       setCheckingOut(false);
     }
@@ -1586,12 +1588,13 @@ export default function POS() {
     void saveBill();
   };
 
-  const requestSaveBill = () => {
+  const requestSaveBill = (withPrint = false) => {
     if (checkingOutRef.current) return;
     if (cart.length === 0) {
       toast({ title: 'Bill is empty', variant: 'destructive' });
       return;
     }
+    savePrintRef.current = withPrint;
     if (paymentMethod !== 'cash') {
       setConfirmPayOpen(true);
       return;
@@ -1742,21 +1745,11 @@ export default function POS() {
           });
           return;
         }
-        const lines: CartLine[] = raw.items.map((item) => ({
-          productId: item.productId,
-          productName: item.productName,
-          quantity: item.quantity,
-          sellingPrice: item.sellingPrice,
-          costPrice: Number(item.costPrice) || 0,
-          total: item.total,
-          discount: item.discount,
-          discountPercent: item.discountPercent,
-          saleUnit: item.saleUnit,
-          unitsPerPack: item.unitsPerPack,
-          lineId: item.lineId || newCartLineId(),
-          rateLocked: true,
-          ...(item.taxRatePercent != null ? { taxRatePercent: item.taxRatePercent } : {}),
-        }));
+        const lines = quotationItemsToCartLines(raw.items, {
+          resolveProduct: resolveProductById,
+          resolveBatch: resolveCartBatch,
+          newLineId: newCartLineId,
+        });
         setCart(hydrateLineDiscounts(lines, raw.discount || 0, discountMode, canApplyDiscount));
         if (quoteSellMode) {
           setSellingQuoteId(raw.id);
@@ -2255,10 +2248,15 @@ export default function POS() {
       if (e.key === 'F9') {
         e.preventDefault();
         if (editingQuoteId) void handleSaveQuotation();
-        else requestSaveBill();
+        else requestSaveBill(false);
         return;
       }
       if (e.key === 'F10') {
+        e.preventDefault();
+        if (!editingQuoteId) requestSaveBill(true);
+        return;
+      }
+      if (e.key === 'F11') {
         e.preventDefault();
         void handleReprintLast();
         return;
@@ -2309,7 +2307,6 @@ export default function POS() {
     paymentMethod,
     enableCustomers,
     guestName,
-    printReceipt,
     enableQuotations,
     canCreateQuotation,
     canEditQuotation,
@@ -3068,7 +3065,7 @@ export default function POS() {
                 <p className="text-sm font-semibold tabular-nums">{formatMoney(subtotal)}</p>
               </div>
               <div className="rounded border bg-background px-2 py-1.5">
-                <p className="text-[10px] uppercase text-muted-foreground">Discount (lines)</p>
+                <p className="text-[10px] uppercase text-muted-foreground">Discount</p>
                 <p className="text-sm font-semibold tabular-nums">{formatMoney(discountValue)}</p>
               </div>
               {taxAmount > 0 && (
@@ -3097,7 +3094,7 @@ export default function POS() {
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault();
-                          void requestSaveBill();
+                          void requestSaveBill(false);
                         }
                       }}
                     />
@@ -3142,22 +3139,11 @@ export default function POS() {
             </div>
 
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-baseline gap-3">
-                  <span className="text-sm font-semibold uppercase text-muted-foreground">Net Total</span>
-                  <span className="text-3xl font-black tabular-nums text-primary leading-none">
-                    {formatMoney(total)}
-                  </span>
-                </div>
-                {!editingQuoteId && (
-                <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
-                  <Checkbox
-                    checked={printReceipt}
-                    onCheckedChange={(v) => setPrintReceipt(v === true)}
-                  />
-                  Print receipt after save
-                </label>
-                )}
+              <div className="flex items-baseline gap-3">
+                <span className="text-sm font-semibold uppercase text-muted-foreground">Net Total</span>
+                <span className="text-3xl font-black tabular-nums text-primary leading-none">
+                  {formatMoney(total)}
+                </span>
               </div>
               <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
                 {editingQuoteId ? (
@@ -3172,16 +3158,37 @@ export default function POS() {
                     {quoting ? 'Saving…' : 'Update Quote (F9)'}
                   </Button>
                 ) : (
-                  <Button
-                    type="button"
-                    size="lg"
-                    className="h-11 w-full text-base font-bold sm:w-auto sm:min-w-[200px]"
-                    disabled={cart.length === 0 || checkingOut || quoting}
-                    onClick={() => requestSaveBill()}
-                  >
-                    <Printer className="mr-2 h-4 w-4" />
-                    {checkingOut ? 'Saving…' : editingInvoiceId ? 'Update Bill (F9)' : 'Save Bill (F9)'}
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      size="lg"
+                      variant="outline"
+                      className="h-11 w-full text-base font-bold sm:w-auto sm:min-w-[140px]"
+                      disabled={cart.length === 0 || checkingOut || quoting}
+                      onClick={() => requestSaveBill(false)}
+                    >
+                      <Save className="mr-2 h-4 w-4" />
+                      {checkingOut
+                        ? 'Saving…'
+                        : editingInvoiceId
+                          ? 'Update (F9)'
+                          : 'Save (F9)'}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="lg"
+                      className="h-11 w-full text-base font-bold sm:w-auto sm:min-w-[180px]"
+                      disabled={cart.length === 0 || checkingOut || quoting}
+                      onClick={() => requestSaveBill(true)}
+                    >
+                      <Printer className="mr-2 h-4 w-4" />
+                      {checkingOut
+                        ? 'Saving…'
+                        : editingInvoiceId
+                          ? 'Print & Update (F10)'
+                          : 'Print & Save (F10)'}
+                    </Button>
+                  </>
                 )}
               </div>
             </div>

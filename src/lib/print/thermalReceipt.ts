@@ -11,7 +11,7 @@ import { renderThermalItemBatchHtml } from './invoiceBatchPrint';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
 
 export type ThermalReceiptOptions = {
-  /** Saved-bill print (Sales / F10) — shows Reprint (n) + reprint time at the top. */
+  /** Saved-bill print (Sales / F11 reprint) — shows Reprint (n) + reprint time at the top. */
   reprint?: boolean;
   /** Explicit copy number; otherwise incremented per invoice on this device. */
   reprintCount?: number;

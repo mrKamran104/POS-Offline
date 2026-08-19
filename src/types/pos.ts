@@ -501,6 +501,11 @@ export interface QuotationItem {
   discountPercent?: number;
   saleUnit?: 'strip' | 'loose';
   unitsPerPack?: number;
+  taxRatePercent?: number;
+  batchId?: string;
+  batchNo?: string;
+  expiryDate?: string | null;
+  batchFefoBypass?: boolean;
 }
 
 export interface Quotation {

@@ -59,7 +59,9 @@ export function PosHotkeyBar({
     ...(enableQuotations && !hideQuoteHotkey ? [{ keys: 'F4', label: 'Save cart as quotation' }] : []),
     { keys: 'F6', label: 'Recall held bill' },
     { keys: 'F7', label: 'Customer picker' },
-    { keys: 'F10', label: 'Reprint last bill' },
+    { keys: 'F9', label: 'Save bill (no print)' },
+    { keys: 'F10', label: 'Print & save bill' },
+    { keys: 'F11', label: 'Reprint last bill' },
     { keys: 'Ctrl+D', label: 'Duplicate last bill' },
     { keys: 'Del', label: 'Remove selected line' },
   ];
@@ -118,6 +120,7 @@ export function PosHotkeyBar({
       <Hotkey keys="F5" label="Hold" />
       <Hotkey keys="F8" label="Clear" />
       <Hotkey keys="F9" label={editingQuote ? 'Update' : 'Save'} />
+      {!editingQuote ? <Hotkey keys="F10" label="Print" /> : null}
     </HotkeyBar>
   );
 }

@@ -53,6 +53,7 @@ import {
   Eraser,
   Eye,
   Pencil,
+  TrendingUp,
 } from 'lucide-react';
 import { SectionPanel } from '@/components/SectionPanel';
 import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
@@ -65,6 +66,7 @@ import { getErrorMessage } from '@/lib/errors';
 import { applyQtyAdjustKey } from '@/lib/qtyKeyboard';
 import { sanitizeDecimalTyping, parseDecimalTyping, roundDecimal } from '@/lib/decimalTyping';
 import { cn } from '@/lib/utils';
+import { PurchaseOrderProjectionDialog } from '@/components/purchases/PurchaseOrderProjectionDialog';
 
 const PAGE_SIZE = 50;
 
@@ -141,6 +143,7 @@ export function PurchaseOrdersPanel({
   const [productMatches, setProductMatches] = useState<Product[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [projectionOpen, setProjectionOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const searchReqRef = useRef(0);
 
@@ -447,8 +450,28 @@ export function PurchaseOrdersPanel({
               <SelectItem value="all">All status</SelectItem>
             </SelectContent>
           </Select>
+          {can('purchaseOrders.create') && (
+            <Button
+              type="button"
+              variant="outline"
+              className="col-span-2 h-9 md:col-span-1"
+              onClick={() => setProjectionOpen(true)}
+            >
+              <TrendingUp className="h-3.5 w-3.5 mr-1" />
+              From sales
+            </Button>
+          )}
         </div>
       </div>
+
+      <PurchaseOrderProjectionDialog
+        open={projectionOpen}
+        onOpenChange={setProjectionOpen}
+        onCreated={() => {
+          setPage(0);
+          void load();
+        }}
+      />
 
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-2 overflow-hidden lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.15fr)]">
         <div className="relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border bg-card">

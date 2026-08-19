@@ -12,6 +12,7 @@ import {
   purchaseOrderStatusFromItems,
   remainingPoQty,
 } from '../purchaseOrderHelpers.js';
+import { buildPurchaseOrderProjection } from '../purchaseOrderProjection.js';
 
 export function registerPurchaseOrderRoutes(app, {
   attachUser,
@@ -20,6 +21,8 @@ export function registerPurchaseOrderRoutes(app, {
   commercialRepository,
   suppliersRepository,
   productsRepository,
+  stockService,
+  getShopTimezone,
   writeAudit,
 }) {
   function mapPurchaseOrder(row, perms) {
@@ -136,6 +139,36 @@ export function registerPurchaseOrderRoutes(app, {
       const items = rows.map((r) => mapPurchaseOrder(r, req.perms));
       if (!paged) return res.json(items);
       res.json({ items, total, limit, offset });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.get('/api/purchase-orders/projection', attachUser, requirePage('purchases'), async (req, res) => {
+    try {
+      const lookbackDays = Math.max(1, Math.min(365, Number(req.query.lookbackDays) || 15));
+      const coverDays = Math.max(1, Math.min(365, Number(req.query.coverDays) || 15));
+      const onlyWithSales = String(req.query.onlyWithSales ?? '1') !== '0';
+      const tz =
+        String(req.query.tz || '').trim() || getShopTimezone?.() || 'Asia/Karachi';
+      const report = await buildPurchaseOrderProjection(stockService.client, {
+        lookbackDays,
+        coverDays,
+        timeZone: tz,
+        onlyWithSales,
+      });
+      const canViewCost =
+        req.user?.role === 'admin' || canPerformAction(req.perms, 'view.costPrice');
+      if (!canViewCost) {
+        for (const row of report.rows) {
+          delete row.tradePrice;
+        }
+        for (const g of report.groups) {
+          g.subtotal = undefined;
+          for (const row of g.items) delete row.tradePrice;
+        }
+      }
+      res.json(report);
     } catch (error) {
       res.status(500).json({ error: error.message });
     }

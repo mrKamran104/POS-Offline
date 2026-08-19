@@ -1,4 +1,5 @@
-import type { InvoiceItem } from '@/types/pos';
+import type { InvoiceItem, QuotationItem } from '@/types/pos';
+import type { Product, ProductBatch } from '@/types/pos';
 
 export type HeldPriceMode = 'retail' | 'wholesale';
 
@@ -60,9 +61,64 @@ export function writeLegacyLocalHeldBills(bills: HeldBill[]) {
   }
 }
 
-/** Cart → quotation lines (no batch lock / expiry override — quote does not deduct stock). */
-export function toQuotationItems(lines: CartLine[]): InvoiceItem[] {
-  return toInvoiceItems(lines).map(({ batchId: _b, expiryOverride: _e, ...rest }) => rest);
+/** Cart → quotation lines (batch/expiry snapshot; quote does not deduct stock). */
+export function toQuotationItems(lines: CartLine[]): QuotationItem[] {
+  return lines.map((line) => {
+    const [base] = toInvoiceItems([line]);
+    const { expiryOverride: _e, ...rest } = base;
+    void _e;
+    const expiryKey =
+      line.lineExpiryDate != null && String(line.lineExpiryDate).trim()
+        ? String(line.lineExpiryDate).slice(0, 10)
+        : undefined;
+    return {
+      ...rest,
+      ...(line.selectedBatchNo ? { batchNo: line.selectedBatchNo } : {}),
+      ...(expiryKey ? { expiryDate: expiryKey } : {}),
+      ...(line.batchFefoBypass ? { batchFefoBypass: true } : {}),
+    };
+  });
+}
+
+/** Quotation lines → POS cart with batch/expiry restored (falls back to product/batch). */
+export function quotationItemsToCartLines(
+  items: QuotationItem[],
+  opts?: {
+    resolveProduct?: (productId: string) => Product | undefined;
+    resolveBatch?: (productId: string, batchId?: string | null) => ProductBatch | undefined;
+    newLineId?: () => string;
+  }
+): CartLine[] {
+  const newLineId =
+    opts?.newLineId ||
+    (() => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  return items.map((item) => {
+    const batch = item.batchId ? opts?.resolveBatch?.(item.productId, item.batchId) : undefined;
+    const product = opts?.resolveProduct?.(item.productId);
+    const lineExpiryDate =
+      item.expiryDate != null && String(item.expiryDate).trim()
+        ? String(item.expiryDate).slice(0, 10)
+        : batch?.expiryDate ?? product?.expiryDate ?? null;
+    return {
+      productId: item.productId,
+      productName: item.productName,
+      quantity: item.quantity,
+      sellingPrice: item.sellingPrice,
+      costPrice: Number(item.costPrice) || 0,
+      total: item.total,
+      discount: item.discount,
+      discountPercent: item.discountPercent,
+      saleUnit: item.saleUnit,
+      unitsPerPack: item.unitsPerPack,
+      lineId: item.lineId || newLineId(),
+      rateLocked: true,
+      selectedBatchId: item.batchId,
+      selectedBatchNo: item.batchNo || batch?.batchNo,
+      lineExpiryDate,
+      batchFefoBypass: item.batchFefoBypass,
+      ...(item.taxRatePercent != null ? { taxRatePercent: item.taxRatePercent } : {}),
+    };
+  });
 }
 
 /** Strip POS-only fields before saving a final invoice. */
