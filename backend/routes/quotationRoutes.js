@@ -168,7 +168,13 @@ export function registerQuotationRoutes(app, {
       }
       assertQuotationCatalogPrice(product, raw, req);
       const pack = resolveUnitsPerPack(product) || 0;
-      let saleUnit = raw.saleUnit === 'loose' || raw.saleUnit === 'strip' ? raw.saleUnit : 'strip';
+      // Model B: default pack items to piece (loose) sale — match POS.
+      let saleUnit =
+        raw.saleUnit === 'loose' || raw.saleUnit === 'strip'
+          ? raw.saleUnit
+          : pack > 1
+            ? 'loose'
+            : 'strip';
       if (pack <= 1) saleUnit = 'strip';
       const stripCost = Number(product.cost_price) || 0;
       const cost = pack > 1 && saleUnit === 'loose' ? stripCost / pack : stripCost;
@@ -303,7 +309,7 @@ export function registerQuotationRoutes(app, {
       }
       const { customerId, customerName, items: rawItems, subtotal, discount, tax, total, notes } =
         req.body;
-      const items = await normalizeQuotationItems(rawItems, req);
+      let items = await normalizeQuotationItems(rawItems, req);
       const sub = Number(subtotal) || items.reduce((s, i) => s + i.total, 0);
       let disc = Math.max(0, Number(discount) || 0);
       disc = Math.min(disc, Math.max(0, sub));
@@ -414,7 +420,7 @@ export function registerQuotationRoutes(app, {
 
       const { customerId, customerName, items: rawItems, subtotal, discount, tax, total, notes } =
         req.body;
-      const items =
+      let items =
         rawItems != null ? await normalizeQuotationItems(rawItems, req) : JSON.parse(existing.items || '[]');
       const sub =
         subtotal != null ? Number(subtotal) || 0 : items.reduce((s, i) => s + (Number(i.total) || 0), 0);

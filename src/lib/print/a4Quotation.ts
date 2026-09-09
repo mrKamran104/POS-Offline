@@ -40,8 +40,6 @@ export function renderA4QuotationHtml(
         : lineGross > 0 && lineDisc > 0.001
           ? Math.round((lineDisc / lineGross) * 10000) / 100
           : 0;
-    const unitSuffix =
-      item.saleUnit === 'loose' ? ' (Loose)' : item.saleUnit === 'strip' ? ' (Pack)' : '';
     const qty =
       item.saleUnit && item.unitsPerPack
         ? pharmacyUx
@@ -50,7 +48,7 @@ export function renderA4QuotationHtml(
         : String(item.quantity);
     return {
       index: index + 1,
-      name: `${item.productName || '—'}${unitSuffix}`,
+      name: `${item.productName || '—'}`,
       qty,
       price: item.sellingPrice,
       discPct,

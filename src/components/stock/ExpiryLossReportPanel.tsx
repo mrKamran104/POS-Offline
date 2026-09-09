@@ -1,5 +1,3 @@
-import { formatLooseStockDisplay } from '@/lib/looseStock';
-
 export type ExpiryLossSource = 'disposal' | 'supplier_return' | 'on_shelf';
 
 export type ExpiryLossRow = {
@@ -52,10 +50,6 @@ export function expiryLossTypeLabel(source: string): string {
 }
 
 export function formatExpiryLossQty(r: ExpiryLossRow): string {
-  const strips = Number(r.stripQty) || 0;
-  const loose = Number(r.looseQty) || 0;
-  if (strips > 0 || loose > 0) {
-    return formatLooseStockDisplay(strips, loose, 2, 'Pcs');
-  }
-  return String(r.qty ?? 0);
+  // API qty is already base pieces (tablets/pcs).
+  return String(Math.round((Number(r.qty) || 0) * 1000) / 1000);
 }

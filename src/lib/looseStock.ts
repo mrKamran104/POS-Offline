@@ -59,20 +59,22 @@ export function usesStripLooseStock(
   return isPackSaleUnit(product.unit) || (Number(product.unitsPerPack) || 0) > 1;
 }
 
-/** Stock label for lists / lookup — e.g. `3 Pack + 5 Loose`. */
+/** On-hand in base units (tablets/pcs) from API pack+loose split. */
+export function productBaseQty(
+  product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>
+): number {
+  const pack = resolvePackQty(product);
+  const strips = Number(product.stock) || 0;
+  const loose = Number(product.looseQty) || 0;
+  if (pack && pack > 1) return strips * pack + loose;
+  return strips;
+}
+
+/** Stock label for lists / lookup — base units only (Model B). */
 export function formatProductStockLabel(
   product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>
 ): string {
-  const pack = resolvePackQty(product);
-  if (usesStripLooseStock(product) && pack) {
-    return formatLooseStockDisplay(
-      Number(product.stock) || 0,
-      Number(product.looseQty) || 0,
-      pack,
-      product.unit || 'Pcs'
-    );
-  }
-  return String(Number(product.stock) || 0);
+  return String(productBaseQty(product));
 }
 
 export function isProductOutOfStock(
@@ -91,27 +93,25 @@ export function isLooseCapableProduct(
   return resolvePackQty(product) != null;
 }
 
+/** Display on-hand as base units (packs×size + loose). */
 export function formatLooseStockDisplay(
   strips: number,
   looseQty: number,
   pack: number,
-  unit = 'Pcs'
+  _unit = 'Pcs'
 ): string {
   const s = Math.max(0, Math.floor(strips));
   const lo = Math.max(0, Math.round(looseQty * 100) / 100);
-  if (pack <= 1) return `${s} ${unit}`;
-  if (s > 0 && lo > 0) return `${s} ${UNITS_COLUMN_LABEL} + ${lo} Loose`;
-  if (s > 0) return `${s} ${UNITS_COLUMN_LABEL}`;
-  if (lo > 0) return `${lo} Loose`;
-  if (pack > 1) return `0 ${UNITS_COLUMN_LABEL}`;
-  return '0';
+  if (pack > 1) return String(s * pack + lo);
+  return String(s);
 }
 
-/** Signed pack/loose change for adjust log and count variance — e.g. `+2 Pack · −3 Loose`. */
+/** Signed stock change — base units when pack size known; else Pack · Loose labels. */
 export function formatStockDeltaLabel(
   packDelta: number,
   looseDelta: number,
-  stripMode: boolean
+  stripMode: boolean,
+  unitsPerPack = 0
 ): string {
   const pack = Number(packDelta) || 0;
   const loose = Number(looseDelta) || 0;
@@ -120,13 +120,22 @@ export function formatStockDeltaLabel(
     if (!pack) return '0';
     return signed(pack);
   }
+  const per = Number(unitsPerPack) || 0;
+  if (per > 1) {
+    const base = pack * per + loose;
+    if (!base) return '0';
+    return signed(base);
+  }
+  // No pack size (legacy rows): show pack + loose parts, or plain sum if only one side.
+  if (pack && !loose) return signed(pack);
+  if (!pack && loose) return signed(loose);
   const parts: string[] = [];
   if (pack) parts.push(`${signed(pack)} ${UNITS_COLUMN_LABEL}`);
   if (loose) parts.push(`${signed(loose)} ${LOOSE_COLUMN_LABEL}`);
   return parts.length ? parts.join(' · ') : '0';
 }
 
-/** Pack + Loose stock display (alias kept for older call sites). */
+/** Base-units stock display (alias kept for older call sites). */
 export function formatStripTabStockDisplay(
   strips: number,
   looseQty: number,
@@ -139,16 +148,7 @@ export function formatStripTabStockDisplay(
 export function formatProductStripTabStockLabel(
   product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>
 ): string {
-  const pack = resolvePackQty(product);
-  if (usesStripLooseStock(product) && pack) {
-    return formatStripTabStockDisplay(
-      Number(product.stock) || 0,
-      Number(product.looseQty) || 0,
-      pack,
-      product.unit || 'Pcs'
-    );
-  }
-  return String(Number(product.stock) || 0);
+  return formatProductStockLabel(product);
 }
 
 export function productTabletsAvailable(
@@ -164,11 +164,11 @@ export function batchTabletsAvailable(batch: Pick<ProductBatch, 'quantity' | 'lo
   return (Number(batch.quantity) || 0) * pack + (Number(batch.looseQty) || 0);
 }
 
+/** Sale line qty for receipts / history — always pieces when pack known. */
 export function formatSaleQtyLabel(qty: number, saleUnit: SaleUnit, pack: number): string {
-  const q = Math.round(qty * 100) / 100;
-  const num = Number.isInteger(q) ? String(q) : q.toFixed(2);
-  if (pack > 1 && saleUnit === 'strip') return `${num}P`;
-  return num;
+  const pieces = saleQtyToTablets(qty, saleUnit, pack > 1 ? pack : 0) || Math.round(qty * 100) / 100;
+  const q = Math.round(pieces * 100) / 100;
+  return Number.isInteger(q) ? String(q) : q.toFixed(2);
 }
 
 export function stripPriceToTabletPrice(stripPrice: number, pack: number): number {

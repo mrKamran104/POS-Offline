@@ -231,11 +231,9 @@ export async function buildStockReport(
   const totals = rows.reduce(
     (acc, r) => {
       const pack = Number(r.unitsPerPack) || 0;
-      const tabs =
-        pack > 1
-          ? (Number(r.stock) || 0) * pack + (Number(r.looseQty) || 0)
-          : Number(r.stock) || 0;
-      acc.qty += pack > 1 ? tabs / pack : Number(r.stock) || 0;
+      const strips = Number(r.stock) || 0;
+      const loose = Number(r.looseQty) || 0;
+      acc.qty += pack > 1 ? strips * pack + loose : strips;
       acc.stockValue += r.stockValue;
       acc.retailValue += r.retailValue;
       return acc;

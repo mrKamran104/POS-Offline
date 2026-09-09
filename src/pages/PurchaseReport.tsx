@@ -313,8 +313,11 @@ function lineItemQty(item: LineItem) {
   const received = Number(item.receivedQty ?? item.quantity) || 0;
   const loose = Math.max(0, Number(item.looseQty) || 0);
   const pack = Number(item.unitsPerPack) || 0;
-  if (pack > 1) return formatLooseStockDisplay(received, loose, pack, 'Pcs');
-  if (loose > 0) return received > 0 ? `${received} Pack + ${loose} Loose` : `${loose} Loose`;
+  if (pack > 1) {
+    // Purchase lines store packs + loose; show pieces received.
+    return formatLooseStockDisplay(received, loose, pack, 'Pcs');
+  }
+  if (loose > 0) return String(received + loose);
   return String(received);
 }
 
@@ -326,21 +329,14 @@ function suggestionStockLabel(s: {
   const strips = Math.max(0, Math.floor(Number(s.stock) || 0));
   const loose = Math.max(0, Math.round((Number(s.looseQty) || 0) * 100) / 100);
   const pack = Number(s.unitsPerPack) || 0;
-  if (pack > 1) {
-    if (strips > 0 && loose > 0) return `${strips}P+${loose}L`;
-    if (strips > 0) return `${strips}P`;
-    if (loose > 0) return `${loose}L`;
-    return '0';
-  }
-  if (loose > 0) return strips > 0 ? `${strips}P+${loose}L` : `${loose}L`;
-  return String(strips);
+  return formatLooseStockDisplay(strips, loose, pack, 'Pcs');
 }
 
-/** suggestQty is whole-strip PO qty — not tablet-level Str+Tab. */
+/** suggestQty is whole-pack PO qty. */
 function suggestionQtyLabel(s: { suggestQty: number; unitsPerPack?: number }) {
   const pack = Number(s.unitsPerPack) || 0;
   const qty = Number(s.suggestQty) || 0;
-  return pack > 1 ? `${qty} Str` : String(qty);
+  return pack > 1 ? `${qty} Pack` : String(qty);
 }
 
 function lineItemPrice(item: LineItem) {

@@ -34,21 +34,18 @@ import {
   unitPriceForSale,
   initialAddQty,
   minLineQty,
-  convertSaleUnit,
   getPack,
   normalizePosQty,
   qtyStep,
   exceedsStockCap,
   maxQtyForSaleUnit,
 } from '@/lib/posLooseCart';
-import { cartUnitsReserved, productAfterCartReservation, saleQtyToTablets, stripPriceToTabletPrice } from '@/lib/looseStock';
-import { formatStripQtyHint } from '@/lib/packQty';
+import { cartUnitsReserved, productAfterCartReservation, saleQtyToTablets } from '@/lib/looseStock';
 import {
   formatPosSaleQtyLabel,
   isPharmacyPos,
   pharmacySearchPlaceholder,
   posExpiryChip,
-  posSaleUnitToggleLabel,
   filterGenericOnly,
   sortPosLookupStockLast,
 } from '@/lib/posPharmacy';
@@ -666,7 +663,7 @@ export default function POS() {
       const batchNo = batch?.batchNo;
       const availLabel = (tabs: number) =>
         pack && pack > 1
-          ? `Available: ${maxQtyForSaleUnit(tabs, saleUnit, pack)} ${posSaleUnitToggleLabel(saleUnit).toLowerCase()}`
+          ? `Available: ${maxQtyForSaleUnit(tabs, saleUnit, pack)} pcs`
           : `Available: ${tabs}`;
 
       let focusQtyLineId = '';
@@ -979,7 +976,8 @@ export default function POS() {
         lookupProducts.find((p) => p.id === line.productId);
       if (!product) return prev;
       const pack = getPack(product);
-      const saleUnit = line.saleUnit || defaultSaleUnit(product);
+      const saleUnit =
+        pack && pack > 1 ? 'loose' : line.saleUnit || defaultSaleUnit(product);
       const stockCap = stockCapForLine(
         product,
         resolveCartBatch(line.productId, line.selectedBatchId),
@@ -998,48 +996,10 @@ export default function POS() {
       const qty = Math.max(minQ, rawQty);
       return prev.map((item) =>
         (item.lineId || item.productId) === lineId
-          ? applyCartLineMoney({ ...item, quantity: qty }, discountMode)
+          ? applyCartLineMoney({ ...item, quantity: qty, saleUnit }, discountMode)
           : item
       );
     });
-  };
-
-  const toggleLineSaleUnit = (lineId: string) => {
-    const line = cart.find((item) => (item.lineId || item.productId) === lineId);
-    if (!line) return;
-    const product =
-      products.find((p) => p.id === line.productId) ||
-      lookupProducts.find((p) => p.id === line.productId);
-    const pack = getPack(product);
-    if (!pack || pack <= 1) return;
-    const from = line.saleUnit || 'loose';
-    const target = from === 'loose' ? 'strip' : 'loose';
-    const stripCatalog = getUnitPrice(product!, priceMode);
-    const stockCap = stockCapForLine(
-      product!,
-      resolveCartBatch(line.productId, line.selectedBatchId),
-      pack
-    );
-    const reservedOthers = cartUnitsReserved(
-      cart.filter((item) => (item.lineId || item.productId) !== lineId),
-      product!
-    );
-    const availableTablets = Math.max(0, stockCap - reservedOthers);
-    const converted = convertSaleUnit(
-      line,
-      product!,
-      stripCatalog,
-      target,
-      pack,
-      availableTablets
-    );
-    setCart((prev) =>
-      prev.map((item) =>
-        (item.lineId || item.productId) === lineId
-          ? applyCartLineMoney({ ...item, ...converted }, discountMode)
-          : item
-      )
-    );
   };
 
   const updateLineDiscountPercent = (lineId: string, pctRaw: number) => {
@@ -2021,26 +1981,32 @@ export default function POS() {
             products.find((p) => p.id === item.productId) ||
             lookupProducts.find((p) => p.id === item.productId);
           const pack = product ? getPack(product) : null;
-          const saleUnit =
+          let saleUnit =
             item.saleUnit || (product && pack && pack > 1 ? defaultSaleUnit(product) : 'loose');
           const rateLocked = Boolean(item.rateLocked);
           let sellingPrice = Number(item.sellingPrice) || 0;
-          if (product && !rateLocked) {
+          let quantity = Number(item.quantity) || 0;
+          // Model B: always sell in pieces — convert legacy strip lines.
+          if (product && pack && pack > 1 && saleUnit === 'strip') {
+            quantity = Math.round(quantity * pack * 100) / 100;
+            saleUnit = 'loose';
+            if (!rateLocked) {
+              const stripCatalog = getUnitPrice(product, bill.priceMode);
+              sellingPrice = unitPriceForSale(stripCatalog, 'loose', pack);
+            } else {
+              sellingPrice = Math.round((sellingPrice / pack) * 10000) / 10000;
+            }
+          } else if (product && !rateLocked) {
             const stripCatalog = getUnitPrice(product, bill.priceMode);
             sellingPrice = unitPriceForSale(stripCatalog, saleUnit, pack);
           }
-          let quantity = Number(item.quantity) || 0;
           if (product) {
             const stockCap = stockCapForLine(
               product,
               resolveCartBatch(item.productId, item.selectedBatchId),
               pack
             );
-            const maxQ = maxQtyForSaleUnit(
-              stockCap,
-              saleUnit === 'loose' ? 'loose' : 'strip',
-              pack
-            );
+            const maxQ = maxQtyForSaleUnit(stockCap, saleUnit === 'loose' ? 'loose' : 'strip', pack);
             if (quantity > maxQ + 0.001) {
               quantity = Math.max(minLineQty(saleUnit, pack), maxQ);
             }
@@ -2808,7 +2774,7 @@ export default function POS() {
                       products.find((p) => p.id === item.productId) ||
                       lookupProducts.find((p) => p.id === item.productId);
                     const packQty = getPack(lineProduct);
-                    const saleUnit = item.saleUnit || (packQty ? 'loose' : 'strip');
+                    const saleUnit = packQty && packQty > 1 ? 'loose' : item.saleUnit || 'strip';
                     const step = packQty ? qtyStep(saleUnit, packQty) : 1;
                     const expiryChip = showBatchExpiry
                       ? posExpiryChip(item.lineExpiryDate, formatDate, taxTpl.expiryWarnDays)
@@ -2848,19 +2814,6 @@ export default function POS() {
                               </p>
                             )}
                           </div>
-                          {packQty ? (
-                            <Badge
-                              variant={saleUnit === 'loose' ? 'default' : 'secondary'}
-                              className="shrink-0 text-[9px] h-4 px-1 cursor-pointer"
-                              tabIndex={-1}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleLineSaleUnit(lineKey);
-                              }}
-                            >
-                              {posSaleUnitToggleLabel(saleUnit)}
-                            </Badge>
-                          ) : null}
                           {item.expiryOverride && (
                             <Badge
                               variant="outline"
@@ -2911,11 +2864,11 @@ export default function POS() {
                             onCartCellKeyDown(e, lineKey, 'qty');
                           }}
                           className="no-spinner mx-auto h-7 w-14 border text-center text-sm font-semibold tabular-nums"
-                          title="Qty — +/− keys step · type number · Enter → search"
+                          title="Qty (pieces) — +/− keys step · type number · Enter → search"
                         />
-                        {packQty ? (
+                        {packQty && packQty > 1 ? (
                           <p className="text-[9px] text-muted-foreground text-center mt-0.5 leading-tight tabular-nums">
-                            {formatStripQtyHint(item.quantity, packQty, saleUnit)}
+                            {packQty}/pack
                           </p>
                         ) : null}
                       </TableCell>
@@ -2927,9 +2880,7 @@ export default function POS() {
                         </p>
                         {packQty && packQty > 1 && item.sellingPrice > 0 && (
                           <p className="text-[9px] text-muted-foreground text-right mt-0.5 tabular-nums leading-tight">
-                            {saleUnit === 'loose'
-                              ? `${formatBillAmount(item.sellingPrice)}/tab`
-                              : `${formatBillAmount(stripPriceToTabletPrice(item.sellingPrice, packQty))}/tab`}
+                            {`${formatBillAmount(item.sellingPrice)}/pc`}
                           </p>
                         )}
                       </TableCell>

@@ -697,6 +697,13 @@ export default function Purchases() {
           const prevRecv = l.receivedQty ?? l.quantity;
           if (prevRecv === l.quantity) next.receivedQty = patch.quantity;
         }
+        if (patch.looseQty != null) {
+          const pack = Number(next.unitsPerPack) || 0;
+          let loose = Math.max(0, Number(patch.looseQty) || 0);
+          if (pack > 1) loose = Math.min(loose, pack - 1);
+          else loose = 0;
+          next.looseQty = loose;
+        }
         next.total = lineBillAmount(next);
         // Qty/trade change → recompute from rate; explicit tax patch keeps amount.
         if (patch.tax != null && patch.taxRatePercent === undefined) {
@@ -876,7 +883,7 @@ export default function Purchases() {
     if (badLoose) {
       toast({
         title: 'Loose qty too high',
-        description: `${badLoose.productName}: loose tablets must be less than pack size (${badLoose.unitsPerPack}).`,
+        description: `${badLoose.productName}: loose pieces must be less than pack size (${badLoose.unitsPerPack}).`,
         variant: 'destructive',
       });
       return;
@@ -1908,11 +1915,13 @@ export default function Purchases() {
                     <TableRow className="bg-muted/40 hover:bg-muted/40">
                       <TableHead className="h-8 text-xs w-8">#</TableHead>
                       <TableHead className="h-8 text-xs">Item</TableHead>
-                      <TableHead className="h-8 text-xs text-center w-28">Ordered</TableHead>
-                      <TableHead className="h-8 text-xs text-center w-24">Received</TableHead>
-                      {showLooseCol && (
-                        <LooseTableHead className="w-20" />
-                      )}
+                      <TableHead className="h-8 text-xs text-center w-28" title="Ordered packs (or units if no pack size)">
+                        Ordered
+                      </TableHead>
+                      <TableHead className="h-8 text-xs text-center w-24" title="Received packs (or units if no pack size)">
+                        Received
+                      </TableHead>
+                      {showLooseCol && <LooseTableHead className="w-20" />}
                       <TableHead className="h-8 text-xs text-right w-28">Trade</TableHead>
                       <TableHead className="h-8 text-xs text-right w-32" title="GST % from supplier invoice. Check Inc if TP already includes tax.">
                         Tax%
@@ -1943,7 +1952,11 @@ export default function Purchases() {
                             <div className="font-medium leading-tight">{line.productName}</div>
                             <div className="text-[10px] text-muted-foreground">
                               {line.sku}
-                              {line.unit ? ` · ${line.unit}` : ''} · On hand{' '}
+                              {line.unit ? ` · ${line.unit}` : ''}
+                              {(Number(line.unitsPerPack) || 0) > 1
+                                ? ` · ${line.unitsPerPack}/pack`
+                                : ''}{' '}
+                              · On hand{' '}
                               {formatProductStockLabel({
                                 stock: line.currentStock,
                                 looseQty: line.currentLooseQty,
@@ -1987,35 +2000,35 @@ export default function Purchases() {
                                 if (next != null) updateLine(line.key, { receivedQty: next });
                               }}
                               className="no-spinner h-7 w-16 text-center px-1 mx-auto"
-                              title="Received — +/− to step"
+                              title="Received packs — +/− to step"
                             />
                           </TableCell>
                           {showLooseCol && (
-                          <TableCell className="py-1.5">
-                            {(Number(line.unitsPerPack) || 0) > 1 ? (
-                              <Input
-                                type="text"
-                                inputMode="numeric"
-                                value={line.looseQty ?? 0}
-                                onChange={(e) =>
-                                  updateLine(line.key, {
-                                    looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
-                                  })
-                                }
-                                onKeyDown={(e) => {
-                                  const next = applyQtyAdjustKey(e, line.looseQty ?? 0, {
-                                    min: 0,
-                                    step: 1,
-                                  });
-                                  if (next != null) updateLine(line.key, { looseQty: next });
-                                }}
-                                className="no-spinner h-7 w-14 text-center px-1 mx-auto"
-                                title={looseQtyInputTitle('receive')}
-                              />
-                            ) : (
-                              <span className="block text-center text-muted-foreground">—</span>
-                            )}
-                          </TableCell>
+                            <TableCell className="py-1.5">
+                              {(Number(line.unitsPerPack) || 0) > 1 ? (
+                                <Input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={line.looseQty ?? 0}
+                                  onChange={(e) =>
+                                    updateLine(line.key, {
+                                      looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                    })
+                                  }
+                                  onKeyDown={(e) => {
+                                    const next = applyQtyAdjustKey(e, line.looseQty ?? 0, {
+                                      min: 0,
+                                      step: 1,
+                                    });
+                                    if (next != null) updateLine(line.key, { looseQty: next });
+                                  }}
+                                  className="no-spinner h-7 w-14 text-center px-1 mx-auto"
+                                  title={looseQtyInputTitle('receive')}
+                                />
+                              ) : (
+                                <span className="block text-center text-muted-foreground">—</span>
+                              )}
+                            </TableCell>
                           )}
                           <TableCell className="py-1.5">
                             <Input

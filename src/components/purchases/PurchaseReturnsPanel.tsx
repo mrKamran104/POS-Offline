@@ -516,7 +516,7 @@ export function PurchaseReturnsPanel({
       return;
     }
     if (!hasReturnQty) {
-      toast({ title: 'Enter units or loose (tabs) to return', variant: 'destructive' });
+      toast({ title: 'Enter packs or loose pieces to return', variant: 'destructive' });
       return;
     }
     const badLoose = lines.find((l) => {
@@ -526,7 +526,7 @@ export function PurchaseReturnsPanel({
     if (badLoose) {
       toast({
         title: 'Loose qty too high',
-        description: `${badLoose.productName}: loose (tabs) must be less than pack (${badLoose.unitsPerPack}).`,
+        description: `${badLoose.productName}: loose pieces must be less than pack (${badLoose.unitsPerPack}).`,
         variant: 'destructive',
       });
       return;
@@ -917,40 +917,40 @@ export function PurchaseReturnsPanel({
                               if (next != null) updateLine(line.key, { quantity: next });
                             }}
                             className="no-spinner mx-auto h-7 w-14 px-1 text-center tabular-nums"
-                            title={`Qty — +/− · max ${line.maxQuantity}`}
+                            title={`Packs — +/− · max ${line.maxQuantity}`}
                           />
                           <p className="mt-0.5 text-center text-[10px] text-muted-foreground">
                             max {line.maxQuantity}
                           </p>
                         </TableCell>
                         {showLooseCol && (
-                        <TableCell className="py-1.5">
-                          {(Number(line.unitsPerPack) || 0) > 1 ? (
-                            <Input
-                              type="text"
-                              inputMode="numeric"
-                              value={line.looseQty ?? 0}
-                              disabled={rowLocked}
-                              onChange={(e) =>
-                                updateLine(line.key, {
-                                  looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
-                                })
-                              }
-                              onKeyDown={(e) => {
-                                if (rowLocked) return;
-                                const next = applyQtyAdjustKey(e, line.looseQty ?? 0, {
-                                  min: 0,
-                                  step: 1,
-                                });
-                                if (next != null) updateLine(line.key, { looseQty: next });
-                              }}
-                              className="no-spinner mx-auto h-7 w-14 px-1 text-center tabular-nums"
-                              title={looseQtyInputTitle('return')}
-                            />
-                          ) : (
-                            <span className="block text-center text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
+                          <TableCell className="py-1.5">
+                            {(Number(line.unitsPerPack) || 0) > 1 ? (
+                              <Input
+                                type="text"
+                                inputMode="numeric"
+                                value={line.looseQty ?? 0}
+                                disabled={rowLocked}
+                                onChange={(e) =>
+                                  updateLine(line.key, {
+                                    looseQty: Math.max(0, parseInt(e.target.value, 10) || 0),
+                                  })
+                                }
+                                onKeyDown={(e) => {
+                                  if (rowLocked) return;
+                                  const next = applyQtyAdjustKey(e, line.looseQty ?? 0, {
+                                    min: 0,
+                                    step: 1,
+                                  });
+                                  if (next != null) updateLine(line.key, { looseQty: next });
+                                }}
+                                className="no-spinner mx-auto h-7 w-14 px-1 text-center tabular-nums"
+                                title={looseQtyInputTitle('return')}
+                              />
+                            ) : (
+                              <span className="block text-center text-muted-foreground">—</span>
+                            )}
+                          </TableCell>
                         )}
                         <TableCell className="py-1.5 text-right tabular-nums">
                           {formatAmount(line.tradePrice)}

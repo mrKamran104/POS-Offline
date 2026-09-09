@@ -1,9 +1,9 @@
 /**
  * Sales-velocity PO projection — suggest order qty from recent sales minus stock and open POs.
+ * Internal math uses base pieces; suggestQty is packs when pack size > 1 (purchase unit).
  */
 
-import { resolveUnitsPerPack } from './looseStock.js';
-import { saleLineStockQty } from './reportHelpers.js';
+import { resolveUnitsPerPack, saleQtyToTablets, pickSaleUnit } from './looseStock.js';
 import { parsePoItems, remainingPoQty } from './purchaseOrderHelpers.js';
 import { shopTodayKey, addCalendarDays, shopRangeWhereSql } from './utils/dateKey.js';
 import { queryRaw } from './utils/rawSql.js';
@@ -15,6 +15,14 @@ function parseDocItems(raw) {
   } catch {
     return [];
   }
+}
+
+function saleLineBaseQty(item, product) {
+  const qty = Number(item.quantity) || 0;
+  if (qty <= 0) return 0;
+  const pack = resolveUnitsPerPack(product) || Number(item.unitsPerPack) || 0;
+  if (pack <= 1) return qty;
+  return saleQtyToTablets(qty, pickSaleUnit(item, product), pack);
 }
 
 async function loadProductPackMap(prisma) {
@@ -40,7 +48,7 @@ async function loadSalesByProduct(prisma, fromKey, toKey, timeZone) {
     for (const item of parseDocItems(inv.items)) {
       const pid = item.productId;
       if (!pid) continue;
-      const qty = saleLineStockQty(item, productById.get(pid) || item);
+      const qty = saleLineBaseQty(item, productById.get(pid) || item);
       if (qty <= 0) continue;
       sold.set(pid, (sold.get(pid) || 0) + qty);
     }
@@ -55,7 +63,7 @@ async function loadSalesByProduct(prisma, fromKey, toKey, timeZone) {
     for (const item of parseDocItems(row.items)) {
       const pid = item.productId;
       if (!pid) continue;
-      const qty = saleLineStockQty(item, productById.get(pid) || item);
+      const qty = saleLineBaseQty(item, productById.get(pid) || item);
       if (qty <= 0) continue;
       sold.set(pid, Math.max(0, (sold.get(pid) || 0) - qty));
     }
@@ -65,7 +73,8 @@ async function loadSalesByProduct(prisma, fromKey, toKey, timeZone) {
 }
 
 async function loadOnOrderByProduct(prisma) {
-  const onOrder = new Map();
+  /** Remaining open-PO qty in packs (purchase unit). */
+  const onOrderPacks = new Map();
   const pos = await queryRaw(
     prisma,
     `SELECT items FROM purchase_orders WHERE status IN ('open', 'partial')`
@@ -76,10 +85,10 @@ async function loadOnOrderByProduct(prisma) {
       if (!pid) continue;
       const rem = remainingPoQty(line);
       if (rem <= 0) continue;
-      onOrder.set(pid, (onOrder.get(pid) || 0) + rem);
+      onOrderPacks.set(pid, (onOrderPacks.get(pid) || 0) + rem);
     }
   }
-  return onOrder;
+  return onOrderPacks;
 }
 
 async function loadLastSupplierByProduct(prisma) {
@@ -105,10 +114,8 @@ async function loadLastSupplierByProduct(prisma) {
   return lastSupplierByProduct;
 }
 
-function stripEquivStock(product) {
-  const pack = resolveUnitsPerPack(product) || 0;
-  const tablets = Number(product.stock) || 0;
-  return pack > 1 ? tablets / pack : tablets;
+function onHandBaseQty(product) {
+  return Number(product.stock) || 0;
 }
 
 /**
@@ -124,7 +131,7 @@ export async function buildPurchaseOrderProjection(
   const todayKey = shopTodayKey(timeZone);
   const fromKey = addCalendarDays(todayKey, -(lookback - 1));
 
-  const [products, soldByProduct, onOrderByProduct, lastSupplierByProduct] = await Promise.all([
+  const [products, soldByProduct, onOrderPacksByProduct, lastSupplierByProduct] = await Promise.all([
     queryRaw(prisma, 'SELECT * FROM products ORDER BY LOWER(name)'),
     loadSalesByProduct(prisma, fromKey, todayKey, timeZone),
     loadOnOrderByProduct(prisma),
@@ -133,14 +140,19 @@ export async function buildPurchaseOrderProjection(
 
   const rows = [];
   for (const p of products) {
-    const sold = soldByProduct.get(p.id) || 0;
-    if (onlyWithSales && sold <= 0) continue;
+    const soldPcs = soldByProduct.get(p.id) || 0;
+    if (onlyWithSales && soldPcs <= 0) continue;
 
-    const onHand = stripEquivStock(p);
-    const onOrder = onOrderByProduct.get(p.id) || 0;
-    const avgDaily = sold / lookback;
-    const targetStock = avgDaily * cover;
-    const suggestQty = Math.max(0, Math.ceil(targetStock - onHand - onOrder));
+    const pack = resolveUnitsPerPack(p) || 0;
+    const onHandPcs = onHandBaseQty(p);
+    const onOrderPacks = onOrderPacksByProduct.get(p.id) || 0;
+    const onOrderPcs = pack > 1 ? onOrderPacks * pack : onOrderPacks;
+    const avgDailyPcs = soldPcs / lookback;
+    const targetPcs = avgDailyPcs * cover;
+    const needPcs = Math.max(0, targetPcs - onHandPcs - onOrderPcs);
+    // Suggest in purchase units (packs when pack size set).
+    const suggestQty =
+      pack > 1 ? Math.ceil(needPcs / pack) : Math.ceil(needPcs);
     if (suggestQty <= 0) continue;
 
     const sup = lastSupplierByProduct.get(p.id);
@@ -148,14 +160,14 @@ export async function buildPurchaseOrderProjection(
       productId: p.id,
       productName: p.name,
       sku: p.sku || '',
-      stock: Math.round(onHand * 100) / 100,
-      soldInPeriod: Math.round(sold * 100) / 100,
-      avgDaily: Math.round(avgDaily * 1000) / 1000,
-      onOrder: Math.round(onOrder * 100) / 100,
+      stock: Math.round(onHandPcs * 100) / 100,
+      soldInPeriod: Math.round(soldPcs * 100) / 100,
+      avgDaily: Math.round(avgDailyPcs * 1000) / 1000,
+      onOrder: Math.round(onOrderPacks * 100) / 100,
       coverDays: cover,
       suggestQty,
       tradePrice: Number(p.cost_price) || 0,
-      unitsPerPack: resolveUnitsPerPack(p) > 1 ? resolveUnitsPerPack(p) : undefined,
+      unitsPerPack: pack > 1 ? pack : undefined,
       supplierId: sup?.id || '',
       supplierName: sup?.name || '',
     });

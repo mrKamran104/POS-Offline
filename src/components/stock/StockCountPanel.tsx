@@ -29,7 +29,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { useShopLocale } from '@/hooks/useShopLocale';
-import { formatStockDeltaLabel, formatStripTabStockDisplay, resolvePackQty } from '@/lib/looseStock';
+import { formatStockDeltaLabel, formatStripTabStockDisplay, productBaseQty, resolvePackQty } from '@/lib/looseStock';
 import { getErrorMessage } from '@/lib/errors';
 import type { Product } from '@/types/pos';
 
@@ -56,6 +56,14 @@ type Variance = {
 function isStripCapable(p: Product): boolean {
   const pack = resolvePackQty(p);
   return !!(pack && pack > 1);
+}
+
+/** Map base-unit delta to API strip/loose fields. */
+function baseDeltaToApi(product: Product, baseDelta: number): { stripDelta: number; looseDelta: number } {
+  if (isStripCapable(product)) {
+    return { stripDelta: 0, looseDelta: baseDelta };
+  }
+  return { stripDelta: baseDelta, looseDelta: 0 };
 }
 
 export function StockCountPanel({ onPosted, hideDayBanner = false, active = true }: Props) {
@@ -91,8 +99,8 @@ export function StockCountPanel({ onPosted, hideDayBanner = false, active = true
       setRows(
         all.map((p) => ({
           ...p,
-          physicalStrips: String(p.stock ?? 0),
-          physicalLoose: String(p.looseQty ?? 0),
+          physicalStrips: String(productBaseQty(p)),
+          physicalLoose: '',
           surplusExpiry: '',
         }))
       );
@@ -127,28 +135,23 @@ export function StockCountPanel({ onPosted, hideDayBanner = false, active = true
   // A blank field means "not physically counted / unchanged" — it must NOT be treated as
   // an explicit "0" count (which would silently zero out that item's stock on post).
   const parsePhysical = useCallback((r: CountRow) => {
-    const stripMode = isStripCapable(r);
-    const systemStrips = Number(r.stock) || 0;
-    const systemLoose = Number(r.looseQty) || 0;
-    const stripsRaw = r.physicalStrips.trim();
-    const looseRaw = r.physicalLoose.trim();
-    const stripsProvided = stripsRaw !== '';
-    const looseProvided = stripMode && looseRaw !== '';
-    const physicalStrips = stripsProvided ? Number(stripsRaw) : systemStrips;
-    const physicalLoose = looseProvided ? Number(looseRaw) : systemLoose;
-    const stripsInvalid =
-      stripsProvided &&
-      (!Number.isFinite(physicalStrips) || !Number.isInteger(physicalStrips) || physicalStrips < 0);
-    const looseInvalid =
-      looseProvided &&
-      (!Number.isFinite(physicalLoose) || !Number.isInteger(physicalLoose) || physicalLoose < 0);
+    const systemBase = productBaseQty(r);
+    const raw = r.physicalStrips.trim();
+    const provided = raw !== '';
+    const physicalBase = provided ? Number(raw) : systemBase;
+    const invalid =
+      provided &&
+      (!Number.isFinite(physicalBase) || !Number.isInteger(physicalBase) || physicalBase < 0);
+    const baseDelta = invalid ? 0 : physicalBase - systemBase;
+    const { stripDelta, looseDelta } = baseDeltaToApi(r, baseDelta);
     return {
-      stripMode,
-      systemStrips,
-      systemLoose,
-      physicalStrips,
-      physicalLoose,
-      invalid: stripsInvalid || looseInvalid,
+      stripMode: false,
+      systemBase,
+      physicalBase,
+      stripDelta,
+      looseDelta,
+      baseDelta,
+      invalid,
     };
   }, []);
 
@@ -158,10 +161,12 @@ export function StockCountPanel({ onPosted, hideDayBanner = false, active = true
         .map((r) => {
           const parsed = parsePhysical(r);
           if (parsed.invalid) return null;
-          const stripDelta = parsed.physicalStrips - parsed.systemStrips;
-          const looseDelta = parsed.stripMode ? parsed.physicalLoose - parsed.systemLoose : 0;
-          if (stripDelta === 0 && looseDelta === 0) return null;
-          return { product: r, stripDelta, looseDelta } satisfies Variance;
+          if (parsed.baseDelta === 0) return null;
+          return {
+            product: r,
+            stripDelta: parsed.stripDelta,
+            looseDelta: parsed.looseDelta,
+          } satisfies Variance;
         })
         .filter(Boolean) as Variance[];
     },
@@ -399,30 +404,22 @@ export function StockCountPanel({ onPosted, hideDayBanner = false, active = true
                 />
               ) : (
                 filtered.map((r) => {
-                  const stripMode = isStripCapable(r);
-                  const systemStrips = Number(r.stock) || 0;
-                  const systemLoose = Number(r.looseQty) || 0;
-                  const stripsRaw = r.physicalStrips.trim();
-                  const looseRaw = r.physicalLoose.trim();
-                  const stripsProvided = stripsRaw !== '';
-                  const looseProvided = stripMode && looseRaw !== '';
-                  const physicalStrips = stripsProvided ? Number(stripsRaw) : systemStrips;
-                  const physicalLoose = looseProvided ? Number(looseRaw) : systemLoose;
-                  const stripsValid =
-                    !stripsProvided || (Number.isFinite(physicalStrips) && Number.isInteger(physicalStrips));
-                  const looseValid =
-                    !looseProvided || (Number.isFinite(physicalLoose) && Number.isInteger(physicalLoose));
-                  const valid = stripsValid && looseValid;
-                  const stripDelta = stripsValid ? physicalStrips - systemStrips : 0;
-                  const looseDelta = stripMode && looseValid ? physicalLoose - systemLoose : 0;
-                  const hasVar = stripDelta !== 0 || looseDelta !== 0;
-                  const isSurplus = stripDelta > 0 || looseDelta > 0;
-                  const neg = stripDelta < 0 || looseDelta < 0;
+                  const pack = resolvePackQty(r);
+                  const parsed = parsePhysical(r);
+                  const valid = !parsed.invalid;
+                  const stripDelta = parsed.stripDelta;
+                  const looseDelta = parsed.looseDelta;
+                  const hasVar = parsed.baseDelta !== 0;
+                  const isSurplus = parsed.baseDelta > 0;
+                  const neg = parsed.baseDelta < 0;
                   return (
                     <TableRow key={r.id} className="text-sm">
                       <TableCell className="py-1.5">
                         <p className="font-medium truncate max-w-[200px]">{r.name}</p>
-                        <p className="text-[10px] text-muted-foreground font-mono">{r.sku}</p>
+                        <p className="text-[10px] text-muted-foreground font-mono">
+                          {r.sku}
+                          {pack && pack > 1 ? ` · ${pack}/pack` : ''}
+                        </p>
                       </TableCell>
                       <TableCell className="py-1.5 text-center tabular-nums text-xs">
                         {formatSystemStock(r)}
@@ -430,11 +427,11 @@ export function StockCountPanel({ onPosted, hideDayBanner = false, active = true
                       <TableCell className="py-1.5 min-w-[11.5rem] w-[12.5rem]">
                         <PhysicalQtyInputs
                           size="sm"
-                          stripMode={stripMode}
+                          stripMode={false}
                           pack={r.physicalStrips}
-                          loose={r.physicalLoose}
+                          loose=""
                           onPackChange={(v) => setPhysicalStrips(r.id, v)}
-                          onLooseChange={(v) => setPhysicalLoose(r.id, v)}
+                          onLooseChange={() => {}}
                           unitLabel={r.unit || 'Pcs'}
                           disabled={!can('stockAdjust.create')}
                         />
@@ -464,7 +461,14 @@ export function StockCountPanel({ onPosted, hideDayBanner = false, active = true
                               : 'text-emerald-700'
                         }`}
                       >
-                        {!valid ? '—' : formatStockDeltaLabel(stripDelta, looseDelta, stripMode)}
+                        {!valid
+                          ? '—'
+                          : formatStockDeltaLabel(
+                              stripDelta,
+                              looseDelta,
+                              isStripCapable(r),
+                              pack || 0
+                            )}
                       </TableCell>
                     </TableRow>
                   );

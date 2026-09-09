@@ -21,7 +21,6 @@ import {
   isPackSaleUnit,
   isProductOutOfStock,
   resolvePackQty,
-  usesStripLooseStock,
 } from '@/lib/looseStock';
 import { Product, type ProductBatch } from '@/types/pos';
 import { api } from '@/lib/api';
@@ -124,32 +123,16 @@ const EMPTY_FORM: FormState = {
   taxRatePercent: '',
 };
 
-/** Products page — Pack / Loose stock labels for pack-capable items. */
+/** Products page — on-hand as pieces (Model B). */
 function productStockForProductsPage(
   product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>
 ): string {
-  const pack = resolvePackQty(product);
-  if (usesStripLooseStock(product) && pack) {
-    const strips = Number(product.stock) || 0;
-    const loose = Number(product.looseQty) || 0;
-    const s = Math.max(0, Math.floor(strips));
-    const lo = Math.max(0, Math.round(loose * 100) / 100);
-    if (s > 0 && lo > 0) return `${s} Pack + ${lo} Loose`;
-    if (s > 0) return `${s} Pack`;
-    if (lo > 0) return `${lo} Loose`;
-    return '0';
-  }
   return formatProductStockLabel(product);
 }
 
-function formatProductsPageStock(strips: number, loose: number, pack: number, unit = 'Pack'): string {
-  if (pack <= 1) return `${Math.max(0, Math.floor(strips))} ${unit}`;
-  const s = Math.max(0, Math.floor(strips));
-  const lo = Math.max(0, Math.round(loose * 100) / 100);
-  if (s > 0 && lo > 0) return `${s} Pack + ${lo} Loose`;
-  if (s > 0) return `${s} Pack`;
-  if (lo > 0) return `${lo} Loose`;
-  return '0';
+function formatProductsPageStock(strips: number, loose: number, pack: number, _unit = 'Pcs'): string {
+  if (pack > 1) return String(Math.max(0, Math.floor(strips)) * pack + Math.max(0, Math.round(loose)));
+  return String(Math.max(0, Math.floor(strips)));
 }
 
 /** List cell: pieces-per-pack label (e.g. 10's). */
@@ -1069,7 +1052,7 @@ export default function Products() {
                 tip={
                   batchStockLocked
                     ? 'Locked while batch stock exists.'
-                    : 'Used for Pack / Loose sales. Retail price is for one full pack.'
+                    : 'Pieces inside one pack. Purchase uses packs; sale & stock reports use pieces. Retail/trade price = one full pack.'
                 }
               >
                 <Input
@@ -1189,8 +1172,12 @@ export default function Products() {
               </Field>
             )}
             <SetupField
-              label="Reorder level"
-              hint={`Low-stock alert at or below this level. Shop default: ${defaultReorderLevel} units.`}
+              label={stripMode ? 'Reorder level (packs)' : 'Reorder level'}
+              hint={
+                stripMode
+                  ? `Low-stock alert when on-hand packs ≤ this. Shop default: ${defaultReorderLevel} packs.`
+                  : `Low-stock alert at or below this qty. Shop default: ${defaultReorderLevel} units.`
+              }
               {...reorderCounter}
             >
               <Input

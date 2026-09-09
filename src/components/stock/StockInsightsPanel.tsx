@@ -211,7 +211,7 @@ function PurchaseSuggestionChip({
         {item.name}
       </span>
       <span className="shrink-0 tabular-nums text-muted-foreground" title={`Stock ${stockLabel(item.stock, item.looseQty, item.unitsPerPack)} · reorder ${item.reorderLevel}`}>
-        +{item.suggestQty}
+        +{item.suggestQty} packs
       </span>
       {onAdd && (
         <Button
@@ -428,8 +428,8 @@ export function StockInsightsPanel({
                   {s.hasExpiringBatch ? ' · has expiring batch' : ''}
                 </p>
               </div>
-              <Badge variant="outline" className="shrink-0 text-[10px]">
-                +{s.suggestQty}
+              <Badge variant="outline" className="shrink-0 text-[10px]" title="Suggested packs to buy">
+                +{s.suggestQty} packs
               </Badge>
               {onAddSuggestion && (
                 <Button

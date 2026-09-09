@@ -3,10 +3,25 @@ import { canAccessPage, canPerformAction } from '../permissions.js';
 import { computeStockInsights } from '../stockInsights.js';
 import { buildStockReport } from '../stockReport.js';
 import { buildExpiryLossReport } from '../expiryLossReport.js';
-import { purchaseLineStockQty, saleLineStockQty } from '../reportHelpers.js';
-import { resolveUnitsPerPack, fromBaseQty } from '../looseStock.js';
+import { resolveUnitsPerPack, fromBaseQty, toBaseQty, saleQtyToTablets, pickSaleUnit } from '../looseStock.js';
 import { queryRaw } from '../utils/rawSql.js';
 import { createReportHelpers } from './reportShared.js';
+
+function purchaseLineBaseQty(item) {
+  const received = Number(item.receivedQty ?? item.quantity) || 0;
+  const loose = Math.max(0, Number(item.looseQty) || 0);
+  const pack = Number(item.unitsPerPack) || 0;
+  if (pack > 1) return toBaseQty(received, loose, pack);
+  return received;
+}
+
+function saleLineBaseQty(item, product) {
+  const qty = Number(item.quantity) || 0;
+  if (qty <= 0) return 0;
+  const pack = resolveUnitsPerPack(product) || Number(item.unitsPerPack) || 0;
+  if (pack <= 1) return qty;
+  return saleQtyToTablets(qty, pickSaleUnit(item, product), pack);
+}
 
 export function registerReportStockRoutes(app, {
   attachUser,
@@ -117,7 +132,7 @@ export function registerReportStockRoutes(app, {
 
       const pushAdjQty = (delta, looseDelta) => {
         if (pack > 1) {
-          return (Number(delta) || 0) + (Number(looseDelta) || 0) / pack;
+          return (Number(delta) || 0) * pack + (Number(looseDelta) || 0);
         }
         return Number(delta) || 0;
       };
@@ -136,7 +151,7 @@ export function registerReportStockRoutes(app, {
       for (const p of await loadDocsTouchingProduct('purchases')) {
         for (const item of JSON.parse(p.items || '[]')) {
           if (item.productId !== productId) continue;
-          const qty = purchaseLineStockQty(item);
+          const qty = purchaseLineBaseQty(item);
           if (!qty) continue;
           allMovements.push({
             at: p.created_at,
@@ -152,7 +167,7 @@ export function registerReportStockRoutes(app, {
       for (const r of await loadDocsTouchingProduct('purchase_returns')) {
         for (const item of JSON.parse(r.items || '[]')) {
           if (item.productId !== productId) continue;
-          const qty = purchaseLineStockQty(item);
+          const qty = purchaseLineBaseQty(item);
           if (!qty) continue;
           allMovements.push({
             at: r.created_at,
@@ -168,7 +183,7 @@ export function registerReportStockRoutes(app, {
       for (const inv of await loadDocsTouchingProduct('invoices')) {
         for (const item of JSON.parse(inv.items || '[]')) {
           if (item.productId !== productId) continue;
-          const qty = saleLineStockQty(item, product);
+          const qty = saleLineBaseQty(item, product);
           if (!qty) continue;
           allMovements.push({
             at: inv.created_at,
@@ -184,7 +199,7 @@ export function registerReportStockRoutes(app, {
       for (const r of await loadDocsTouchingProduct('returns')) {
         for (const item of JSON.parse(r.items || '[]')) {
           if (item.productId !== productId) continue;
-          const qty = saleLineStockQty(item, product);
+          const qty = saleLineBaseQty(item, product);
           if (!qty) continue;
           allMovements.push({
             at: r.created_at,
@@ -225,10 +240,7 @@ export function registerReportStockRoutes(app, {
       allMovements.sort((a, b) => String(a.at).localeCompare(String(b.at)));
 
       const onHandPcs = Number(product.stock) || 0;
-      const onHand =
-        pack > 1
-          ? onHandPcs / pack
-          : onHandPcs;
+      const onHand = onHandPcs;
       const split = pack > 1 ? fromBaseQty(onHandPcs, pack) : { strips: onHandPcs, loose: 0 };
 
       let openingBalance = 0;
@@ -283,6 +295,7 @@ export function registerReportStockRoutes(app, {
           sku: product.sku || '',
           stock: split.strips,
           looseQty: split.loose,
+          unitsPerPack: pack > 1 ? pack : 0,
         },
         from,
         to,

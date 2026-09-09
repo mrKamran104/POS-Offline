@@ -235,7 +235,8 @@ export function PurchaseOrderProjectionDialog({ open, onOpenChange, onCreated }:
             Build PO from sales
           </DialogTitle>
           <DialogDescription>
-            Suggest qty from recent sales × cover days, minus stock and open POs. Grouped by last
+            Suggest qty from recent sales × cover days, minus stock and open POs. Stock/Sold are
+            pieces; On PO and Suggest are packs (purchase unit). Grouped by last
             purchase supplier.
           </DialogDescription>
         </DialogHeader>
@@ -377,11 +378,24 @@ export function PurchaseOrderProjectionDialog({ open, onOpenChange, onCreated }:
                         <TableRow className="bg-muted/30 hover:bg-muted/30">
                           <TableHead className="h-8 w-8" />
                           <TableHead className="h-8 text-xs">Item</TableHead>
-                          <TableHead className="h-8 text-right text-xs">Stock</TableHead>
-                          <TableHead className="h-8 text-right text-xs">Sold</TableHead>
-                          <TableHead className="h-8 text-right text-xs">Avg/d</TableHead>
-                          <TableHead className="h-8 text-right text-xs">On PO</TableHead>
-                          <TableHead className="h-8 text-right text-xs w-24">Suggest</TableHead>
+                          <TableHead className="h-8 text-right text-xs" title="Pieces on hand">
+                            Stock (pcs)
+                          </TableHead>
+                          <TableHead className="h-8 text-right text-xs" title="Pieces sold in lookback">
+                            Sold (pcs)
+                          </TableHead>
+                          <TableHead className="h-8 text-right text-xs" title="Avg pieces / day">
+                            Avg/d
+                          </TableHead>
+                          <TableHead className="h-8 text-right text-xs" title="Open PO remaining (packs)">
+                            On PO (packs)
+                          </TableHead>
+                          <TableHead
+                            className="h-8 text-right text-xs w-24"
+                            title="Suggested order qty in packs (purchase unit)"
+                          >
+                            Suggest (packs)
+                          </TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>

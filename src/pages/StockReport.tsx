@@ -145,6 +145,7 @@ type InventoryColKey =
   | 'company'
   | 'supplier'
   | 'stock'
+  | 'packSize'
   | 'unit'
   | 'location'
   | 'batchNo'
@@ -168,8 +169,9 @@ const INVENTORY_COL_DEFS: { key: InventoryColKey; label: string; locked?: boolea
   { key: 'company', label: 'Company' },
   { key: 'supplier', label: 'Supplier' },
   { key: 'stock', label: 'Qty', locked: true },
-  { key: 'reorderLevel', label: 'Min' },
-  { key: 'stockRequired', label: 'Required' },
+  { key: 'packSize', label: 'Pack' },
+  { key: 'reorderLevel', label: 'Min (packs)' },
+  { key: 'stockRequired', label: 'Required (packs)' },
   { key: 'unit', label: 'Unit' },
   { key: 'location', label: 'Loc' },
   { key: 'batchNo', label: 'Batch' },
@@ -189,6 +191,7 @@ const DEFAULT_VISIBLE_COLS: InventoryColKey[] = [
   'name',
   'sku',
   'stock',
+  'packSize',
   'location',
   'costPrice',
   'stockValue',
@@ -199,13 +202,13 @@ const DEFAULT_VISIBLE_COLS: InventoryColKey[] = [
 
 const VISIBLE_BY_FILTER: Record<string, InventoryColKey[]> = {
   all: [...DEFAULT_VISIBLE_COLS],
-  in: ['sn', 'name', 'sku', 'location', 'stock', 'costPrice', 'stockValue', 'sellingPrice'],
-  low: ['sn', 'name', 'location', 'stock', 'reorderLevel', 'stockRequired', 'sellingPrice'],
+  in: ['sn', 'name', 'sku', 'location', 'stock', 'packSize', 'costPrice', 'stockValue', 'sellingPrice'],
+  low: ['sn', 'name', 'location', 'stock', 'packSize', 'reorderLevel', 'stockRequired', 'sellingPrice'],
   out: ['sn', 'name', 'location', 'reorderLevel', 'sellingPrice'],
   dead: ['sn', 'name', 'location', 'lastSale', 'idleDays', 'stock', 'stockValue'],
-  expired: ['sn', 'name', 'batchNo', 'expiry', 'stock', 'stockValue'],
-  expiring: ['sn', 'name', 'batchNo', 'expiry', 'stock', 'stockValue'],
-  missingExpiry: ['sn', 'name', 'location', 'stock'],
+  expired: ['sn', 'name', 'batchNo', 'expiry', 'stock', 'packSize', 'stockValue'],
+  expiring: ['sn', 'name', 'batchNo', 'expiry', 'stock', 'packSize', 'stockValue'],
+  missingExpiry: ['sn', 'name', 'location', 'stock', 'packSize'],
 };
 
 type InventoryGroupBy = 'none' | 'location' | 'company' | 'supplier';
@@ -318,15 +321,12 @@ const DEFAULT_VISIBLE_EXPIRY_COLS: ExpiryLossColKey[] = [
   'value',
 ];
 
-/** Compact pack/loose qty — e.g. `10P+3L`. */
-function formatStockReportQty(strips: number, loose: number, pack: number, unit = 'Pcs'): string {
+/** Compact qty — Model B: always base units (integer). */
+function formatStockReportQty(strips: number, loose: number, pack: number, _unit = 'Pcs'): string {
   const s = Math.max(0, Math.floor(strips));
   const lo = Math.max(0, Math.round(loose * 100) / 100);
-  if (pack <= 1) return `${s} ${unit}`.trim();
-  if (s > 0 && lo > 0) return `${s}P+${lo}L`;
-  if (s > 0) return `${s}P`;
-  if (lo > 0) return `${lo}L`;
-  return '0';
+  if (pack > 1) return String(s * pack + lo);
+  return String(s);
 }
 
 type StockRow = {
@@ -422,16 +422,18 @@ function formatStockQty(r: StockRow): string {
   const strips = Number(r.stock) || 0;
   const loose = Number(r.looseQty) || 0;
   const pack = Number(r.unitsPerPack) || 0;
-  if (pack > 1) {
-    return formatStockReportQty(strips, loose, pack, r.unit || 'Pcs');
-  }
-  if (loose > 0) {
-    if (strips > 0) return `${strips}P+${loose}L`;
-    return `${loose}L`;
-  }
-  return String(strips);
+  return formatStockReportQty(strips, loose, pack, r.unit || 'Pcs');
 }
 
+/** Base units on hand (tablets/pcs). */
+function baseStockQty(r: StockRow): number {
+  const strips = Number(r.stock) || 0;
+  const loose = Number(r.looseQty) || 0;
+  const pack = Number(r.unitsPerPack) || 0;
+  return pack > 1 ? strips * pack + loose : strips;
+}
+
+/** Pack-equivalent for reorder / required calc (Min is stored in packs). */
 function effectiveStockQty(r: StockRow): number {
   const strips = Number(r.stock) || 0;
   const loose = Number(r.looseQty) || 0;
@@ -464,6 +466,7 @@ function inventoryPrintRow(r: StockRow, filter: string): Record<string, string |
     company: (r.company || '').trim() || '—',
     supplier: (r.supplierName || '').trim() || '—',
     stock: formatStockQty(r),
+    packSize: Number(r.unitsPerPack) > 1 ? String(r.unitsPerPack) : '—',
     reorderLevel: r.reorderLevel != null && r.reorderLevel > 0 ? String(r.reorderLevel) : '—',
     stockRequired: String(stockRequiredQty(r)),
     unit: (r.unit || '').trim() || '—',
@@ -491,10 +494,7 @@ function inventoryTotalsRow(
   let retailValue = 0;
   let required = 0;
   for (const r of rows) {
-    qty += Number(r.stock) || 0;
-    if (Number(r.unitsPerPack) > 1 && Number(r.looseQty) > 0) {
-      qty += Number(r.looseQty) / Number(r.unitsPerPack);
-    }
+    qty += baseStockQty(r);
     stockValue += Number(r.stockValue) || 0;
     retailValue += Number(r.retailValue) || 0;
     required += stockRequiredQty(r);
@@ -507,6 +507,7 @@ function inventoryTotalsRow(
     company: '',
     supplier: '',
     stock: String(Math.round(qty * 1000) / 1000),
+    packSize: '',
     reorderLevel: '',
     stockRequired: show.has('stockRequired') ? String(round3(required)) : '',
     unit: '',
@@ -962,10 +963,7 @@ export default function StockReport() {
   const filteredTotals = useMemo(() => {
     return filteredInventory.reduce(
       (acc, r) => {
-        acc.qty += Number(r.stock) || 0;
-        if (Number(r.unitsPerPack) > 1 && Number(r.looseQty) > 0) {
-          acc.qty += Number(r.looseQty) / Number(r.unitsPerPack);
-        }
+        acc.qty += baseStockQty(r);
         acc.stockValue += Number(r.stockValue) || 0;
         acc.retailValue += Number(r.retailValue) || 0;
         return acc;
@@ -1035,8 +1033,9 @@ export default function StockReport() {
       { key: 'company', label: 'Company', hug: true },
       { key: 'supplier', label: 'Supplier', hug: true },
       { key: 'stock', label: 'Qty', align: 'right', hug: true },
-      { key: 'reorderLevel', label: 'Min', align: 'right', hug: true },
-      { key: 'stockRequired', label: 'Required', align: 'right', hug: true, emphasis: 'danger' },
+      { key: 'packSize', label: 'Pack', align: 'right', hug: true },
+      { key: 'reorderLevel', label: 'Min (packs)', align: 'right', hug: true },
+      { key: 'stockRequired', label: 'Required (packs)', align: 'right', hug: true, emphasis: 'danger' },
       { key: 'unit', label: 'Unit', hug: true },
       { key: 'location', label: 'Loc', hug: true },
       { key: 'batchNo', label: 'Batch', hug: true },
@@ -1059,9 +1058,7 @@ export default function StockReport() {
         if (c.key === 'supplier' && !showSupplierFilters) return false;
         return true;
       });
-    const hasLoose = filteredInventory.some(
-      (r) => (Number(r.unitsPerPack) || 0) > 1 || (Number(r.looseQty) || 0) > 0
-    );
+    const hasPackItems = filteredInventory.some((r) => (Number(r.unitsPerPack) || 0) > 1);
     const filters = reportAppliedFiltersLine([
       {
         label: 'Report',
@@ -1151,7 +1148,9 @@ export default function StockReport() {
             totalsRow: inventoryTotalsRow(rows, show, canViewCostPrice),
           }))
         : undefined,
-      footerNote: hasLoose ? 'Qty: packs (P) + loose (L); total row uses tablet equivalent where mixed.' : undefined,
+      footerNote: hasPackItems
+        ? 'Qty is pieces on hand. Pack = pieces per pack (purchase unit).'
+        : undefined,
     };
   }, [
     data,
@@ -1244,10 +1243,10 @@ export default function StockReport() {
       if (c.key === 'batch' && !showBatchExpiry) return false;
       return true;
     });
-    const onHand =
-      Number(ledger.product.looseQty) > 0
-        ? `${ledger.product.stock}P+${ledger.product.looseQty}L`
-        : String(ledger.product.stock);
+    const onHand = formatStockQty({
+      ...ledger.product,
+      unitsPerPack: (ledger.product as { unitsPerPack?: number }).unitsPerPack,
+    } as StockRow);
     const rangeLabel = `${formatStockReportDate(ledgerFrom || null)} → ${formatStockReportDate(ledgerTo || null)}`;
     const qtyInSum = ledger.rows.reduce((s, r) => s + (Number(r.qtyIn) || 0), 0);
     const qtyOutSum = ledger.rows.reduce((s, r) => s + (Number(r.qtyOut) || 0), 0);
@@ -1408,7 +1407,7 @@ export default function StockReport() {
         {
           label: 'On shelf',
           value: canViewCostPrice ? formatMoney(onShelfValue) : String(onShelfQty),
-          hint: canViewCostPrice ? `${onShelfQty} tab-equiv.` : undefined,
+          hint: canViewCostPrice ? `${onShelfQty} pcs` : undefined,
         },
         {
           label: 'Disposed',
@@ -1416,7 +1415,7 @@ export default function StockReport() {
               Math.round(expiryLoss.totals.disposalQty * 100) / 100
             ),
           hint: canViewCostPrice
-            ? `${Math.round(expiryLoss.totals.disposalQty * 100) / 100} tab-equiv.`
+            ? `${Math.round(expiryLoss.totals.disposalQty * 100) / 100} pcs`
             : undefined,
         },
         {
@@ -1425,7 +1424,7 @@ export default function StockReport() {
               Math.round(expiryLoss.totals.returnQty * 100) / 100
             ),
           hint: canViewCostPrice
-            ? `${Math.round(expiryLoss.totals.returnQty * 100) / 100} strip-equiv.`
+            ? `${Math.round(expiryLoss.totals.returnQty * 100) / 100} pcs`
             : undefined,
         },
       ],
@@ -1535,8 +1534,9 @@ export default function StockReport() {
         { key: 'company', label: 'Company' },
         ...(showSupplierFilters ? [{ key: 'supplier', label: 'Supplier' }] : []),
         { key: 'stock', label: 'Qty' },
-        { key: 'reorderLevel', label: 'Min' },
-        { key: 'stockRequired', label: 'Required' },
+        { key: 'packSize', label: 'Pack' },
+        { key: 'reorderLevel', label: 'Min (packs)' },
+        { key: 'stockRequired', label: 'Required (packs)' },
         { key: 'location', label: 'Loc' },
         { key: 'lastSale', label: 'Last sale' },
         { key: 'idleDays', label: 'Idle days' },
@@ -1559,6 +1559,7 @@ export default function StockReport() {
         company: r.company || '',
         supplier: r.supplierName || '',
         stock: formatStockQty(r),
+        packSize: Number(r.unitsPerPack) > 1 ? r.unitsPerPack : '',
         reorderLevel: r.reorderLevel ?? '',
         stockRequired: stockRequiredQty(r),
         location: r.location || '',

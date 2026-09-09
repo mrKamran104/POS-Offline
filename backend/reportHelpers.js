@@ -1,6 +1,6 @@
 /** Shared helpers for computed reports (shop TZ, returns tax, line COGS/qty). */
 
-import { resolveUnitsPerPack, saleQtyToTablets, pickSaleUnit } from './looseStock.js';
+import { resolveUnitsPerPack, saleQtyToTablets, pickSaleUnit, toBaseQty } from './looseStock.js';
 
 export function proportionalReturnTax(invoice, refundItemsTotal) {
   const tax = Math.max(0, Number(invoice?.tax) || 0);
@@ -272,24 +272,23 @@ export function saleReturnGross(_unused, ret, invoiceHint = null) {
   return Math.round((netItems + tax) * 100) / 100;
 }
 
-/** Purchase line stock-in qty in strip (or unit) terms, including loose tabs. */
+/** Purchase line stock-in qty in base pieces (pcs / tablets). */
 export function purchaseLineStockQty(item) {
   const received = Number(item.receivedQty ?? item.quantity) || 0;
   const loose = Math.max(0, Number(item.looseQty) || 0);
   const pack = Number(item.unitsPerPack) || 0;
-  if (pack > 1 && loose > 0) return received + loose / pack;
-  return received;
+  if (pack > 1) return toBaseQty(received, loose, pack);
+  return received + loose;
 }
 
-/** Sale/return movement qty in strip (or unit) terms for stock ledger. */
+/** Sale/return movement qty in base pieces for stock ledger / reports. */
 export function saleLineStockQty(item, product) {
   const qty = Number(item.quantity) || 0;
   if (qty <= 0) return 0;
   const pack = resolveUnitsPerPack(product) || Number(item.unitsPerPack) || 0;
   if (pack <= 1) return qty;
   const saleUnit = pickSaleUnit(item, product);
-  const tablets = saleQtyToTablets(qty, saleUnit, pack);
-  return tablets / pack;
+  return saleQtyToTablets(qty, saleUnit, pack);
 }
 
 /** Line COGS using batch allocations when present (pack-aware). */

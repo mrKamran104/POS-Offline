@@ -6,19 +6,20 @@ import {
   type SaleUnit,
 } from '@/lib/looseStock';
 
-/** POS cart toggle — Pack / Loose for all shop types. */
+/** POS cart toggle label (legacy; Pack/Loose toggle removed from POS UI). */
 export function posSaleUnitToggleLabel(saleUnit: SaleUnit): string {
   return saleUnit === 'loose' ? 'Loose' : 'Pack';
 }
 
-/** POS toast / add-to-cart qty — Pack + Loose. */
+/** POS toast / add-to-cart qty — pieces. */
 export function formatPosSaleQtyLabel(qty: number, saleUnit: SaleUnit, pack: number): string {
   if (saleUnit === 'loose' && pack > 1) {
     const pieces = Math.round(qty * 100) / 100;
-    return `${pieces} Loose`;
+    return String(pieces);
   }
   if (pack > 1 && saleUnit === 'strip') {
-    return `${qty} Pack`;
+    // Legacy strip lines — show piece equivalent.
+    return String(Math.round(qty * pack * 100) / 100);
   }
   return `${qty}`;
 }
@@ -28,12 +29,12 @@ export function isPharmacyPos(shopType: string, _showBatchExpiry?: boolean): boo
   return shopType === 'pharmacy';
 }
 
-/** Stock label for POS lookup / cart — strips + loose tablets when applicable. */
+/** Stock label for POS lookup / cart — on-hand pieces. */
 export function formatPosStockLabel(product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>): string {
   return formatProductStripTabStockLabel(product);
 }
 
-/** True when nothing sellable — strips and loose tablets both zero. */
+/** True when nothing sellable (zero pieces on hand). */
 export function isPosOutOfStock(
   product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>
 ): boolean {

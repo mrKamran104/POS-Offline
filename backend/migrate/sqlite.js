@@ -527,11 +527,11 @@ export async function runSqliteMigrations(prisma, dbPath) {
 
   if (version != null && version > CURRENT_SCHEMA_VERSION) {
     console.log(
-      `Schema version ${version} is from pre-squash history; applying post-squash migrations to v${CURRENT_SCHEMA_VERSION}`
+      `Schema version ${version} is newer than this build (v${CURRENT_SCHEMA_VERSION}) — clamping stamp only (no data re-migration)`
     );
-    // Baseline (v1) already exists on these DBs — stamp to 1 then run 2..CURRENT.
-    await setSchemaVersion(prisma, 1);
-    version = 1;
+    // Never rewind to v1: that re-ran v9 and multiplied pack stock (×pack each time).
+    await setSchemaVersion(prisma, CURRENT_SCHEMA_VERSION);
+    version = CURRENT_SCHEMA_VERSION;
   }
 
   if (version === null) version = 0;

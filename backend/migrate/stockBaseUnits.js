@@ -1,11 +1,29 @@
 /**
  * Convert stored pack+loose on-hand into base Pcs (tablets).
- * Run once via schema v9 — applying it again would multiply already-converted Pcs.
+ * Must be idempotent — schema rewind used to re-run v9 and multiply stock by pack again.
  */
 import { resolveUnitsPerPack, toBaseQty } from '../looseStock.js';
 import { queryRaw, executeRaw } from '../utils/rawSql.js';
 
+async function alreadyConvertedOnce(prisma) {
+  try {
+    const rows = await queryRaw(
+      prisma,
+      `SELECT COUNT(*) AS c FROM schema_version WHERE version = 9`
+    );
+    return Number(rows?.[0]?.c ?? rows?.[0]?.C ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function convertOnHandToBaseUnits(prisma) {
+  // If v9 already ran on this DB (even after a schema rewind), never convert again.
+  if (await alreadyConvertedOnce(prisma)) {
+    console.log('Migration v9: stock already converted previously — skipping reconvert');
+    return;
+  }
+
   const products = await queryRaw(
     prisma,
     `SELECT id, stock, loose_qty, units_per_pack, unit, pack_size FROM products`

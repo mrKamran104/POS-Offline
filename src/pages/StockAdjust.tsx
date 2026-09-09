@@ -51,9 +51,9 @@ import {
   formatProductStripTabStockLabel,
   formatStockDeltaLabel,
   formatStripTabStockDisplay,
+  productBaseQty,
   resolvePackQty,
 } from '@/lib/looseStock';
-import { UnitQtyHelpIcon } from '@/components/UnitQtyColumnHeaders';
 import { PhysicalQtyInputs } from '@/components/stock/PhysicalQtyInputs';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
@@ -89,7 +89,7 @@ function formatDeltaCell(r: StockAdjustment) {
   return formatStockDeltaLabel(
     Number(r.quantityDelta) || 0,
     Number(r.looseQtyDelta) || 0,
-    (Number(r.looseQtyDelta) || 0) !== 0
+    true
   );
 }
 
@@ -155,7 +155,8 @@ export default function StockAdjust() {
   const requestIdRef = useRef(0);
 
   const packQty = selectedProduct ? resolvePackQty(selectedProduct) : null;
-  const stripMode = !!(packQty && packQty > 1);
+  // Model B: count / adjust in base units only (no Pack+Loose split UI).
+  const stripMode = false;
   const canCreate = can('stockAdjust.create');
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
@@ -243,8 +244,8 @@ export default function StockAdjust() {
     setSearchTerm(p.name);
     setMatches([]);
     setBatchId('');
-    setPhysicalQty(String(p.stock ?? 0));
-    setPhysicalLoose(String(p.looseQty ?? 0));
+    setPhysicalQty(String(productBaseQty(p)));
+    setPhysicalLoose('0');
     setNewStockExpiry('');
     setNewStockBatchNo('');
   };
@@ -271,26 +272,22 @@ export default function StockAdjust() {
     };
   }, [selectedProduct, showBatchExpiry]);
 
-  const systemQty = Number(selectedProduct?.stock) || 0;
-  const systemLoose = Number(selectedProduct?.looseQty) || 0;
+  const systemQty = selectedProduct ? productBaseQty(selectedProduct) : 0;
+  const systemLoose = 0;
   const physicalQtyNum = parseFloat(physicalQty);
-  const physicalLooseNum = parseFloat(physicalLoose);
-  const stripDeltaVal =
+  const physicalLooseNum = 0;
+  const baseDeltaVal =
     selectedProduct && !Number.isNaN(physicalQtyNum) ? physicalQtyNum - systemQty : 0;
-  const looseDeltaVal =
-    stripMode && selectedProduct && !Number.isNaN(physicalLooseNum)
-      ? physicalLooseNum - systemLoose
-      : 0;
-  const hasAnyDelta = stripDeltaVal !== 0 || looseDeltaVal !== 0;
+  // API: pack products take tablet delta via looseQtyDelta; plain items via quantityDelta.
+  const stripDeltaVal = packQty && packQty > 1 ? 0 : baseDeltaVal;
+  const looseDeltaVal = packQty && packQty > 1 ? baseDeltaVal : 0;
+  const hasAnyDelta = baseDeltaVal !== 0;
 
   const showBatchPicker =
     showBatchExpiry && !!selectedProduct && hasAnyDelta && productBatches.length > 0;
   const needsBatchPick =
-    showBatchPicker && (stripDeltaVal < 0 || looseDeltaVal < 0);
-  // Adding new stock (surplus/opening, no specific existing batch chosen) creates a fresh
-  // batch server-side — the operator must supply that batch's real expiry rather than
-  // silently inheriting the FEFO head's (possibly unrelated/stale) expiry date.
-  const isPositiveAdd = stripDeltaVal > 0 || looseDeltaVal > 0;
+    showBatchPicker && baseDeltaVal < 0;
+  const isPositiveAdd = baseDeltaVal > 0;
   const needsNewStockExpiry =
     showBatchExpiry && !!selectedProduct && isPositiveAdd && !batchId;
 
@@ -334,9 +331,7 @@ export default function StockAdjust() {
     if (
       Number.isNaN(physicalQtyNum) ||
       physicalQtyNum < 0 ||
-      !isWholeNumber(physicalQtyNum) ||
-      (stripMode &&
-        (Number.isNaN(physicalLooseNum) || physicalLooseNum < 0 || !isWholeNumber(physicalLooseNum)))
+      !isWholeNumber(physicalQtyNum)
     ) {
       toast({ title: 'Physical qty must be a whole number (0 or more)', variant: 'destructive' });
       return;
@@ -373,7 +368,7 @@ export default function StockAdjust() {
       const created = (await api.createStockAdjustment({
         productId: selectedProduct.id,
         quantityDelta: stripDeltaVal || 0,
-        looseQtyDelta: stripMode ? looseDeltaVal || 0 : undefined,
+        looseQtyDelta: packQty && packQty > 1 ? looseDeltaVal || 0 : undefined,
         reason,
         notes: notes.trim() || undefined,
         batchId: showBatchPicker && batchId ? batchId : undefined,
@@ -388,7 +383,7 @@ export default function StockAdjust() {
           {
             productId: selectedProduct.id,
             delta: stripDeltaVal || 0,
-            looseDelta: stripMode ? looseDeltaVal || 0 : undefined,
+            looseDelta: packQty && packQty > 1 ? looseDeltaVal || 0 : undefined,
           },
         ]);
       }
@@ -604,25 +599,24 @@ export default function StockAdjust() {
             <p className="text-[10px] text-muted-foreground">
               On hand{' '}
               <strong className="text-foreground">{formatProductStripTabStockLabel(selectedProduct)}</strong>
-              {stripMode && packQty ? (
+              {packQty && packQty > 1 ? (
                 <span className="ml-1">({packQty} / pack)</span>
               ) : null}
             </p>
           )}
         </div>
-        <div className={cn('flex flex-col gap-1', stripMode && 'md:col-span-2')}>
+        <div className="flex flex-col gap-1">
           <Label className="text-xs font-semibold inline-flex items-center gap-1">
             On shelf
-            {stripMode ? <UnitQtyHelpIcon kind="units" className="h-3 w-3" /> : null}
           </Label>
           <PhysicalQtyInputs
-            stripMode={stripMode}
+            stripMode={false}
             pack={physicalQty}
             loose={physicalLoose}
             onPackChange={setPhysicalQty}
             onLooseChange={setPhysicalLoose}
             packPlaceholder={selectedProduct ? String(systemQty) : '0'}
-            loosePlaceholder={selectedProduct ? String(systemLoose) : '0'}
+            loosePlaceholder="0"
             unitLabel={selectedProduct?.unit || 'Pcs'}
             disabled={!canCreate || !selectedProduct}
           />
@@ -689,22 +683,20 @@ export default function StockAdjust() {
             Change{' '}
             <strong
               className={
-                stripDeltaVal < 0 || looseDeltaVal < 0 ? 'text-destructive' : 'text-emerald-700'
+                baseDeltaVal < 0 ? 'text-destructive' : 'text-emerald-700'
               }
             >
-              {formatStockDeltaLabel(stripDeltaVal, looseDeltaVal, stripMode)}
+              {formatStockDeltaLabel(
+                stripDeltaVal,
+                looseDeltaVal,
+                !!(packQty && packQty > 1),
+                packQty || 0
+              )}
             </strong>
             {' → '}
             new on hand{' '}
             <strong className="text-foreground">
-              {stripMode && packQty
-                ? formatStripTabStockDisplay(
-                    Number.isNaN(physicalQtyNum) ? systemQty : physicalQtyNum,
-                    Number.isNaN(physicalLooseNum) ? systemLoose : physicalLooseNum,
-                    packQty,
-                    selectedProduct.unit || 'Pcs'
-                  )
-                : String(Number.isNaN(physicalQtyNum) ? systemQty : physicalQtyNum)}
+              {String(Number.isNaN(physicalQtyNum) ? systemQty : physicalQtyNum)}
             </strong>
           </p>
         ) : null}
