@@ -427,11 +427,8 @@ export function StockCountPanel({ onPosted, hideDayBanner = false, active = true
                       <TableCell className="py-1.5 min-w-[11.5rem] w-[12.5rem]">
                         <PhysicalQtyInputs
                           size="sm"
-                          stripMode={false}
-                          pack={r.physicalStrips}
-                          loose=""
-                          onPackChange={(v) => setPhysicalStrips(r.id, v)}
-                          onLooseChange={() => {}}
+                          value={r.physicalStrips}
+                          onChange={(v) => setPhysicalStrips(r.id, v)}
                           unitLabel="Pcs"
                           disabled={!can('stockAdjust.create')}
                         />

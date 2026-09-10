@@ -346,48 +346,18 @@ function NavContent({
           ) : (
             <>
               {showProfile ? (
-              <Link
-                to="/profile"
-                onClick={onNavigate}
-                className={cn(
-                  'flex flex-col gap-1.5 px-2 py-1.5 rounded-md transition-colors border border-transparent',
-                  pathname === '/profile'
-                    ? 'bg-primary/15 border-primary/20'
-                    : 'hover:bg-primary/10'
-                )}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-7 h-7 rounded-md bg-primary/15 flex items-center justify-center ring-1 ring-primary/20 shrink-0">
-                    <UserIcon className="w-3.5 h-3.5 text-primary" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold truncate text-sidebar-foreground">
-                      {displayName}
-                    </p>
-                    <Badge
-                      variant={isAdmin ? 'default' : 'secondary'}
-                      className="text-[10px] capitalize h-4 px-1.5"
-                    >
-                      {role || 'cashier'}
-                    </Badge>
-                  </div>
-                </div>
-                {session && (
-                  <div className="text-[10px] leading-snug text-muted-foreground space-y-0.5">
-                    <p className="flex justify-between gap-2">
-                      <span>Login Time</span>
-                      <span className="tabular-nums text-sidebar-foreground/75">{session.loginLabel}</span>
-                    </p>
-                    <p className="flex justify-between gap-2">
-                      <span>Session Time</span>
-                      <span className="tabular-nums text-sidebar-foreground/75">{session.elapsed}</span>
-                    </p>
-                  </div>
-                )}
-              </Link>
-              ) : (
-                <div className="flex flex-col gap-1.5 px-2 py-1.5 rounded-md">
-                  <div className="flex items-center gap-2 min-w-0">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link
+                    to="/profile"
+                    onClick={onNavigate}
+                    className={cn(
+                      'flex items-center gap-2 px-2 py-1.5 rounded-md transition-colors border border-transparent',
+                      pathname === '/profile'
+                        ? 'bg-primary/15 border-primary/20'
+                        : 'hover:bg-primary/10'
+                    )}
+                  >
                     <div className="w-7 h-7 rounded-md bg-primary/15 flex items-center justify-center ring-1 ring-primary/20 shrink-0">
                       <UserIcon className="w-3.5 h-3.5 text-primary" />
                     </div>
@@ -402,6 +372,41 @@ function NavContent({
                         {role || 'cashier'}
                       </Badge>
                     </div>
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent side="top" align="start" className="text-xs space-y-1">
+                  <p className="font-medium">{displayName}</p>
+                  {session ? (
+                    <div className="space-y-0.5 text-muted-foreground">
+                      <p>
+                        Login Time:{' '}
+                        <span className="text-foreground tabular-nums">{session.loginLabel}</span>
+                      </p>
+                      <p>
+                        Session Time:{' '}
+                        <span className="text-foreground tabular-nums">{session.elapsed}</span>
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-muted-foreground">Open profile</p>
+                  )}
+                </TooltipContent>
+              </Tooltip>
+              ) : (
+                <div className="flex items-center gap-2 px-2 py-1.5 rounded-md">
+                  <div className="w-7 h-7 rounded-md bg-primary/15 flex items-center justify-center ring-1 ring-primary/20 shrink-0">
+                    <UserIcon className="w-3.5 h-3.5 text-primary" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-semibold truncate text-sidebar-foreground">
+                      {displayName}
+                    </p>
+                    <Badge
+                      variant={isAdmin ? 'default' : 'secondary'}
+                      className="text-[10px] capitalize h-4 px-1.5"
+                    >
+                      {role || 'cashier'}
+                    </Badge>
                   </div>
                 </div>
               )}

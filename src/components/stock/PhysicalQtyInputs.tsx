@@ -1,33 +1,24 @@
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { LOOSE_COLUMN_LABEL, UNITS_COLUMN_LABEL } from '@/lib/looseStock';
 
 type Props = {
-  pack: string;
-  loose: string;
-  onPackChange: (value: string) => void;
-  onLooseChange: (value: string) => void;
-  stripMode: boolean;
+  value: string;
+  onChange: (value: string) => void;
   disabled?: boolean;
-  packPlaceholder?: string;
-  loosePlaceholder?: string;
-  /** Shown on simple (non pack/loose) qty, e.g. Pcs */
+  placeholder?: string;
+  /** Shown next to qty, e.g. Pcs */
   unitLabel?: string;
   /** `sm` for table cells */
   size?: 'md' | 'sm';
   className?: string;
 };
 
-/** One compact on-shelf control: qty + unit, or Pack + Loose in a single bar. */
+/** Compact on-shelf qty in pieces (Model B). */
 export function PhysicalQtyInputs({
-  pack,
-  loose,
-  onPackChange,
-  onLooseChange,
-  stripMode,
+  value,
+  onChange,
   disabled,
-  packPlaceholder,
-  loosePlaceholder,
+  placeholder,
   unitLabel = 'Pcs',
   size = 'md',
   className,
@@ -38,8 +29,6 @@ export function PhysicalQtyInputs({
     'min-h-0 border-0 bg-transparent shadow-none rounded-none text-center tabular-nums focus-visible:ring-0 px-1',
     '[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none'
   );
-  const suffixCls =
-    'flex shrink-0 items-center border-l px-1.5 text-[10px] font-semibold text-muted-foreground';
 
   return (
     <div
@@ -54,30 +43,16 @@ export function PhysicalQtyInputs({
         type="number"
         step="1"
         min={0}
-        value={pack}
-        onChange={(e) => onPackChange(e.target.value)}
-        placeholder={packPlaceholder ?? '0'}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder ?? '0'}
         className={cn(inputCls, 'min-w-0 flex-1')}
         disabled={disabled}
-        aria-label={stripMode ? UNITS_COLUMN_LABEL : 'On shelf'}
+        aria-label="On shelf"
       />
-      <span className={suffixCls}>{stripMode ? UNITS_COLUMN_LABEL : unitLabel}</span>
-      {stripMode ? (
-        <>
-          <Input
-            type="number"
-            step="1"
-            min={0}
-            value={loose}
-            onChange={(e) => onLooseChange(e.target.value)}
-            placeholder={loosePlaceholder ?? '0'}
-            className={cn(inputCls, 'min-w-0 flex-1 border-l')}
-            disabled={disabled}
-            aria-label={LOOSE_COLUMN_LABEL}
-          />
-          <span className={suffixCls}>{LOOSE_COLUMN_LABEL}</span>
-        </>
-      ) : null}
+      <span className="flex shrink-0 items-center border-l px-1.5 text-[10px] font-semibold text-muted-foreground">
+        {unitLabel}
+      </span>
     </div>
   );
 }

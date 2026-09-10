@@ -85,7 +85,6 @@ type FormState = {
   sellingPrice: string;
   wholesalePrice: string;
   reorderLevel: string;
-  maxStock: string;
   description: string;
   taxRatePercent: string;
 };
@@ -105,7 +104,6 @@ const EMPTY_FORM: FormState = {
   sellingPrice: '',
   wholesalePrice: '',
   reorderLevel: '10',
-  maxStock: '0',
   description: '',
   taxRatePercent: '',
 };
@@ -134,7 +132,6 @@ function productToForm(p: Product, defaultReorder: number): FormState {
     sellingPrice: String(p.sellingPrice ?? ''),
     wholesalePrice: String(p.wholesalePrice ?? ''),
     reorderLevel: String(p.reorderLevel ?? defaultReorder),
-    maxStock: String(p.maxStock ?? 0),
     description: p.description || '',
     taxRatePercent:
       p.taxRatePercent == null || !Number.isFinite(Number(p.taxRatePercent))
@@ -294,7 +291,7 @@ export default function Products() {
       setBatchesLoadFailed(true);
       toast({
         title: 'Could not load batches',
-        description: 'Stock fields stay locked until batches load successfully.',
+        description: 'Pack size and unit stay locked until batches load successfully.',
         variant: 'destructive',
       });
     } finally {
@@ -440,7 +437,6 @@ export default function Products() {
     const retail = parseFloat(form.sellingPrice) || 0;
     const wholesale = parseFloat(form.wholesalePrice) || 0;
     const reorder = parseInt(form.reorderLevel, 10);
-    const maxStock = parseInt(form.maxStock, 10);
     if (
       (canViewCostPrice && (trade < 0 || (!isPharmacy && wholesale < 0))) ||
       retail < 0
@@ -505,7 +501,6 @@ export default function Products() {
         : {}),
       sellingPrice: retail,
       reorderLevel: Number.isNaN(reorder) ? defaultReorderLevel : Math.max(0, reorder),
-      maxStock: Number.isNaN(maxStock) ? 0 : Math.max(0, maxStock),
       category: form.category.trim(),
       location: form.location.trim(),
       description: form.description.trim(),
@@ -990,18 +985,6 @@ export default function Products() {
                 className="h-9"
               />
             </SetupField>
-            {!isPharmacy && (
-              <Field label="Max stock" tip="Optional ceiling for planning. 0 = not used.">
-                <Input
-                  type="number"
-                  min="0"
-                  value={form.maxStock}
-                  onChange={(e) => setField('maxStock', e.target.value)}
-                  placeholder="0 = unused"
-                  className="h-9"
-                />
-              </Field>
-            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 items-end">

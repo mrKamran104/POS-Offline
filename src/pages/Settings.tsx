@@ -199,7 +199,7 @@ export default function SettingsPage() {
     const currentShopType = mergePrintTemplate(invoiceSettings.templateConfig).shopType;
     const batchOn = currentShopType === 'pharmacy' || showBatchExpiry;
     if (lowParsed == null || lowParsed < lowStockMin || lowParsed > lowStockMax) {
-      nextErrors.lowStock = `Use ${lowStockMin}–${lowStockMax} (packs for pack items)`;
+      nextErrors.lowStock = `Use ${lowStockMin}–${lowStockMax} (packs for pack items, pieces for plain)`;
     }
     if (batchOn && (expiryParsed == null || expiryParsed < expiryMin || expiryParsed > expiryMax)) {
       nextErrors.expiry = `Use ${expiryMin}–${expiryMax} days`;
@@ -580,7 +580,7 @@ export default function SettingsPage() {
                       className="h-9 w-full pr-14 text-sm"
                     />
                     <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
-                      packs
+                      units
                     </span>
                   </div>
                 </SetupField>

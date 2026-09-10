@@ -139,7 +139,6 @@ export default function StockAdjust() {
   const [matchesLoading, setMatchesLoading] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [physicalQty, setPhysicalQty] = useState('');
-  const [physicalLoose, setPhysicalLoose] = useState('');
   const [reason, setReason] = useState<string>('adjustment');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -244,7 +243,6 @@ export default function StockAdjust() {
     setMatches([]);
     setBatchId('');
     setPhysicalQty(String(productBaseQty(p)));
-    setPhysicalLoose('0');
     setNewStockExpiry('');
     setNewStockBatchNo('');
   };
@@ -272,9 +270,7 @@ export default function StockAdjust() {
   }, [selectedProduct, showBatchExpiry]);
 
   const systemQty = selectedProduct ? productBaseQty(selectedProduct) : 0;
-  const systemLoose = 0;
   const physicalQtyNum = parseFloat(physicalQty);
-  const physicalLooseNum = 0;
   const baseDeltaVal =
     selectedProduct && !Number.isNaN(physicalQtyNum) ? physicalQtyNum - systemQty : 0;
   // API: pack products take tablet delta via looseQtyDelta; plain items via quantityDelta.
@@ -389,7 +385,6 @@ export default function StockAdjust() {
       toast({ title: 'Stock adjusted' });
       setSelectedProduct(null);
       setPhysicalQty('');
-      setPhysicalLoose('');
       setNotes('');
       setSearchTerm('');
       setReason('adjustment');
@@ -432,7 +427,6 @@ export default function StockAdjust() {
     logSearchDebounced,
     logReason,
     physicalQtyNum,
-    physicalLooseNum,
   ]);
 
   const handleDelete = async () => {
@@ -567,7 +561,6 @@ export default function StockAdjust() {
                 setSearchTerm(e.target.value);
                 setSelectedProduct(null);
                 setPhysicalQty('');
-                setPhysicalLoose('');
               }}
               placeholder="Search name / SKU / barcode…"
               className="h-9 pl-9"
@@ -609,13 +602,9 @@ export default function StockAdjust() {
             On shelf
           </Label>
           <PhysicalQtyInputs
-            stripMode={false}
-            pack={physicalQty}
-            loose={physicalLoose}
-            onPackChange={setPhysicalQty}
-            onLooseChange={setPhysicalLoose}
-            packPlaceholder={selectedProduct ? String(systemQty) : '0'}
-            loosePlaceholder="0"
+            value={physicalQty}
+            onChange={setPhysicalQty}
+            placeholder={selectedProduct ? String(systemQty) : '0'}
             unitLabel="Pcs"
             disabled={!canCreate || !selectedProduct}
           />

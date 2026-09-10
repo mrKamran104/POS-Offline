@@ -57,20 +57,6 @@ export const productsApi = {
     return fetchAPI(`/products/${id}`);
   },
 
-  async getProductSaleLines(
-    id: string,
-    params?: { limit?: number; offset?: number; from?: string; to?: string; tz?: string }
-  ) {
-    const qs = new URLSearchParams();
-    if (params?.limit != null) qs.set('limit', String(params.limit));
-    if (params?.offset != null) qs.set('offset', String(params.offset));
-    if (params?.from) qs.set('from', params.from);
-    if (params?.to) qs.set('to', params.to);
-    if (params?.tz) qs.set('tz', params.tz);
-    const q = qs.toString();
-    return fetchAPI(`/products/${id}/sale-lines${q ? `?${q}` : ''}`);
-  },
-
   async getProductBatches(productId: string) {
     const data = await fetchAPI(`/products/${productId}/batches`);
     return Array.isArray(data) ? data : [];

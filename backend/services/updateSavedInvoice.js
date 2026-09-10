@@ -223,6 +223,20 @@ export function registerInvoiceUpdateRoute(app, deps) {
         return res.status(400).json({ error: 'Select a customer for credit sales' });
       }
 
+      {
+        const oldCredit = invoiceCreditPortion(existing);
+        const sameCustomer = customerId && customerId === existing.customer_id;
+        const creditDelta = sameCustomer
+          ? Math.round((credit - oldCredit) * 100) / 100
+          : Math.round(credit * 100) / 100;
+        if (creditDelta > 0.001 && customerId) {
+          const limitCheck = await customerCredit.assertCreditLimit(customerId, creditDelta);
+          if (!limitCheck.ok) {
+            return res.status(limitCheck.status || 400).json({ error: limitCheck.error });
+          }
+        }
+      }
+
       const tpl = await getTemplateConfig();
       const batchMode = Boolean(tpl.showBatchExpiry);
       const managerOverridePin = req.body.managerOverridePin;

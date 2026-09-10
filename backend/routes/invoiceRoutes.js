@@ -484,6 +484,13 @@ export function registerInvoiceRoutes(app, {
         return res.status(400).json({ error: 'Select a customer for credit sales' });
       }
 
+      if (credit > 0.001 && customerId) {
+        const limitCheck = await customerCredit.assertCreditLimit(customerId, credit);
+        if (!limitCheck.ok) {
+          return res.status(limitCheck.status || 400).json({ error: limitCheck.error });
+        }
+      }
+
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'Bill must have at least one item' });
       }

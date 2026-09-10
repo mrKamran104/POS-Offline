@@ -200,10 +200,36 @@ export function createCustomerCreditService(customersRepository) {
     return Math.round((opening + sales - returns - payments) * 100) / 100;
   }
 
+  /**
+   * Block credit that would push AR past the customer's credit_limit.
+   * @param creditDelta - amount of NEW credit being added (use newCredit − oldCredit on invoice edit).
+   * Limit 0 = unlimited.
+   */
+  async function assertCreditLimit(customerId, creditDelta) {
+    const delta = Math.round((Number(creditDelta) || 0) * 100) / 100;
+    if (!customerId || delta <= 0.001) return { ok: true };
+    const customer = await customersRepository.getById(customerId);
+    if (!customer) return { ok: false, status: 400, error: 'Customer not found' };
+    const limit = Math.max(0, Number(customer.credit_limit) || 0);
+    if (limit <= 0) return { ok: true };
+    const due = await creditBalance(customerId);
+    const projected = Math.round((due + delta) * 100) / 100;
+    if (projected > limit + 0.001) {
+      const name = String(customer.name || 'Customer').trim() || 'Customer';
+      return {
+        ok: false,
+        status: 400,
+        error: `Credit limit exceeded for ${name}: due ${due.toFixed(2)} + this credit ${delta.toFixed(2)} > limit ${limit.toFixed(2)}.`,
+      };
+    }
+    return { ok: true };
+  }
+
   return {
     customerCreditSales: creditSales,
     customerCreditReturns: creditReturns,
     customerCreditBalance: creditBalance,
+    assertCreditLimit,
     customerHasLedgerActivity(customerId) {
       return customersRepository.hasLedgerActivity(customerId);
     },

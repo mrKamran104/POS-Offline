@@ -282,7 +282,7 @@ export function registerPurchaseRoutes(app, {
       );
       if (!hasReceive) {
         return res.status(400).json({
-          error: 'Enter received strips or tablets — empty stock-in is not allowed',
+          error: 'Enter received packs or pieces — empty stock-in is not allowed',
         });
       }
 

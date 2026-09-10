@@ -170,8 +170,8 @@ const INVENTORY_COL_DEFS: { key: InventoryColKey; label: string; locked?: boolea
   { key: 'supplier', label: 'Supplier' },
   { key: 'stock', label: 'Qty', locked: true },
   { key: 'packSize', label: 'Pack' },
-  { key: 'reorderLevel', label: 'Min (packs)' },
-  { key: 'stockRequired', label: 'Required (packs)' },
+  { key: 'reorderLevel', label: 'Min' },
+  { key: 'stockRequired', label: 'Required' },
   { key: 'unit', label: 'Unit' },
   { key: 'location', label: 'Loc' },
   { key: 'batchNo', label: 'Batch' },
@@ -1034,8 +1034,8 @@ export default function StockReport() {
       { key: 'supplier', label: 'Supplier', hug: true },
       { key: 'stock', label: 'Qty', align: 'right', hug: true },
       { key: 'packSize', label: 'Pack', align: 'right', hug: true },
-      { key: 'reorderLevel', label: 'Min (packs)', align: 'right', hug: true },
-      { key: 'stockRequired', label: 'Required (packs)', align: 'right', hug: true, emphasis: 'danger' },
+      { key: 'reorderLevel', label: 'Min', align: 'right', hug: true },
+      { key: 'stockRequired', label: 'Required', align: 'right', hug: true, emphasis: 'danger' },
       { key: 'unit', label: 'Unit', hug: true },
       { key: 'location', label: 'Loc', hug: true },
       { key: 'batchNo', label: 'Batch', hug: true },
@@ -1149,7 +1149,7 @@ export default function StockReport() {
           }))
         : undefined,
       footerNote: hasPackItems
-        ? 'Qty = pieces on hand. Pack = pieces per pack. Min / Required = packs to order (for pack items).'
+        ? 'Qty = pieces on hand. Pack = pieces per pack. Min / Required = reorder units (packs for pack items, pieces for plain items).'
         : undefined,
     };
   }, [
@@ -1535,8 +1535,8 @@ export default function StockReport() {
         ...(showSupplierFilters ? [{ key: 'supplier', label: 'Supplier' }] : []),
         { key: 'stock', label: 'Qty' },
         { key: 'packSize', label: 'Pack' },
-        { key: 'reorderLevel', label: 'Min (packs)' },
-        { key: 'stockRequired', label: 'Required (packs)' },
+        { key: 'reorderLevel', label: 'Min' },
+        { key: 'stockRequired', label: 'Required' },
         { key: 'location', label: 'Loc' },
         { key: 'lastSale', label: 'Last sale' },
         { key: 'idleDays', label: 'Idle days' },

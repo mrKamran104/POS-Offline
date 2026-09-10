@@ -20,6 +20,7 @@ export function registerQuotationRoutes(app, {
   commercialRepository,
   productsRepository,
   stockService,
+  customerCredit,
   writeAudit,
   getTemplateConfig,
   getShopTimezone,
@@ -626,6 +627,13 @@ export function registerQuotationRoutes(app, {
       const customerId = existing.customer_id || null;
       if ((paymentMethod === 'credit' || credit > 0) && !customerId) {
         return res.status(400).json({ error: 'Select a customer for credit sales' });
+      }
+
+      if (credit > 0.001 && customerId && customerCredit?.assertCreditLimit) {
+        const limitCheck = await customerCredit.assertCreditLimit(customerId, credit);
+        if (!limitCheck.ok) {
+          return res.status(limitCheck.status || 400).json({ error: limitCheck.error });
+        }
       }
 
       const batchMode = Boolean(tpl.showBatchExpiry);

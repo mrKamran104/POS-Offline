@@ -181,7 +181,6 @@ export function registerProductRoutes(app, {
         sellingPrice,
         wholesalePrice,
         reorderLevel,
-        maxStock,
         category,
         location,
         description,
@@ -258,7 +257,7 @@ export function registerProductRoutes(app, {
           wholesale_price: wholeVal,
           stock: 0,
           reorder_level: reorderLevel ?? defaultReorderLevel,
-          max_stock: maxStock ?? 0,
+          max_stock: 0,
           category: category || '',
           location: String(location || '').trim(),
           description: description || null,
@@ -354,7 +353,6 @@ export function registerProductRoutes(app, {
           ? pick('wholesalePrice', 'wholesale_price')
           : existing.wholesale_price;
         const reorderLevel = pick('reorderLevel', 'reorder_level');
-        const maxStock = pick('maxStock', 'max_stock');
         const category = pick('category');
         const location =
           req.body.location !== undefined
@@ -408,7 +406,7 @@ export function registerProductRoutes(app, {
           wholesale_price: wholesalePrice ?? 0,
           stock: stockPcs,
           reorder_level: reorderLevel ?? existing.reorder_level ?? defaultReorderLevel,
-          max_stock: maxStock ?? 0,
+          max_stock: existing.max_stock ?? 0,
           category,
           location,
           description,
