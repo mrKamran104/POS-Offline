@@ -89,15 +89,11 @@ export async function addPosDemoItem(page, ctx, searchTerm) {
   await page.keyboard.press('Enter');
   await ctx.sleep(1200);
   ctx._posCartReady = true;
-  await switchCartLineToPack(page, ctx);
 }
 
-export async function switchCartLineToPack(page, ctx) {
-  const badge = page.locator('td .cursor-pointer').filter({ hasText: /^Loose$/i }).first();
-  if ((await badge.count()) === 0) return;
-  await moveCursorToLocator(page, ctx, badge, 12);
-  await badge.click();
-  await ctx.sleep(500);
+/** @deprecated Pack/Loose toggle removed — POS sells pieces only. Kept as no-op for old callers. */
+export async function switchCartLineToPack(_page, _ctx) {
+  return;
 }
 
 export async function clickRowWithText(page, ctx, text) {

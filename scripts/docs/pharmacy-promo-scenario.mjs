@@ -24,14 +24,14 @@ const T_EN = {
   intro:
     'Payilo Pharmacy — offline desktop billing for medical stores. Sign in with email and password, then you are ready to bill with batch and expiry on every receipt.',
   products:
-    'Add medicines in Products — brand, generic name, pieces per pack, batch, and expiry date.',
+    'Add the medicine catalog in Products — brand, generic name, and pieces per pack. Stock comes in later from Purchases.',
   pos: 'Open POS at the counter. Search by brand name or scan a barcode.',
   'pos-sale':
-    'Type a medicine name — for example Panadol — and press Enter. It joins the bill with the correct batch.',
+    'Type a medicine name — for example Panadol — and press Enter. It joins the bill with the correct batch. Quantity is in pieces.',
   'pos-save':
     'With cash selected, press F9 to save. Confirm with the cashier PIN, then the receipt prints batch and expiry lines.',
   sales: 'Use Sales to find past bills and reprint receipts anytime.',
-  purchases: 'Record stock-in from suppliers with batch numbers and expiry on each line.',
+  purchases: 'Record stock-in from suppliers with packs, optional FOC bonus, batch numbers, and expiry on each line.',
   customers: 'Manage patient accounts and credit balances under Customers.',
   suppliers: 'Keep your distributor list and payables under Suppliers.',
   'stock-report':
@@ -48,14 +48,14 @@ const T_UR_ROMAN = {
   intro:
     'Payilo Pharmacy — medical store ke liye offline desktop billing. Email aur password se sign in karein, phir har bill par batch aur expiry ke saath billing shuru.',
   products:
-    'Products screen par medicines add karein — brand, generic, pieces per pack, batch aur expiry ke saath.',
+    'Products screen par medicine catalog add karein — brand, generic, pieces per pack. Stock baad mein Purchases se aati hai.',
   pos: 'Counter par POS kholen. Brand name se search karein ya barcode scan karein.',
   'pos-sale':
-    'Medicine ka naam likhein — jaise Panadol — aur Enter dabayein. Item batch ke saath bill mein add ho jata hai.',
+    'Medicine ka naam likhein — jaise Panadol — aur Enter dabayein. Item batch ke saath bill mein add ho jata hai; qty pieces mein.',
   'pos-save':
     'Cash par F9 se bill save karein, cashier PIN se confirm karein. Receipt par batch aur expiry print hoti hai.',
   sales: 'Sales screen par purani bills dhundhein aur dubara print karein.',
-  purchases: 'Purchases se supplier se aaya maal batch aur expiry ke saath record karein.',
+  purchases: 'Purchases se supplier se aaya maal packs, FOC, batch aur expiry ke saath record karein.',
   customers: 'Customers par udhaar accounts aur patient details manage karein.',
   suppliers: 'Suppliers list mein distributors aur payables track karein.',
   'stock-report':
@@ -74,14 +74,14 @@ const T_UR_SCRIPT = {
   intro:
     'پےیلو فارمیسی — میڈیکل اسٹور کے لیے آف لائن ڈیسک ٹاپ بلنگ۔ ای میل اور پاس ورڈ سے سائن ان کریں، پھر ہر بل پر بیچ اور ایکسپائری کے ساتھ بلنگ شروع کریں۔',
   products:
-    'پروڈکٹس میں دوائیں شامل کریں — برانڈ، جنریک نام، پیک میں پیسز، بیچ اور ایکسپائری۔',
+    'پروڈکٹس میں دوائیں کی فہرست شامل کریں — برانڈ، جنریک نام، پیک میں پیسز۔ اسٹاک بعد میں پرچیزز سے آتی ہے۔',
   pos: 'کاؤنٹر پر POS کھولیں۔ برانڈ نام سے تلاش کریں یا بارکوڈ اسکین کریں۔',
   'pos-sale':
-    'دوا کا نام لکھیں — جیسے Panadol — اور Enter دبائیں۔ آئٹم صحیح بیچ کے ساتھ بل میں شامل ہو جاتا ہے۔',
+    'دوا کا نام لکھیں — جیسے Panadol — اور Enter دبائیں۔ آئٹم صحیح بیچ کے ساتھ بل میں شامل ہو جاتا ہے؛ مقدار پیسز میں۔',
   'pos-save':
     'کیش پر F9 سے بل محفوظ کریں، کیشیر PIN سے تصدیق کریں۔ رسید پر بیچ اور ایکسپائری پرنٹ ہوتی ہے۔',
   sales: 'سیلز اسکرین سے پرانے بل تلاش کریں اور دوبارہ پرنٹ کریں۔',
-  purchases: 'پرچیزز میں سپلائر سے آیا مال بیچ اور ایکسپائری کے ساتھ ریکارڈ کریں۔',
+  purchases: 'پرچیزز میں سپلائر سے آیا مال پیک، FOC، بیچ اور ایکسپائری کے ساتھ ریکارڈ کریں۔',
   customers: 'کسٹمرز میں ادھار اکاؤنٹس اور مریض کی تفصیلات منظم کریں۔',
   suppliers: 'سپلائرز لسٹ میں ڈسٹریبیوٹرز اور واجبات ٹریک کریں۔',
   'stock-report':

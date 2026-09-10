@@ -797,8 +797,17 @@ async function listProducts(edition, token) {
 }
 
 async function ensureProduct(edition, token, product) {
+  const {
+    stock = 0,
+    looseQty = 0,
+    batchNo,
+    expiryDate,
+    ...catalog
+  } = product;
+
+  let created;
   try {
-    return await api(edition.apiPort, token, 'POST', '/api/products', product);
+    created = await api(edition.apiPort, token, 'POST', '/api/products', catalog);
   } catch (err) {
     const msg = String(err.message || '');
     if (!/already exists|duplicate|400/i.test(msg)) throw err;
@@ -806,8 +815,52 @@ async function ensureProduct(edition, token, product) {
     const sku = String(product.sku || '').toUpperCase();
     const existing = rows.find((p) => String(p.sku || '').toUpperCase() === sku);
     if (!existing) throw err;
-    return existing;
+    created = existing;
   }
+
+  const wantPacksOrPcs = Math.max(0, Math.floor(Number(stock) || 0));
+  const wantLoose = Math.max(0, Number(looseQty) || 0);
+  if (wantPacksOrPcs <= 0 && wantLoose <= 0) return created;
+
+  // Top-up opening stock when catalog create left qty at 0 (or re-seed after partial run).
+  const onHandPacks = Number(created.stock) || 0;
+  const onHandLoose = Number(created.looseQty) || 0;
+  const pack = Number(created.unitsPerPack ?? catalog.unitsPerPack) || 0;
+  const wantBase =
+    pack > 1 ? wantPacksOrPcs * pack + wantLoose : wantPacksOrPcs;
+  const haveBase = pack > 1 ? onHandPacks * pack + onHandLoose : onHandPacks;
+  const needBase = wantBase - haveBase;
+  if (needBase <= 0) return created;
+
+  const adjPayload =
+    pack > 1
+      ? {
+          productId: created.id,
+          quantityDelta: 0,
+          looseQtyDelta: needBase,
+          reason: 'opening',
+          notes: 'Demo opening stock',
+          ...(batchNo != null ? { batchNo } : {}),
+          ...(expiryDate != null ? { expiryDate } : {}),
+        }
+      : {
+          productId: created.id,
+          quantityDelta: needBase,
+          reason: 'opening',
+          notes: 'Demo opening stock',
+          ...(batchNo != null ? { batchNo } : {}),
+          ...(expiryDate != null ? { expiryDate } : {}),
+        };
+
+  try {
+    const adj = await api(edition.apiPort, token, 'POST', '/api/stock-adjustments', adjPayload);
+    if (adj?.product) {
+      return { ...created, ...adj.product };
+    }
+  } catch (err) {
+    console.warn(`Opening stock seed warning (${product.sku}): ${err.message}`);
+  }
+  return created;
 }
 
 async function ensureCustomer(edition, token, customer) {
@@ -888,7 +941,7 @@ export async function seedDemoData(edition, token) {
     if (row) createdSuppliers.push(row);
   }
 
-  // Pharmacy: purchase on Augmentin (+5 strips). Retail: purchase on Cooking Oil (+10 pcs).
+  // Pharmacy: purchase on Augmentin (+5 packs worth of stock-in). Retail: purchase on Cooking Oil (+10 pcs).
   const firstSupplier = createdSuppliers[0];
   if (firstSupplier?.id && edition.id === 'pharmacy') {
     const augmentin = createdProducts.find((p) => (p.sku || p.SKU) === 'MED-AUG-625');
@@ -954,6 +1007,7 @@ export async function seedDemoData(edition, token) {
             {
               productId: disprin.id,
               productName: disprin.name,
+              // 1 pack sold (backend converts strip→pieces via unitsPerPack).
               quantity: 1,
               sellingPrice: price,
               costPrice: cost,
@@ -1035,7 +1089,8 @@ export async function seedDemoData(edition, token) {
   console.log(`  Seeded ${createdProducts.length} products for ${edition.productName}`);
 }
 
-/** Final demo stock after purchase (+5 Augmentin) and sample sale (−1 Disprin strip). */
+/** Final demo stock after purchase (+5 Augmentin packs) and sample sale (−1 Disprin pack).
+ *  Product API exposes pack qty for pack items (DB stores pieces). */
 function pharmacyFinalStockExpectations() {
   return pharmacyProducts().map((p) => {
     if (p.sku === 'MED-AUG-625') return { ...p, stock: 29 };
@@ -1061,8 +1116,9 @@ async function validatePharmacySeed(edition, token) {
     const wantDate = String(exp.expiryDate).slice(0, 10);
 
     if (stock !== exp.stock) {
+      const unit = wantPack > 1 ? 'packs' : 'pcs';
       throw new Error(
-        `Seed validation: ${exp.sku} stock ${stock} packs, expected ${exp.stock} (check unitsPerPack / batch)`
+        `Seed validation: ${exp.sku} stock ${stock} ${unit}, expected ${exp.stock} (check unitsPerPack / batch)`
       );
     }
     if (pack !== wantPack) {
@@ -1081,7 +1137,8 @@ async function validatePharmacySeed(edition, token) {
     const bQty = Number(batch.quantity ?? 0);
     const bExp = String(batch.expiryDate ?? batch.expiry_date ?? '').slice(0, 10);
     if (bQty !== exp.stock) {
-      throw new Error(`Seed validation: ${exp.sku} batch qty ${bQty}, expected ${exp.stock} strips`);
+      const unit = wantPack > 1 ? 'packs' : 'pcs';
+      throw new Error(`Seed validation: ${exp.sku} batch qty ${bQty}, expected ${exp.stock} ${unit}`);
     }
     if (bExp !== wantDate) {
       throw new Error(`Seed validation: ${exp.sku} batch expiry ${bExp}, expected ${wantDate}`);
@@ -1126,7 +1183,11 @@ export async function startDemoEnvironment(edition, dataDir) {
 
   killPort(edition.apiPort);
   killPort(edition.uiPort);
-  await sleep(600);
+  await sleep(800);
+  // Ensure nothing else is still bound (avoids seeding against a stale backend).
+  killPort(edition.apiPort);
+  killPort(edition.uiPort);
+  await sleep(400);
 
   console.log(`Starting demo environment: ${edition.productName}`);
 
@@ -1145,6 +1206,17 @@ export async function startDemoEnvironment(edition, dataDir) {
   );
 
   await waitForHealth(edition.apiPort);
+  // Confirm this process owns the intended data dir (not a leftover server on the port).
+  try {
+    const info = await api(edition.apiPort, null, 'GET', '/api/app/info');
+    const dataPath = String(info?.dataDir || info?.sqlitePath || info?.dbPath || '');
+    if (dataPath && !dataPath.includes(path.basename(dataDir)) && !dataPath.startsWith(dataDir)) {
+      console.warn(`  Note: backend data path is ${dataPath}`);
+    }
+  } catch {
+    /* /api/app/info may be gated — ignore */
+  }
+
   const session = await setupEdition(edition);
   await seedDemoData(edition, session.token);
 

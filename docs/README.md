@@ -39,6 +39,8 @@ Legacy root folders `client/`, `server/`, `prisma/` were removed; do not recreat
 
 ## Customer docs
 
+Guides assume: **Products = catalog**, **stock via Purchases** (or Stock Adjust → Opening), **POS qty in pieces** (pharmacy: pieces-per-pack on master; batch/expiry on stock-in).
+
 | Asset | Path |
 |-------|------|
 | Retail Word guide | `docs/customer/payilo-retail/Payilo-Retail-Guide.docx` |

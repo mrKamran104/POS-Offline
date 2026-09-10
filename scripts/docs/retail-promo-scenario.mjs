@@ -18,14 +18,14 @@ const POS_DEMO_SEARCH = 'Rice';
 const T_EN = {
   intro:
     'Payilo Retail — offline desktop billing for shops. Sign in with email and password, then the counter is ready for fast sales, stock, and reports.',
-  products: 'Add items in Products — name, barcode, price, and opening stock.',
+  products: 'Add the item catalog in Products — name, barcode, and price. Bring stock in with Purchases.',
   pos: 'Open POS at the counter. Search by name or scan a barcode.',
   'pos-sale':
     'Search for an item — for example Basmati Rice — and press Enter. It is added to the bill.',
   'pos-save':
     'Select cash payment and press F9 to save. Confirm with the cashier PIN, then your receipt can print immediately.',
   sales: 'Use Sales to find past bills and reprint receipts anytime.',
-  purchases: 'Record stock-in from suppliers — inventory updates automatically.',
+  purchases: 'Record stock-in from suppliers — inventory updates automatically. Mark FOC for free bonus lines.',
   customers: 'Manage customer accounts and credit balances under Customers.',
   suppliers: 'Track distributors and payables under Suppliers.',
   'stock-report': 'Stock Report shows quantities and low-stock items.',
@@ -40,14 +40,14 @@ const T_EN = {
 const T_UR_ROMAN = {
   intro:
     'Payilo Retail — har shop ke liye offline desktop billing. Email aur password se sign in karein, phir tez counter, stock aur reports ek hi system mein.',
-  products: 'Products mein items add karein — naam, barcode, rate aur stock ke saath.',
+  products: 'Products mein item catalog add karein — naam, barcode, rate. Stock Purchases se laayein.',
   pos: 'Counter par POS kholen. Naam se search karein ya barcode scan karein.',
   'pos-sale':
     'Item search karein — jaise Basmati Rice — aur Enter dabayein. Item bill mein add ho jata hai.',
   'pos-save':
     'Cash par F9 se bill save karein, cashier PIN se confirm karein. Receipt turant print ho sakti hai.',
   sales: 'Sales screen par purani bills dhundhein aur dubara print karein.',
-  purchases: 'Purchases se supplier se aaya maal record karein — stock automatic barhta hai.',
+  purchases: 'Purchases se supplier se aaya maal record karein — stock automatic barhta hai. FOC se free bonus line mark karein.',
   customers: 'Customers par udhaar accounts aur balance manage karein.',
   suppliers: 'Suppliers list mein distributors aur payables track karein.',
   'stock-report': 'Stock Report par quantity aur low-stock items dekhein.',
@@ -63,14 +63,14 @@ const T_UR_ROMAN = {
 const T_UR_SCRIPT = {
   intro:
     'پےیلو ریٹیل — ہر دکان کے لیے آف لائن ڈیسک ٹاپ بلنگ۔ ای میل اور پاس ورڈ سے سائن ان کریں، پھر تیز کاؤنٹر، اسٹاک اور رپورٹس ایک ہی سسٹم میں۔',
-  products: 'پروڈکٹس میں آئٹمز شامل کریں — نام، بارکوڈ، rate اور اسٹاک کے ساتھ۔',
+  products: 'پروڈکٹس میں آئٹم کیٹلاگ شامل کریں — نام، بارکوڈ، rate۔ اسٹاک پرچیزز سے لائیں۔',
   pos: 'کاؤنٹر پر POS کھولیں۔ نام سے تلاش کریں یا بارکوڈ اسکین کریں۔',
   'pos-sale':
     'آئٹم تلاش کریں — جیسے Basmati Rice — اور Enter دبائیں۔ آئٹم بل میں شامل ہو جاتا ہے۔',
   'pos-save':
     'کیش پر F9 سے بل محفوظ کریں، کیشیر PIN سے تصدیق کریں۔ رسید فوراً پرنٹ ہو سکتی ہے۔',
   sales: 'سیلز اسکرین سے پرانے بل تلاش کریں اور دوبارہ پرنٹ کریں۔',
-  purchases: 'پرچیزز میں سپلائر سے آیا مال ریکارڈ کریں — اسٹاک خود بخود بڑھتا ہے۔',
+  purchases: 'پرچیزز میں سپلائر سے آیا مال ریکارڈ کریں — اسٹاک خود بخود بڑھتا ہے۔ FOC سے مفت بونس لائن۔',
   customers: 'کسٹمرز میں ادھار اکاؤنٹس اور بیلنس منظم کریں۔',
   suppliers: 'سپلائرز لسٹ میں ڈسٹریبیوٹرز اور واجبات ٹریک کریں۔',
   'stock-report': 'اسٹاک رپورٹ میں مقدار اور کم اسٹاک والے آئٹمز دیکھیں۔',

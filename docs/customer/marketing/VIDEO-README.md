@@ -146,9 +146,9 @@ Script index: [scripts/README.md](../../../scripts/README.md)
 
 Uses an **isolated temp database** (not your real shop).
 
-**Pharmacy:** ~20 medicines (batch + expiry). Panadol kept for POS demo, Augmentin +5 from purchase, Disprin −1 sample sale. Mix includes low stock and one near-expiry item.
+**Pharmacy:** ~20 medicines (pieces-per-pack + batch & expiry via purchase seed). Panadol kept for POS demo, Augmentin +5 from purchase, Disprin −1 sample sale. Mix includes low stock and one near-expiry item. POS qty is in **pieces**.
 
-**Retail:** ~20 shop items. Basmati Rice kept for POS demo, Cooking Oil +10 from purchase, Milk −1 sample sale. Mix includes grocery, dairy, household, and one low-stock item.
+**Retail:** ~20 shop items. Basmati Rice kept for POS demo, Cooking Oil +10 from purchase, Milk −1 sample sale. Catalog in Products; stock from Purchases.
 
 Seed is validated against the API before recording starts.
 

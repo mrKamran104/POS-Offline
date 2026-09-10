@@ -154,15 +154,15 @@ Stop the server before copying `pos.db`. Do not delete `.wal` / `.shm` while the
 Grouped by product feature (see [route modules](#route-modules--api) above for file names):
 
 - **Auth & users** — login, setup, sessions, cashier permissions
-- **Products** — master, batches, barcodes, CSV import, low-stock alerts
-- **POS** — invoices (`/api/invoices`), held bills (`/api/held-bills`)
+- **Products** — item catalog, batches (via purchase/adjust), barcodes, CSV import (catalog only), low-stock alerts
+- **POS** — invoices (`/api/invoices`), held bills (`/api/held-bills`); stock deducted in **pieces**
 - **Returns** — sale returns (`returnRoutes.js`); purchase returns (`purchaseReturnRoutes.js`)
-- **Purchases & suppliers** — purchase register, supplier master, supplier payments / payables
-- **Stock** — adjustments, bulk adjust, expired disposal, stock reports
-- **Customers & credit** — ledger, payments, aging report
+- **Purchases & suppliers** — purchase register (FOC lines, supplier invoice #), supplier master, supplier payments / payables
+- **Stock** — adjustments (Opening / damage / …), bulk count, expired disposal, stock reports
+- **Customers & credit** — ledger, payments, aging report, **credit limit** on sale create/update
 - **Expenses & quotations** — expense register, quote → convert to sale
 - **Day close** — end-of-day summary, close/reopen business date
-- **Reports** — analytics, stock, purchase, P&L, item profit, audit log (field-level meta)
+- **Reports** — analytics (incl. item sale history), stock, purchase, P&L, item profit, audit log (field-level meta)
 - **Settings** — shop profile, receipt templates, logo, manager PIN, tax/day-close flags
 - **Desktop license** — `/api/*` blocked until valid gate file (HTTP 402 when locked)
 

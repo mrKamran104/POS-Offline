@@ -45,7 +45,7 @@ npm run dev
 | Frontend | http://localhost:8080 |
 | Backend API | http://localhost:3001 |
 
-**First run:** open the frontend → **Setup Shop** (admin account; then shop name *, phone, shop email, address — edition locked by `SHOP_TYPE`) → sign in → add logo under **Templates** → add products under **Products**.
+**First run:** open the frontend → **Setup Shop** (admin account; then shop name *, phone, shop email, address — edition locked by `SHOP_TYPE`) → sign in → add logo under **Templates** → add item catalog under **Products** → bring stock in via **Purchases** (or Stock Adjust → Opening).
 
 **Desktop dev:** see [DESKTOP.md](./DESKTOP.md) (`npm run electron:dev`).
 
@@ -53,14 +53,14 @@ npm run dev
 
 ## Features (product)
 
-- **POS** — barcode search, retail/wholesale, held bills (F6), customer on bill (F7), **Save Bill (F9)**, reprint (F10), duplicate last bill (Ctrl+D)
-- **Pharmacy** — Pack / Loose stock, batch & expiry, FEFO batch pick, manager PIN override on expired stock
-- **Products** — master, CSV import, price list, barcode labels
-- **Purchases & suppliers** — purchase orders, purchase register, purchase returns, supplier payments
-- **Stock** — adjustments, physical count, expired disposal, low-stock alerts
-- **Customers & credit** — credit sales, ledger, aging
-- **Sales & returns** — invoice history, sale returns
-- **Reports** — sales, stock, purchase, item profit, P&L, **audit log** (timestamps to the second; detail panel shows field changes, sale/purchase snapshots, day-close totals)
+- **POS** — barcode search, retail/wholesale, held bills (F6), customer on bill (F7), **Save Bill (F9)**, reprint (F10), duplicate last bill (Ctrl+D); pharmacy sells in **pieces** (pack size is for Purchase / labels)
+- **Pharmacy** — pieces-per-pack on master, batch & expiry on Purchase / Stock Adjust, FEFO batch pick, manager PIN override on expired stock
+- **Products** — item catalog only (CSV import), price list, barcode labels — **no stock entry on master**
+- **Purchases & suppliers** — purchase orders, stock-in (packs + loose → pieces), **FOC** bonus lines, purchase returns, supplier invoice #, supplier payments
+- **Stock** — adjustments (incl. Opening), physical count, expired disposal, low-stock alerts
+- **Customers & credit** — credit sales, **credit limit**, ledger, aging
+- **Sales & returns** — invoice history, sale returns, saved bill modify
+- **Reports** — sales (incl. **Item History**), stock, purchase, item profit, P&L, **audit log** (timestamps to the second; detail panel shows field changes, sale/purchase snapshots, day-close totals)
 - **Day close** — end-of-day cash reconciliation (close/reopen recorded in audit)
 - **Expenses**, **quotations**, **users & permissions** (1 admin + up to 4 cashiers)
 - **Printing** — thermal receipts (58/80 mm) and A4 invoices via **Invoice Setup**; table reports print from each report screen
