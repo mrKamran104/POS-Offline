@@ -432,7 +432,7 @@ export function StockCountPanel({ onPosted, hideDayBanner = false, active = true
                           loose=""
                           onPackChange={(v) => setPhysicalStrips(r.id, v)}
                           onLooseChange={() => {}}
-                          unitLabel={r.unit || 'Pcs'}
+                          unitLabel="Pcs"
                           disabled={!can('stockAdjust.create')}
                         />
                       </TableCell>

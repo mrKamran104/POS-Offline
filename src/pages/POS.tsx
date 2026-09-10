@@ -13,6 +13,7 @@ import { mergePrintTemplate } from '@/lib/print/types';
 import { HeldBillsDialog } from '@/components/pos/HeldBillsDialog';
 import { PosCustomerDialog } from '@/components/pos/PosCustomerDialog';
 import { VirtualProductLookup } from '@/components/pos/VirtualProductLookup';
+import { QuickNewProductDialog } from '@/components/pos/QuickNewProductDialog';
 import { InventoryAlertMenu } from '@/components/pos/InventoryAlertMenu';
 import { BatchPickDialog } from '@/components/pos/BatchPickDialog';
 import { ManagerOverrideDialog } from '@/components/pos/ManagerOverrideDialog';
@@ -272,6 +273,7 @@ export default function POS() {
   const canWholesale = can('pos.wholesale') || isAdmin;
   const canCreateCustomer = can('customers.create');
   const canEditCustomer = can('customers.edit');
+  const canCreateProduct = can('products.create');
   const canCreateQuotation = can('quotations.create');
   const canEditQuotation = can('quotations.edit');
   const canConvertQuotation = can('quotations.convert');
@@ -302,6 +304,7 @@ export default function POS() {
     return { discountPercent: undefined, discount: n };
   }, [canApplyDiscount, discountDefault, discountMode]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [quickNewOpen, setQuickNewOpen] = useState(false);
   /** Keyboard cursor in medicine lookup (−1 = none). */
   const [lookupCursor, setLookupCursor] = useState(-1);
   const [selectedCategory, setSelectedCategory] = useState('all');
@@ -1343,6 +1346,21 @@ export default function POS() {
         variant: 'destructive',
       });
       return;
+    }
+    if (paymentMethod === 'credit' && selectedCustomerObj) {
+      const limit = Number(selectedCustomerObj.creditLimit) || 0;
+      if (limit > 0) {
+        const due = Number(selectedCustomerObj.due) || 0;
+        const projected = Math.round((due + total) * 100) / 100;
+        if (projected > limit + 0.001) {
+          toast({
+            title: 'Credit limit exceeded',
+            description: `${selectedCustomerObj.name}: due ${formatMoney(due)} + bill ${formatMoney(total)} > limit ${formatMoney(limit)}.`,
+            variant: 'destructive',
+          });
+          return;
+        }
+      }
     }
     if (paymentMethod === 'cash' && receivedValue + 0.001 < total) {
       toast({
@@ -2451,9 +2469,21 @@ export default function POS() {
                 }
               }}
               placeholder={pharmacySearchPlaceholder(pharmacyUx)}
-              className="h-10 pl-9 font-medium"
+              className="h-10 pl-9 font-medium pr-20"
               autoComplete="off"
             />
+            {canCreateProduct && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="absolute right-1 top-1/2 z-[1] h-8 -translate-y-1/2 px-2 text-xs"
+                onClick={() => setQuickNewOpen(true)}
+                title="New item (catalog only)"
+              >
+                New
+              </Button>
+            )}
           </div>
         </div>
         <div className="min-w-0 space-y-1">
@@ -3411,6 +3441,16 @@ export default function POS() {
             });
           }
           commitAddToCart(product, qty, { batch, batchFefoBypass });
+        }}
+      />
+
+      <QuickNewProductDialog
+        open={quickNewOpen}
+        onOpenChange={setQuickNewOpen}
+        isPharmacy={pharmacyUx}
+        onCreated={(product) => {
+          mergeProducts([product]);
+          void addToCart(product.id, 1, product);
         }}
       />
 

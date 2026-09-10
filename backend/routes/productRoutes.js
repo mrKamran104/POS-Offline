@@ -3,20 +3,19 @@
  */
 import { v4 as uuidv4 } from 'uuid';
 import { createProductsRepository } from '../repositories/productsRepository.js';
-import { nextPrefixed } from '../repositories/nextPrefixed.js';
 import {
   canReadProducts,
   canPerformAction,
   stripProduct,
   stripBatch,
 } from '../permissions.js';
-import { resolveUnitsPerPack, toBaseQty, fromBaseQty } from '../looseStock.js';
-import { isMissingExpiry } from '../expiry.js';
+import { resolveUnitsPerPack, fromBaseQty } from '../looseStock.js';
 import { getDefaultReorderLevel } from '../stockAlerts.js';
 import { importProductsCsv } from '../services/productImport.js';
 import { productAuditMeta } from '../auditMeta.js';
 import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditDiff.js';
 import { mapProduct } from '../mappers/productMapper.js';
+import { shopRangeUtcSql } from '../utils/dateKey.js';
 
 function parseProductTaxRate(raw) {
   if (raw === undefined) return undefined;
@@ -108,9 +107,21 @@ export function registerProductRoutes(app, {
       const offsetRaw = parseInt(String(req.query.offset || ''), 10);
       const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 100;
       const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+      const from = String(req.query.from || '').trim().slice(0, 10);
+      const to = String(req.query.to || '').trim().slice(0, 10);
+      const tz = String(req.query.tz || req.query.timeZone || '').trim() || undefined;
+      let startSql = null;
+      let endSql = null;
+      if (from || to) {
+        const bounds = shopRangeUtcSql(from || null, to || null, tz);
+        startSql = bounds.startSql;
+        endSql = bounds.endSql;
+      }
       const { rows, total } = await salesRepository.listProductSaleLines(req.params.id, {
         limit,
         offset,
+        startSql,
+        endSql,
       });
       res.json({
         productId: product.id,
@@ -129,6 +140,8 @@ export function registerProductRoutes(app, {
         total,
         limit,
         offset,
+        from: from || undefined,
+        to: to || undefined,
       });
     } catch (error) {
       res.status(500).json({ error: error.message });
@@ -151,7 +164,7 @@ export function registerProductRoutes(app, {
     }
   });
 
-  // Create product
+  // Create product (catalog only — stock via Purchases / Stock Adjust)
   app.post('/api/products', attachUser, requireAction('products.create'), async (req, res) => {
     try {
       const {
@@ -164,18 +177,14 @@ export function registerProductRoutes(app, {
         genericName,
         packSize,
         unitsPerPack,
-        looseQty,
         costPrice,
         sellingPrice,
         wholesalePrice,
-        stock,
         reorderLevel,
         maxStock,
         category,
         location,
         description,
-        batchNo,
-        expiryDate,
         taxRatePercent,
       } = req.body;
 
@@ -185,9 +194,7 @@ export function registerProductRoutes(app, {
         return res.status(400).json({ error: 'Item name and item code are required' });
       }
 
-      const looseQtyVal = Math.max(0, Number(looseQty) || 0);
       const unitsPerPackVal = Math.floor(Number(unitsPerPack) || 0);
-      const stockVal = Math.max(0, Math.floor(Number(stock) || 0));
       const canSetCost =
         req.user.role === 'admin' || canPerformAction(req.perms, 'view.costPrice');
       const costVal = canSetCost ? Number(costPrice) || 0 : 0;
@@ -202,26 +209,7 @@ export function registerProductRoutes(app, {
       const stripLike = unitLower === 'strip' || unitLower === 'tablet' || unitLower === 'loose';
       if (stripLike && unitsPerPackVal < 2) {
         return res.status(400).json({
-          error: 'Tablets per strip is required for Strip / Tablet items (e.g. 10).',
-        });
-      }
-
-      if (unitsPerPackVal > 1 && looseQtyVal >= unitsPerPackVal) {
-        return res.status(400).json({
-          error: `Loose tablets must be less than ${unitsPerPackVal} (tablets per strip).`,
-        });
-      }
-
-      const batchMode = await stockService.isBatchInventoryEnabled();
-      const batchNoVal = String(batchNo || '').trim();
-      if (batchMode && (stockVal > 0 || looseQtyVal > 0) && !expiryDate) {
-        return res.status(400).json({
-          error: 'Expiry date is required when batch tracking is on and opening stock is entered.',
-        });
-      }
-      if (batchMode && (stockVal > 0 || looseQtyVal > 0) && !batchNoVal) {
-        return res.status(400).json({
-          error: 'Batch number is required when batch tracking is on and opening stock is entered.',
+          error: 'Pieces per pack is required for Pack / Strip / Tablet items (e.g. 10).',
         });
       }
 
@@ -268,45 +256,16 @@ export function registerProductRoutes(app, {
           cost_price: costVal,
           selling_price: sellVal,
           wholesale_price: wholeVal,
-          stock: unitsPerPackVal > 1 ? toBaseQty(stockVal, looseQtyVal, unitsPerPackVal) : stockVal,
+          stock: 0,
           reorder_level: reorderLevel ?? defaultReorderLevel,
           max_stock: maxStock ?? 0,
           category: category || '',
           location: String(location || '').trim(),
           description: description || null,
-          batch_no: batchNoVal,
-          expiry_date: expiryDate || null,
+          batch_no: '',
+          expiry_date: null,
           tax_rate_percent: parseProductTaxRate(taxRatePercent) ?? null,
         });
-
-        if (batchMode && (stockVal > 0 || looseQtyVal > 0)) {
-          await ops.addBatchStock({
-            productId: id,
-            batchNo: batchNoVal,
-            expiryDate: expiryDate || null,
-            quantity: stockVal,
-            looseQty: looseQtyVal,
-            costPrice: costVal,
-          });
-        }
-
-        // Ledger opening movement so stock-ledger opening ≠ blank for master stock-in.
-        if (stockVal > 0 || looseQtyVal > 0) {
-          const adjId = uuidv4();
-          const adjNo = await nextPrefixed(tx, 'stock_adjustments', 'adjustment_number', 'ADJ');
-          await tx.stock_adjustments.create({
-            data: {
-              id: adjId,
-              adjustment_number: adjNo,
-              product_id: id,
-              product_name: nameVal,
-              quantity_delta: stockVal,
-              loose_qty_delta: unitsPerPackVal > 1 ? looseQtyVal : 0,
-              reason: 'opening',
-              notes: 'Opening stock from Item Master',
-            },
-          });
-        }
 
         const row = await tx.products.findUnique({ where: { id } });
         const pack = resolveUnitsPerPack(row);
@@ -377,8 +336,8 @@ export function registerProductRoutes(app, {
           ) {
             throw new Error(
               hasBatches
-                ? 'Cannot change tablets per strip while batch stock exists. Use Stock Adjust.'
-                : 'Cannot change tablets per strip while stock is on hand. Adjust stock to zero first.'
+                ? 'Cannot change pieces per pack while batch stock exists. Use Stock Adjust.'
+                : 'Cannot change pieces per pack while stock is on hand. Adjust stock to zero first.'
             );
           }
           if (req.body.unit !== undefined && String(req.body.unit) !== String(existing.unit)) {
@@ -406,34 +365,10 @@ export function registerProductRoutes(app, {
         const tax_rate_percent =
           req.body.taxRatePercent !== undefined ? taxRateParsed : existing.tax_rate_percent;
 
-        /** When batches exist, stock/batch qty is managed via Purchases & Stock Adjust — not item master. */
-        const prevPack = Number(existing.units_per_pack) || 0;
-        const prevSplit =
-          prevPack > 1
-            ? fromBaseQty(Number(existing.stock) || 0, prevPack)
-            : { strips: Number(existing.stock) || 0, loose: 0 };
-        const nextStock = hasBatches
-          ? prevSplit.strips
-          : req.body.stock !== undefined
-            ? Number(req.body.stock) || 0
-            : prevSplit.strips;
-        const nextLoose = hasBatches
-          ? prevSplit.loose
-          : req.body.looseQty !== undefined
-            ? Math.max(0, Number(req.body.looseQty) || 0)
-            : prevSplit.loose;
-        const batchNo = hasBatches ? existing.batch_no : pick('batchNo', 'batch_no');
-        const expiryDate =
-          hasBatches
-            ? existing.expiry_date
-            : req.body.expiryDate !== undefined
-              ? req.body.expiryDate || null
-              : existing.expiry_date;
-
-        const stockDelta = nextStock - prevSplit.strips;
-        const looseDelta = nextLoose - prevSplit.loose;
-        const stockPcs =
-          unitsPerPackPick > 1 ? toBaseQty(nextStock, nextLoose, unitsPerPackPick) : nextStock;
+        /** Item master is catalog only — stock/batch via Purchases & Stock Adjust. */
+        const batchNo = existing.batch_no;
+        const expiryDate = existing.expiry_date;
+        const stockPcs = Number(existing.stock) || 0;
 
         if (sku) {
           const existingSku = await txProductsRepository.getBySku(sku);
@@ -445,28 +380,7 @@ export function registerProductRoutes(app, {
         const unitLower = String(unit || existing.unit || '').toLowerCase();
         const stripLike = unitLower === 'strip' || unitLower === 'tablet' || unitLower === 'loose';
         if (stripLike && unitsPerPackPick < 2) {
-          throw new Error('Tablets per strip is required for Strip / Tablet items (e.g. 10).');
-        }
-
-        if (unitsPerPackPick > 1 && nextLoose >= unitsPerPackPick) {
-          throw new Error(`Loose tablets must be less than ${unitsPerPackPick} (tablets per strip).`);
-        }
-
-        if (
-          batchMode &&
-          !hasBatches &&
-          (nextStock > 0 || nextLoose > 0) &&
-          isMissingExpiry(expiryDate)
-        ) {
-          throw new Error('Expiry date is required when batch tracking is on and opening stock is entered.');
-        }
-        if (
-          batchMode &&
-          !hasBatches &&
-          (nextStock > 0 || nextLoose > 0) &&
-          !String(batchNo || '').trim()
-        ) {
-          throw new Error('Batch number is required when batch tracking is on and opening stock is entered.');
+          throw new Error('Pieces per pack is required for Pack / Strip / Tablet items (e.g. 10).');
         }
 
         for (const code of [barcode, barcodeAlt]) {
@@ -492,7 +406,7 @@ export function registerProductRoutes(app, {
           cost_price: costPrice,
           selling_price: sellingPrice,
           wholesale_price: wholesalePrice ?? 0,
-          stock: hasBatches ? existing.stock : stockPcs,
+          stock: stockPcs,
           reorder_level: reorderLevel ?? existing.reorder_level ?? defaultReorderLevel,
           max_stock: maxStock ?? 0,
           category,
@@ -503,38 +417,8 @@ export function registerProductRoutes(app, {
           tax_rate_percent,
         });
 
-        if (batchMode && !hasBatches) {
-          await ops.upsertProductOpeningBatch(id, {
-            batchNo: batchNo || '',
-            expiryDate,
-            quantity: nextStock,
-            looseQty: nextLoose,
-            costPrice,
-          });
-        } else if (batchMode && hasBatches) {
+        if (batchMode && hasBatches) {
           await ops.syncProductFromBatches(id);
-        }
-
-        // Ledger movement when master stock/loose changes (non-batch path, or first opening batch).
-        if (!hasBatches && (stockDelta !== 0 || looseDelta !== 0)) {
-          const adjId = uuidv4();
-          const adjNo = await ops.nextAdjustmentNumber();
-          const reason =
-            prevSplit.strips === 0 && prevSplit.loose === 0 && (stockDelta > 0 || looseDelta > 0)
-              ? 'opening'
-              : 'adjustment';
-          await tx.stock_adjustments.create({
-            data: {
-              id: adjId,
-              adjustment_number: adjNo,
-              product_id: id,
-              product_name: name,
-              quantity_delta: stockDelta,
-              loose_qty_delta: unitsPerPackPick > 1 ? looseDelta : 0,
-              reason,
-              notes: reason === 'opening' ? 'Opening stock from Item Master' : 'Stock change from Item Master',
-            },
-          });
         }
 
         const row = await tx.products.findUnique({ where: { id } });

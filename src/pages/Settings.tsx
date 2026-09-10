@@ -199,7 +199,7 @@ export default function SettingsPage() {
     const currentShopType = mergePrintTemplate(invoiceSettings.templateConfig).shopType;
     const batchOn = currentShopType === 'pharmacy' || showBatchExpiry;
     if (lowParsed == null || lowParsed < lowStockMin || lowParsed > lowStockMax) {
-      nextErrors.lowStock = `Use ${lowStockMin}–${lowStockMax} units`;
+      nextErrors.lowStock = `Use ${lowStockMin}–${lowStockMax} (packs for pack items)`;
     }
     if (batchOn && (expiryParsed == null || expiryParsed < expiryMin || expiryParsed > expiryMax)) {
       nextErrors.expiry = `Use ${expiryMin}–${expiryMax} days`;
@@ -566,7 +566,7 @@ export default function SettingsPage() {
                 <SetupField
                   label="Default reorder level"
                   htmlFor="lowStockThreshold"
-                  hint="Used for new items only — change each product in Products if needed"
+                  hint="Used for new items only — pack items = packs; plain items = pieces. Change each product in Products if needed"
                   error={fieldErrors.lowStock}
                 >
                   <div className="relative w-full max-w-[180px]">
@@ -580,7 +580,7 @@ export default function SettingsPage() {
                       className="h-9 w-full pr-14 text-sm"
                     />
                     <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
-                      units
+                      packs
                     </span>
                   </div>
                 </SetupField>

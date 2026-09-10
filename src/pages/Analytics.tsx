@@ -38,6 +38,10 @@ import { ReportPeriodSelect } from '@/components/ReportPeriodSelect';
 import { ReportMultiFilter } from '@/components/ReportMultiFilter';
 import { ReportColumnsCollapsible } from '@/components/ReportColumnsCollapsible';
 import { useReportPeriodRange } from '@/hooks/useReportPeriodRange';
+import {
+  ReportItemProductFilter,
+  type ReportItemPick,
+} from '@/components/analytics/ReportItemProductFilter';
 import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -190,6 +194,39 @@ const PRODUCT_COL_DEFS: { key: ProductColKey; label: string; locked?: boolean }[
 ];
 const DEFAULT_PRODUCT_COLS: ProductColKey[] = ['sn', 'name', 'qty', 'discount', 'tax', 'revenue'];
 
+type ItemHistoryColKey =
+  | 'sn'
+  | 'invoiceNumber'
+  | 'customerName'
+  | 'dateTime'
+  | 'qty'
+  | 'rate'
+  | 'discount'
+  | 'tax'
+  | 'amount';
+const ITEM_HISTORY_COL_DEFS: { key: ItemHistoryColKey; label: string; locked?: boolean }[] = [
+  { ...reportSnColDefEntry(), locked: true },
+  { key: 'invoiceNumber', label: 'Bill #', locked: true },
+  { key: 'customerName', label: 'Customer' },
+  reportDateTimeColMeta(),
+  { key: 'qty', label: 'Qty' },
+  { key: 'rate', label: 'Rate' },
+  { key: 'discount', label: 'Discount' },
+  { key: 'tax', label: 'Tax' },
+  { key: 'amount', label: 'Amount', locked: true },
+];
+const DEFAULT_ITEM_HISTORY_COLS: ItemHistoryColKey[] = [
+  'sn',
+  'invoiceNumber',
+  'customerName',
+  'dateTime',
+  'qty',
+  'rate',
+  'discount',
+  'tax',
+  'amount',
+];
+
 type GroupDim = 'customer' | 'company' | 'category';
 type GroupColKey = 'sn' | 'name' | 'bills' | 'qty' | 'discount' | 'tax' | 'amount';
 const GROUP_COL_DEFS: { key: GroupColKey; label: string; locked?: boolean }[] = [
@@ -283,6 +320,7 @@ type TabId =
   | 'userSummary'
   | 'userDetail'
   | 'products'
+  | 'itemHistory'
   | 'groups'
   | 'collection'
   | 'discounts'
@@ -793,6 +831,7 @@ const SALES_REPORTS: { id: TabId; label: string; purchases?: boolean }[] = [
   { id: 'userSummary', label: 'User Summary' },
   { id: 'userDetail', label: 'User Detail' },
   { id: 'products', label: 'Product Wise' },
+  { id: 'itemHistory', label: 'Item History' },
   { id: 'groups', label: 'Customer / Company' },
   { id: 'collection', label: 'Collection' },
   { id: 'discounts', label: 'Discounts' },
@@ -1046,6 +1085,10 @@ export default function Analytics() {
   const [visibleProductCols, setVisibleProductCols] = useState<ProductColKey[]>(() => [
     ...DEFAULT_PRODUCT_COLS,
   ]);
+  const [visibleItemHistoryCols, setVisibleItemHistoryCols] = useState<ItemHistoryColKey[]>(() => [
+    ...DEFAULT_ITEM_HISTORY_COLS,
+  ]);
+  const [historyProduct, setHistoryProduct] = useState<ReportItemPick | null>(null);
   const [visibleGroupCols, setVisibleGroupCols] = useState<GroupColKey[]>(() => [
     ...DEFAULT_GROUP_COLS,
   ]);
@@ -1290,6 +1333,8 @@ export default function Analytics() {
     toggleColKey(key, BILL_COL_DEFS, setVisibleSalesmanDetailCols);
   const toggleProductCol = (key: ProductColKey) =>
     toggleColKey(key, PRODUCT_COL_DEFS, setVisibleProductCols);
+  const toggleItemHistoryCol = (key: ItemHistoryColKey) =>
+    toggleColKey(key, ITEM_HISTORY_COL_DEFS, setVisibleItemHistoryCols);
   const toggleGroupCol = (key: GroupColKey) =>
     toggleColKey(key, GROUP_COL_DEFS, setVisibleGroupCols);
   const toggleDetailCol = (key: DetailColKey) =>
@@ -1378,6 +1423,13 @@ export default function Analytics() {
         toggle: (k) => toggleProductCol(k as ProductColKey),
       };
     }
+    if (activeTab === 'itemHistory') {
+      return {
+        defs: ITEM_HISTORY_COL_DEFS.filter((c) => taxEnabled || c.key !== 'tax'),
+        visible: visibleItemHistoryCols,
+        toggle: (k) => toggleItemHistoryCol(k as ItemHistoryColKey),
+      };
+    }
     if (activeTab === 'groups') {
       return {
         defs: GROUP_COL_DEFS.filter((c) => taxEnabled || c.key !== 'tax').map((c) =>
@@ -1402,6 +1454,7 @@ export default function Analytics() {
     visibleBillCols,
     visibleSalesmanDetailCols,
     visibleProductCols,
+    visibleItemHistoryCols,
     visibleGroupCols,
     groupDim,
     visibleDetailCols,
@@ -1422,6 +1475,7 @@ export default function Analytics() {
     activeTab === 'userSummary' ||
     activeTab === 'userDetail' ||
     activeTab === 'products' ||
+    activeTab === 'itemHistory' ||
     activeTab === 'groups' ||
     activeTab === 'collection' ||
     activeTab === 'discounts' ||
@@ -1434,6 +1488,7 @@ export default function Analytics() {
     activeTab === 'salesmanSummary' ||
     activeTab === 'salesmanDetail' ||
     activeTab === 'products' ||
+    activeTab === 'itemHistory' ||
     activeTab === 'groups' ||
     activeTab === 'collection' ||
     activeTab === 'discounts' ||
@@ -1445,6 +1500,7 @@ export default function Analytics() {
     activeTab === 'userSummary' ||
     activeTab === 'userDetail' ||
     activeTab === 'products' ||
+    activeTab === 'itemHistory' ||
     activeTab === 'groups' ||
     activeTab === 'collection' ||
     activeTab === 'discounts' ||
@@ -1454,6 +1510,7 @@ export default function Analytics() {
     activeTab === 'detail' ||
     activeTab === 'invoice' ||
     activeTab === 'products' ||
+    activeTab === 'itemHistory' ||
     activeTab === 'groups' ||
     activeTab === 'collection' ||
     activeTab === 'discounts' ||
@@ -1524,6 +1581,7 @@ export default function Analytics() {
   const salesFilterLine = useMemo(
     () =>
       reportAppliedFiltersLine([
+        { label: 'Item', on: historyProduct?.name || '' },
         { label: 'Payment', on: paymentFilter },
         { label: 'Salesman', on: salesmanFilter },
         { label: 'User', on: userFilter },
@@ -1534,6 +1592,7 @@ export default function Analytics() {
         { label: 'Invoice', on: drillInvoice || '' },
       ]),
     [
+      historyProduct?.name,
       paymentFilter,
       salesmanFilter,
       userFilter,
@@ -1620,6 +1679,51 @@ export default function Analytics() {
     filteredBills,
   ]);
 
+  const periodItemOptions = useMemo((): ReportItemPick[] => {
+    const map = new Map<string, ReportItemPick>();
+    for (const b of periodBills) {
+      for (const it of b.items || []) {
+        const id = String(it.productId || '').trim();
+        if (!id || map.has(id)) continue;
+        map.set(id, { id, name: String(it.productName || id).trim() || id });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [periodBills]);
+
+  const itemHistoryRows = useMemo(() => {
+    if (!historyProduct?.id) return [];
+    const rows: {
+      invoiceId: string;
+      invoiceNumber: string;
+      customerName: string;
+      createdAt: string;
+      qtyLabel: string;
+      rate: number;
+      discount: number;
+      tax: number;
+      amount: number;
+    }[] = [];
+    for (const b of sidebarBills) {
+      for (const it of b.items || []) {
+        if (String(it.productId) !== historyProduct.id) continue;
+        rows.push({
+          invoiceId: b.id,
+          invoiceNumber: b.invoiceNumber,
+          customerName: b.customerName || 'Walk-in',
+          createdAt: b.createdAt,
+          qtyLabel: formatAnalyticsLineQty(it),
+          rate: analyticsLineRate(it),
+          discount: Number(it.discount) || 0,
+          tax: Number(it.tax) || 0,
+          amount: Number(it.total) || 0,
+        });
+      }
+    }
+    rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    return rows;
+  }, [historyProduct?.id, sidebarBills]);
+
   const filteredGroups = useMemo(() => {
     const q = listSearch.trim().toLowerCase();
     return aggregateSaleGroups(scopedBills, groupDim).filter(
@@ -1641,6 +1745,63 @@ export default function Analytics() {
   }, [hasSidebarFilters, sidebarBills, dateKey, saleReturns, data?.trend]);
 
   const reportPayload = useMemo((): JsreportTablePayload | null => {
+    if (activeTab === 'itemHistory') {
+      if (!historyProduct?.id || !itemHistoryRows.length) return null;
+      const show = new Set(visibleItemHistoryCols);
+      show.add('sn');
+      const amtSum = itemHistoryRows.reduce((s, r) => s + r.amount, 0);
+      const discSum = itemHistoryRows.reduce((s, r) => s + r.discount, 0);
+      const taxSum = itemHistoryRows.reduce((s, r) => s + r.tax, 0);
+      return simpleA4ToJsreport({
+        ...reportBase,
+        title: 'Item Sale History',
+        filters: salesFilterLine,
+        tableTitle: historyProduct.name,
+        kpis: [
+          { label: 'Lines', value: String(itemHistoryRows.length) },
+          { label: 'Amount', value: formatMoney(amtSum) },
+        ],
+        columns: pickReportColumns(
+          [
+            { key: 'invoiceNumber' as const, label: 'Bill #', hug: true },
+            { key: 'customerName' as const, label: 'Customer' },
+            { key: 'dateTime' as const, label: 'Date / time', hug: true },
+            { key: 'qty' as const, label: 'Qty', align: 'right' as const, hug: true },
+            { key: 'rate' as const, label: 'Rate', align: 'right' as const, hug: true },
+            { key: 'discount' as const, label: 'Discount', align: 'right' as const, hug: true },
+            ...(taxEnabled
+              ? [{ key: 'tax' as const, label: 'Tax', align: 'right' as const, hug: true }]
+              : []),
+            { key: 'amount' as const, label: 'Amount', align: 'right' as const, hug: true },
+          ],
+          show
+        ),
+        rows: withReportSerial(
+          itemHistoryRows.map((r) => ({
+            invoiceNumber: r.invoiceNumber,
+            customerName: r.customerName,
+            dateTime: formatReportDateTime(r.createdAt),
+            qty: r.qtyLabel,
+            rate: formatAmount(r.rate),
+            discount: formatAmount(r.discount),
+            tax: formatAmount(r.tax),
+            amount: formatAmount(r.amount),
+          }))
+        ),
+        totalsRow: {
+          sn: '',
+          invoiceNumber: 'Total',
+          customerName: '',
+          dateTime: '',
+          qty: '',
+          rate: '',
+          discount: formatAmount(discSum),
+          tax: formatAmount(taxSum),
+          amount: formatAmount(amtSum),
+        },
+        footerNote: 'Bill lines for the selected item in this period (newest first).',
+      });
+    }
     if (activeTab === 'returns') {
       if (!saleReturns) return null;
       const rows = filteredReturns;
@@ -2607,6 +2768,9 @@ export default function Analytics() {
     visibleBillCols,
     visibleSalesmanDetailCols,
     visibleProductCols,
+    visibleItemHistoryCols,
+    itemHistoryRows,
+    historyProduct,
     visibleGroupCols,
     groupDim,
     drillDay,
@@ -2833,6 +2997,36 @@ export default function Analytics() {
       toast({ title: 'CSV exported', description: `${n} product(s)` });
       return;
     }
+    if (activeTab === 'itemHistory') {
+      if (!historyProduct || !itemHistoryRows.length) return;
+      const n = downloadCsv(
+        `item-history-${historyProduct.name.replace(/[^\w.-]+/g, '_').slice(0, 40)}-${todayCsvStamp()}.csv`,
+        [
+          { key: 'sn', label: 'S.#' },
+          { key: 'invoiceNumber', label: 'Bill #' },
+          { key: 'customerName', label: 'Customer' },
+          { key: 'dateTime', label: 'Date / time' },
+          { key: 'qty', label: 'Qty' },
+          { key: 'rate', label: 'Rate' },
+          { key: 'discount', label: 'Discount' },
+          ...(taxEnabled ? [{ key: 'tax' as const, label: 'Tax' }] : []),
+          { key: 'amount', label: 'Amount' },
+        ],
+        itemHistoryRows.map((r, i) => ({
+          sn: i + 1,
+          invoiceNumber: r.invoiceNumber,
+          customerName: r.customerName,
+          dateTime: formatReportDateTime(r.createdAt),
+          qty: r.qtyLabel,
+          rate: r.rate,
+          discount: r.discount,
+          tax: r.tax,
+          amount: r.amount,
+        }))
+      );
+      toast({ title: 'CSV exported', description: `${n} line(s)` });
+      return;
+    }
     if (activeTab === 'groups') {
       const dimLabel = GROUP_DIM_LABEL[groupDim];
       const n = downloadCsv(
@@ -2993,6 +3187,8 @@ export default function Analytics() {
     filteredBills,
     filteredProducts,
     filteredGroups,
+    itemHistoryRows,
+    historyProduct,
     collectionRows,
     discountBills,
     filteredReturns,
@@ -3029,6 +3225,16 @@ export default function Analytics() {
         setTab('bills');
         return;
       }
+      if (activeTab === 'itemHistory') {
+        const hit = sidebarBills.find(
+          (b) => b.invoiceNumber && cells.includes(b.invoiceNumber)
+        );
+        if (!hit) return;
+        setDrillOrigin((prev) => prev ?? 'itemHistory');
+        setDrillInvoice(hit.invoiceNumber);
+        setTab('detail');
+        return;
+      }
       if (activeTab === 'bills' || activeTab === 'salesmanDetail' || activeTab === 'userDetail' || activeTab === 'discounts') {
         const hit = (activeTab === 'discounts' ? discountBills : filteredBills).find(
           (b) => b.invoiceNumber && cells.includes(b.invoiceNumber)
@@ -3039,7 +3245,7 @@ export default function Analytics() {
         setTab('detail');
       }
     },
-    [activeTab, displayTrend, filteredGroups, filteredBills, discountBills, setTab]
+    [activeTab, displayTrend, filteredGroups, filteredBills, discountBills, sidebarBills, setTab]
   );
 
   const tabLoading =
@@ -3064,6 +3270,8 @@ export default function Analytics() {
         ? !!compare?.days.length
         : activeTab === 'products'
           ? filteredProducts.length > 0
+          : activeTab === 'itemHistory'
+            ? itemHistoryRows.length > 0
           : activeTab === 'groups'
             ? filteredGroups.length > 0
             : activeTab === 'collection'
@@ -3137,6 +3345,10 @@ export default function Analytics() {
           ? 'No activity in range'
           : activeTab === 'products'
             ? 'No item sales in this period'
+            : activeTab === 'itemHistory'
+              ? historyProduct
+                ? 'No sales for this item in the selected period'
+                : 'Select an item in the filters'
             : activeTab === 'groups'
               ? `No ${GROUP_DIM_LABEL[groupDim].toLowerCase()} sales in this period`
               : activeTab === 'collection'
@@ -3180,6 +3392,15 @@ export default function Analytics() {
                   onCustomStartChange={period.setCustomStart}
                   onCustomEndChange={period.setCustomEnd}
                 />
+                {activeTab === 'itemHistory' && (
+                  <ReportFilterField label="Item" htmlFor="itemHistoryProduct">
+                    <ReportItemProductFilter
+                      value={historyProduct}
+                      onChange={setHistoryProduct}
+                      periodOptions={periodItemOptions}
+                    />
+                  </ReportFilterField>
+                )}
                 {activeTab === 'groups' && (
                   <ReportFilterField label="Group by">
                     <Select
@@ -3277,7 +3498,8 @@ export default function Analytics() {
                   activeTab === 'bills' ||
                   activeTab === 'salesmanDetail' ||
                   activeTab === 'userDetail' ||
-                  activeTab === 'discounts') && (
+                  activeTab === 'discounts' ||
+                  activeTab === 'itemHistory') && (
                   <p className="border-t border-border/50 pt-2.5 text-xs leading-snug text-muted-foreground">
                     Click a preview row to open the next report.
                   </p>
@@ -3564,7 +3786,8 @@ export default function Analytics() {
                     activeTab === 'bills' ||
                     activeTab === 'salesmanDetail' ||
                     activeTab === 'userDetail' ||
-                    activeTab === 'discounts'
+                    activeTab === 'discounts' ||
+                    activeTab === 'itemHistory'
                       ? handlePreviewRowClick
                       : undefined
                   }

@@ -252,6 +252,18 @@ async function migrationV9(prisma) {
   console.log('Migration v9: on-hand stock stored as Pcs');
 }
 
+async function migrationV10(prisma) {
+  await executeRaw(
+    prisma,
+    'ALTER TABLE customers ADD COLUMN IF NOT EXISTS credit_limit DOUBLE PRECISION DEFAULT 0'
+  );
+  await executeRaw(
+    prisma,
+    "ALTER TABLE purchases ADD COLUMN IF NOT EXISTS supplier_invoice_no TEXT DEFAULT ''"
+  );
+  console.log('Migration v10: customers.credit_limit + purchases.supplier_invoice_no');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -262,6 +274,7 @@ const MIGRATIONS = {
   7: migrationV7,
   8: migrationV8,
   9: migrationV9,
+  10: migrationV10,
 };
 
 export async function runPostgresqlMigrations(prisma) {

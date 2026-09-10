@@ -1069,10 +1069,10 @@ async function createStockAdjustmentImpl(client, body) {
   const stripDelta = Number(quantityDelta) || 0;
   const looseDelta = Number(looseQtyDelta) || 0;
   if ((!stripDelta && !looseDelta) || Number.isNaN(stripDelta) || Number.isNaN(looseDelta)) {
-    throw new Error('Enter strips and/or tablets delta (+/−)');
+    throw new Error('Enter quantity delta (+/−)');
   }
-  assertWholeNumber(stripDelta, 'Strips');
-  assertWholeNumber(looseDelta, 'Tablets');
+  assertWholeNumber(stripDelta, 'Qty');
+  assertWholeNumber(looseDelta, 'Loose');
 
   const reason = String(rawReason || 'adjustment').trim() || 'adjustment';
   if (!STOCK_ADJUST_REASONS.has(reason)) {
@@ -1086,7 +1086,7 @@ async function createStockAdjustmentImpl(client, body) {
   const useLoose = pack > 1;
   const effectiveLoose = useLoose ? looseDelta : 0;
   if (!useLoose && looseDelta) {
-    throw new Error('This item does not use loose tablet stock');
+    throw new Error('This item does not use loose piece stock');
   }
 
   if (useLoose) {

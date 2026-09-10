@@ -86,6 +86,7 @@ type FormState = {
   address: string;
   notes: string;
   openingBalance: string;
+  creditLimit: string;
 };
 
 const EMPTY_FORM: FormState = {
@@ -95,6 +96,7 @@ const EMPTY_FORM: FormState = {
   address: '',
   notes: '',
   openingBalance: '0',
+  creditLimit: '0',
 };
 
 type BalanceFilter = 'all' | 'withBalance' | 'overdue';
@@ -107,6 +109,7 @@ function customerToForm(c: Customer): FormState {
     address: c.address || '',
     notes: c.notes || '',
     openingBalance: String(c.openingBalance ?? 0),
+    creditLimit: String(c.creditLimit ?? 0),
   };
 }
 
@@ -496,6 +499,7 @@ export default function Customers() {
       email: form.email.trim() || undefined,
       address: form.address.trim() || undefined,
       notes: form.notes.trim() || undefined,
+      creditLimit: Math.max(0, parseFloat(form.creditLimit) || 0),
       ...(canEditOpening
         ? { openingBalance: Math.max(0, parseFloat(form.openingBalance) || 0) }
         : {}),
@@ -1186,6 +1190,19 @@ export default function Customers() {
                       ? 'Locked after invoices / payments / returns'
                       : undefined
                 }
+              />
+            </Field>
+            <Field label="Credit limit">
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                value={form.creditLimit}
+                onChange={(e) => setField('creditLimit', e.target.value)}
+                className="h-9"
+                disabled={formDisabled}
+                placeholder="0 = no limit"
+                title="0 means no credit limit"
               />
             </Field>
             <Field label="Address">

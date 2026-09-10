@@ -316,7 +316,7 @@ export function registerPurchaseReturnRoutes(app, {
       }
 
       if (normalized.length === 0) {
-        return res.status(400).json({ error: 'Enter strips or tablets to return' });
+        return res.status(400).json({ error: 'Enter pack qty or loose pieces to return' });
       }
       if (!resolvedSupplierId) {
         return res.status(400).json({ error: 'Supplier required for purchase return (payables credit)' });

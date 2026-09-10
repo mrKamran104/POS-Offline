@@ -1,7 +1,7 @@
 /**
  * Shared migration constants and default settings seed (provider-neutral DML).
  */
-export const CURRENT_SCHEMA_VERSION = 9;
+export const CURRENT_SCHEMA_VERSION = 10;
 
 export async function seedDefaultSettings(prisma, { executeRaw, queryRaw }) {
   const { v4: uuidv4 } = await import('uuid');

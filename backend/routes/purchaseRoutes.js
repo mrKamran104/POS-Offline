@@ -66,6 +66,7 @@ export function registerPurchaseRoutes(app, {
       status,
       payMethod: normalizePurchasePayMethod(row.pay_method),
       notes: row.notes || undefined,
+      supplierInvoiceNo: row.supplier_invoice_no || undefined,
       createdAt: row.created_at,
       purchaseOrderId: row.purchase_order_id || undefined,
     };
@@ -136,7 +137,7 @@ export function registerPurchaseRoutes(app, {
 
   app.post('/api/purchases', attachUser, requireAction('purchases.create'), async (req, res) => {
     try {
-      const { supplierId, supplierName, items, discount, notes, paidAmount, dueDate, payMethod, purchaseOrderId } =
+      const { supplierId, supplierName, items, discount, notes, paidAmount, dueDate, payMethod, purchaseOrderId, supplierInvoiceNo } =
         req.body;
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'Add at least one item' });
@@ -215,7 +216,7 @@ export function registerPurchaseRoutes(app, {
         if (!(pack > 1)) looseQty = 0;
         if (pack > 1 && looseQty >= pack) {
           throw new Error(
-            `${product.name}: tablets must be less than pack size (${pack}). Use strips instead.`
+            `${product.name}: loose pieces must be less than pack size (${pack}). Use full packs instead.`
           );
         }
         if (!Number.isInteger(received) || (looseQty && !Number.isInteger(looseQty))) {
@@ -378,6 +379,7 @@ export function registerPurchaseRoutes(app, {
           tax: taxAmt,
           total: billTotal,
           notes: notes || null,
+          supplier_invoice_no: String(supplierInvoiceNo || '').trim() || '',
           paid_amount: paid,
           due_date: due,
           status,

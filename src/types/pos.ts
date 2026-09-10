@@ -47,6 +47,8 @@ export interface Customer {
   notes?: string;
   /** Prior AR before tracked credit sales. */
   openingBalance?: number;
+  /** Soft credit ceiling (0 = no limit). */
+  creditLimit?: number;
   openingLocked?: boolean;
   due?: number;
   createdAt: string;
@@ -96,6 +98,8 @@ export interface PurchaseItem {
   batchNo?: string;
   expiryDate?: string | null;
   updateTradePrice?: boolean;
+  /** Free of cost / bonus — stock in with TP 0. */
+  freeSample?: boolean;
   /** Set when received into batch inventory */
   batchId?: string;
 }
@@ -143,6 +147,7 @@ export interface Purchase {
   /** Bill-time tender when paidAmount > 0 */
   payMethod?: 'cash' | 'card' | 'bank' | string;
   notes?: string;
+  supplierInvoiceNo?: string;
   createdAt: string;
   /** When this stock-in fulfilled (part of) a PO */
   purchaseOrderId?: string;

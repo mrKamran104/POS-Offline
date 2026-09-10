@@ -89,6 +89,7 @@ export const purchasesApi = {
     tax?: number;
     total: number;
     notes?: string;
+    supplierInvoiceNo?: string;
     paidAmount?: number;
     dueDate?: string;
     payMethod?: string;

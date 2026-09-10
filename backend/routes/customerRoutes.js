@@ -26,6 +26,7 @@ export function registerCustomerRoutes(app, {
       address: c.address || undefined,
       notes: c.notes || undefined,
       openingBalance: Number(c.opening_balance) || 0,
+      creditLimit: Number(c.credit_limit) || 0,
       createdAt: c.created_at,
       updatedAt: c.updated_at,
       ...extra,
@@ -146,6 +147,7 @@ export function registerCustomerRoutes(app, {
       const address = req.body.address?.trim() || null;
       const notes = req.body.notes?.trim() || null;
       const opening = Math.max(0, Number(req.body.openingBalance) || 0);
+      const creditLimit = Math.max(0, Number(req.body.creditLimit) || 0);
       if (opening > 0 && req.user?.role !== 'admin') {
         return res.status(403).json({ error: 'Only admin can set customer opening balance' });
       }
@@ -165,6 +167,7 @@ export function registerCustomerRoutes(app, {
         address,
         notes,
         opening_balance: opening,
+        credit_limit: creditLimit,
       });
       await writeAudit(req, {
         action: 'create',
@@ -227,6 +230,11 @@ export function registerCustomerRoutes(app, {
         opening = nextOpening;
       }
 
+      const creditLimit =
+        req.body.creditLimit !== undefined
+          ? Math.max(0, Number(req.body.creditLimit) || 0)
+          : Number(existing.credit_limit) || 0;
+
       const customer = await customersRepository.update(id, {
         name,
         email,
@@ -234,6 +242,7 @@ export function registerCustomerRoutes(app, {
         address,
         notes,
         opening_balance: opening,
+        credit_limit: creditLimit,
       });
       if (name !== existing.name) {
         await customersRepository.syncRelatedCustomerNames(id, name);
@@ -247,6 +256,7 @@ export function registerCustomerRoutes(app, {
           address: existing.address,
           notes: existing.notes,
           openingBalance: existing.opening_balance,
+          creditLimit: existing.credit_limit,
         },
         {
           name,
@@ -255,6 +265,7 @@ export function registerCustomerRoutes(app, {
           address,
           notes,
           openingBalance: opening,
+          creditLimit,
         }
       );
       await writeAudit(req, {

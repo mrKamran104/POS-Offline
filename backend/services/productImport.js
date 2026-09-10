@@ -1,37 +1,17 @@
 /**
- * Bulk product import from CSV rows (Item Master).
+ * Bulk product import from CSV rows (Item Master — catalog only).
+ * Stock / batch / expiry are not set here — use Purchases or Stock Adjust.
  *
  * Parsing (pure, no DB) stays synchronous. The actual row-by-row upsert
  * (`importProductsFromRows`) is async and runs entirely through a
  * `stockService` `ops` object bound to a single Prisma interactive
  * transaction — Prisma only in this file.
  */
-import { resolveUnitsPerPack, toBaseQty, fromBaseQty } from '../looseStock.js';
+import { resolveUnitsPerPack } from '../looseStock.js';
 import { queryRaw, executeRaw } from '../utils/rawSql.js';
 
 function nowSqlText() {
   return new Date().toISOString().slice(0, 19).replace('T', ' ');
-}
-
-async function insertOpeningAdjustment(ops, { uuidv4, productId, productName, qtyDelta, looseDelta, notes, reason }) {
-  const strips = Number(qtyDelta) || 0;
-  const loose = Number(looseDelta) || 0;
-  if (!strips && !loose) return;
-  const adjId = uuidv4();
-  const adjNo = await ops.nextAdjustmentNumber();
-  const adjReason = reason === 'adjustment' ? 'adjustment' : 'opening';
-  await ops.client.stock_adjustments.create({
-    data: {
-      id: adjId,
-      adjustment_number: adjNo,
-      product_id: productId,
-      product_name: productName,
-      quantity_delta: strips,
-      loose_qty_delta: loose,
-      reason: adjReason,
-      notes: notes || 'Opening stock from import',
-    },
-  });
 }
 
 const HEADER_ALIASES = {
@@ -57,16 +37,6 @@ const HEADER_ALIASES = {
     'retail/mrp',
   ],
   wholesalePrice: ['wholesale', 'wholesale price', 'ws'],
-  stock: ['stock', 'qty', 'quantity', 'opening stock'],
-  batchNo: ['batch', 'batch no', 'batchno', 'batch number'],
-  expiryDate: [
-    'expiry',
-    'expiry date',
-    'exp',
-    'exp date',
-    'expiry (yyyy-mm-dd)',
-    'expiry (yyyy mm dd)',
-  ],
   unitsPerPack: [
     'units per pack',
     'unitsperpack',
@@ -74,8 +44,8 @@ const HEADER_ALIASES = {
     'tablets per strip',
     'tablets per strip *',
     'pack qty',
+    'pieces per pack',
   ],
-  looseQty: ['loose', 'loose qty', 'looseqty', 'open tabs', 'open tablets'],
   reorderLevel: ['reorder', 'reorder level'],
 };
 
@@ -160,30 +130,6 @@ function parseOptionalNumber(raw) {
   return Number.isFinite(n) ? n : null;
 }
 
-function normalizeExpiry(raw) {
-  const s = String(raw ?? '').trim();
-  if (!s) return null;
-  const iso = s.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (iso) return iso[1];
-  // Ambiguous D/M/Y — prefer ISO in template; accept only when day > 12 (clearly D/M/Y).
-  const dmy = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
-  if (dmy) {
-    const a = Number(dmy[1]);
-    const b = Number(dmy[2]);
-    let y = Number(dmy[3]);
-    if (y < 100) y += 2000;
-    if (a > 12) {
-      return `${y}-${String(b).padStart(2, '0')}-${String(a).padStart(2, '0')}`;
-    }
-    if (b > 12) {
-      return `${y}-${String(a).padStart(2, '0')}-${String(b).padStart(2, '0')}`;
-    }
-    // Both parts ≤12 — ambiguous D/M vs M/D; require ISO YYYY-MM-DD instead.
-    return null;
-  }
-  return null;
-}
-
 function isStripLikeUnit(unit) {
   const u = String(unit || '').toLowerCase();
   return u === 'strip' || u === 'tablet' || u === 'loose';
@@ -218,13 +164,10 @@ export function rowsFromCsvText(text) {
   for (let r = 1; r < grid.length; r++) {
     const cells = grid[r];
     if (!cells.some((c) => String(c).trim())) continue;
-    const stockRaw = pickCell(cells, colMap.stock);
     const costRaw = pickCell(cells, colMap.costPrice);
     const sellRaw = pickCell(cells, colMap.sellingPrice);
     const wholeRaw = pickCell(cells, colMap.wholesalePrice);
-    const looseRaw = pickCell(cells, colMap.looseQty);
     const packRaw = pickCell(cells, colMap.unitsPerPack);
-    const expiryRaw = pickCell(cells, colMap.expiryDate);
     rows.push({
       rowNum: r + 1,
       name: pickCell(cells, colMap.name),
@@ -242,14 +185,7 @@ export function rowsFromCsvText(text) {
       costPrice: has('costPrice') ? parseOptionalNumber(costRaw) : null,
       sellingPrice: has('sellingPrice') ? parseOptionalNumber(sellRaw) : null,
       wholesalePrice: has('wholesalePrice') ? parseOptionalNumber(wholeRaw) : null,
-      // blank cell → null (leave unchanged on upsert); explicit 0 stays 0
-      stock: has('stock') ? parseOptionalNumber(stockRaw) : null,
       unitsPerPack: has('unitsPerPack') ? parseOptionalNumber(packRaw) : null,
-      looseQty: has('looseQty') ? parseOptionalNumber(looseRaw) : null,
-      batchNo: pickCell(cells, colMap.batchNo),
-      expiryDate: expiryRaw ? normalizeExpiry(expiryRaw) : null,
-      expiryProvided: has('expiryDate') && Boolean(expiryRaw),
-      expiryInvalid: Boolean(expiryRaw) && !normalizeExpiry(expiryRaw),
       reorderLevel: has('reorderLevel') ? parseOptionalNumber(pickCell(cells, colMap.reorderLevel)) : null,
     });
   }
@@ -291,11 +227,8 @@ async function assertBarcodeUnique(client, barcode, excludeId) {
 }
 
 /**
- * Upsert every parsed CSV row through `ops` (a stockService ops object bound
- * to a single Prisma interactive transaction). Per-row failures are caught
- * and pushed to `result.errors` — they do not abort the batch, matching the
- * legacy behavior where only a truly-unexpected error would roll back the
- * whole `prisma.$transaction(...)`.
+ * Upsert every parsed CSV row through `ops` (catalog fields only).
+ * Per-row failures are caught and pushed to `result.errors`.
  */
 export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert', uuidv4, defaultReorder, canViewCost = true }) {
   const client = ops.client;
@@ -310,13 +243,6 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
         result.errors.push({ rowNum: row.rowNum, message: 'Name is required' });
         continue;
       }
-      if (row.expiryInvalid) {
-        result.errors.push({
-          rowNum: row.rowNum,
-          message: 'Invalid expiry — use YYYY-MM-DD',
-        });
-        continue;
-      }
       if (
         (allowCost && row.costPrice != null && row.costPrice < 0) ||
         (row.sellingPrice != null && row.sellingPrice < 0) ||
@@ -328,21 +254,12 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
         });
         continue;
       }
-      if (row.stock != null && row.stock < 0) {
-        result.errors.push({
-          rowNum: row.rowNum,
-          message: 'Stock (qty on hand) cannot be negative',
-        });
-        continue;
-      }
 
       let sku = String(row.sku || '').trim().toUpperCase();
       if (!sku) sku = await nextImportSku(client, row.rowNum);
       else sku = sku.toUpperCase();
 
       const existing = await client.products.findUnique({ where: { sku } });
-      // Blank cell on an upsert row leaves the existing reorder level alone; the
-      // shop default only applies when creating a brand-new product.
       const reorderLevel =
         row.reorderLevel != null
           ? Math.max(0, Math.floor(row.reorderLevel))
@@ -356,8 +273,6 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           continue;
         }
 
-        // Blank cell (not just a missing column) leaves the existing value alone —
-        // matches the "blank cell → unchanged" convention used for numeric fields.
         const mergeText = (next, prev) => {
           const trimmed = String(next ?? '').trim();
           return trimmed || prev || '';
@@ -378,77 +293,25 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
 
         const batchCount = await client.product_batches.count({ where: { product_id: existing.id } });
         const hasBatches = batchMode && batchCount > 0;
-        const pack =
-          unitsPerPack > 1
-            ? unitsPerPack
-            : Number(existing.units_per_pack) || resolveUnitsPerPack(existing) || 0;
-        const prevPcs = Number(existing.stock) || 0;
-        const prevSplit = pack > 1 ? fromBaseQty(prevPcs, pack) : { strips: prevPcs, loose: 0 };
+        const onHand = (Number(existing.stock) || 0) > 0;
 
-        if (hasBatches && row.unit && String(unit) !== String(existing.unit)) {
+        if ((hasBatches || onHand) && row.unit && String(unit) !== String(existing.unit)) {
           result.errors.push({
             rowNum: row.rowNum,
-            message: 'Cannot change unit while batch stock exists — clear stock via Stock Adjust first',
+            message: 'Cannot change unit while stock exists — clear via Stock Adjust first',
           });
           continue;
         }
 
-        const newStock = row.stock != null ? Math.max(0, Math.floor(row.stock)) : prevSplit.strips;
-        if (row.stock != null && prevSplit.strips > 0 && newStock === 0) {
-          result.errors.push({
-            rowNum: row.rowNum,
-            message:
-              'Stock would be set to 0 — omit the Stock column to leave stock unchanged, or use Stock Adjust',
-          });
-          continue;
-        }
-        const newLoose = row.looseQty != null ? Math.max(0, row.looseQty) : prevSplit.loose;
-
-        if (pack > 1 && newLoose >= pack) {
-          result.errors.push({
-            rowNum: row.rowNum,
-            message: `Loose tablets must be less than ${pack}`,
-          });
-          continue;
-        }
-
-        if (hasBatches && row.unitsPerPack != null && row.unitsPerPack > 1) {
+        if (hasBatches || onHand) {
           const prevPack = Number(existing.units_per_pack) || 0;
-          if (prevPack > 1 && Math.floor(row.unitsPerPack) !== prevPack) {
+          if (row.unitsPerPack != null && row.unitsPerPack > 1 && prevPack > 1 && Math.floor(row.unitsPerPack) !== prevPack) {
             result.errors.push({
               rowNum: row.rowNum,
-              message: 'Cannot change tablets/strip while batch stock exists',
+              message: 'Cannot change tablets/strip while stock exists',
             });
             continue;
           }
-        }
-
-        if (hasBatches && row.looseQty != null && Math.abs(newLoose - prevSplit.loose) > 1e-9) {
-          result.errors.push({
-            rowNum: row.rowNum,
-            message: 'Cannot set loose qty via import while batches exist — use Stock Adjust',
-          });
-          continue;
-        }
-
-        if (hasBatches && row.stock != null && newStock < prevSplit.strips) {
-          result.errors.push({
-            rowNum: row.rowNum,
-            message: `Cannot reduce stock via import while batches exist (${prevSplit.strips} → ${newStock}) — use Stock Adjust`,
-          });
-          continue;
-        }
-
-        const stockDelta = hasBatches ? Math.max(0, newStock - prevSplit.strips) : 0;
-        const needsExpiry =
-          (hasBatches && stockDelta > 0) ||
-          (!hasBatches && batchMode && (newStock > 0 || newLoose > 0) && batchCount === 0);
-        if (needsExpiry && !(row.expiryDate || existing.expiry_date)) {
-          result.errors.push({
-            rowNum: row.rowNum,
-            message: 'Expiry date required when adding stock (batch mode)',
-          });
-          continue;
         }
 
         await assertBarcodeUnique(
@@ -462,17 +325,12 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           existing.id
         );
 
-        const stockToStore = hasBatches
-          ? prevPcs
-          : pack > 1
-            ? toBaseQty(newStock, newLoose, pack)
-            : newStock;
-        const looseToStore = 0;
-        const packToStore = hasBatches
-          ? Number(existing.units_per_pack) || pack || 0
-          : pack > 1
-            ? pack
-            : 0;
+        const packToStore =
+          hasBatches || onHand
+            ? Number(existing.units_per_pack) || unitsPerPack || 0
+            : unitsPerPack > 1
+              ? unitsPerPack
+              : 0;
 
         const costToStore = allowCost
           ? row.costPrice != null
@@ -491,80 +349,25 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
             name: row.name,
             barcode: mergeText(row.barcode, existing.barcode),
             barcode_alt: mergeText(row.barcodeAlt, existing.barcode_alt),
-            unit,
+            unit: hasBatches || onHand ? existing.unit : unit,
             company: mergeText(row.company, existing.company),
             generic_name: mergeText(row.genericName, existing.generic_name),
             pack_size: mergeText(row.packSize, existing.pack_size),
             units_per_pack: packToStore > 1 ? packToStore : 0,
-            loose_qty: looseToStore,
             cost_price: costToStore,
             selling_price: row.sellingPrice != null ? row.sellingPrice : existing.selling_price,
             wholesale_price: wholesaleToStore,
-            stock: stockToStore,
+            // Keep on-hand stock untouched — Purchases / Stock Adjust only.
+            stock: existing.stock,
+            loose_qty: 0,
             reorder_level: reorderLevel,
             category: mergeText(row.category, existing.category),
             location: mergeText(row.location, existing.location),
-            batch_no: mergeText(row.batchNo, existing.batch_no),
-            expiry_date: row.expiryProvided ? row.expiryDate : existing.expiry_date ?? null,
+            batch_no: existing.batch_no,
+            expiry_date: existing.expiry_date ?? null,
             updated_at: nowSqlText(),
           },
         });
-
-        if (hasBatches && stockDelta > 0) {
-          await ops.addBatchStock({
-            productId: existing.id,
-            batchNo: row.batchNo || existing.batch_no || '',
-            expiryDate: row.expiryDate || existing.expiry_date || null,
-            quantity: stockDelta,
-            looseQty: 0,
-            costPrice: costToStore,
-          });
-          await insertOpeningAdjustment(ops, {
-            uuidv4,
-            productId: existing.id,
-            productName: row.name,
-            qtyDelta: stockDelta,
-            looseDelta: 0,
-            notes: 'Stock added via import',
-            reason: 'adjustment',
-          });
-        } else if (!hasBatches && batchMode && (newStock > 0 || newLoose > 0)) {
-          await ops.addBatchStock({
-            productId: existing.id,
-            batchNo: row.batchNo || '',
-            expiryDate: row.expiryDate || null,
-            quantity: newStock,
-            looseQty: newLoose,
-            costPrice: costToStore,
-          });
-          const stripDelta = newStock - prevSplit.strips;
-          const looseDelta = newLoose - prevSplit.loose;
-          if (stripDelta || looseDelta) {
-            await insertOpeningAdjustment(ops, {
-              uuidv4,
-              productId: existing.id,
-              productName: row.name,
-              qtyDelta: stripDelta,
-              looseDelta: pack > 1 ? looseDelta : 0,
-              notes: 'Stock added via import',
-              reason: 'adjustment',
-            });
-          }
-        } else if (!hasBatches) {
-          const stripDelta = newStock - prevSplit.strips;
-          const looseDelta = newLoose - prevSplit.loose;
-          if (stripDelta || looseDelta) {
-            await insertOpeningAdjustment(ops, {
-              uuidv4,
-              productId: existing.id,
-              productName: row.name,
-              qtyDelta: stripDelta,
-              looseDelta: pack > 1 ? looseDelta : 0,
-              notes: 'Stock updated via import',
-              reason: 'adjustment',
-            });
-          }
-        }
 
         result.updated++;
         continue;
@@ -582,23 +385,6 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
       if (!isStripLikeUnit(unit)) unitsPerPack = 0;
 
       const id = uuidv4();
-      const stock = row.stock != null ? Math.max(0, Math.floor(row.stock)) : 0;
-      const looseQty = row.looseQty != null ? Math.max(0, row.looseQty) : 0;
-      if (unitsPerPack > 1 && looseQty >= unitsPerPack) {
-        result.errors.push({
-          rowNum: row.rowNum,
-          message: `Loose tablets must be less than ${unitsPerPack}`,
-        });
-        continue;
-      }
-      if (batchMode && (stock > 0 || looseQty > 0) && !row.expiryDate) {
-        result.errors.push({
-          rowNum: row.rowNum,
-          message: 'Expiry date required when opening stock is entered (batch mode)',
-        });
-        continue;
-      }
-
       await assertBarcodeUnique(client, row.barcode);
       await assertBarcodeUnique(client, row.barcodeAlt);
 
@@ -607,8 +393,6 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
 
       const createCost = allowCost ? row.costPrice ?? 0 : 0;
       const createWholesale = allowCost ? row.wholesalePrice ?? 0 : 0;
-      const stockVal = stock;
-      const looseVal = looseQty;
       const packVal = unitsPerPack > 1 ? unitsPerPack : 0;
 
       await client.products.create({
@@ -627,38 +411,17 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           cost_price: createCost,
           selling_price: row.sellingPrice ?? 0,
           wholesale_price: createWholesale,
-          stock: packVal > 1 ? toBaseQty(stockVal, looseVal, packVal) : stockVal,
+          stock: 0,
           reorder_level: reorderLevel,
           max_stock: 0,
           category: row.category || '',
           location: row.location || '',
           description: null,
-          batch_no: row.batchNo || '',
-          expiry_date: row.expiryDate || null,
+          batch_no: '',
+          expiry_date: null,
         },
       });
 
-      if (batchMode && (stockVal > 0 || looseVal > 0)) {
-        await ops.addBatchStock({
-          productId: id,
-          batchNo: row.batchNo || '',
-          expiryDate: row.expiryDate || null,
-          quantity: stockVal,
-          looseQty: looseVal,
-          costPrice: createCost,
-        });
-      }
-      if (stockVal > 0 || looseVal > 0) {
-        await insertOpeningAdjustment(ops, {
-          uuidv4,
-          productId: id,
-          productName: row.name,
-          qtyDelta: stockVal,
-          looseDelta: packVal > 1 ? looseVal : 0,
-          notes: 'Opening stock from import',
-          reason: 'opening',
-        });
-      }
       result.created++;
     } catch (err) {
       try {
@@ -668,7 +431,6 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
       }
       result.errors.push({ rowNum: row.rowNum, message: err.message || 'Import failed' });
     } finally {
-      // Always release: after success commits the row; after rollback clears the savepoint.
       try {
         await executeRaw(client, 'RELEASE SAVEPOINT import_row');
       } catch {
@@ -692,8 +454,6 @@ export async function importProductsCsv(stockService, csvText, opts) {
     return { created: 0, updated: 0, skipped: 0, errors: [{ rowNum: 0, message: 'No data rows found' }] };
   }
   const defaultReorder = opts.defaultReorder ?? 10;
-  // Scale the transaction timeout with row count — a large CSV does several
-  // sequential awaited queries per row, which can exceed Prisma's 30s default.
   const timeout = Math.min(300000, Math.max(30000, rows.length * 200));
   return stockService.transaction(
     (ops) => importProductsFromRows(ops, rows, { ...opts, defaultReorder }),

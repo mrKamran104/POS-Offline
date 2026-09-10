@@ -34,11 +34,7 @@ const TEMPLATE_COLUMNS_BASE = [
   { key: 'costPrice', label: 'Trade Price' },
   { key: 'sellingPrice', label: 'Retail' },
   { key: 'wholesalePrice', label: 'Wholesale' },
-  { key: 'stock', label: 'Stock' },
-  { key: 'looseQty', label: 'Loose Qty' },
   { key: 'reorderLevel', label: 'Reorder Level' },
-  { key: 'batchNo', label: 'Batch No' },
-  { key: 'expiryDate', label: 'Expiry (YYYY-MM-DD)' },
 ] as const;
 
 function templateColumns(edition: 'pharmacy' | 'general') {
@@ -71,11 +67,7 @@ const PHARMACY_STARTER_ROWS = [
     costPrice: 18,
     sellingPrice: 25,
     wholesalePrice: 22,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Brufen 400mg Tab',
@@ -91,11 +83,7 @@ const PHARMACY_STARTER_ROWS = [
     costPrice: 45,
     sellingPrice: 65,
     wholesalePrice: 58,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Rigix 10mg Tab',
@@ -111,11 +99,7 @@ const PHARMACY_STARTER_ROWS = [
     costPrice: 35,
     sellingPrice: 50,
     wholesalePrice: 45,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Gravinate Tab',
@@ -131,11 +115,7 @@ const PHARMACY_STARTER_ROWS = [
     costPrice: 28,
     sellingPrice: 40,
     wholesalePrice: 36,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Arinac Tab',
@@ -151,11 +131,7 @@ const PHARMACY_STARTER_ROWS = [
     costPrice: 55,
     sellingPrice: 75,
     wholesalePrice: 68,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Disprin Tab',
@@ -171,11 +147,7 @@ const PHARMACY_STARTER_ROWS = [
     costPrice: 22,
     sellingPrice: 32,
     wholesalePrice: 28,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Nexum 40mg Cap',
@@ -191,11 +163,7 @@ const PHARMACY_STARTER_ROWS = [
     costPrice: 280,
     sellingPrice: 380,
     wholesalePrice: 340,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Enterogermina 5ml',
@@ -211,11 +179,7 @@ const PHARMACY_STARTER_ROWS = [
     costPrice: 420,
     sellingPrice: 550,
     wholesalePrice: 500,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Hydryllin DM Syrup',
@@ -231,11 +195,7 @@ const PHARMACY_STARTER_ROWS = [
     costPrice: 95,
     sellingPrice: 130,
     wholesalePrice: 115,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Calpol Syrup',
@@ -251,11 +211,7 @@ const PHARMACY_STARTER_ROWS = [
     costPrice: 85,
     sellingPrice: 115,
     wholesalePrice: 100,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
 ];
 
@@ -274,11 +230,7 @@ const GENERAL_STARTER_ROWS = [
     costPrice: 900,
     sellingPrice: 1100,
     wholesalePrice: 1000,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Cooking Oil 1L',
@@ -294,11 +246,7 @@ const GENERAL_STARTER_ROWS = [
     costPrice: 420,
     sellingPrice: 480,
     wholesalePrice: 450,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Dish Wash Liquid 500ml',
@@ -314,11 +262,7 @@ const GENERAL_STARTER_ROWS = [
     costPrice: 180,
     sellingPrice: 250,
     wholesalePrice: 220,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
   {
     name: 'Tea Pack 900g',
@@ -334,11 +278,7 @@ const GENERAL_STARTER_ROWS = [
     costPrice: 650,
     sellingPrice: 780,
     wholesalePrice: 720,
-    stock: 0,
-    looseQty: 0,
     reorderLevel: '',
-    batchNo: '',
-    expiryDate: '',
   },
 ];
 
@@ -378,10 +318,6 @@ function gridToPreviewRows(grid: string[][]): PreviewRow[] {
     costPrice: idx(['trade price', 'cost price', 'trade', 'cost']),
     sellingPrice: idx(['retail / mrp', 'retail/mrp', 'retail', 'mrp', 'selling price', 'price']),
     wholesalePrice: idx(['wholesale', 'wholesale price']),
-    stock: idx(['stock', 'qty', 'quantity', 'opening stock']),
-    looseQty: idx(['loose qty', 'loose', 'open tabs', 'open tablets']),
-    batchNo: idx(['batch no', 'batch']),
-    expiryDate: idx(['expiry (yyyy-mm-dd)', 'expiry date', 'expiry', 'exp']),
   };
 
   const rows: PreviewRow[] = [];
@@ -403,10 +339,6 @@ function gridToPreviewRows(grid: string[][]): PreviewRow[] {
       costPrice: pick(col.costPrice),
       sellingPrice: pick(col.sellingPrice),
       wholesalePrice: pick(col.wholesalePrice),
-      stock: pick(col.stock),
-      looseQty: pick(col.looseQty),
-      batchNo: pick(col.batchNo),
-      expiryDate: pick(col.expiryDate),
     });
   }
   return rows;
@@ -516,8 +448,8 @@ export function ProductImportPanel() {
         </div>
         <p className="text-[11px] text-muted-foreground leading-snug">
           {isPharmacy
-            ? 'Columns: Name, Generic, Manufacturer, Pack Size, Pieces per Pack, Unit, SKU, Barcode, Trade, Retail/MRP, Stock, Loose Qty, Batch, Expiry (YYYY-MM-DD). Pack items need Pieces per Pack. SKU auto-generated if empty.'
-            : 'Columns: Name, Alt Name, Company, Pack Size, Unit, SKU, Barcode, Trade, Retail, Stock, Batch, Expiry (optional). SKU auto-generated if empty.'}
+            ? 'Catalog only: Name, Generic, Manufacturer, Pack Size, Pieces per Pack, Unit, SKU, Barcode, Trade, Retail/MRP, Reorder. After import, add stock via Purchases or Stock Adjust (Opening). SKU auto-generated if empty.'
+            : 'Catalog only: Name, Alt Name, Company, Pack Size, Unit, SKU, Barcode, Trade, Retail, Reorder. After import, add stock via Purchases or Stock Adjust (Opening). SKU auto-generated if empty.'}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <input
@@ -562,12 +494,17 @@ export function ProductImportPanel() {
           </Button>
         </div>
         {lastResult && (
-          <div className="text-[11px] flex flex-wrap gap-2">
+          <div className="text-[11px] flex flex-wrap gap-2 items-center">
             <Badge variant="default">{lastResult.created} created</Badge>
             <Badge variant="secondary">{lastResult.updated} updated</Badge>
             <Badge variant="outline">{lastResult.skipped} skipped</Badge>
             {lastResult.errors.length > 0 && (
               <Badge variant="destructive">{lastResult.errors.length} error(s)</Badge>
+            )}
+            {(lastResult.created > 0 || lastResult.updated > 0) && (
+              <span className="text-muted-foreground">
+                Next: add opening stock in Stock Adjust → Opening (or Purchases).
+              </span>
             )}
           </div>
         )}
@@ -593,26 +530,22 @@ export function ProductImportPanel() {
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
                 <TableHead className="h-8 text-xs">Name</TableHead>
+                <TableHead className="h-8 text-xs">SKU</TableHead>
                 <TableHead className="h-8 text-xs">Unit</TableHead>
-                <TableHead className="h-8 text-xs">Loose / unit</TableHead>
-                <TableHead className="h-8 text-xs text-right">Stock</TableHead>
-                <TableHead className="h-8 text-xs text-right">Loose</TableHead>
+                <TableHead className="h-8 text-xs">Pcs/pack</TableHead>
                 <TableHead className="h-8 text-xs text-right">{isPharmacy ? 'MRP' : 'Retail'}</TableHead>
-                <TableHead className="h-8 text-xs">Expiry</TableHead>
+                <TableHead className="h-8 text-xs text-right">Trade</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {previewRows.slice(0, 200).map((row, i) => (
                 <TableRow key={i} className="text-sm">
                   <TableCell className="py-1 font-medium">{row.name || '—'}</TableCell>
+                  <TableCell className="py-1 text-xs font-mono">{row.sku || '—'}</TableCell>
                   <TableCell className="py-1 text-xs">{row.unit || '—'}</TableCell>
                   <TableCell className="py-1 text-xs tabular-nums">{row.unitsPerPack || '—'}</TableCell>
-                  <TableCell className="py-1 text-right tabular-nums">
-                    {row.stock == null ? '—' : row.stock}
-                  </TableCell>
-                  <TableCell className="py-1 text-right tabular-nums">{row.looseQty || '—'}</TableCell>
                   <TableCell className="py-1 text-right tabular-nums">{row.sellingPrice || '—'}</TableCell>
-                  <TableCell className="py-1 text-xs">{row.expiryDate || '—'}</TableCell>
+                  <TableCell className="py-1 text-right tabular-nums">{row.costPrice || '—'}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

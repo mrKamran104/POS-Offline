@@ -503,6 +503,20 @@ async function migrationV9(prisma) {
   console.log('Migration v9: on-hand stock stored as Pcs');
 }
 
+async function migrationV10(prisma) {
+  const custCols = await queryRaw(prisma, `PRAGMA table_info(customers)`);
+  const custNames = new Set((custCols || []).map((c) => String(c.name || '')));
+  if (!custNames.has('credit_limit')) {
+    await executeRaw(prisma, `ALTER TABLE customers ADD COLUMN credit_limit REAL DEFAULT 0`);
+  }
+  const purchCols = await queryRaw(prisma, `PRAGMA table_info(purchases)`);
+  const purchNames = new Set((purchCols || []).map((c) => String(c.name || '')));
+  if (!purchNames.has('supplier_invoice_no')) {
+    await executeRaw(prisma, `ALTER TABLE purchases ADD COLUMN supplier_invoice_no TEXT DEFAULT ''`);
+  }
+  console.log('Migration v10: customers.credit_limit + purchases.supplier_invoice_no');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -513,6 +527,7 @@ const MIGRATIONS = {
   7: migrationV7,
   8: migrationV8,
   9: migrationV9,
+  10: migrationV10,
 };
 
 async function configureSqlitePragmas(prisma) {

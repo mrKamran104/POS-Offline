@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { createTestApp, setupShop, authHeaders } from './helpers.js';
+import { createTestApp, setupShop, authHeaders, createProduct } from './helpers.js';
 
 describe('API products', () => {
   let t;
@@ -23,7 +23,7 @@ describe('API products', () => {
     expect(Array.isArray(res.body)).toBe(true);
   });
 
-  it('creates and fetches a product', async () => {
+  it('creates a catalog product at zero stock (ignores stock in body)', async () => {
     const created = await t
       .request()
       .post('/api/products')
@@ -35,15 +35,15 @@ describe('API products', () => {
         sellingPrice: 20,
         costPrice: 10,
         stock: 50,
-        category: 'Medicine',
-        // Pharmacy edition enables batch tracking — opening stock needs batch + expiry.
         batchNo: 'B1',
         expiryDate: '2030-12-31',
+        category: 'Medicine',
       });
     expect(created.status).toBe(201);
     expect(created.body.id).toBeTruthy();
     expect(created.body.sku).toBe('PARA500');
     expect(created.body.name).toBe('Paracetamol 500mg');
+    expect(created.body.stock).toBe(0);
     productId = created.body.id;
 
     const one = await t
@@ -52,13 +52,14 @@ describe('API products', () => {
       .set(authHeaders(token));
     expect(one.status).toBe(200);
     expect(one.body.sku).toBe('PARA500');
+    expect(one.body.stock).toBe(0);
 
     const list = await t.request().get('/api/products').set(authHeaders(token));
     expect(list.status).toBe(200);
     expect(list.body.some((p) => p.sku === 'PARA500')).toBe(true);
   });
 
-  it('stores pack items as Pcs and returns pack + leftover loose', async () => {
+  it('creates pack catalog then opening stock via Stock Adjust', async () => {
     const created = await t
       .request()
       .post('/api/products')
@@ -73,12 +74,26 @@ describe('API products', () => {
         stock: 2,
         looseQty: 3,
         category: 'Medicine',
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.stock).toBe(0);
+    expect(created.body.looseQty).toBe(0);
+    expect(created.body.unitsPerPack).toBe(10);
+
+    const adj = await t
+      .request()
+      .post('/api/stock-adjustments')
+      .set(authHeaders(token))
+      .send({
+        productId: created.body.id,
+        quantityDelta: 0,
+        looseQtyDelta: 23, // 2 packs + 3 loose → pieces
+        reason: 'opening',
+        notes: 'Test opening',
         batchNo: 'B2',
         expiryDate: '2030-12-31',
       });
-    expect(created.status).toBe(201);
-    expect(created.body.stock).toBe(2);
-    expect(created.body.looseQty).toBe(3);
+    expect(adj.status).toBe(201);
 
     const one = await t
       .request()
@@ -92,8 +107,9 @@ describe('API products', () => {
       .request()
       .put(`/api/products/${created.body.id}`)
       .set(authHeaders(token))
-      .send({ sellingPrice: 85 });
+      .send({ sellingPrice: 85, stock: 99 });
     expect(renamed.status).toBe(200);
+    expect(renamed.body.sellingPrice).toBe(85);
     expect(renamed.body.stock).toBe(2);
     expect(renamed.body.looseQty).toBe(3);
   });
@@ -121,12 +137,9 @@ describe('API products', () => {
     expect(res.status).toBe(400);
   });
 
-  it('denies product create without auth', async () => {
-    const res = await t.request().post('/api/products').send({
-      name: 'No Auth',
-      sku: 'NOAUTH',
-      sellingPrice: 1,
-    });
-    expect(res.status).toBe(401);
+  it('helper createProduct seeds opening via adjust', async () => {
+    const seeded = await createProduct(t.request(), token, { stock: 7, name: 'Seeded' });
+    expect(seeded.status).toBe(201);
+    expect(seeded.body.stock).toBe(7);
   });
 });

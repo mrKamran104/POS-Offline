@@ -1149,7 +1149,7 @@ export default function StockReport() {
           }))
         : undefined,
       footerNote: hasPackItems
-        ? 'Qty is pieces on hand. Pack = pieces per pack (purchase unit).'
+        ? 'Qty = pieces on hand. Pack = pieces per pack. Min / Required = packs to order (for pack items).'
         : undefined,
     };
   }, [

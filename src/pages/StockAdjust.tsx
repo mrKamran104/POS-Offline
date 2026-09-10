@@ -86,11 +86,10 @@ const PAGE_SIZE = 50;
 type AdjustTab = 'adjust' | 'count' | 'expired';
 
 function formatDeltaCell(r: StockAdjustment) {
-  return formatStockDeltaLabel(
-    Number(r.quantityDelta) || 0,
-    Number(r.looseQtyDelta) || 0,
-    true
-  );
+  // Model B: pack items store piece delta in looseQtyDelta; plain items in quantityDelta.
+  const pieces = (Number(r.quantityDelta) || 0) + (Number(r.looseQtyDelta) || 0);
+  if (!pieces) return '0';
+  return pieces > 0 ? `+${pieces}` : String(pieces);
 }
 
 function isWholeNumber(n: number) {
@@ -617,7 +616,7 @@ export default function StockAdjust() {
             onLooseChange={setPhysicalLoose}
             packPlaceholder={selectedProduct ? String(systemQty) : '0'}
             loosePlaceholder="0"
-            unitLabel={selectedProduct?.unit || 'Pcs'}
+            unitLabel="Pcs"
             disabled={!canCreate || !selectedProduct}
           />
         </div>

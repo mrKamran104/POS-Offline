@@ -57,6 +57,7 @@ export const customersApi = {
     address?: string;
     notes?: string;
     openingBalance?: number;
+    creditLimit?: number;
   }) {
     return fetchAPI('/customers', {
       method: 'POST',
@@ -71,6 +72,7 @@ export const customersApi = {
     address?: string;
     notes?: string;
     openingBalance?: number;
+    creditLimit?: number;
   }) {
     return fetchAPI(`/customers/${id}`, {
       method: 'PUT',

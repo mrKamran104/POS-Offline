@@ -54,26 +54,70 @@ function uniq(prefix) {
   return `${prefix}${Date.now().toString(36).toUpperCase()}${uniqSeq}`;
 }
 
-/** Create a product with pharmacy-safe batch/expiry when opening stock is set. */
-export function createProduct(agent, token, overrides = {}) {
-  const stock = overrides.stock ?? 10;
+/** Create a catalog product; optional stock via Stock Adjust (Opening). */
+export async function createProduct(agent, token, overrides = {}) {
+  const {
+    stock = 10,
+    looseQty = 0,
+    batchNo = 'B1',
+    expiryDate = '2030-12-31',
+    ...rest
+  } = overrides;
   const payload = {
     name: 'Test Product',
     sku: uniq('SKU'),
     unit: 'Pcs',
     sellingPrice: 100,
     costPrice: 50,
-    stock,
     category: 'Test',
-    ...(stock > 0
-      ? {
-          batchNo: overrides.batchNo || 'B1',
-          expiryDate: overrides.expiryDate || '2030-12-31',
-        }
-      : {}),
-    ...overrides,
+    ...rest,
   };
-  return agent.post('/api/products').set(authHeaders(token)).send(payload);
+  delete payload.stock;
+  delete payload.looseQty;
+  delete payload.batchNo;
+  delete payload.expiryDate;
+
+  const created = await agent.post('/api/products').set(authHeaders(token)).send(payload);
+  if (created.status !== 201) return created;
+
+  const wantStock = Math.max(0, Math.floor(Number(stock) || 0));
+  const wantLoose = Math.max(0, Number(looseQty) || 0);
+  if (wantStock <= 0 && wantLoose <= 0) return created;
+
+  const pack = Number(created.body.unitsPerPack) || 0;
+  const adjPayload =
+    pack > 1
+      ? {
+          productId: created.body.id,
+          quantityDelta: 0,
+          looseQtyDelta: wantStock * pack + wantLoose,
+          reason: 'opening',
+          notes: 'Test opening stock',
+          batchNo,
+          expiryDate,
+        }
+      : {
+          productId: created.body.id,
+          quantityDelta: wantStock,
+          reason: 'opening',
+          notes: 'Test opening stock',
+          batchNo,
+          expiryDate,
+        };
+
+  const adj = await agent
+    .post('/api/stock-adjustments')
+    .set(authHeaders(token))
+    .send(adjPayload);
+  if (adj.status !== 201) return adj;
+
+  return {
+    status: 201,
+    body: {
+      ...created.body,
+      ...(adj.body.product || {}),
+    },
+  };
 }
 
 export function createCustomer(agent, token, overrides = {}) {

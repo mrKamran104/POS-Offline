@@ -331,16 +331,28 @@ export function createSalesRepository(prisma) {
       };
     },
 
-    async listProductSaleLines(productId, { limit = 100, offset = 0 } = {}) {
+    async listProductSaleLines(productId, { limit = 100, offset = 0, startSql = null, endSql = null } = {}) {
       if (!productId) return { rows: [], total: 0 };
       const cap = Math.min(500, Math.max(1, Number(limit) || 100));
       const off = Math.max(0, Number(offset) || 0);
+      const dateClauses = [];
+      const dateParams = [];
+      if (startSql) {
+        dateClauses.push('i.created_at >= ?');
+        dateParams.push(startSql);
+      }
+      if (endSql) {
+        dateClauses.push('i.created_at < ?');
+        dateParams.push(endSql);
+      }
+      const dateSql = dateClauses.length ? ` AND ${dateClauses.join(' AND ')}` : '';
       const countRows = await queryRaw(
         prisma,
         `SELECT COUNT(*) AS c
          FROM invoices i, json_each(i.items) AS j
-         WHERE json_extract(j.value, '$.productId') = ?`,
-        productId
+         WHERE json_extract(j.value, '$.productId') = ?${dateSql}`,
+        productId,
+        ...dateParams
       );
       const total = Number(countRows[0]?.c) || 0;
       const rows = await queryRaw(
@@ -355,10 +367,11 @@ export function createSalesRepository(prisma) {
                 CAST(json_extract(j.value, '$.discount') AS REAL) AS line_discount,
                 json_extract(j.value, '$.saleUnit') AS sale_unit
          FROM invoices i, json_each(i.items) AS j
-         WHERE json_extract(j.value, '$.productId') = ?
+         WHERE json_extract(j.value, '$.productId') = ?${dateSql}
          ORDER BY i.created_at DESC
          LIMIT ? OFFSET ?`,
         productId,
+        ...dateParams,
         cap,
         off
       );

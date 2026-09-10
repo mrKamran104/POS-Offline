@@ -107,11 +107,13 @@ type Line = PurchaseItem & {
   unitsPerPack?: number;
   currentStock: number;
   currentLooseQty?: number;
+  freeSample?: boolean;
 };
 
 function lineBillAmount(
-  line: Pick<Line, 'receivedQty' | 'quantity' | 'looseQty' | 'tradePrice' | 'unitsPerPack'>
+  line: Pick<Line, 'receivedQty' | 'quantity' | 'looseQty' | 'tradePrice' | 'unitsPerPack' | 'freeSample'>
 ) {
+  if (line.freeSample) return 0;
   const pack = Number(line.unitsPerPack) || 0;
   const recv = Number(line.receivedQty ?? line.quantity) || 0;
   const loose = Math.max(0, Number(line.looseQty) || 0);
@@ -366,6 +368,7 @@ export default function Purchases() {
   const [payMethod, setPayMethod] = useState<'cash' | 'card' | 'bank'>('cash');
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [supplierInvoiceNo, setSupplierInvoiceNo] = useState('');
   const savingRef = useRef(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [historySearch, setHistorySearch] = useState('');
@@ -413,7 +416,12 @@ export default function Purchases() {
 
   const subtotal = useMemo(() => lines.reduce((sum, l) => sum + (Number(l.total) || 0), 0), [lines]);
   const showLooseCol = usesLooseQtyColumn(lines);
-  const purchaseItemColSpan = (showBatchExpiry ? 12 : 10) - (showLooseCol ? 0 : 1);
+  const showOrderedCol = Boolean(receivingPoId);
+  const purchaseItemColSpan =
+    (showBatchExpiry ? 12 : 10) -
+    (showLooseCol ? 0 : 1) -
+    (showOrderedCol ? 0 : 1) +
+    1; // FOC column
   const discountInput = Math.max(0, parseFloat(discount) || 0);
   const discountNum = resolveDiscountAmount(subtotal, discountInput, discountMode);
   const taxAmount = useMemo(
@@ -603,6 +611,7 @@ export default function Purchases() {
           expiryDate,
           // Never auto-check Update TP when cost is redacted/unknown — that would wipe master TP to 0.
           updateTradePrice: hasVisibleCost,
+          freeSample: false,
           unit: product.unit,
           unitsPerPack: product.unitsPerPack,
           currentStock: product.stock,
@@ -697,6 +706,14 @@ export default function Purchases() {
           const prevRecv = l.receivedQty ?? l.quantity;
           if (prevRecv === l.quantity) next.receivedQty = patch.quantity;
         }
+        // Simple stock-in (not against PO): ordered tracks received.
+        if (!receivingPoId && patch.receivedQty != null) {
+          next.quantity = Math.max(0, Number(patch.receivedQty) || 0) || 1;
+        }
+        if (patch.freeSample === true) {
+          next.tradePrice = 0;
+          next.updateTradePrice = false;
+        }
         if (patch.looseQty != null) {
           const pack = Number(next.unitsPerPack) || 0;
           let loose = Math.max(0, Number(patch.looseQty) || 0);
@@ -726,6 +743,7 @@ export default function Purchases() {
     setPayMethod('cash');
     setDueDate('');
     setNotes('');
+    setSupplierInvoiceNo('');
     setSearchTerm('');
     setProductMatches([]);
     setReceivingPoId(null);
@@ -923,6 +941,7 @@ export default function Purchases() {
           batchNo,
           expiryDate,
           updateTradePrice,
+          freeSample,
         }) => ({
           productId,
           productName,
@@ -930,14 +949,16 @@ export default function Purchases() {
           quantity,
           receivedQty: receivedQty ?? quantity,
           looseQty: Math.max(0, Number(looseQty) || 0) || undefined,
-          tradePrice,
-          total: lineTotal,
+          tradePrice: freeSample ? 0 : tradePrice,
+          total: freeSample ? 0 : lineTotal,
           taxRatePercent: Number(lineTaxRate) > 0 ? Number(lineTaxRate) : undefined,
-          tax: Number(lineTax) || 0,
+          tax: freeSample ? 0 : Number(lineTax) || 0,
           taxInclusive: Boolean(lineTaxInclusive) && Number(lineTaxRate) > 0 ? true : undefined,
           batchNo: batchNo || undefined,
           expiryDate: expiryDate || null,
+          freeSample: !!freeSample || undefined,
           updateTradePrice:
+            !freeSample &&
             !!updateTradePrice &&
             canViewCostPrice &&
             Number.isFinite(Number(tradePrice)) &&
@@ -962,6 +983,7 @@ export default function Purchases() {
         payMethod: paid > 0.001 ? payMethod : undefined,
         dueDate: dueDate.trim() || undefined,
         notes: notes.trim() || undefined,
+        supplierInvoiceNo: supplierInvoiceNo.trim() || undefined,
         purchaseOrderId: receivingPoId || undefined,
       });
 
@@ -1882,12 +1904,20 @@ export default function Purchases() {
                     </div>
                   )}
                 </Field>
-                <Field label="Remarks" className="col-span-2 md:col-span-4">
+                <Field label="Supplier invoice #">
+                  <Input
+                    value={supplierInvoiceNo}
+                    onChange={(e) => setSupplierInvoiceNo(e.target.value)}
+                    className="h-9 font-mono"
+                    placeholder="Distributor bill #"
+                  />
+                </Field>
+                <Field label="Remarks" className="col-span-2 md:col-span-3">
                   <Input
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     className="h-9"
-                    placeholder="Invoice # from supplier, notes…"
+                    placeholder="Optional notes"
                   />
                 </Field>
             </SectionPanel>
@@ -1915,11 +1945,16 @@ export default function Purchases() {
                     <TableRow className="bg-muted/40 hover:bg-muted/40">
                       <TableHead className="h-8 text-xs w-8">#</TableHead>
                       <TableHead className="h-8 text-xs">Item</TableHead>
-                      <TableHead className="h-8 text-xs text-center w-28" title="Ordered packs (or units if no pack size)">
-                        Ordered
-                      </TableHead>
-                      <TableHead className="h-8 text-xs text-center w-24" title="Received packs (or units if no pack size)">
-                        Received
+                      {showOrderedCol && (
+                        <TableHead className="h-8 text-xs text-center w-28" title="Ordered packs (or units if no pack size)">
+                          Ordered
+                        </TableHead>
+                      )}
+                      <TableHead
+                        className="h-8 text-xs text-center w-24"
+                        title={showOrderedCol ? 'Received packs (or units if no pack size)' : 'Qty packs (or units if no pack size)'}
+                      >
+                        {showOrderedCol ? 'Received' : 'Qty'}
                       </TableHead>
                       {showLooseCol && <LooseTableHead className="w-20" />}
                       <TableHead className="h-8 text-xs text-right w-28">Trade</TableHead>
@@ -1932,6 +1967,9 @@ export default function Purchases() {
                           <TableHead className="h-8 text-xs w-32">Expiry</TableHead>
                         </>
                       )}
+                      <TableHead className="h-8 text-xs text-center w-14" title="Free of cost / bonus stock">
+                        FOC
+                      </TableHead>
                       <TableHead className="h-8 text-xs text-center hidden sm:table-cell w-16">TP↑</TableHead>
                       <TableHead className="h-8 text-xs text-right w-28">Amount</TableHead>
                       <TableHead className="h-8 text-xs w-10" />
@@ -1966,24 +2004,26 @@ export default function Purchases() {
                               })}
                             </div>
                           </TableCell>
-                          <TableCell className="py-1.5">
-                            <Input
-                              type="text"
-                              inputMode="numeric"
-                              value={line.quantity}
-                              onChange={(e) =>
-                                updateLine(line.key, {
-                                  quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
-                                })
-                              }
-                              onKeyDown={(e) => {
-                                const next = applyQtyAdjustKey(e, line.quantity, { min: 1, step: 1 });
-                                if (next != null) updateLine(line.key, { quantity: next });
-                              }}
-                              className="no-spinner h-7 w-14 text-center px-1 tabular-nums"
-                              title="Qty — +/− to step"
-                            />
-                          </TableCell>
+                          {showOrderedCol && (
+                            <TableCell className="py-1.5">
+                              <Input
+                                type="text"
+                                inputMode="numeric"
+                                value={line.quantity}
+                                onChange={(e) =>
+                                  updateLine(line.key, {
+                                    quantity: Math.max(1, parseInt(e.target.value, 10) || 1),
+                                  })
+                                }
+                                onKeyDown={(e) => {
+                                  const next = applyQtyAdjustKey(e, line.quantity, { min: 1, step: 1 });
+                                  if (next != null) updateLine(line.key, { quantity: next });
+                                }}
+                                className="no-spinner h-7 w-14 text-center px-1 tabular-nums"
+                                title="Ordered — +/− to step"
+                              />
+                            </TableCell>
+                          )}
                           <TableCell className="py-1.5">
                             <Input
                               type="text"
@@ -2072,6 +2112,8 @@ export default function Purchases() {
                               }}
                               className="no-spinner h-7 text-right"
                               placeholder="0.00"
+                              disabled={!!line.freeSample}
+                              title={line.freeSample ? 'FOC line — trade is 0' : undefined}
                             />
                           </TableCell>
                           <TableCell className="py-1.5">
@@ -2164,6 +2206,13 @@ export default function Purchases() {
                               </TableCell>
                             </>
                           )}
+                          <TableCell className="py-1.5 text-center">
+                            <Checkbox
+                              checked={!!line.freeSample}
+                              onCheckedChange={(v) => updateLine(line.key, { freeSample: !!v })}
+                              title="Free of cost / bonus — stock in, no purchase amount"
+                            />
+                          </TableCell>
                           <TableCell className="py-1.5 text-center hidden sm:table-cell">
                             <Checkbox
                               checked={
@@ -2173,6 +2222,7 @@ export default function Purchases() {
                                 Number(line.tradePrice) > 0
                               }
                               disabled={
+                                !!line.freeSample ||
                                 !canViewCostPrice ||
                                 !(Number.isFinite(Number(line.tradePrice)) && Number(line.tradePrice) > 0)
                               }

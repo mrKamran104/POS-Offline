@@ -57,10 +57,16 @@ export const productsApi = {
     return fetchAPI(`/products/${id}`);
   },
 
-  async getProductSaleLines(id: string, params?: { limit?: number; offset?: number }) {
+  async getProductSaleLines(
+    id: string,
+    params?: { limit?: number; offset?: number; from?: string; to?: string; tz?: string }
+  ) {
     const qs = new URLSearchParams();
     if (params?.limit != null) qs.set('limit', String(params.limit));
     if (params?.offset != null) qs.set('offset', String(params.offset));
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.tz) qs.set('tz', params.tz);
     const q = qs.toString();
     return fetchAPI(`/products/${id}/sale-lines${q ? `?${q}` : ''}`);
   },
@@ -87,20 +93,15 @@ export const productsApi = {
     genericName?: string;
     packSize?: string;
     unitsPerPack?: number;
-    looseQty?: number;
-    // Omitted for batch-locked items — backend derives stock from batches,
-    // and cost is left unset when the caller can't view cost price.
     costPrice?: number;
     sellingPrice: number;
     wholesalePrice?: number;
-    stock?: number;
     reorderLevel?: number;
     maxStock?: number;
     category?: string;
     location?: string;
     description?: string;
-    batchNo?: string;
-    expiryDate?: string | null;
+    taxRatePercent?: number | null;
   }) {
     return fetchAPI('/products', {
       method: 'POST',
@@ -118,18 +119,15 @@ export const productsApi = {
     genericName?: string;
     packSize?: string;
     unitsPerPack?: number;
-    looseQty?: number;
     costPrice?: number;
     sellingPrice?: number;
     wholesalePrice?: number;
-    stock?: number;
     reorderLevel?: number;
     maxStock?: number;
     category?: string;
     location?: string;
     description?: string;
-    batchNo?: string;
-    expiryDate?: string | null;
+    taxRatePercent?: number | null;
   }) {
     return fetchAPI(`/products/${id}`, {
       method: 'PUT',

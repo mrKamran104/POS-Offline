@@ -1085,7 +1085,7 @@ export default function PurchaseReport() {
           for (const it of r.items || []) {
             const key = (it.productName || '').trim() || 'Unknown';
             const prev = map.get(key) || { qty: 0, total: 0 };
-            prev.qty += Number(it.receivedQty ?? it.quantity) || 0;
+            prev.qty += lineItemQty(it);
             prev.total += lineItemTotal(it);
             map.set(key, prev);
           }
@@ -1111,7 +1111,7 @@ export default function PurchaseReport() {
           columns: [
             reportSnColMeta(),
             { key: 'productName', label: 'Item' },
-            { key: 'quantity', label: 'Qty', align: 'right', hug: true },
+            { key: 'quantity', label: 'Qty (pcs)', align: 'right', hug: true },
             { key: 'total', label: 'Total', align: 'right', hug: true },
           ],
           rows: withReportSerial(productRows.map(({ _total, ...row }) => row)),
@@ -1372,7 +1372,7 @@ export default function PurchaseReport() {
         for (const it of r.items || []) {
           const key = (it.productName || '').trim() || 'Unknown';
           const prev = map.get(key) || { qty: 0, total: 0 };
-          prev.qty += Number(it.receivedQty ?? it.quantity) || 0;
+          prev.qty += lineItemQty(it);
           prev.total += lineItemTotal(it);
           map.set(key, prev);
         }
@@ -1382,7 +1382,7 @@ export default function PurchaseReport() {
         [
           { key: 'sn', label: 'S.#' },
           { key: 'productName', label: 'Item' },
-          { key: 'qty', label: 'Qty' },
+          { key: 'qty', label: 'Qty (pcs)' },
           { key: 'total', label: 'Total' },
         ],
         Array.from(map.entries()).map(([productName, v], i) => ({

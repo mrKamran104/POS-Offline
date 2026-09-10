@@ -90,7 +90,7 @@ function expiryBlockMessage(productName: string, expiryDate?: string | null): st
 }
 
 function expiryMissingBlockMessage(productName: string): string {
-  return `${productName} has no expiry date. Add it in Products before selling.`;
+  return `${productName} has no expiry date. Add batch & expiry on Purchase stock-in or Stock Adjust (Opening) before selling.`;
 }
 
 export function posExpiryBlockMessage(

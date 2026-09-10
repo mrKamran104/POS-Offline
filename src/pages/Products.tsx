@@ -9,15 +9,12 @@ import { HubTabBar } from '@/components/HubTabBar';
 import { PriceListPanel } from '@/components/products/PriceListPanel';
 import { LabelsPanel } from '@/components/products/LabelsPanel';
 import { ProductImportPanel } from '@/components/products/ProductImportPanel';
-import { ProductSaleHistoryDialog } from '@/components/products/ProductSaleHistoryDialog';
-import { ProductMarginDialog } from '@/components/products/ProductMarginDialog';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';
-import { isExpiredProduct, parseExpiryLocal } from '@/lib/expiry';
+import { isExpiredProduct } from '@/lib/expiry';
 import { shopTypeLabel } from '@/lib/shopType';
 import { defaultProductUnit, productUnitOptions } from '@/lib/productUnits';
 import {
-  formatProductStockLabel,
   isPackSaleUnit,
   isProductOutOfStock,
   resolvePackQty,
@@ -59,8 +56,6 @@ import {
   ListOrdered,
   Tags,
   Upload,
-  History,
-  Percent,
   Boxes,
 } from 'lucide-react';
 import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
@@ -89,12 +84,8 @@ type FormState = {
   costPrice: string;
   sellingPrice: string;
   wholesalePrice: string;
-  stock: string;
-  looseQty: string;
   reorderLevel: string;
   maxStock: string;
-  batchNo: string;
-  expiryDate: string;
   description: string;
   taxRatePercent: string;
 };
@@ -113,27 +104,11 @@ const EMPTY_FORM: FormState = {
   costPrice: '',
   sellingPrice: '',
   wholesalePrice: '',
-  stock: '0',
-  looseQty: '0',
   reorderLevel: '10',
   maxStock: '0',
-  batchNo: '',
-  expiryDate: '',
   description: '',
   taxRatePercent: '',
 };
-
-/** Products page — on-hand as pieces (Model B). */
-function productStockForProductsPage(
-  product: Pick<Product, 'stock' | 'looseQty' | 'unit' | 'packSize' | 'unitsPerPack'>
-): string {
-  return formatProductStockLabel(product);
-}
-
-function formatProductsPageStock(strips: number, loose: number, pack: number, _unit = 'Pcs'): string {
-  if (pack > 1) return String(Math.max(0, Math.floor(strips)) * pack + Math.max(0, Math.round(loose)));
-  return String(Math.max(0, Math.floor(strips)));
-}
 
 /** List cell: pieces-per-pack label (e.g. 10's). */
 function formatPackListLabel(product: Product): string {
@@ -158,31 +133,14 @@ function productToForm(p: Product, defaultReorder: number): FormState {
     costPrice: String(p.costPrice ?? ''),
     sellingPrice: String(p.sellingPrice ?? ''),
     wholesalePrice: String(p.wholesalePrice ?? ''),
-    stock: String(p.stock ?? 0),
-    looseQty: String(p.looseQty ?? 0),
     reorderLevel: String(p.reorderLevel ?? defaultReorder),
     maxStock: String(p.maxStock ?? 0),
-    batchNo: p.batchNo || '',
-    expiryDate: toDateInputValue(p.expiryDate),
     description: p.description || '',
     taxRatePercent:
       p.taxRatePercent == null || !Number.isFinite(Number(p.taxRatePercent))
         ? ''
         : String(p.taxRatePercent),
   };
-}
-
-/** YYYY-MM-DD for <input type="date"> — never use Date#toISOString (UTC shift). */
-function toDateInputValue(expiryDate?: string | null): string {
-  if (!expiryDate) return '';
-  const m = String(expiryDate).trim().match(/^(\d{4}-\d{2}-\d{2})/);
-  return m ? m[1] : '';
-}
-
-function formatExpiry(expiryDate?: string | null) {
-  const d = parseExpiryLocal(expiryDate);
-  if (!d) return '—';
-  return d.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 function Field({
@@ -219,7 +177,7 @@ function Field({
 
 export default function Products() {
   const { mergeProducts, removeProduct } = usePOS();
-  const { can, canViewCostPrice, canViewProfit, canAccessPage } = usePermissions();
+  const { can, canViewCostPrice, canAccessPage } = usePermissions();
   const { formatAmount, defaultReorderLevel, isProductLowStock: isLowStockItem, showBatchExpiry, shopType, todayKey, taxEnabled } =
     useShopLocale();
   const isPharmacy = shopType === 'pharmacy';
@@ -269,8 +227,6 @@ export default function Products() {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [marginOpen, setMarginOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [pageItems, setPageItems] = useState<Product[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -313,7 +269,6 @@ export default function Products() {
   const selected =
     selectedProduct ||
     (selectedId ? pageItems.find((p) => p.id === selectedId) || null : null);
-  const multiBatch = showBatchExpiry && batches.length > 1;
   const batchesInStock = useMemo(
     () => batches.filter((b) => b.quantity > 0 || (Number(b.looseQty) || 0) > 0),
     [batches]
@@ -369,17 +324,6 @@ export default function Products() {
     }
     void loadBatches(selectedId);
   }, [selectedId, showBatchExpiry, loadBatches]);
-
-  useEffect(() => {
-    if (!selectedProduct || !batchStockLocked) return;
-    setForm((prev) => ({
-      ...prev,
-      stock: String(selectedProduct.stock ?? 0),
-      looseQty: String(selectedProduct.looseQty ?? 0),
-      batchNo: selectedProduct.batchNo || '',
-      expiryDate: toDateInputValue(selectedProduct.expiryDate),
-    }));
-  }, [selectedProduct, batchStockLocked]);
 
   const loadCategories = useCallback(async () => {
     try {
@@ -495,7 +439,6 @@ export default function Products() {
     const trade = parseFloat(form.costPrice) || 0;
     const retail = parseFloat(form.sellingPrice) || 0;
     const wholesale = parseFloat(form.wholesalePrice) || 0;
-    const stock = parseInt(form.stock, 10);
     const reorder = parseInt(form.reorderLevel, 10);
     const maxStock = parseInt(form.maxStock, 10);
     if (
@@ -508,14 +451,6 @@ export default function Products() {
 
     const stripMode = isPackSaleUnit(form.unit || 'Pcs');
     let unitsPerPack: number | undefined;
-    let looseQty = 0;
-
-    if (!batchStockLocked) {
-      if (Number.isNaN(stock) || stock < 0) {
-        toast({ title: 'Invalid Qty on Hand', variant: 'destructive' });
-        return null;
-      }
-    }
 
     if (stripMode) {
       const parsedPack = parseInt(form.unitsPerPack, 10);
@@ -530,42 +465,6 @@ export default function Products() {
         });
         return null;
       }
-
-      looseQty = Math.round((parseFloat(form.looseQty) || 0) * 100) / 100;
-      if (!batchStockLocked) {
-        if (looseQty < 0) {
-          toast({ title: 'Loose pieces cannot be negative', variant: 'destructive' });
-          return null;
-        }
-        if (looseQty >= unitsPerPack) {
-          toast({
-            title: 'Loose qty too high',
-            description: `Open pieces must be less than ${unitsPerPack}. Add full packs in Packs on hand.`,
-            variant: 'destructive',
-          });
-          return null;
-        }
-      }
-    }
-
-    if (!batchStockLocked && showBatchExpiry) {
-      const openingStock = stock > 0 || (stripMode && looseQty > 0);
-      if (openingStock && !toDateInputValue(form.expiryDate)) {
-        toast({
-          title: 'Expiry date required',
-          description: 'Enter expiry when batch tracking is on and opening stock is entered.',
-          variant: 'destructive',
-        });
-        return null;
-      }
-      if (openingStock && !form.batchNo.trim()) {
-        toast({
-          title: 'Batch number required',
-          description: 'Enter batch / lot when batch tracking is on and opening stock is entered.',
-          variant: 'destructive',
-        });
-        return null;
-      }
     }
 
     if (batchStockLocked && selectedProduct) {
@@ -574,13 +473,15 @@ export default function Products() {
       if (lockedUnit !== nextUnit) {
         toast({
           title: 'Unit locked',
-          description: 'This item has batch stock — change stock via Purchases or Stock Adjust.',
+          description: 'This item has batch stock — change unit via Stock Adjust after clearing stock.',
           variant: 'destructive',
         });
         return null;
       }
     }
-    const catalog = {
+
+    // Catalog only — stock via Purchases / Stock Adjust.
+    return {
       name,
       sku: sku.toUpperCase(),
       barcode: form.barcode.trim() || sku.toUpperCase(),
@@ -594,11 +495,8 @@ export default function Products() {
             unitsPerPack: batchStockLocked
               ? selectedProduct?.unitsPerPack || unitsPerPack
               : unitsPerPack,
-            ...(batchStockLocked ? {} : { looseQty }),
           }
-        : { unitsPerPack: 0, ...(batchStockLocked ? {} : { looseQty: 0 }) }),
-      // Without view.costPrice, omit cost/wholesale so we never wipe DB with 0.
-      // Pharmacy has no wholesale UI — omit so we don't overwrite stored wholesale.
+        : { unitsPerPack: 0 }),
       ...(canViewCostPrice
         ? {
             costPrice: trade,
@@ -613,23 +511,11 @@ export default function Products() {
       description: form.description.trim(),
       taxRatePercent: form.taxRatePercent.trim() === '' ? null : Number(form.taxRatePercent),
     };
-
-    if (batchStockLocked) {
-      return catalog;
-    }
-
-    return {
-      ...catalog,
-      stock,
-      batchNo: form.batchNo.trim(),
-      expiryDate: toDateInputValue(form.expiryDate) || null,
-    };
   }, [
     form,
     canViewCostPrice,
     batchStockLocked,
     selectedProduct,
-    showBatchExpiry,
     defaultReorderLevel,
     toast,
     isPharmacy,
@@ -729,20 +615,6 @@ export default function Products() {
     const parsed = parseInt(form.unitsPerPack, 10);
     return Number.isFinite(parsed) && parsed > 1 ? parsed : 0;
   }, [form.unitsPerPack]);
-  const stripStockPreview = useMemo(() => {
-    if (!stripMode || stripPackPreview <= 1) return null;
-    const strips = parseInt(form.stock, 10) || 0;
-    const loose = parseFloat(form.looseQty) || 0;
-    return formatProductsPageStock(strips, loose, stripPackPreview, form.unit || 'Pack');
-  }, [stripMode, stripPackPreview, form.stock, form.looseQty, form.unit]);
-
-  const expiryRequired = useMemo(() => {
-    if (!showBatchExpiry || batchStockLocked) return false;
-    const stock = parseInt(form.stock, 10) || 0;
-    const loose = parseFloat(form.looseQty) || 0;
-    return stock > 0 || (stripMode && loose > 0);
-  }, [showBatchExpiry, batchStockLocked, form.stock, form.looseQty, stripMode]);
-
   const reorderCounter = getLowStockCounterProps(form.reorderLevel);
 
   useEffect(() => {
@@ -792,18 +664,13 @@ export default function Products() {
               icon: Upload,
             }
           : {
-            subtitle: showBatchExpiry
-              ? `${shopTypeLabel(shopType)} · Stock, batch & expiry`
-              : isPharmacy
-                ? `${shopTypeLabel(shopType)} · Trade / MRP`
-                : `${shopTypeLabel(shopType)} · Trade / Retail / Wholesale`,
+            subtitle: `${shopTypeLabel(shopType)} · Item entry`,
             icon: Package,
           };
 
   const tableColSpan =
-    9 +
+    8 +
     (canViewCostPrice ? 1 : 0) +
-    (showBatchExpiry ? 1 : 0) +
     (isPharmacy ? 1 : 0) +
     (!isPharmacy ? 1 : 0);
 
@@ -832,24 +699,6 @@ export default function Products() {
               </Button>
               {selectedId && selected && (
                 <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setMarginOpen(true)}
-                  >
-                    <Percent className="h-4 w-4 mr-1.5" />
-                    Margin
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setHistoryOpen(true)}
-                  >
-                    <History className="h-4 w-4 mr-1.5" />
-                    Sales
-                  </Button>
                   {canAccessPage('stockReport') && (
                     <Button
                       type="button"
@@ -1123,60 +972,12 @@ export default function Products() {
                 />
               </Field>
             )}
-            <Field
-              label={stripMode ? 'Packs on hand' : 'Qty on Hand'}
-              tip={
-                batchStockLocked
-                  ? 'Read-only — stock changes via Purchases or Stock Adjust.'
-                  : stripMode
-                    ? 'Full sealed packs only. Open pieces go in Loose.'
-                    : undefined
-              }
-            >
-              <Input
-                type="number"
-                min="0"
-                value={form.stock}
-                onChange={(e) => setField('stock', e.target.value)}
-                className="h-9"
-                disabled={batchStockLocked || batchesLoading}
-              />
-            </Field>
-            {stripMode && (
-              <Field
-                label="Loose"
-                tip={
-                  batchStockLocked
-                    ? 'Read-only — tracked per batch. Use Purchases or Stock Adjust.'
-                    : stripPackPreview > 1
-                      ? `Open pieces only — less than ${stripPackPreview} per pack.`
-                      : 'Open pieces on the counter (not full packs).'
-                }
-                trailing={
-                  stripStockPreview ? (
-                    <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-normal tabular-nums">
-                      {stripStockPreview}
-                    </Badge>
-                  ) : null
-                }
-              >
-                <Input
-                  type="number"
-                  min={0}
-                  step={1}
-                  value={form.looseQty}
-                  onChange={(e) => setField('looseQty', e.target.value)}
-                  className="h-9 tabular-nums"
-                  disabled={batchStockLocked || batchesLoading}
-                />
-              </Field>
-            )}
             <SetupField
               label={stripMode ? 'Reorder level (packs)' : 'Reorder level'}
               hint={
                 stripMode
                   ? `Low-stock alert when on-hand packs ≤ this. Shop default: ${defaultReorderLevel} packs.`
-                  : `Low-stock alert at or below this qty. Shop default: ${defaultReorderLevel} units.`
+                  : `Low-stock alert at or below this qty. Shop default: ${defaultReorderLevel} pieces.`
               }
               {...reorderCounter}
             >
@@ -1189,115 +990,19 @@ export default function Products() {
                 className="h-9"
               />
             </SetupField>
-            <Field label="Max stock" tip="Optional ceiling for planning. 0 = not used.">
-              <Input
-                type="number"
-                min="0"
-                value={form.maxStock}
-                onChange={(e) => setField('maxStock', e.target.value)}
-                placeholder="0 = unused"
-                className="h-9"
-              />
-            </Field>
-            {showBatchExpiry && (
-              <>
-                <Field
-                  label={multiBatch ? 'FEFO batch (read-only head)' : 'Batch No.'}
-                  required={expiryRequired}
-                  tip={
-                    batchStockLocked
-                      ? 'Read-only — edit batch via Purchases or Stock Adjust.'
-                      : expiryRequired
-                        ? 'Required when opening stock is entered.'
-                        : undefined
-                  }
-                >
-                  <Input
-                    value={form.batchNo}
-                    onChange={(e) => setField('batchNo', e.target.value)}
-                    placeholder="Batch / Lot"
-                    className="h-9"
-                    disabled={batchStockLocked || batchesLoading}
-                  />
-                </Field>
-                <Field
-                  label={multiBatch ? 'FEFO expiry (read-only head)' : 'Expiry Date'}
-                  required={expiryRequired}
-                  tip={
-                    batchStockLocked
-                      ? 'Read-only — edit batch via Purchases or Stock Adjust.'
-                      : expiryRequired
-                        ? 'Required when opening stock is entered.'
-                        : undefined
-                  }
-                >
-                  <Input
-                    type="date"
-                    value={form.expiryDate}
-                    onChange={(e) => setField('expiryDate', toDateInputValue(e.target.value))}
-                    className="h-9"
-                    disabled={batchStockLocked || batchesLoading}
-                  />
-                </Field>
-              </>
+            {!isPharmacy && (
+              <Field label="Max stock" tip="Optional ceiling for planning. 0 = not used.">
+                <Input
+                  type="number"
+                  min="0"
+                  value={form.maxStock}
+                  onChange={(e) => setField('maxStock', e.target.value)}
+                  placeholder="0 = unused"
+                  className="h-9"
+                />
+              </Field>
             )}
           </div>
-
-          {showBatchExpiry && selectedId && batchStockLocked && batchesLoadFailed && !batchesLoading && (
-            <p className="text-[11px] text-muted-foreground rounded-md border bg-muted/20 px-2.5 py-2">
-              Batch load failed — stock fields stay locked. Retry by re-selecting the item.
-            </p>
-          )}
-
-          {showBatchExpiry && selectedId && batchesInStock.length > 0 && (
-            <div className="rounded-md border bg-muted/20 p-2.5 space-y-2">
-              <div className="flex items-center gap-1">
-                <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                  Batches in stock ({batchesInStock.length}
-                  {batches.length > batchesInStock.length
-                    ? ` · ${batches.length} total`
-                    : ''}
-                  )
-                </p>
-                <FormFieldTip text="POS sells oldest expiry first (FEFO). New batches: Purchases → receive line with batch & expiry." />
-              </div>
-              <div className="overflow-auto">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="text-muted-foreground border-b">
-                      <th className="py-1 text-left font-semibold">Batch</th>
-                      <th className="py-1 text-left font-semibold">Expiry</th>
-                      <th className="py-1 text-right font-semibold">Stock</th>
-                      {canViewCostPrice && (
-                        <th className="py-1 text-right font-semibold hidden sm:table-cell">Cost</th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {batchesInStock.map((b) => (
-                      <tr key={b.id} className="border-b border-border/40 last:border-0">
-                        <td className="py-1 font-mono">{b.batchNo || '—'}</td>
-                        <td className="py-1 tabular-nums">{formatExpiry(b.expiryDate) || '—'}</td>
-                        <td className="py-1 text-right font-semibold tabular-nums text-[11px] whitespace-nowrap">
-                          {productStockForProductsPage({
-                            stock: b.quantity,
-                            looseQty: b.looseQty ?? 0,
-                            unitsPerPack: stripPackPreview > 1 ? stripPackPreview : selected?.unitsPerPack,
-                            unit: form.unit,
-                          })}
-                        </td>
-                        {canViewCostPrice && (
-                          <td className="py-1 text-right tabular-nums hidden sm:table-cell">
-                            {formatAmount(b.costPrice)}
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
 
           <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 items-end">
             <Field label="Remarks">
@@ -1404,7 +1109,6 @@ export default function Products() {
                 <TableHead className="h-9 text-xs font-bold text-center hidden sm:table-cell min-w-[72px]">
                   Pack
                 </TableHead>
-                <TableHead className="h-9 text-xs font-bold text-right min-w-[92px]">Stock</TableHead>
                 {canViewCostPrice && (
                   <TableHead className="h-9 text-xs font-bold text-right hidden sm:table-cell">Trade</TableHead>
                 )}
@@ -1415,9 +1119,6 @@ export default function Products() {
                   <TableHead className="h-9 text-xs font-bold text-right hidden xl:table-cell">
                     Wholesale
                   </TableHead>
-                )}
-                {showBatchExpiry && (
-                  <TableHead className="h-9 text-xs font-bold hidden md:table-cell">Expiry</TableHead>
                 )}
               </TableRow>
             </TableHeader>
@@ -1430,7 +1131,7 @@ export default function Products() {
                       ? 'Could not load items.'
                       : searchTerm.trim() || categoryFilter !== 'all'
                         ? 'No items match your search.'
-                        : 'No items in master. Fill the form above and press Save.'
+                        : 'No items yet. Save items here, then add opening stock in Stock Adjust → Opening (or Purchases).'
                   }
                 />
               ) : (
@@ -1490,14 +1191,6 @@ export default function Products() {
                       >
                         {formatPackListLabel(product)}
                       </TableCell>
-                      <TableCell
-                        className={cn(
-                          'py-1.5 text-right tabular-nums font-semibold text-[11px] leading-tight whitespace-nowrap min-w-[92px]',
-                          (low || out) && 'text-destructive'
-                        )}
-                      >
-                        {productStockForProductsPage(product)}
-                      </TableCell>
                       {canViewCostPrice && (
                         <TableCell className="py-1.5 text-right tabular-nums text-muted-foreground hidden sm:table-cell">
                           {formatAmount(product.costPrice)}
@@ -1509,16 +1202,6 @@ export default function Products() {
                       {!isPharmacy && (
                         <TableCell className="py-1.5 text-right tabular-nums text-muted-foreground hidden xl:table-cell">
                           {formatAmount(product.wholesalePrice ?? 0)}
-                        </TableCell>
-                      )}
-                      {showBatchExpiry && (
-                        <TableCell
-                          className={cn(
-                            'py-1.5 text-xs hidden md:table-cell',
-                            expired && 'text-destructive font-medium'
-                          )}
-                        >
-                          {formatExpiry(product.expiryDate)}
                         </TableCell>
                       )}
                     </TableRow>
@@ -1591,23 +1274,6 @@ export default function Products() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <ProductMarginDialog
-        product={selected}
-        open={marginOpen}
-        onOpenChange={setMarginOpen}
-        canViewCostPrice={canViewCostPrice}
-        canViewProfit={canViewProfit}
-        onViewHistory={() => {
-          setMarginOpen(false);
-          setHistoryOpen(true);
-        }}
-      />
-      <ProductSaleHistoryDialog
-        product={selected}
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-      />
     </PageShell>
   );
 }
