@@ -12,8 +12,8 @@
  *   node … --edition=retail --preset=short --lang=ur
  *
  * Output (by --lang), filename from config "outputFile":
- *   docs/customer/marketing/en/Payilo-Pharmacy-{Short|Demo|HowTo}.mp4
- *   docs/customer/marketing/en/Payilo-Retail-{Short|Demo|HowTo}.mp4
+ *   docs/customer/marketing/en/Payilo-Pharmacy-{Short|Long|HowTo}.mp4
+ *   docs/customer/marketing/en/Payilo-Retail-{Short|Long|HowTo}.mp4
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -86,7 +86,7 @@ const PRESET_CONFIG = {
 const EDITIONS = {
   pharmacy: {
     edition: PHARMACY_EDITION,
-    outputFile: 'Payilo-Pharmacy-Demo.mp4',
+    outputFile: 'Payilo-Pharmacy-Long.mp4',
     workDirName: '.video-build-pharmacy',
     sceneCatalog: PHARMACY_VIDEO_SCENES,
     listScenes: listPharmacyScenes,
@@ -94,7 +94,7 @@ const EDITIONS = {
   },
   retail: {
     edition: RETAIL_EDITION,
-    outputFile: 'Payilo-Retail-Demo.mp4',
+    outputFile: 'Payilo-Retail-Long.mp4',
     workDirName: '.video-build-retail',
     sceneCatalog: RETAIL_VIDEO_SCENES,
     listScenes: listRetailScenes,

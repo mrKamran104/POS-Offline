@@ -7,10 +7,10 @@ Automated demo videos: app screens + English/Urdu voice-over.
 | Edition | Command | Output (default lang folder) |
 |---------|---------|------------------------------|
 | **Pharmacy short** | `npm run docs:video:short` | `Payilo-Pharmacy-Short.mp4` |
-| **Pharmacy long** | `npm run docs:video:long` | `Payilo-Pharmacy-Demo.mp4` |
+| **Pharmacy long** | `npm run docs:video:long` | `Payilo-Pharmacy-Long.mp4` |
 | **Pharmacy how-to** | `npm run docs:video:howto` | `Payilo-Pharmacy-HowTo.mp4` |
 | **Retail short** | `npm run docs:video:retail:short` | `Payilo-Retail-Short.mp4` |
-| **Retail long** | `npm run docs:video:retail:long` | `Payilo-Retail-Demo.mp4` |
+| **Retail long** | `npm run docs:video:retail:long` | `Payilo-Retail-Long.mp4` |
 | **Retail how-to** | `npm run docs:video:retail:howto` | `Payilo-Retail-HowTo.mp4` |
 
 `npm run docs:video` / `docs:video:retail` only print this help (they do not record).

@@ -35,11 +35,11 @@ Scripts are grouped by purpose. Prefer **npm run …** commands from the project
 | `npm run docs:build` | `docs/build-customer-docx.mjs --screenshots` |
 | `npm run docs:video` | Help only — pick `:short` / `:long` / `:howto` |
 | `npm run docs:video:short` | Pharmacy short → `Payilo-Pharmacy-Short.mp4` |
-| `npm run docs:video:long` | Pharmacy long → `Payilo-Pharmacy-Demo.mp4` |
+| `npm run docs:video:long` | Pharmacy long → `Payilo-Pharmacy-Long.mp4` |
 | `npm run docs:video:howto` | Pharmacy how-to → `Payilo-Pharmacy-HowTo.mp4` |
 | `npm run docs:video:retail` | Help only — pick `:retail:short` / `:long` / `:howto` |
 | `npm run docs:video:retail:short` | Retail short → `Payilo-Retail-Short.mp4` |
-| `npm run docs:video:retail:long` | Retail long → `Payilo-Retail-Demo.mp4` |
+| `npm run docs:video:retail:long` | Retail long → `Payilo-Retail-Long.mp4` |
 | `npm run docs:video:retail:howto` | Retail how-to → `Payilo-Retail-HowTo.mp4` |
 | `npm run playwright:install` | Playwright Chromium (only if system Chrome missing) |
 
