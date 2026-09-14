@@ -34,8 +34,9 @@ Screenshots: `docs/customer/assets/{retail,pharmacy}/*.png`
 
 **Promo videos:** see [marketing/VIDEO-README.md](./marketing/VIDEO-README.md)
 
-- Pharmacy: `npm run docs:video` → `marketing/en/`
-- Retail: `npm run docs:video:retail` → `marketing/en/`
+- Pharmacy: `npm run docs:video:short` | `:long` | `:howto`
+- Retail: `npm run docs:video:retail:short` | `:long` | `:howto`
+- Bare `docs:video` / `docs:video:retail` only show help (no default recording)
 - Urdu: `--lang=ur` → `marketing/ur/` · Roman: `--lang=ur-roman` → `marketing/ur-roman/`
 
 ---

@@ -2,12 +2,20 @@
 
 Automated demo videos: app screens + English/Urdu voice-over.
 
-| Edition | Command | Output folder |
-|---------|---------|---------------|
-| **Pharmacy** | `npm run docs:video` | `marketing/en/` (default) |
-| **Retail** | `npm run docs:video:retail` | `marketing/en/` (default) |
+**Always pick a length** — there is no bare default `docs:video` that silently builds a long tour.
 
-Final files: `Payilo-Pharmacy-Demo.mp4` and `Payilo-Retail-Demo.mp4` inside the language folder.
+| Edition | Command | Output (default lang folder) |
+|---------|---------|------------------------------|
+| **Pharmacy short** | `npm run docs:video:short` | `Payilo-Pharmacy-Short.mp4` |
+| **Pharmacy long** | `npm run docs:video:long` | `Payilo-Pharmacy-Demo.mp4` |
+| **Pharmacy how-to** | `npm run docs:video:howto` | `Payilo-Pharmacy-HowTo.mp4` |
+| **Retail short** | `npm run docs:video:retail:short` | `Payilo-Retail-Short.mp4` |
+| **Retail long** | `npm run docs:video:retail:long` | `Payilo-Retail-Demo.mp4` |
+| **Retail how-to** | `npm run docs:video:retail:howto` | `Payilo-Retail-HowTo.mp4` |
+
+`npm run docs:video` / `docs:video:retail` only print this help (they do not record).
+
+Final files live under `docs/customer/marketing/{en|ur|ur-roman}/`.
 
 | `--lang` | Output folder |
 |----------|---------------|
@@ -15,39 +23,39 @@ Final files: `Payilo-Pharmacy-Demo.mp4` and `Payilo-Retail-Demo.mp4` inside the 
 | `ur` | `docs/customer/marketing/ur/` |
 | `ur-roman` | `docs/customer/marketing/ur-roman/` |
 
-Shared config + this guide stay in `docs/customer/marketing/`.
+---
+
+## Which video should I build?
+
+| Preset | Length (approx) | Best for |
+|--------|-----------------|----------|
+| **short** | ~1 min | WhatsApp / ads |
+| **long** | ~4–6 min | Full product tour |
+| **howto** | ~8–15 min | Training (add item, purchase, adjust, reprint, filters) |
 
 ---
 
 ## Quick start
 
-**Pharmacy:**
-
 ```bash
-npm run docs:video
+npm run docs:video:short
+npm run docs:video:long
+npm run docs:video:howto
+
+npm run docs:video:retail:short
+npm run docs:video:retail:long
+npm run docs:video:retail:howto
 ```
 
-**Retail:**
+**Urdu:**
 
 ```bash
-npm run docs:video:retail
+npm run docs:video:long -- --lang=ur
+npm run docs:video:howto -- --lang=ur
+npm run docs:video:retail:short -- --lang=ur-roman
 ```
 
-**Urdu voice (either edition):**
-
-| Flag | Narration | Voice |
-|------|-----------|-------|
-| (default) | English | Jenny (`en-US-JennyNeural`) |
-| `--lang=ur` | Urdu script (اردو) — **recommended** | Asad (`ur-PK-AsadNeural`) |
-| `--lang=ur-roman` | Roman Urdu | Asad |
-
-```bash
-npm run docs:video -- --lang=ur
-npm run docs:video -- --lang=ur-roman
-npm run docs:video:retail -- --lang=ur
-```
-
-Wait ~3–6 minutes (depends on enabled scenes). Microsoft Edge TTS can pause; the recorder retries (40s timeout). If it stops mid-way: `npm run docs:video -- --resume`.
+Wait several minutes (how-to is longest). Edge TTS can pause; the recorder retries. If it stops mid-way: add `--resume` to the same command.
 
 Demo seed (typed on camera):
 
@@ -58,68 +66,66 @@ Demo seed (typed on camera):
 | User ID | `1` |
 | Bill PIN | `1234` |
 
-Capture size (video + Word screenshots): **1920 × 1080**.
-
-Each scene navigates **before** recording, then voice starts ~0.55s after the new screen is already visible.
+Capture size: **1920 × 1080**.
 
 ---
 
-## Choose which screens to include
+## Config files
 
-### Config files
+Scenes run **only** from the preset’s `enabledScenes` (or `--only=`). Whatever you write, in that order, is what records.
 
-| Edition | Edit this file |
-|---------|----------------|
-| Pharmacy | `pharmacy-video.config.json` |
-| Retail | `retail-video.config.json` |
+| Preset | Pharmacy | Retail |
+|--------|----------|--------|
+| Short | `pharmacy-video-short.config.json` | `retail-video-short.config.json` |
+| Long | `pharmacy-video-long.config.json` | `retail-video-long.config.json` |
+| How-to | `pharmacy-video-howto.config.json` | `retail-video-howto.config.json` |
 
-Remove any scene `id` from `enabledScenes` → save → run the command again.
-
-### Command line
-
-List scene ids:
-
-```bash
-npm run docs:video -- --list
-npm run docs:video:retail -- --list
+```json
+{
+  "outputFile": "Payilo-Pharmacy-HowTo.mp4",
+  "enabledScenes": ["intro", "products-add", "..."]
+}
 ```
 
-Skip scenes:
+### Extra flags
 
 ```bash
-npm run docs:video -- --skip=customers,suppliers,expenses
-npm run docs:video:retail -- --skip=customers,suppliers
-```
-
-Only these scenes:
-
-```bash
-npm run docs:video -- --only=intro,products,pos-sale,stock-report,about
+npm run docs:video:long -- --list
+npm run docs:video:retail:long -- --list
+npm run docs:video:long -- --skip=customers,suppliers,expenses
+npm run docs:video:short -- --only=intro,pos-sale,sales-reprint,about
 ```
 
 ---
 
-## Scene ids (same for both editions)
+## Scene ids (both editions)
 
-| id | Screen |
-|----|--------|
+| id | Screen / action |
+|----|-----------------|
 | `intro` | Login |
-| `products` | Products |
+| `products` | Products catalog overview |
+| `products-add` | Fill + save catalog item (**how-to**) |
+| `purchases` | Purchases overview |
+| `purchases-add` | New Purchase dialog + add line (**how-to**) |
+| `stock-adjust` | Stock Adjust (**how-to**) |
 | `pos` | POS overview |
-| `pos-sale` | POS — search & add item |
-| `pos-save` | POS — save bill (F9) |
-| `sales` | Sales history |
-| `purchases` | Purchases |
+| `pos-sale` | Search & add item |
+| `pos-save` | F9 + cashier PIN |
+| `sales` | Sales list overview |
+| `sales-open` | Open bill detail |
+| `sales-reprint` | Thermal **Receipt** preview |
 | `customers` | Customers |
 | `suppliers` | Suppliers |
 | `stock-report` | Stock report |
+| `stock-report-filter` | Filters (Pharmacy: Short / Expiring; Retail: Short / Out of stock) |
 | `sales-report` | Sales report |
-| `invoice-setup` | Invoice Setup — Receipt + A4 Invoice |
+| `sales-report-filter` | Period + Item History |
+| `invoice-setup` | Optional |
 | `settings` | Settings |
 | `expenses` | Expenses |
-| `about` | About / outro |
+| `about` | Outro |
 
-**Note:** Keep `pos-sale` before `pos-save` when both are enabled.
+**Demo search:** Pharmacy POS = **Panadol**; Retail POS = **Rice**.
 
 ---
 
@@ -127,30 +133,12 @@ npm run docs:video -- --only=intro,products,pos-sale,stock-report,about
 
 | What | Pharmacy | Retail |
 |------|----------|--------|
-| TTS voice (EN/UR) + speed | `scripts/docs/promo-voices.mjs` (shared) | same |
-| Urdu script vs Roman text | `T_UR_SCRIPT` / `T_UR_ROMAN` in `*-promo-scenario.mjs` | same |
-| Voice lines + screen actions | `scripts/docs/pharmacy-promo-scenario.mjs` | `scripts/docs/retail-promo-scenario.mjs` |
-| Lang picker (`en` / `ur` / `ur-roman`) | `scripts/docs/promo-narration.mjs` | same |
-| Live capture + cursor | `scripts/docs/promo-recorder.mjs` | same |
-| Scene list | `scripts/docs/pharmacy-promo-config.mjs` | `scripts/docs/retail-promo-config.mjs` |
-| Demo products & stock | `scripts/docs/docs-demo-env.mjs` (shared) | same file |
-| Video engine | `scripts/docs/record-promo-video.mjs` (both) | same |
-
-After UI changes: update scenario text if needed → re-run the video command.
-
-Script index: [scripts/README.md](../../../scripts/README.md)
-
----
-
-## Demo data notes
-
-Uses an **isolated temp database** (not your real shop).
-
-**Pharmacy:** ~20 medicines (pieces-per-pack + batch & expiry via purchase seed). Panadol kept for POS demo, Augmentin +5 from purchase, Disprin −1 sample sale. Mix includes low stock and one near-expiry item. POS qty is in **pieces**.
-
-**Retail:** ~20 shop items. Basmati Rice kept for POS demo, Cooking Oil +10 from purchase, Milk −1 sample sale. Catalog in Products; stock from Purchases.
-
-Seed is validated against the API before recording starts.
+| Voice lines + actions | `scripts/docs/pharmacy-promo-scenario.mjs` | `scripts/docs/retail-promo-scenario.mjs` |
+| Scene catalog | `scripts/docs/pharmacy-promo-config.mjs` | `scripts/docs/retail-promo-config.mjs` |
+| Shared helpers | `scripts/docs/promo-scenario-utils.mjs` | same |
+| TTS | `scripts/docs/promo-voices.mjs` | same |
+| Demo seed | `scripts/docs/docs-demo-env.mjs` | same |
+| Recorder | `scripts/docs/record-promo-video.mjs` | same |
 
 ---
 
@@ -158,24 +146,11 @@ Seed is validated against the API before recording starts.
 
 | Problem | Fix |
 |---------|-----|
-| `Could not find Chrome` / browser missing | `npm run playwright:install` (or install Google Chrome) |
-| Port in use | Close old backend/vite; run again |
-| Wrong edition video | Use `docs:video` vs `docs:video:retail` |
-| No scenes selected | Check config JSON or use `--only=...` |
+| Help text / no recording | You ran bare `docs:video` — use `:short` / `:long` / `:howto` |
+| Missing preset | Pass `--preset=short\|long\|howto` |
+| Port in use | Close old backend/vite |
+| How-to form fails | Update helpers in `promo-scenario-utils.mjs` |
 
-Temp build folders (safe to delete, inside each language folder):
-
-- `en/.video-build-pharmacy/`, `en/.video-build-retail/`
-- `ur/.video-build-pharmacy/`, … same for `ur-roman/`
-
----
-
-## Related
-
-| Command | Purpose |
-|---------|---------|
-| `npm run docs:screenshots` | PNGs for Word guides (Playwright) |
-| `npm run docs:word` | Rebuild `.docx` guides |
-| `npm run playwright:install` | Install Chromium if Google Chrome is not available |
+Temp folders: `en/.video-build-pharmacy/`, `en/.video-build-retail/` (and under `ur/` / `ur-roman/`).
 
 Word guides: [../README.md](../README.md)

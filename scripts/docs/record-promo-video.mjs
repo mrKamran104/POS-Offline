@@ -1,19 +1,19 @@
 /**
  * Record Payilo promo video (Pharmacy or Retail): UI capture + TTS + ffmpeg merge.
  *
- * Usage:
- *   npm run docs:video              # Pharmacy (default)
- *   npm run docs:video:retail       # Retail
- *   npm run docs:video -- --lang=ur          # Urdu script (default Urdu)
- *   npm run docs:video -- --lang=ur-roman    # Roman Urdu
- *   npm run docs:video:retail -- --skip=customers,suppliers
- *   npm run docs:video -- --list
+ * Usage (always pick a preset — there is no silent default video):
+ *   npm run docs:video:short | :long | :howto
+ *   npm run docs:video:retail:short | :long | :howto
+ *   npm run docs:video:long -- --lang=ur
+ *   npm run docs:video:long -- --list
  *
- * Output (by --lang):
- *   docs/customer/marketing/en/Payilo-Pharmacy-Demo.mp4
- *   docs/customer/marketing/ur/Payilo-Pharmacy-Demo.mp4
- *   docs/customer/marketing/ur-roman/Payilo-Pharmacy-Demo.mp4
- *   (same pattern for Retail)
+ * Or:
+ *   node scripts/docs/record-promo-video.mjs --edition=pharmacy --preset=long
+ *   node … --edition=retail --preset=short --lang=ur
+ *
+ * Output (by --lang), filename from config "outputFile":
+ *   docs/customer/marketing/en/Payilo-Pharmacy-{Short|Demo|HowTo}.mp4
+ *   docs/customer/marketing/en/Payilo-Retail-{Short|Demo|HowTo}.mp4
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,7 +41,6 @@ import {
 } from './promo-recorder.mjs';
 import {
   PHARMACY_VIDEO_SCENES,
-  defaultEnabledSceneIds as defaultPharmacyScenes,
   listScenesHelp as listPharmacyScenes,
 } from './pharmacy-promo-config.mjs';
 import { getPharmacyPromoSteps } from './pharmacy-promo-scenario.mjs';
@@ -49,7 +48,6 @@ import { parsePromoLang } from './promo-narration.mjs';
 import { TTS_RATE, voiceForLang } from './promo-voices.mjs';
 import {
   RETAIL_VIDEO_SCENES,
-  defaultEnabledSceneIds as defaultRetailScenes,
   listScenesHelp as listRetailScenes,
 } from './retail-promo-config.mjs';
 import { getRetailPromoSteps } from './retail-promo-scenario.mjs';
@@ -72,14 +70,25 @@ const VIEWPORT_W = 1920;
 const VIEWPORT_H = 1080;
 const ffprobe = ffprobeStatic.path;
 
+const PRESET_CONFIG = {
+  pharmacy: {
+    short: 'pharmacy-video-short.config.json',
+    long: 'pharmacy-video-long.config.json',
+    howto: 'pharmacy-video-howto.config.json',
+  },
+  retail: {
+    short: 'retail-video-short.config.json',
+    long: 'retail-video-long.config.json',
+    howto: 'retail-video-howto.config.json',
+  },
+};
+
 const EDITIONS = {
   pharmacy: {
     edition: PHARMACY_EDITION,
     outputFile: 'Payilo-Pharmacy-Demo.mp4',
     workDirName: '.video-build-pharmacy',
-    defaultConfig: 'pharmacy-video.config.json',
     sceneCatalog: PHARMACY_VIDEO_SCENES,
-    defaultEnabled: defaultPharmacyScenes,
     listScenes: listPharmacyScenes,
     getSteps: getPharmacyPromoSteps,
   },
@@ -87,15 +96,33 @@ const EDITIONS = {
     edition: RETAIL_EDITION,
     outputFile: 'Payilo-Retail-Demo.mp4',
     workDirName: '.video-build-retail',
-    defaultConfig: 'retail-video.config.json',
     sceneCatalog: RETAIL_VIDEO_SCENES,
-    defaultEnabled: defaultRetailScenes,
     listScenes: listRetailScenes,
     getSteps: getRetailPromoSteps,
   },
 };
 
+function printPresetHelp(exitCode = 1) {
+  console.log(`
+Payilo promo video — pick a length explicitly (no default):
+
+  Pharmacy:  npm run docs:video:short | docs:video:long | docs:video:howto
+  Retail:    npm run docs:video:retail:short | :retail:long | :retail:howto
+
+  Flags:     --lang=en|ur|ur-roman   --list   --skip=…   --only=…
+  Example:   npm run docs:video:long -- --lang=ur
+`);
+  process.exit(exitCode);
+}
+
 function parseArgs() {
+  if (process.argv.includes('--help-presets')) {
+    printPresetHelp(1);
+  }
+  if (process.argv.includes('--help')) {
+    printPresetHelp(0);
+  }
+
   const editionArg = process.argv.find((a) => a.startsWith('--edition='));
   const editionKey = editionArg?.split('=')[1] === 'retail' ? 'retail' : 'pharmacy';
   const profile = EDITIONS[editionKey];
@@ -112,6 +139,8 @@ function parseArgs() {
   const skipArg = process.argv.find((a) => a.startsWith('--skip='));
   const onlyArg = process.argv.find((a) => a.startsWith('--only='));
   const configArg = process.argv.find((a) => a.startsWith('--config='));
+  const presetArg = process.argv.find((a) => a.startsWith('--preset='));
+  const presetRaw = (presetArg?.split('=')[1] || '').trim().toLowerCase();
 
   const skip = new Set(
     (skipArg?.split('=')[1] || '')
@@ -119,57 +148,78 @@ function parseArgs() {
       .map((s) => s.trim())
       .filter(Boolean)
   );
-  const only = new Set(
-    (onlyArg?.split('=')[1] || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-  );
+  // --only=a,b,c keeps CLI order
+  const only = (onlyArg?.split('=')[1] || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
-  const defaultConfigPath = path.join(marketingRoot, profile.defaultConfig);
   let configPath = null;
   if (configArg) {
     configPath = path.resolve(root, configArg.split('=').slice(1).join('='));
-  } else if (fs.existsSync(defaultConfigPath)) {
-    configPath = defaultConfigPath;
+  } else if (presetRaw) {
+    const file = PRESET_CONFIG[editionKey][presetRaw];
+    if (!file) {
+      console.error(`Unknown --preset=${presetRaw}. Use short | long | howto.`);
+      printPresetHelp(1);
+    }
+    configPath = path.join(marketingRoot, file);
   }
 
-  return { lang, skip, only, configPath, profile, editionKey };
+  if (!configPath && !only.length) {
+    console.error('Missing --preset=short|long|howto (or --config=… / --only=…).');
+    printPresetHelp(1);
+  }
+
+  return { lang, skip, only, configPath, profile, editionKey, preset: presetRaw || null };
 }
 
-function loadEnabledFromConfig(configPath) {
+function loadVideoConfig(configPath) {
   const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
   const ids = raw.enabledScenes || raw.scenes || raw.include;
-  if (!Array.isArray(ids)) {
-    throw new Error(`Config ${configPath} must have "enabledScenes": ["intro", ...]`);
+  if (!Array.isArray(ids) || ids.length === 0) {
+    throw new Error(`Config ${configPath} must have non-empty "enabledScenes": ["intro", ...]`);
   }
-  return new Set(ids.map(String));
+  const outputFile =
+    typeof raw.outputFile === 'string' && raw.outputFile.trim()
+      ? raw.outputFile.trim()
+      : null;
+  // Preserve config array order (Set would scramble insertion in some engines — use array).
+  return { enabled: ids.map(String), outputFile };
 }
 
 function filterSteps(allSteps, profile, { skip, only, configPath }) {
   const known = new Set(profile.sceneCatalog.map((s) => s.id));
+  const byId = new Map(allSteps.map((s) => [s.id, s]));
 
-  let enabled = null;
-  if (only.size) {
-    enabled = only;
+  let enabledIds = [];
+  let outputFile = null;
+  if (only.length) {
+    enabledIds = only;
   } else if (configPath && fs.existsSync(configPath)) {
-    enabled = loadEnabledFromConfig(configPath);
+    const cfg = loadVideoConfig(configPath);
+    enabledIds = [...cfg.enabled];
+    outputFile = cfg.outputFile;
     console.log(`Using scene config: ${path.relative(root, configPath)}`);
   } else {
-    enabled = new Set(profile.defaultEnabled());
+    throw new Error(
+      'No scene list. Use --preset=short|long|howto, or --config=…, or --only=intro,pos-sale,...'
+    );
   }
 
-  for (const id of [...enabled, ...skip, ...only]) {
+  for (const id of [...enabledIds, ...skip]) {
     if (id && !known.has(id)) {
       console.warn(`Unknown scene id "${id}" — run with --list`);
     }
   }
 
-  return allSteps.filter((step) => {
-    if (only.size) return only.has(step.id);
-    if (skip.has(step.id)) return false;
-    return enabled.has(step.id);
-  });
+  const steps = [];
+  for (const id of enabledIds) {
+    if (skip.has(id)) continue;
+    const step = byId.get(id);
+    if (step) steps.push(step);
+  }
+  return { steps, outputFile };
 }
 
 function ensureFfmpeg() {
@@ -442,17 +492,21 @@ async function renderStep(page, step, voice, ctx, workDir) {
 
 async function main() {
   ensureFfmpeg();
-  const { lang, skip, only, configPath, profile, editionKey } = parseArgs();
+  const { lang, skip, only, configPath, profile, editionKey, preset } = parseArgs();
   const voice = voiceForLang(lang);
   const allSteps = profile.getSteps(lang);
-  const steps = filterSteps(allSteps, profile, { skip, only, configPath });
+  const { steps, outputFile: configOutputFile } = filterSteps(allSteps, profile, {
+    skip,
+    only,
+    configPath,
+  });
 
   const videoOutDir = videoOutputDir(lang);
   const workDir = path.join(videoOutDir, profile.workDirName);
-  const finalMp4 = path.join(videoOutDir, profile.outputFile);
+  const finalMp4 = path.join(videoOutDir, configOutputFile || profile.outputFile);
 
   if (!steps.length) {
-    console.error(`No scenes selected. Edit ${profile.defaultConfig} or use --only=...`);
+    console.error('No scenes selected. Check --preset config enabledScenes or --only=...');
     process.exit(1);
   }
 
@@ -465,7 +519,7 @@ async function main() {
   }
   fs.mkdirSync(workDir, { recursive: true });
 
-  console.log(`\nPayilo ${editionKey} promo video`);
+  console.log(`\nPayilo ${editionKey} promo video${preset ? ` (${preset})` : ''}`);
   const dataDir = path.join(workDir, 'demo-data');
   const env = await startDemoEnvironment(profile.edition, dataDir);
   const { browser, page } = await launchDocsBrowser();
@@ -512,7 +566,9 @@ async function main() {
     console.log('\nMerging segments…');
     concatSegments(segments, workDir, finalMp4);
     console.log(`\nDone → ${path.relative(root, finalMp4)}`);
-    console.log(`Edit scenes: docs/customer/marketing/${profile.defaultConfig}`);
+    if (configPath) {
+      console.log(`Edit scenes: ${path.relative(root, configPath)}`);
+    }
   } finally {
     await browser.close();
     env.stop();

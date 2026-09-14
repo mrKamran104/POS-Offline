@@ -1,0 +1,12 @@
+{
+  "outputFile": "Payilo-Pharmacy-Short.mp4",
+  "enabledScenes": [
+    "intro",
+    "products",
+    "pos-sale",
+    "pos-save",
+    "sales-reprint",
+    "stock-report",
+    "about"
+  ]
+}

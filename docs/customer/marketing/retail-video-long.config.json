@@ -1,17 +1,21 @@
 {
+  "outputFile": "Payilo-Retail-Demo.mp4",
   "enabledScenes": [
     "intro",
     "products",
+    "purchases",
     "pos",
     "pos-sale",
     "pos-save",
     "sales",
-    "purchases",
+    "sales-open",
+    "sales-reprint",
     "customers",
     "suppliers",
     "stock-report",
+    "stock-report-filter",
     "sales-report",
-    "invoice-setup",
+    "sales-report-filter",
     "settings",
     "expenses",
     "about"

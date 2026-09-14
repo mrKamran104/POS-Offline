@@ -33,8 +33,14 @@ Scripts are grouped by purpose. Prefer **npm run …** commands from the project
 | `npm run docs:screenshots` | `docs/capture-doc-screenshots.mjs` |
 | `npm run docs:word` | `docs/build-customer-docx.mjs` |
 | `npm run docs:build` | `docs/build-customer-docx.mjs --screenshots` |
-| `npm run docs:video` | `docs/record-promo-video.mjs --edition=pharmacy` |
-| `npm run docs:video:retail` | `docs/record-promo-video.mjs --edition=retail` |
+| `npm run docs:video` | Help only — pick `:short` / `:long` / `:howto` |
+| `npm run docs:video:short` | Pharmacy short → `Payilo-Pharmacy-Short.mp4` |
+| `npm run docs:video:long` | Pharmacy long → `Payilo-Pharmacy-Demo.mp4` |
+| `npm run docs:video:howto` | Pharmacy how-to → `Payilo-Pharmacy-HowTo.mp4` |
+| `npm run docs:video:retail` | Help only — pick `:retail:short` / `:long` / `:howto` |
+| `npm run docs:video:retail:short` | Retail short → `Payilo-Retail-Short.mp4` |
+| `npm run docs:video:retail:long` | Retail long → `Payilo-Retail-Demo.mp4` |
+| `npm run docs:video:retail:howto` | Retail how-to → `Payilo-Retail-HowTo.mp4` |
 | `npm run playwright:install` | Playwright Chromium (only if system Chrome missing) |
 
 Urdu video: `--lang=ur` → `marketing/ur/` · `--lang=ur-roman` → `marketing/ur-roman/` · English → `marketing/en/` — see [VIDEO-README.md](../docs/customer/marketing/VIDEO-README.md).

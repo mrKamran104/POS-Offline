@@ -1,0 +1,26 @@
+{
+  "outputFile": "Payilo-Pharmacy-HowTo.mp4",
+  "enabledScenes": [
+    "intro",
+    "products",
+    "products-add",
+    "purchases",
+    "purchases-add",
+    "stock-adjust",
+    "pos",
+    "pos-sale",
+    "pos-save",
+    "sales",
+    "sales-open",
+    "sales-reprint",
+    "customers",
+    "suppliers",
+    "stock-report",
+    "stock-report-filter",
+    "sales-report",
+    "sales-report-filter",
+    "settings",
+    "expenses",
+    "about"
+  ]
+}
