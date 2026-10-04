@@ -61,6 +61,9 @@ shops/out/
 shops/private.pem
 shops/*.pem
 
+# DRAP scrape working files (large / resumable)
+data/medicine-master/drap/
+
 
 # SQLite auto-backups from schema migrations (any folder)
 **/*.backup-pre-v*

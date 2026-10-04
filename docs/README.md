@@ -10,6 +10,7 @@ Central map for Payilo POS docs. Keep this file updated when adding new guides o
 | Locked shop branding | [../shops/README.md](../shops/README.md) | `branding.jwt` — shop name/logo inside the app, same `appId` |
 | Backend developers | [../README-BACKEND.md](../README-BACKEND.md) | API, route modules, Prisma, DB providers |
 | Scripts & npm commands | [../scripts/README.md](../scripts/README.md) | Dev, docs, backend, electron scripts |
+| Medicine master (DRAP) | [../data/medicine-master/README.md](../data/medicine-master/README.md) | Human/vet CSV import, scrape refresh, reseller privacy |
 | Project overview | [../README.md](../README.md) | Architecture, quick start, features |
 
 ---

@@ -61,6 +61,7 @@ model customers {
   created_at      String?           @default(dbgenerated("datetime('now')"))
   updated_at      String?           @default(dbgenerated("datetime('now')"))
   opening_balance Float?            @default(0)
+  /** Soft credit ceiling (0 = no limit). */
   credit_limit    Float?            @default(0)
   notes           String?
   credit_payments credit_payments[]
@@ -234,6 +235,7 @@ model purchases {
   tax               Float?             @default(0)
   total             Float?             @default(0)
   notes             String?
+  /** Distributor / supplier bill number (searchable). */
   supplier_invoice_no String?          @default("")
   created_at        String?            @default(dbgenerated("datetime('now')"))
   paid_amount       Float?             @default(0)
