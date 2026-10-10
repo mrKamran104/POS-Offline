@@ -2,6 +2,7 @@ import { getErrorMessage } from '@/lib/errors';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -60,7 +61,7 @@ import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
 import type { Expense } from '@/types/pos';
 
 const PAGE_SIZE = 50;
-const PREVIEW_CAP = 500;
+const PREVIEW_CAP = 1000;
 
 const CATEGORIES = [
   { value: 'rent', label: 'Rent' },
@@ -138,8 +139,15 @@ export default function Expenses() {
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const formOpenRef = useRef(false);
   const descriptionRef = useRef<HTMLInputElement>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
+  const {
+    target: deleteTarget,
+    open: deleteOpen,
+    ask: askDelete,
+    close: closeDeleteDialog,
+    onOpenChange: onDeleteOpenChange,
+  } = useConfirmTarget<Expense>();
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -163,18 +171,24 @@ export default function Expenses() {
   }, [fillForm]);
 
   const closeFormDialog = () => {
+    // Close first; clear fields after dialog exit animation so values don't flash empty.
+    formOpenRef.current = false;
     setFormOpen(false);
-    resetForm();
+    window.setTimeout(() => {
+      if (!formOpenRef.current) resetForm();
+    }, 220);
   };
 
   const openNewExpense = () => {
     resetForm();
+    formOpenRef.current = true;
     setFormOpen(true);
     setTimeout(() => descriptionRef.current?.focus(), 50);
   };
 
   const startEdit = (r: Expense) => {
     fillForm(r);
+    formOpenRef.current = true;
     setFormOpen(true);
     setTimeout(() => descriptionRef.current?.focus(), 50);
   };
@@ -334,7 +348,7 @@ export default function Expenses() {
         variant: 'destructive',
       });
     } finally {
-      setDeleteTarget(null);
+      closeDeleteDialog();
     }
   };
 
@@ -775,7 +789,7 @@ export default function Expenses() {
                             size="icon"
                             variant="ghost"
                             className="h-7 w-7 text-destructive"
-                            onClick={() => setDeleteTarget(r)}
+                            onClick={() => askDelete(r)}
                             aria-label="Delete"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -933,7 +947,7 @@ export default function Expenses() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+      <AlertDialog open={deleteOpen} onOpenChange={onDeleteOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete expense?</AlertDialogTitle>

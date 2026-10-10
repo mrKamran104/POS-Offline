@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Loader2, Trash2, RefreshCw } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useAuth } from '@/contexts/AuthContext';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
@@ -59,7 +60,13 @@ export function ExpiredDisposalPanel({ onDisposed, hideDayBanner = false }: Prop
   const [loading, setLoading] = useState(true);
   const [disposingId, setDisposingId] = useState<string | null>(null);
   const disposingRef = useRef(false);
-  const [confirmRow, setConfirmRow] = useState<ExpiredRow | null>(null);
+  const {
+    target: confirmRow,
+    open: confirmOpen,
+    ask: askDispose,
+    close: closeDisposeConfirm,
+    onOpenChange: onDisposeOpenChange,
+  } = useConfirmTarget<ExpiredRow>();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -98,7 +105,7 @@ export function ExpiredDisposalPanel({ onDisposed, hideDayBanner = false }: Prop
           description: 'Disposal is blocked until an admin reopens Day Close.',
           variant: 'destructive',
         });
-        setConfirmRow(null);
+        closeDisposeConfirm();
         return;
       }
       toast({
@@ -110,7 +117,7 @@ export function ExpiredDisposalPanel({ onDisposed, hideDayBanner = false }: Prop
     const batchId = row.productId && row.id !== row.productId ? row.id : undefined;
     disposingRef.current = true;
     setDisposingId(row.id);
-    setConfirmRow(null);
+    closeDisposeConfirm();
     try {
       const created = (await api.createStockDisposal({
         productId,
@@ -202,7 +209,7 @@ export function ExpiredDisposalPanel({ onDisposed, hideDayBanner = false }: Prop
                         variant="destructive"
                         className="h-7 px-2 text-[11px]"
                         disabled={disposingId === row.id || (dayClosed && !isAdmin)}
-                        onClick={() => setConfirmRow(row)}
+                        onClick={() => askDispose(row)}
                       >
                         {disposingId === row.id ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -222,7 +229,7 @@ export function ExpiredDisposalPanel({ onDisposed, hideDayBanner = false }: Prop
         </div>
       </div>
 
-      <AlertDialog open={!!confirmRow} onOpenChange={(o) => !o && setConfirmRow(null)}>
+      <AlertDialog open={confirmOpen} onOpenChange={onDisposeOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Dispose expired stock?</AlertDialogTitle>

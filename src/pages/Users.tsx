@@ -22,6 +22,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import {
   CASHIER_DEFAULT_PERMISSIONS,
   PERMISSION_SECTIONS,
@@ -113,24 +114,55 @@ export default function Users() {
   const [userCode, setUserCode] = useState('');
   const [billPin, setBillPin] = useState('');
 
-  const [pinUser, setPinUser] = useState<AppUser | null>(null);
+  const {
+    target: pinUser,
+    open: pinOpen,
+    ask: askPinUser,
+    close: closePinDialog,
+    onOpenChange: onPinOpenChange,
+  } = useConfirmTarget<AppUser>();
+  const pinOpenRef = useRef(false);
   const [pinUserCode, setPinUserCode] = useState('');
   const [pinValue, setPinValue] = useState('');
   const [savingPin, setSavingPin] = useState(false);
 
-  const [accessUser, setAccessUser] = useState<AppUser | null>(null);
+  const {
+    target: accessUser,
+    open: accessOpen,
+    ask: askAccessUser,
+    close: closeAccessSheet,
+    onOpenChange: onAccessOpenChange,
+  } = useConfirmTarget<AppUser>();
+  const accessOpenRef = useRef(false);
   const [draftPages, setDraftPages] = useState<PageId[]>([]);
   const [draftActions, setDraftActions] = useState<ActionId[]>([]);
   const [savedPages, setSavedPages] = useState<PageId[]>([]);
   const [savedActions, setSavedActions] = useState<ActionId[]>([]);
   const [savingAccess, setSavingAccess] = useState(false);
   const [discardAccessOpen, setDiscardAccessOpen] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<AppUser | null>(null);
+  const {
+    target: deleteTarget,
+    open: deleteOpen,
+    ask: askDelete,
+    close: closeDeleteDialog,
+    onOpenChange: onDeleteOpenChange,
+  } = useConfirmTarget<AppUser>();
   const [deleting, setDeleting] = useState(false);
-  const [passwordUser, setPasswordUser] = useState<AppUser | null>(null);
+  const {
+    target: passwordUser,
+    open: passwordOpen,
+    ask: askPasswordUser,
+    close: closePasswordDialog,
+    onOpenChange: onPasswordOpenChange,
+  } = useConfirmTarget<AppUser>();
+  const passwordOpenRef = useRef(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+
+  pinOpenRef.current = pinOpen;
+  accessOpenRef.current = accessOpen;
+  passwordOpenRef.current = passwordOpen;
 
   const MAX_USERS = 5;
   const MAX_CASHIERS = 4;
@@ -138,6 +170,7 @@ export default function Users() {
   const canAddCashier = users.length < MAX_USERS && cashierCount < MAX_CASHIERS;
 
   const requestIdRef = useRef(0);
+  const dialogOpenRef = useRef(false);
 
   const fetchUsers = useCallback(async () => {
     const requestId = ++requestIdRef.current;
@@ -205,18 +238,22 @@ export default function Users() {
   };
 
   const openAddCashier = (open: boolean) => {
+    dialogOpenRef.current = open;
     setDialogOpen(open);
     if (open) {
       resetForm();
       setUserCode(nextUserCode);
     } else {
-      resetForm();
+      // Clear after exit animation so typed fields don't flash empty while closing.
+      window.setTimeout(() => {
+        if (!dialogOpenRef.current) resetForm();
+      }, 220);
     }
   };
 
   const openAccessEditor = (user: AppUser) => {
     const resolved = resolvePermissions('cashier', user.permissions);
-    setAccessUser(user);
+    askAccessUser(user);
     setDraftPages([...resolved.pages]);
     setDraftActions([...resolved.actions]);
     setSavedPages([...resolved.pages]);
@@ -230,11 +267,15 @@ export default function Users() {
       return;
     }
     setDiscardAccessOpen(false);
-    setAccessUser(null);
-    setDraftPages([]);
-    setDraftActions([]);
-    setSavedPages([]);
-    setSavedActions([]);
+    closeAccessSheet();
+    window.setTimeout(() => {
+      if (!accessOpenRef.current) {
+        setDraftPages([]);
+        setDraftActions([]);
+        setSavedPages([]);
+        setSavedActions([]);
+      }
+    }, 220);
   };
 
   const togglePage = (page: PageId, enabled: boolean) => {
@@ -306,8 +347,11 @@ export default function Users() {
 
     try {
       await api.register(email, password, fullName, 'cashier', billPin, userCode);
+      dialogOpenRef.current = false;
       setDialogOpen(false);
-      resetForm();
+      window.setTimeout(() => {
+        if (!dialogOpenRef.current) resetForm();
+      }, 220);
       toast({
         title: 'Cashier Created',
         description: `${fullName} can now sign in. Configure access below.`,
@@ -367,9 +411,13 @@ export default function Users() {
           pinValue ? ' · Bill PIN updated' : ''
         }`,
       });
-      setPinUser(null);
-      setPinUserCode('');
-      setPinValue('');
+      closePinDialog();
+      window.setTimeout(() => {
+        if (!pinOpenRef.current) {
+          setPinUserCode('');
+          setPinValue('');
+        }
+      }, 220);
       fetchUsers();
     } catch (error: unknown) {
       toast({
@@ -390,7 +438,7 @@ export default function Users() {
         title: 'Cannot Delete',
         description: 'You cannot delete your own account.',
       });
-      setDeleteTarget(null);
+      closeDeleteDialog();
       return;
     }
 
@@ -401,7 +449,7 @@ export default function Users() {
         title: 'User Deleted',
         description: `${deleteTarget.fullName || deleteTarget.email} has been removed.`,
       });
-      setDeleteTarget(null);
+      closeDeleteDialog();
       await fetchUsers();
     } catch (error: unknown) {
       toast({
@@ -440,9 +488,13 @@ export default function Users() {
         title: 'Password reset',
         description: `${passwordUser.fullName || passwordUser.email} must sign in again.`,
       });
-      setPasswordUser(null);
-      setNewPassword('');
-      setConfirmPassword('');
+      closePasswordDialog();
+      window.setTimeout(() => {
+        if (!passwordOpenRef.current) {
+          setNewPassword('');
+          setConfirmPassword('');
+        }
+      }, 220);
     } catch (error: unknown) {
       toast({
         variant: 'destructive',
@@ -658,7 +710,7 @@ export default function Users() {
                             variant="outline"
                             className="h-7 text-xs"
                             onClick={() => {
-                              setPinUser(user);
+                              askPinUser(user);
                               setPinUserCode(String(user.userCode || nextUserCode));
                               setPinValue('');
                             }}
@@ -673,7 +725,7 @@ export default function Users() {
                                 variant="outline"
                                 className="h-7 text-xs"
                                 onClick={() => {
-                                  setPasswordUser(user);
+                                  askPasswordUser(user);
                                   setNewPassword('');
                                   setConfirmPassword('');
                                 }}
@@ -693,7 +745,7 @@ export default function Users() {
                                 variant="ghost"
                                 size="icon"
                                 className="h-7 w-7"
-                                onClick={() => setDeleteTarget(user)}
+                                onClick={() => askDelete(user)}
                                 aria-label="Delete"
                               >
                                 <Trash2 className="w-3.5 h-3.5 text-destructive" />
@@ -717,9 +769,10 @@ export default function Users() {
       </div>
 
       <Sheet
-        open={!!accessUser}
+        open={accessOpen}
         onOpenChange={(open) => {
           if (!open) closeAccessEditor();
+          else onAccessOpenChange(true);
         }}
       >
         <SheetContent className="w-full sm:max-w-lg overflow-y-auto p-0">
@@ -825,12 +878,18 @@ export default function Users() {
       </Sheet>
 
       <Dialog
-        open={!!pinUser}
+        open={pinOpen}
         onOpenChange={(open) => {
           if (!open) {
-            setPinUser(null);
-            setPinUserCode('');
-            setPinValue('');
+            closePinDialog();
+            window.setTimeout(() => {
+              if (!pinOpenRef.current) {
+                setPinUserCode('');
+                setPinValue('');
+              }
+            }, 220);
+          } else {
+            onPinOpenChange(true);
           }
         }}
       >
@@ -887,12 +946,18 @@ export default function Users() {
       </Dialog>
 
       <Dialog
-        open={!!passwordUser}
+        open={passwordOpen}
         onOpenChange={(open) => {
           if (!open) {
-            setPasswordUser(null);
-            setNewPassword('');
-            setConfirmPassword('');
+            closePasswordDialog();
+            window.setTimeout(() => {
+              if (!passwordOpenRef.current) {
+                setNewPassword('');
+                setConfirmPassword('');
+              }
+            }, 220);
+          } else {
+            onPasswordOpenChange(true);
           }
         }}
       >
@@ -943,7 +1008,13 @@ export default function Users() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && !deleting && setDeleteTarget(null)}>
+      <AlertDialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          if (!open && deleting) return;
+          onDeleteOpenChange(open);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete cashier?</AlertDialogTitle>

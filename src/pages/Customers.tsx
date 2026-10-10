@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -77,7 +78,7 @@ type AgingInfo = {
 };
 
 const PAGE_SIZE = 50;
-const PREVIEW_CAP = 500;
+const PREVIEW_CAP = 1000;
 
 type FormState = {
   name: string;
@@ -184,7 +185,14 @@ export default function Customers() {
   // create two customers.
   const savingRef = useRef(false);
   const editingIdRef = useRef<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<CustomerRow | null>(null);
+  const formOpenRef = useRef(false);
+  const {
+    target: deleteTarget,
+    open: deleteOpen,
+    ask: askDelete,
+    close: closeDeleteDialog,
+    onOpenChange: onDeleteOpenChange,
+  } = useConfirmTarget<CustomerRow>();
   const [pageItems, setPageItems] = useState<CustomerRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -445,12 +453,17 @@ export default function Customers() {
   };
 
   const closeFormDialog = () => {
+    // Close first; clear fields after dialog exit animation so values don't flash empty.
+    formOpenRef.current = false;
     setFormOpen(false);
-    resetForm();
+    window.setTimeout(() => {
+      if (!formOpenRef.current) resetForm();
+    }, 220);
   };
 
   const openNewCustomer = () => {
     resetForm();
+    formOpenRef.current = true;
     setFormOpen(true);
     setTimeout(() => nameRef.current?.focus(), 50);
   };
@@ -461,6 +474,7 @@ export default function Customers() {
     setSelectedCustomer(customer);
     setForm(customerToForm(customer));
     setOpeningLocked(!!customer.openingLocked);
+    formOpenRef.current = true;
     setFormOpen(true);
     setTimeout(() => nameRef.current?.focus(), 50);
     if (customer.openingLocked == null) {
@@ -571,7 +585,7 @@ export default function Customers() {
         variant: 'destructive',
       });
     } finally {
-      setDeleteTarget(null);
+      closeDeleteDialog();
     }
   };
 
@@ -1058,7 +1072,7 @@ export default function Customers() {
                                 size="icon"
                                 variant="ghost"
                                 className="h-7 w-7 text-destructive"
-                                onClick={() => setDeleteTarget(customer)}
+                                onClick={() => askDelete(customer)}
                                 aria-label={`Delete ${customer.name}`}
                                 title="Delete"
                               >
@@ -1205,7 +1219,7 @@ export default function Customers() {
                 title="0 means no credit limit"
               />
             </Field>
-            <Field label="Address">
+            <Field label="Address" className="sm:col-span-2">
               <Input
                 value={form.address}
                 onChange={(e) => setField('address', e.target.value)}
@@ -1244,12 +1258,7 @@ export default function Customers() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
-        open={!!deleteTarget}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-      >
+      <AlertDialog open={deleteOpen} onOpenChange={onDeleteOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete customer?</AlertDialogTitle>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -32,6 +32,17 @@ export function ManagerOverrideDialog({
   const [pin, setPin] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  const clearAfterClose = () => {
+    window.setTimeout(() => {
+      if (!openRef.current) {
+        setPin('');
+        setError('');
+      }
+    }, 220);
+  };
 
   const submit = async () => {
     setLoading(true);
@@ -39,8 +50,8 @@ export function ManagerOverrideDialog({
     try {
       await api.verifyManagerPin(pin);
       onVerified(pin);
-      setPin('');
       onOpenChange(false);
+      clearAfterClose();
     } catch (e: unknown) {
       setError(getErrorMessage(e, 'Invalid PIN'));
     } finally {
@@ -52,11 +63,8 @@ export function ManagerOverrideDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) {
-          setPin('');
-          setError('');
-        }
         onOpenChange(next);
+        if (!next) clearAfterClose();
       }}
     >
       <DialogContent className="sm:max-w-md">

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
@@ -116,7 +117,13 @@ export default function Invoices() {
   const [listError, setListError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('id'));
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
-  const [deleteDialog, setDeleteDialog] = useState<Invoice | null>(null);
+  const {
+    target: deleteDialog,
+    open: deleteOpen,
+    ask: askDelete,
+    close: closeDeleteDialog,
+    onOpenChange: onDeleteOpenChange,
+  } = useConfirmTarget<Invoice>();
   const [deleting, setDeleting] = useState(false);
   const deletingRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -460,7 +467,7 @@ export default function Invoices() {
         setSelectedId(null);
         setSelectedInvoice(null);
       }
-      setDeleteDialog(null);
+      closeDeleteDialog();
       await loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter);
     } catch {
       toast({ title: 'Failed to delete invoice', variant: 'destructive' });
@@ -543,7 +550,9 @@ export default function Invoices() {
           createOpen={createDialogOpen}
           onCreateOpenChange={(open) => {
             setCreateDialogOpen(open);
-            if (!open) setCreateDialogInvoice(null);
+            if (!open) {
+              window.setTimeout(() => setCreateDialogInvoice(null), 220);
+            }
           }}
           onSaved={() => {
             void handleRefresh();
@@ -1009,7 +1018,7 @@ export default function Invoices() {
                       size="sm"
                       variant="destructive"
                       className="h-8"
-                      onClick={() => setDeleteDialog(selected)}
+                      onClick={() => askDelete(selected)}
                     >
                       <Trash2 className="h-3.5 w-3.5 mr-1" />
                       Delete
@@ -1040,7 +1049,9 @@ export default function Invoices() {
         open={createDialogOpen}
         onOpenChange={(open) => {
           setCreateDialogOpen(open);
-          if (!open) setCreateDialogInvoice(null);
+          if (!open) {
+            window.setTimeout(() => setCreateDialogInvoice(null), 220);
+          }
         }}
         initialInvoice={createDialogInvoice}
         onSaved={() => {
@@ -1048,7 +1059,7 @@ export default function Invoices() {
         }}
       />
 
-      <Dialog open={!!deleteDialog} onOpenChange={(open) => !open && setDeleteDialog(null)}>
+      <Dialog open={deleteOpen} onOpenChange={onDeleteOpenChange}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
@@ -1063,7 +1074,7 @@ export default function Invoices() {
           <DialogFooter>
             <Button
               variant="outline"
-              onClick={() => setDeleteDialog(null)}
+              onClick={() => closeDeleteDialog()}
               disabled={deleting}
             >
               Cancel

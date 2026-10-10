@@ -55,7 +55,7 @@ import {
 } from '@/lib/auditDetail';
 
 const PAGE_SIZE = 50;
-const PREVIEW_CAP = 500;
+const PREVIEW_CAP = 1000;
 
 type AuditRow = {
   id: string;

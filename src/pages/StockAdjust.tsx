@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -142,7 +143,13 @@ export default function StockAdjust() {
   const [reason, setReason] = useState<string>('adjustment');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<StockAdjustment | null>(null);
+  const {
+    target: deleteTarget,
+    open: deleteOpen,
+    ask: askDelete,
+    close: closeDeleteDialog,
+    onOpenChange: onDeleteOpenChange,
+  } = useConfirmTarget<StockAdjustment>();
   const [productBatches, setProductBatches] = useState<ProductBatch[]>([]);
   const [batchId, setBatchId] = useState('');
   const [batchesLoading, setBatchesLoading] = useState(false);
@@ -455,7 +462,7 @@ export default function StockAdjust() {
         variant: 'destructive',
       });
     } finally {
-      setDeleteTarget(null);
+      closeDeleteDialog();
     }
   };
 
@@ -791,7 +798,7 @@ export default function StockAdjust() {
                               size="icon"
                               variant="ghost"
                               className="h-7 w-7 text-destructive"
-                              onClick={() => setDeleteTarget(r)}
+                              onClick={() => askDelete(r)}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
@@ -879,7 +886,7 @@ export default function StockAdjust() {
         </HotkeyBar>
       )}
 
-      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+      <AlertDialog open={deleteOpen} onOpenChange={onDeleteOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete adjustment?</AlertDialogTitle>

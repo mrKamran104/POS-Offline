@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -183,7 +184,13 @@ export default function DayClosePage() {
   const [previewTitle, setPreviewTitle] = useState('Day Close');
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
-  const [reopenTarget, setReopenTarget] = useState<DayClose | null>(null);
+  const {
+    target: reopenTarget,
+    open: reopenOpen,
+    ask: askReopen,
+    close: closeReopenDialog,
+    onOpenChange: onReopenOpenChange,
+  } = useConfirmTarget<DayClose>();
 
   const loadSummary = useCallback(
     async (resetForm = false) => {
@@ -466,7 +473,7 @@ export default function DayClosePage() {
         variant: 'destructive',
       });
     } finally {
-      setReopenTarget(null);
+      closeReopenDialog();
     }
   };
 
@@ -549,7 +556,7 @@ export default function DayClosePage() {
                 size="sm"
                 variant="outline"
                 className="h-8"
-                onClick={() => setReopenTarget(summary.closed as DayClose)}
+                onClick={() => askReopen(summary.closed as DayClose)}
               >
                 <Unlock className="h-3.5 w-3.5 mr-1" />
                 Reopen
@@ -868,7 +875,7 @@ export default function DayClosePage() {
                                   title="Reopen day"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setReopenTarget(row);
+                                    askReopen(row);
                                   }}
                                 >
                                   <Unlock className="h-3.5 w-3.5" />
@@ -985,7 +992,7 @@ export default function DayClosePage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={!!reopenTarget} onOpenChange={(o) => !o && setReopenTarget(null)}>
+      <AlertDialog open={reopenOpen} onOpenChange={onReopenOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Reopen {formatDayKey(reopenTarget?.businessDate)}?</AlertDialogTitle>

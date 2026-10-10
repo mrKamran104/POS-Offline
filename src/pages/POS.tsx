@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { printThermalReceipt } from '@/lib/print';
 import { computeSaleBillTax, saleTaxCaption } from '@/lib/tax';
 import { discountLabel, discountPercentOfSubtotal, discountDefaultFieldValue, resolveLineDiscount, sumLineDiscounts } from '@/lib/discount';
@@ -284,7 +285,13 @@ export default function POS() {
   const [selectedCustomer, setSelectedCustomer] = useState('walk-in');
   const [customerQuery, setCustomerQuery] = useState('');
   const [customerOpen, setCustomerOpen] = useState(false);
-  const [customerDialog, setCustomerDialog] = useState<'create' | 'edit' | null>(null);
+  const {
+    target: customerDialog,
+    open: customerFormOpen,
+    ask: askCustomerDialog,
+    close: closeCustomerDialog,
+    onOpenChange: onCustomerDialogOpenChange,
+  } = useConfirmTarget<'create' | 'edit'>();
   const [customerSaving, setCustomerSaving] = useState(false);
   /** Keeps newly created / picked customer visible even before list refresh */
   const [pickedCustomer, setPickedCustomer] = useState<Customer | null>(null);
@@ -357,10 +364,20 @@ export default function POS() {
   const [lookupProducts, setLookupProducts] = useState<Product[]>([]);
   const [lookupLoading, setLookupLoading] = useState(true);
   const [lookupTotal, setLookupTotal] = useState(0);
-  const [batchPick, setBatchPick] = useState<{ product: Product; qty: number; batches: ProductBatch[] } | null>(
-    null
-  );
-  const [addOverride, setAddOverride] = useState<PendingAdd | null>(null);
+  const {
+    target: batchPick,
+    open: batchPickOpen,
+    ask: askBatchPick,
+    close: closeBatchPick,
+    onOpenChange: onBatchPickOpenChange,
+  } = useConfirmTarget<{ product: Product; qty: number; batches: ProductBatch[] }>();
+  const {
+    target: addOverride,
+    open: addOverrideOpen,
+    ask: askAddOverride,
+    close: closeAddOverride,
+    onOpenChange: onAddOverrideOpenChange,
+  } = useConfirmTarget<PendingAdd>();
   const [checkoutOverrideOpen, setCheckoutOverrideOpen] = useState(false);
   const checkoutPinRef = useRef<string | undefined>();
 
@@ -610,7 +627,7 @@ export default function POS() {
     setSelectedCustomer('walk-in');
     setPickedCustomer(null);
     setCustomerOpen(false);
-    setCustomerDialog(null);
+    closeCustomerDialog();
     setCustomerQuery('');
     setPaymentMethod((m) => (m === 'credit' ? 'cash' : m));
   }, [enableCustomers]);
@@ -878,7 +895,7 @@ export default function POS() {
             const rows = sortFefoBatches((await api.getProductBatches(product.id)) as ProductBatch[]);
             rememberBatches(product.id, rows);
             if (rows.length > 1) {
-              setBatchPick({ product, qty, batches: rows });
+              askBatchPick({ product, qty, batches: rows });
               return;
             }
             if (rows.length === 1) batch = rows[0];
@@ -908,7 +925,7 @@ export default function POS() {
         }
 
         if (expiryCheck.block && managerPinConfigured) {
-          setAddOverride({ product, qty, batch, expiryOverride: false });
+          askAddOverride({ product, qty, batch, expiryOverride: false });
           return;
         }
 
@@ -941,7 +958,7 @@ export default function POS() {
       if (!addOverride) return;
       const { product, qty, batch, batchFefoBypass } = addOverride;
       checkoutPinRef.current = pin;
-      setAddOverride(null);
+      closeAddOverride();
       commitAddToCart(product, qty, {
         batch,
         expiryOverride: true,
@@ -949,7 +966,7 @@ export default function POS() {
       });
       toast({ title: 'Manager override', description: `${product.name} added with override.` });
     },
-    [addOverride, commitAddToCart, toast]
+    [addOverride, closeAddOverride, commitAddToCart, toast]
   );
 
   const handleScanAdd = () => {
@@ -1135,8 +1152,8 @@ export default function POS() {
     receivedDirtyRef.current = false;
     setPaymentMethod('cash');
     setGenericOnly(false);
-    setBatchPick(null);
-    setAddOverride(null);
+    closeBatchPick();
+    closeAddOverride();
     setCheckoutOverrideOpen(false);
     setConfirmPayOpen(false);
     setCheckingOut(false);
@@ -1159,7 +1176,7 @@ export default function POS() {
       return;
     }
     setCreatePrefill(splitCustomerPrefill(customerQuery));
-    setCustomerDialog('create');
+    askCustomerDialog('create');
   };
 
   const openEditCustomer = () => {
@@ -1171,7 +1188,7 @@ export default function POS() {
       toast({ title: 'Permission denied', variant: 'destructive' });
       return;
     }
-    setCustomerDialog('edit');
+    askCustomerDialog('edit');
   };
 
   const applyGuestOnBill = (data: { name: string; phone?: string }) => {
@@ -1179,7 +1196,7 @@ export default function POS() {
     setPickedCustomer(null);
     setGuestName(data.name.trim());
     setGuestPhone(data.phone?.trim() || '');
-    setCustomerDialog(null);
+    closeCustomerDialog();
     setCustomerOpen(false);
     setCustomerQuery('');
     setCreatePrefill({ name: '', phone: '' });
@@ -1213,7 +1230,7 @@ export default function POS() {
         setGuestPhone('');
         toast({ title: 'Customer saved & selected', description: data.name });
       }
-      setCustomerDialog(null);
+      closeCustomerDialog();
       setCustomerOpen(false);
       setCustomerQuery('');
       setCreatePrefill({ name: '', phone: '' });
@@ -3416,11 +3433,13 @@ export default function POS() {
       />
 
       <PosCustomerDialog
-        open={!!customerDialog}
+        open={customerFormOpen}
         onOpenChange={(open) => {
           if (!open) {
-            setCustomerDialog(null);
-            setCreatePrefill({ name: '', phone: '' });
+            closeCustomerDialog();
+            window.setTimeout(() => setCreatePrefill({ name: '', phone: '' }), 220);
+          } else {
+            onCustomerDialogOpenChange(true);
           }
         }}
         mode={customerDialog === 'edit' ? 'edit' : 'create'}
@@ -3479,18 +3498,18 @@ export default function POS() {
       />
 
       <BatchPickDialog
-        open={!!batchPick}
+        open={batchPickOpen}
         productName={batchPick?.product.name || ''}
         product={batchPick?.product || null}
         batches={batchPick?.batches || []}
         formatDate={formatDate}
         shopTodayKey={todayKey()}
         managerPinConfigured={managerPinConfigured}
-        onCancel={() => setBatchPick(null)}
+        onCancel={() => closeBatchPick()}
         onPick={(batch) => {
           if (!batchPick) return;
           const { product, qty, batches } = batchPick;
-          setBatchPick(null);
+          closeBatchPick();
           const fefoHead =
             batches.find(
               (b) =>
@@ -3518,7 +3537,7 @@ export default function POS() {
             today: todayKey(),
           });
           if (expiryCheck.block && managerPinConfigured) {
-            setAddOverride({ product, qty, batch, batchFefoBypass });
+            askAddOverride({ product, qty, batch, batchFefoBypass });
             return;
           }
           if (expiryCheck.block) {
@@ -3555,10 +3574,8 @@ export default function POS() {
       />
 
       <ManagerOverrideDialog
-        open={!!addOverride}
-        onOpenChange={(open) => {
-          if (!open) setAddOverride(null);
-        }}
+        open={addOverrideOpen}
+        onOpenChange={onAddOverrideOpenChange}
         onVerified={handleAddOverrideVerified}
       />
 

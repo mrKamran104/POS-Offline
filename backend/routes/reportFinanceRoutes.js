@@ -236,8 +236,8 @@ export function registerReportFinanceRoutes(app, {
       const q = String(req.query.q || '')
         .trim()
         .toLowerCase();
-      const AUDIT_MAX_LIMIT = 500;
-      const limit = Math.min(AUDIT_MAX_LIMIT, Math.max(1, Number(req.query.limit) || 500));
+      const AUDIT_MAX_LIMIT = 1000;
+      const limit = Math.min(AUDIT_MAX_LIMIT, Math.max(1, Number(req.query.limit) || 1000));
       const offset = Math.max(0, Number(req.query.offset) || 0);
       const tz = reportTz(req);
       const canSeeMeta =

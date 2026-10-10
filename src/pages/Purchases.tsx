@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -383,8 +384,20 @@ export default function Purchases() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<Purchase | null>(null);
   const [saving, setSaving] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<Purchase | null>(null);
-  const [editTarget, setEditTarget] = useState<Purchase | null>(null);
+  const {
+    target: deleteTarget,
+    open: deleteOpen,
+    ask: askDelete,
+    close: closeDeleteDialog,
+    onOpenChange: onDeleteOpenChange,
+  } = useConfirmTarget<Purchase>();
+  const {
+    target: editTarget,
+    open: editOpen,
+    ask: askEditPurchase,
+    close: closeEditPurchase,
+    onOpenChange: onEditPurchaseOpenChange,
+  } = useConfirmTarget<Purchase>();
   const [editNotes, setEditNotes] = useState('');
   const [editDueDate, setEditDueDate] = useState('');
   const [editPaid, setEditPaid] = useState('');
@@ -401,6 +414,8 @@ export default function Purchases() {
   const requestIdRef = useRef(0);
   const historyReqRef = useRef(0);
   const [createOpen, setCreateOpen] = useState(false);
+  const createOpenRef = useRef(false);
+  createOpenRef.current = createOpen;
 
   const selectedSupplier = suppliers.find((s) => s.id === supplierId);
   const supplierName = selectedSupplier?.name || '';
@@ -987,8 +1002,10 @@ export default function Purchases() {
         purchaseOrderId: receivingPoId || undefined,
       });
 
-      resetCreateForm();
       setCreateOpen(false);
+      window.setTimeout(() => {
+        if (!createOpenRef.current) resetCreateForm();
+      }, 220);
       void loadHistory();
       toast({
         title: `Saved ${result.purchaseNumber}`,
@@ -1013,7 +1030,7 @@ export default function Purchases() {
       toast({ title: 'Permission denied', variant: 'destructive' });
       return;
     }
-    setEditTarget(p);
+    askEditPurchase(p);
     setEditNotes(p.notes || '');
     setEditDueDate(p.dueDate || '');
     setEditPaid(String(p.paidAmount ?? 0));
@@ -1033,7 +1050,7 @@ export default function Purchases() {
         discount: Math.max(0, parseFloat(editDiscount) || 0),
       })) as Purchase;
       toast({ title: `Updated ${updated.purchaseNumber}` });
-      setEditTarget(null);
+      closeEditPurchase();
       if (selectedId === updated.id) {
         setSelectedDetail(updated);
       }
@@ -1066,7 +1083,7 @@ export default function Purchases() {
         variant: 'destructive',
       });
     } finally {
-      setDeleteTarget(null);
+      closeDeleteDialog();
     }
   };
 
@@ -1268,7 +1285,9 @@ export default function Purchases() {
           createOpen={createReturnOpen}
           onCreateOpenChange={(open) => {
             setCreateReturnOpen(open);
-            if (!open) setCreateReturnPurchase(null);
+            if (!open) {
+              window.setTimeout(() => setCreateReturnPurchase(null), 220);
+            }
           }}
           onClearInitial={() => {
             setCreateReturnPurchase(null);
@@ -1479,7 +1498,7 @@ export default function Purchases() {
                                 className="h-7 w-7 text-destructive"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setDeleteTarget(p);
+                                  askDelete(p);
                                 }}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -1688,7 +1707,7 @@ export default function Purchases() {
                       size="sm"
                       variant="destructive"
                       className="h-8"
-                      onClick={() => setDeleteTarget(selectedPurchase)}
+                      onClick={() => askDelete(selectedPurchase)}
                     >
                       <Trash2 className="h-3.5 w-3.5 mr-1" />
                       Delete
@@ -1705,8 +1724,12 @@ export default function Purchases() {
         open={createOpen}
         onOpenChange={(open) => {
           setCreateOpen(open);
-          if (!open) resetCreateForm();
-          else if (receivingPoId) {
+          if (!open) {
+            // Keep form/title until exit animation finishes.
+            window.setTimeout(() => {
+              if (!createOpenRef.current) resetCreateForm();
+            }, 220);
+          } else if (receivingPoId) {
             window.setTimeout(() => searchRef.current?.focus(), 50);
           }
         }}
@@ -2296,13 +2319,15 @@ export default function Purchases() {
         open={createReturnOpen && !returnMode}
         onOpenChange={(open) => {
           setCreateReturnOpen(open);
-          if (!open) setCreateReturnPurchase(null);
+          if (!open) {
+            window.setTimeout(() => setCreateReturnPurchase(null), 220);
+          }
         }}
         initialPurchase={createReturnPurchase}
         onSaved={() => void loadHistory()}
       />
 
-      <Dialog open={!!editTarget} onOpenChange={(open) => !open && setEditTarget(null)}>
+      <Dialog open={editOpen} onOpenChange={onEditPurchaseOpenChange}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Edit {editTarget?.purchaseNumber}</DialogTitle>
@@ -2361,7 +2386,7 @@ export default function Purchases() {
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setEditTarget(null)}>
+            <Button type="button" variant="outline" size="sm" onClick={() => closeEditPurchase()}>
               Cancel
             </Button>
             <Button type="button" size="sm" disabled={editSaving} onClick={() => void handleSaveEditPurchase()}>
@@ -2371,7 +2396,7 @@ export default function Purchases() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+      <AlertDialog open={deleteOpen} onOpenChange={onDeleteOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete purchase?</AlertDialogTitle>

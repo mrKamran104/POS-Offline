@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { api } from '@/lib/api';
 import { proportionalReturnTax, proportionalLineTax } from '@/lib/tax';
 import { Button } from '@/components/ui/button';
@@ -199,7 +200,13 @@ export function PurchaseReturnsPanel({
   const [lines, setLines] = useState<Line[]>([]);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<PurchaseReturn | null>(null);
+  const {
+    target: deleteTarget,
+    open: deleteOpen,
+    ask: askDelete,
+    close: closeDeleteDialog,
+    onOpenChange: onDeleteOpenChange,
+  } = useConfirmTarget<PurchaseReturn>();
   const [selectedReturnId, setSelectedReturnId] = useState<string | null>(null);
   const [purchaseSearch, setPurchaseSearch] = useState('');
   const [purchaseHits, setPurchaseHits] = useState<Purchase[]>([]);
@@ -213,6 +220,8 @@ export function PurchaseReturnsPanel({
     () => !dialogOnly && !!initialPurchase && !focusHistory
   );
   const createOpen = createOpenProp ?? createOpenUncontrolled;
+  const createOpenRef = useRef(false);
+  createOpenRef.current = createOpen;
   const setCreateOpen = useCallback((open: boolean) => {
     onCreateOpenChange?.(open);
     if (createOpenProp === undefined) setCreateOpenUncontrolled(open);
@@ -590,9 +599,13 @@ export function PurchaseReturnsPanel({
         }))
       );
       toast({ title: 'Purchase return saved' });
-      resetCreateForm();
       setCreateOpen(false);
-      onClearInitial?.();
+      window.setTimeout(() => {
+        if (!createOpenRef.current) {
+          resetCreateForm();
+          onClearInitial?.();
+        }
+      }, 220);
       onSaved?.();
       if (!dialogOnly) {
         if (page !== 0) setPage(0);
@@ -656,7 +669,7 @@ export function PurchaseReturnsPanel({
       });
     } finally {
       deletingRef.current = false;
-      setDeleteTarget(null);
+      closeDeleteDialog();
     }
   };
 
@@ -690,8 +703,12 @@ export function PurchaseReturnsPanel({
       onOpenChange={(open) => {
         setCreateOpen(open);
         if (!open) {
-          resetCreateForm();
-          onClearInitial?.();
+          window.setTimeout(() => {
+            if (!createOpenRef.current) {
+              resetCreateForm();
+              onClearInitial?.();
+            }
+          }, 220);
         }
       }}
     >
@@ -978,8 +995,12 @@ export function PurchaseReturnsPanel({
               variant="outline"
               onClick={() => {
                 setCreateOpen(false);
-                resetCreateForm();
-                onClearInitial?.();
+                window.setTimeout(() => {
+                  if (!createOpenRef.current) {
+                    resetCreateForm();
+                    onClearInitial?.();
+                  }
+                }, 220);
               }}
             >
               Cancel
@@ -1005,7 +1026,7 @@ export function PurchaseReturnsPanel({
   );
 
   const deleteDialog = (
-    <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+    <AlertDialog open={deleteOpen} onOpenChange={onDeleteOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Delete purchase return?</AlertDialogTitle>
@@ -1243,7 +1264,7 @@ export function PurchaseReturnsPanel({
                       size="sm"
                       variant="destructive"
                       className="h-8"
-                      onClick={() => setDeleteTarget(selectedReturn)}
+                      onClick={() => askDelete(selectedReturn)}
                     >
                       <Trash2 className="h-3.5 w-3.5 mr-1" />
                       Delete

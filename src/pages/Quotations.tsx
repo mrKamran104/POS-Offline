@@ -2,6 +2,7 @@ import { getErrorMessage } from '@/lib/errors';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -98,7 +99,13 @@ export default function Quotations() {
   const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('id'));
   const [selectedQuote, setSelectedQuote] = useState<Quotation | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<Quotation | null>(null);
+  const {
+    target: deleteTarget,
+    open: deleteOpen,
+    ask: askDelete,
+    close: closeDeleteDialog,
+    onOpenChange: onDeleteOpenChange,
+  } = useConfirmTarget<Quotation>();
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -262,7 +269,7 @@ export default function Quotations() {
         variant: 'destructive',
       });
     } finally {
-      setDeleteTarget(null);
+      closeDeleteDialog();
     }
   };
 
@@ -693,7 +700,7 @@ export default function Quotations() {
                       size="sm"
                       variant="destructive"
                       className="h-8"
-                      onClick={() => setDeleteTarget(selected)}
+                      onClick={() => askDelete(selected)}
                     >
                       <Trash2 className="h-3.5 w-3.5 mr-1" />
                       Delete
@@ -714,7 +721,7 @@ export default function Quotations() {
         loading={previewLoading}
       />
 
-      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+      <AlertDialog open={deleteOpen} onOpenChange={onDeleteOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete quotation?</AlertDialogTitle>

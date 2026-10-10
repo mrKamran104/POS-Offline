@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -63,7 +64,7 @@ import { SupplierPayablesPanel } from '@/pages/Payables';
 import { SupplierLedgerPanel } from '@/components/suppliers/SupplierLedgerPanel';
 
 const PAGE_SIZE = 50;
-const PREVIEW_CAP = 500;
+const PREVIEW_CAP = 1000;
 
 type FormState = {
   name: string;
@@ -139,7 +140,14 @@ export default function Suppliers() {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const editingIdRef = useRef<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Supplier | null>(null);
+  const formOpenRef = useRef(false);
+  const {
+    target: deleteTarget,
+    open: deleteOpen,
+    ask: askDelete,
+    close: closeDeleteDialog,
+    onOpenChange: onDeleteOpenChange,
+  } = useConfirmTarget<Supplier>();
   const [payablesRefreshKey, setPayablesRefreshKey] = useState(0);
   const nameRef = useRef<HTMLInputElement>(null);
   const requestIdRef = useRef(0);
@@ -220,12 +228,17 @@ export default function Suppliers() {
   };
 
   const closeFormDialog = () => {
+    // Close first; clear fields after dialog exit animation so values don't flash empty.
+    formOpenRef.current = false;
     setFormOpen(false);
-    resetForm();
+    window.setTimeout(() => {
+      if (!formOpenRef.current) resetForm();
+    }, 220);
   };
 
   const openNewSupplier = () => {
     resetForm();
+    formOpenRef.current = true;
     setFormOpen(true);
     setTimeout(() => nameRef.current?.focus(), 50);
   };
@@ -236,6 +249,7 @@ export default function Suppliers() {
     setSelectedSupplier(s);
     setForm(supplierToForm(s));
     setOpeningLocked(!!s.openingLocked);
+    formOpenRef.current = true;
     setFormOpen(true);
     setTimeout(() => nameRef.current?.focus(), 50);
     if (s.openingLocked == null) {
@@ -324,7 +338,7 @@ export default function Suppliers() {
         variant: 'destructive',
       });
     } finally {
-      setDeleteTarget(null);
+      closeDeleteDialog();
     }
   };
 
@@ -662,7 +676,7 @@ export default function Suppliers() {
                                 size="icon"
                                 variant="ghost"
                                 className="h-7 w-7 text-destructive"
-                                onClick={() => setDeleteTarget(s)}
+                                onClick={() => askDelete(s)}
                                 aria-label={`Delete ${s.name}`}
                                 title="Delete"
                               >
@@ -839,10 +853,8 @@ export default function Suppliers() {
       </Dialog>
 
       <AlertDialog
-        open={!!deleteTarget}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
+        open={deleteOpen}
+        onOpenChange={onDeleteOpenChange}
       >
         <AlertDialogContent>
           <AlertDialogHeader>

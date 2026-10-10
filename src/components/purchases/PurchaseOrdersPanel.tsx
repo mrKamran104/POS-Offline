@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePOS } from '@/contexts/POSContext';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -130,9 +131,28 @@ export function PurchaseOrdersPanel({
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<PurchaseOrder | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<PurchaseOrder | null>(null);
-  const [cancelTarget, setCancelTarget] = useState<PurchaseOrder | null>(null);
-  const [editTarget, setEditTarget] = useState<PurchaseOrder | null>(null);
+  const {
+    target: deleteTarget,
+    open: deleteOpen,
+    ask: askDelete,
+    close: closeDeleteDialog,
+    onOpenChange: onDeleteOpenChange,
+  } = useConfirmTarget<PurchaseOrder>();
+  const {
+    target: cancelTarget,
+    open: cancelOpen,
+    ask: askCancel,
+    close: closeCancelDialog,
+    onOpenChange: onCancelOpenChange,
+  } = useConfirmTarget<PurchaseOrder>();
+  const {
+    target: editTarget,
+    open: editOpen,
+    ask: askEditPo,
+    close: closeEditPo,
+    onOpenChange: onEditPoOpenChange,
+  } = useConfirmTarget<PurchaseOrder>();
+  const editOpenRef = useRef(false);
   const reqRef = useRef(0);
 
   const [supplierId, setSupplierId] = useState('');
@@ -156,7 +176,8 @@ export function PurchaseOrdersPanel({
     [suppliers]
   );
 
-  const poDialogOpen = createOpen || Boolean(editTarget);
+  const poDialogOpen = createOpen || editOpen;
+  editOpenRef.current = editOpen;
   const poLinesLocked = Boolean(
     editTarget?.items?.some((it) => (Number(it.receivedQty) || 0) > 0)
   );
@@ -186,14 +207,18 @@ export function PurchaseOrdersPanel({
     void load();
   }, [load]);
 
-  const resetCreate = () => {
+  const resetFormFields = () => {
     setSupplierId('');
     setLines([]);
     setNotes('');
     setExpectedDate('');
     setSearchTerm('');
     setProductMatches([]);
-    setEditTarget(null);
+  };
+
+  const resetCreate = () => {
+    resetFormFields();
+    closeEditPo();
   };
 
   const openEditPo = (po: PurchaseOrder) => {
@@ -201,7 +226,7 @@ export function PurchaseOrdersPanel({
       toast({ title: 'Permission denied', variant: 'destructive' });
       return;
     }
-    setEditTarget(po);
+    askEditPo(po);
     setSupplierId(po.supplierId || '');
     setNotes(po.notes || '');
     setExpectedDate(po.expectedDate || '');
@@ -225,11 +250,14 @@ export function PurchaseOrdersPanel({
   };
 
   const closePoDialog = () => {
-    if (editTarget) {
-      resetCreate();
+    if (editOpen) {
+      closeEditPo();
+      window.setTimeout(() => {
+        if (!editOpenRef.current) resetFormFields();
+      }, 220);
     } else {
       onCreateOpenChange(false);
-      resetCreate();
+      resetFormFields();
     }
   };
 
@@ -752,7 +780,7 @@ export function PurchaseOrdersPanel({
                         size="sm"
                         variant="outline"
                         className="h-8"
-                        onClick={() => setCancelTarget(selected)}
+                        onClick={() => askCancel(selected)}
                       >
                         Cancel PO
                       </Button>
@@ -765,7 +793,7 @@ export function PurchaseOrdersPanel({
                         size="sm"
                         variant="destructive"
                         className="h-8"
-                        onClick={() => setDeleteTarget(selected)}
+                        onClick={() => askDelete(selected)}
                       >
                         <Trash2 className="h-3.5 w-3.5 mr-1" />
                         Delete
@@ -781,7 +809,11 @@ export function PurchaseOrdersPanel({
       <Dialog
         open={poDialogOpen}
         onOpenChange={(open) => {
-          if (!open) closePoDialog();
+          if (!open) {
+            closePoDialog();
+            return;
+          }
+          if (editOpen) onEditPoOpenChange(true);
         }}
       >
         <DialogContent
@@ -1035,7 +1067,7 @@ export function PurchaseOrdersPanel({
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+      <AlertDialog open={deleteOpen} onOpenChange={onDeleteOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleteTarget?.poNumber}?</AlertDialogTitle>
@@ -1049,7 +1081,7 @@ export function PurchaseOrdersPanel({
                 try {
                   await api.deletePurchaseOrder(deleteTarget.id);
                   setSelected(null);
-                  setDeleteTarget(null);
+                  closeDeleteDialog();
                   void load();
                   toast({ title: 'PO deleted' });
                 } catch (err) {
@@ -1067,7 +1099,7 @@ export function PurchaseOrdersPanel({
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={!!cancelTarget} onOpenChange={(o) => !o && setCancelTarget(null)}>
+      <AlertDialog open={cancelOpen} onOpenChange={onCancelOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Cancel {cancelTarget?.poNumber}?</AlertDialogTitle>
@@ -1083,7 +1115,7 @@ export function PurchaseOrdersPanel({
                 try {
                   const updated = (await api.cancelPurchaseOrder(cancelTarget.id)) as PurchaseOrder;
                   setSelected(updated);
-                  setCancelTarget(null);
+                  closeCancelDialog();
                   void load();
                   toast({ title: 'PO cancelled' });
                 } catch (err) {

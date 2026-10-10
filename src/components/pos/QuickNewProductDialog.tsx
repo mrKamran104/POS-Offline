@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,6 +31,8 @@ export function QuickNewProductDialog({ open, onOpenChange, onCreated, isPharmac
   const [trade, setTrade] = useState('');
   const [retail, setRetail] = useState('');
   const [saving, setSaving] = useState(false);
+  const openRef = useRef(open);
+  openRef.current = open;
 
   const reset = () => {
     setName('');
@@ -38,6 +40,13 @@ export function QuickNewProductDialog({ open, onOpenChange, onCreated, isPharmac
     setUnitsPerPack('10');
     setTrade('');
     setRetail('');
+  };
+
+  const closeAndReset = () => {
+    onOpenChange(false);
+    window.setTimeout(() => {
+      if (!openRef.current) reset();
+    }, 220);
   };
 
   const handleSave = async () => {
@@ -69,8 +78,7 @@ export function QuickNewProductDialog({ open, onOpenChange, onCreated, isPharmac
         description: 'Add stock via Purchases or Stock Adjust (Opening).',
       });
       onCreated(created);
-      reset();
-      onOpenChange(false);
+      closeAndReset();
     } catch (error: unknown) {
       toast({ title: 'Save failed', description: getErrorMessage(error), variant: 'destructive' });
     } finally {
@@ -82,8 +90,8 @@ export function QuickNewProductDialog({ open, onOpenChange, onCreated, isPharmac
     <Dialog
       open={open}
       onOpenChange={(v) => {
-        if (!v) reset();
-        onOpenChange(v);
+        if (!v) closeAndReset();
+        else onOpenChange(true);
       }}
     >
       <DialogContent className="sm:max-w-md">
@@ -152,7 +160,7 @@ export function QuickNewProductDialog({ open, onOpenChange, onCreated, isPharmac
           </p>
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+          <Button type="button" variant="outline" onClick={closeAndReset} disabled={saving}>
             Cancel
           </Button>
           <Button type="button" onClick={() => void handleSave()} disabled={saving}>

@@ -44,6 +44,8 @@ export function CashierConfirmDialog({
   const userIdRef = useRef<HTMLInputElement>(null);
   const pinRef = useRef<HTMLInputElement>(null);
   const resolvedUserIdRef = useRef('');
+  const openRef = useRef(open);
+  openRef.current = open;
 
   useEffect(() => {
     if (!open) return;
@@ -129,11 +131,15 @@ export function CashierConfirmDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) {
-          setPin('');
-          setError('');
-        }
         onOpenChange(next);
+        if (!next) {
+          window.setTimeout(() => {
+            if (!openRef.current) {
+              setPin('');
+              setError('');
+            }
+          }, 220);
+        }
       }}
     >
       <DialogContent className="sm:max-w-md">

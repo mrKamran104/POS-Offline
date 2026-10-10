@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { usePOS } from '@/contexts/POSContext';
 import { useEnsurePOSData } from '@/hooks/useEnsurePOSData';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useConfirmTarget } from '@/hooks/useConfirmTarget';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -135,7 +136,13 @@ export function SaleReturnsPanel({
   const [isSearchingInvoice, setIsSearchingInvoice] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
   const [selectedReturnId, setSelectedReturnId] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<ProductReturn | null>(null);
+  const {
+    target: deleteTarget,
+    open: deleteOpen,
+    ask: askDelete,
+    close: closeDeleteDialog,
+    onOpenChange: onDeleteOpenChange,
+  } = useConfirmTarget<ProductReturn>();
   const [lookupInvoices, setLookupInvoices] = useState<Invoice[]>([]);
   const [returnInvoice, setReturnInvoice] = useState<Invoice | null>(null);
   const [page, setPage] = useState(0);
@@ -152,6 +159,8 @@ export function SaleReturnsPanel({
     () => !dialogOnly && !!initialInvoice && !focusHistory
   );
   const createOpen = createOpenProp ?? createOpenUncontrolled;
+  const createOpenRef = useRef(false);
+  createOpenRef.current = createOpen;
   const setCreateOpen = useCallback((open: boolean) => {
     onCreateOpenChange?.(open);
     if (createOpenProp === undefined) setCreateOpenUncontrolled(open);
@@ -417,8 +426,10 @@ export function SaleReturnsPanel({
         notes: notes || undefined,
       });
 
-      resetCreateForm();
       setCreateOpen(false);
+      window.setTimeout(() => {
+        if (!createOpenRef.current) resetCreateForm();
+      }, 220);
       setListTick((t) => t + 1);
       onSaved?.();
       toast({
@@ -448,7 +459,7 @@ export function SaleReturnsPanel({
       await deleteReturn(deleteTarget.id);
       toast({ title: 'Return deleted', description: 'Stock & sales adjusted' });
       if (selectedReturnId === deleteTarget.id) setSelectedReturnId(null);
-      setDeleteTarget(null);
+      closeDeleteDialog();
       setListTick((t) => t + 1);
     } catch {
       toast({ title: 'Failed to delete return', variant: 'destructive' });
@@ -688,8 +699,12 @@ export function SaleReturnsPanel({
       onOpenChange={(open) => {
         setCreateOpen(open);
         if (!open) {
-          resetCreateForm();
-          onClearInitial?.();
+          window.setTimeout(() => {
+            if (!createOpenRef.current) {
+              resetCreateForm();
+              onClearInitial?.();
+            }
+          }, 220);
         } else {
           window.setTimeout(() => searchRef.current?.focus(), 50);
         }
@@ -1079,7 +1094,7 @@ export function SaleReturnsPanel({
   );
 
   const deleteDialog = (
-      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+      <Dialog open={deleteOpen} onOpenChange={onDeleteOpenChange}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
@@ -1092,7 +1107,7 @@ export function SaleReturnsPanel({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+            <Button variant="outline" onClick={() => closeDeleteDialog()}>
               Cancel
             </Button>
             <Button variant="destructive" onClick={handleDeleteReturn}>
@@ -1462,7 +1477,7 @@ export function SaleReturnsPanel({
                       size="sm"
                       variant="destructive"
                       className="h-8"
-                      onClick={() => setDeleteTarget(selectedReturn)}
+                      onClick={() => askDelete(selectedReturn)}
                     >
                       <Trash2 className="h-3.5 w-3.5 mr-1" />
                       Delete

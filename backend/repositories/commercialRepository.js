@@ -98,11 +98,11 @@ export function createCommercialRepository(prisma) {
       category = null,
       method = null,
       q = '',
-      limit = 500,
+      limit = 1000,
       offset = 0,
     } = {}) {
       const { whereSql, params } = buildExpenseFilter({ from, to, category, method, q });
-      const cap = Math.min(500, Math.max(1, Number(limit) || 500));
+      const cap = Math.min(1000, Math.max(1, Number(limit) || 1000));
       const skip = Math.max(0, Number(offset) || 0);
       return queryRaw(
         prisma,
