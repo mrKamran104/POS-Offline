@@ -8,6 +8,7 @@ import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
 import { renderThermalReceiptHtml, renderA4InvoiceHtml, bumpThermalReprintCount } from '@/lib/print';
 import { mergePrintTemplate } from '@/lib/print/types';
+import { fbrInvoiceQrDataUrl } from '@/lib/print/fbrQrDataUrl';
 import { formatPaymentSplitLabel, cashReceivedAndChange, stripSaleNoteMeta, PAYMENT_METHOD_OPTIONS, paymentMethodLabel } from '@/lib/paymentSplit';
 import { api } from '@/lib/api';
 import { BillDetailLines } from '@/components/sales/BillDetailLines';
@@ -394,7 +395,7 @@ export default function Invoices() {
     };
   }, [pageItems, selectedId]);
 
-  const handlePrintReceipt = (invoice: Invoice) => {
+  const handlePrintReceipt = async (invoice: Invoice) => {
     if (!settingsReady || !settings) {
       toast({
         title: 'Shop settings not loaded',
@@ -405,7 +406,14 @@ export default function Invoices() {
     }
     setPreviewTitle(`Receipt ${invoice.invoiceNumber}`);
     setPreviewVariant('thermal');
-    setPreviewHtml(renderThermalReceiptHtml(invoice, settings, logoUrl, { reprint: true }));
+    const tpl = mergePrintTemplate(settings.templateConfig);
+    let fbrQr: string | null = null;
+    if (tpl.fbr.enabled && invoice.fbrInvoiceNumber) {
+      fbrQr = await fbrInvoiceQrDataUrl(invoice.fbrInvoiceNumber);
+    }
+    setPreviewHtml(
+      renderThermalReceiptHtml(invoice, settings, logoUrl, { reprint: true, fbrQrDataUrl: fbrQr })
+    );
     setPreviewOpen(true);
   };
 
@@ -911,7 +919,7 @@ export default function Invoices() {
                   <Button
                     size="sm"
                     className="h-8"
-                    onClick={() => handlePrintReceipt(selected)}
+                    onClick={() => void handlePrintReceipt(selected)}
                   >
                     <Printer className="h-3.5 w-3.5 mr-1" />
                     Receipt
@@ -925,6 +933,41 @@ export default function Invoices() {
                     <FileText className="h-3.5 w-3.5 mr-1" />
                     A4
                   </Button>
+                  {selected.fbrStatus &&
+                    selected.fbrStatus !== 'submitted' &&
+                    selected.fbrStatus !== 'skipped' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8"
+                        onClick={() => {
+                          void (async () => {
+                            try {
+                              const updated = (await api.submitInvoiceToFbr(selected.id)) as Invoice;
+                              setSelectedInvoice(updated);
+                              toast({
+                                title: updated.fbrStatus === 'submitted' ? 'FBR submitted' : 'FBR update',
+                                description:
+                                  updated.fbrInvoiceNumber ||
+                                  updated.fbrLastError ||
+                                  updated.fbrStatus ||
+                                  '',
+                                variant:
+                                  updated.fbrStatus === 'submitted' ? undefined : 'destructive',
+                              });
+                            } catch (err) {
+                              toast({
+                                title: 'FBR submit failed',
+                                description: getErrorMessage(err, 'Try again'),
+                                variant: 'destructive',
+                              });
+                            }
+                          })();
+                        }}
+                      >
+                        Retry FBR
+                      </Button>
+                    )}
                   {showReturns && returnStatus.count > 0 && (
                     <Button
                       size="sm"

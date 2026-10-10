@@ -71,6 +71,8 @@ npm run docs:video:long -- --lang=ur-roman
 npm run playwright:install  # browser for screenshots/video (if Chrome not installed)
 ```
 
+**FBR Digital Invoicing:** Settings → enable FBR, paste shop API token + NTN. Sales post to FBR (sandbox/production); receipt prints FBR invoice # + QR. Retry from Sales if pending/failed.
+
 ---
 
 ## Desktop release (quick ref)

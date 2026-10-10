@@ -179,6 +179,11 @@ export const invoicesApi = {
     return fetchAPI(`/invoices/${id}`, { method: 'DELETE' });
   },
 
+  /** Post / retry FBR Digital Invoicing for an existing sale. */
+  async submitInvoiceToFbr(id: string) {
+    return fetchAPI(`/invoices/${id}/fbr-submit`, { method: 'POST' });
+  },
+
   async updateInvoice(
     id: string,
     invoice: {

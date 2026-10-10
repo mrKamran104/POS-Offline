@@ -72,6 +72,31 @@ describe('thermal receipt layout', () => {
     expect(html).toMatch(/<span class="h">Remarks:<\/span>/);
   });
 
+  it('prints FBR block when enabled and FBR invoice number is present', () => {
+    const html = renderThermalReceiptHtml(
+      { ...invoice, fbrInvoiceNumber: 'FBR-ABC-001', fbrStatus: 'submitted' },
+      {
+        ...settings,
+        templateConfig: {
+          ...settings.templateConfig!,
+          fbr: {
+            ...DEFAULT_PRINT_TEMPLATE.fbr,
+            enabled: true,
+            sellerNTNCNIC: '1234567',
+          },
+        },
+      },
+      null,
+      { fbrQrDataUrl: 'data:image/png;base64,xx' }
+    );
+    expect(html).toContain('FBR Digital Invoicing');
+    expect(html).toContain('NTN/CNIC:');
+    expect(html).toContain('1234567');
+    expect(html).toContain('FBR Invoice #:');
+    expect(html).toContain('FBR-ABC-001');
+    expect(html).toContain('fbr-qr');
+  });
+
   it('adds serial, total qty, compact payment, and a dotted line above branding', () => {
     const html = renderThermalReceiptHtml(invoice, settings);
     expect(html).toContain('col-sn');

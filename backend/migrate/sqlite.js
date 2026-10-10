@@ -517,6 +517,32 @@ async function migrationV10(prisma) {
   console.log('Migration v10: customers.credit_limit + purchases.supplier_invoice_no');
 }
 
+/** FBR Digital Invoicing fields on invoices. */
+async function migrationV11(prisma) {
+  const cols = await queryRaw(prisma, `PRAGMA table_info(invoices)`);
+  const names = new Set((cols || []).map((c) => String(c.name || '')));
+  if (!names.has('fbr_invoice_number')) {
+    await executeRaw(prisma, `ALTER TABLE invoices ADD COLUMN fbr_invoice_number TEXT`);
+  }
+  if (!names.has('fbr_status')) {
+    await executeRaw(prisma, `ALTER TABLE invoices ADD COLUMN fbr_status TEXT DEFAULT 'skipped'`);
+  }
+  if (!names.has('fbr_submitted_at')) {
+    await executeRaw(prisma, `ALTER TABLE invoices ADD COLUMN fbr_submitted_at TEXT`);
+  }
+  if (!names.has('fbr_last_error')) {
+    await executeRaw(prisma, `ALTER TABLE invoices ADD COLUMN fbr_last_error TEXT`);
+  }
+  if (!names.has('fbr_response')) {
+    await executeRaw(prisma, `ALTER TABLE invoices ADD COLUMN fbr_response TEXT`);
+  }
+  await executeRaw(
+    prisma,
+    `CREATE INDEX IF NOT EXISTS idx_invoices_fbr_status ON invoices(fbr_status)`
+  );
+  console.log('Migration v11: invoices FBR Digital Invoicing columns');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -528,6 +554,7 @@ const MIGRATIONS = {
   8: migrationV8,
   9: migrationV9,
   10: migrationV10,
+  11: migrationV11,
 };
 
 async function configureSqlitePragmas(prisma) {

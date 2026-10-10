@@ -54,6 +54,13 @@ export default function SettingsPage() {
   const [taxRatePercent, setTaxRatePercent] = useState('0');
   const [taxLabel, setTaxLabel] = useState('VAT');
   const [expiryWarnDays, setExpiryWarnDays] = useState('30');
+  const [fbrEnabled, setFbrEnabled] = useState(false);
+  const [fbrEnvironment, setFbrEnvironment] = useState<'sandbox' | 'production'>('sandbox');
+  const [fbrApiToken, setFbrApiToken] = useState('');
+  const [fbrSellerNtn, setFbrSellerNtn] = useState('');
+  const [fbrProvince, setFbrProvince] = useState('Punjab');
+  const [fbrScenarioId, setFbrScenarioId] = useState('SN001');
+  const [fbrDefaultHsCode, setFbrDefaultHsCode] = useState('3004.9099');
   const [managerPin, setManagerPin] = useState('');
   const [clearManagerPin, setClearManagerPin] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -98,6 +105,13 @@ export default function SettingsPage() {
       taxRatePercent: String(tpl.taxRatePercent),
       taxLabel: tpl.taxLabel || 'VAT',
       expiryWarnDays: String(tpl.expiryWarnDays),
+      fbrEnabled: tpl.fbr.enabled,
+      fbrEnvironment: tpl.fbr.environment,
+      fbrApiToken: tpl.fbr.apiToken,
+      fbrSellerNtn: tpl.fbr.sellerNTNCNIC,
+      fbrProvince: tpl.fbr.sellerProvince,
+      fbrScenarioId: tpl.fbr.scenarioId,
+      fbrDefaultHsCode: tpl.fbr.defaultHsCode,
     };
   }, [invoiceLoading, loadError, invoiceSettings, hydrated]);
 
@@ -118,6 +132,13 @@ export default function SettingsPage() {
       taxRateDirty ||
       (taxLabel.trim() || 'VAT') !== savedSnapshot.taxLabel ||
       expiryWarnDays !== savedSnapshot.expiryWarnDays ||
+      fbrEnabled !== savedSnapshot.fbrEnabled ||
+      fbrEnvironment !== savedSnapshot.fbrEnvironment ||
+      fbrApiToken !== savedSnapshot.fbrApiToken ||
+      fbrSellerNtn.replace(/\D/g, '') !== savedSnapshot.fbrSellerNtn ||
+      fbrProvince !== savedSnapshot.fbrProvince ||
+      fbrScenarioId !== savedSnapshot.fbrScenarioId ||
+      fbrDefaultHsCode !== savedSnapshot.fbrDefaultHsCode ||
       managerPin.trim() !== '' ||
       clearManagerPin
     );
@@ -134,6 +155,13 @@ export default function SettingsPage() {
     taxRatePercent,
     taxLabel,
     expiryWarnDays,
+    fbrEnabled,
+    fbrEnvironment,
+    fbrApiToken,
+    fbrSellerNtn,
+    fbrProvince,
+    fbrScenarioId,
+    fbrDefaultHsCode,
     managerPin,
     clearManagerPin,
   ]);
@@ -159,6 +187,13 @@ export default function SettingsPage() {
     setTaxRatePercent(String(tpl.taxRatePercent));
     setTaxLabel(tpl.taxLabel || 'VAT');
     setExpiryWarnDays(String(tpl.expiryWarnDays));
+    setFbrEnabled(tpl.fbr.enabled);
+    setFbrEnvironment(tpl.fbr.environment);
+    setFbrApiToken(tpl.fbr.apiToken);
+    setFbrSellerNtn(tpl.fbr.sellerNTNCNIC);
+    setFbrProvince(tpl.fbr.sellerProvince);
+    setFbrScenarioId(tpl.fbr.scenarioId);
+    setFbrDefaultHsCode(tpl.fbr.defaultHsCode);
     hydratedRef.current = true;
     setHydrated(true);
   }, [invoiceLoading, loadError, invoiceSettings.id, invoiceSettings.templateConfig]);
@@ -269,6 +304,16 @@ export default function SettingsPage() {
           taxRatePercent: rateToKeep,
           taxLabel: clampedText.taxLabel,
           expiryWarnDays: parsedExpiryWarn,
+          fbr: {
+            ...tpl.fbr,
+            enabled: fbrEnabled,
+            environment: fbrEnvironment,
+            apiToken: fbrApiToken.trim(),
+            sellerNTNCNIC: fbrSellerNtn.replace(/\D/g, ''),
+            sellerProvince: fbrProvince.trim() || 'Punjab',
+            scenarioId: fbrScenarioId.trim() || 'SN001',
+            defaultHsCode: fbrDefaultHsCode.trim() || '3004.9099',
+          },
           ...(managerPin.trim() ? { managerPin: managerPin.trim() } : {}),
           ...(clearManagerPin ? { clearManagerPin: true } : {}),
         },
@@ -511,10 +556,103 @@ export default function SettingsPage() {
                 </div>
               )}
 
-              <p className="mt-2 text-[10px] text-muted-foreground">
-                FBR Digital Invoicing / QR is not in this app. Use FBR&apos;s portal if you need
-                e-invoices.
-              </p>
+              <div className="mt-2.5 space-y-2.5 border-t border-border/60 pt-2.5">
+                <SetupToggleRow
+                  id="fbrEnabled"
+                  label="FBR Digital Invoicing"
+                  hint="Post each sale to FBR when token + NTN are set. Receipt shows FBR # and QR."
+                  checked={fbrEnabled}
+                  onCheckedChange={setFbrEnabled}
+                />
+                {fbrEnabled && (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <SetupField label="Environment" htmlFor="fbrEnvironment" hint="Use Sandbox until FBR approves production">
+                      <select
+                        id="fbrEnvironment"
+                        className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                        value={fbrEnvironment}
+                        onChange={(e) =>
+                          setFbrEnvironment(e.target.value === 'production' ? 'production' : 'sandbox')
+                        }
+                      >
+                        <option value="sandbox">Sandbox</option>
+                        <option value="production">Production</option>
+                      </select>
+                    </SetupField>
+                    <SetupField
+                      label="Seller NTN / CNIC"
+                      htmlFor="fbrSellerNtn"
+                      hint="7-digit NTN or 13-digit CNIC (digits only)"
+                    >
+                      <Input
+                        id="fbrSellerNtn"
+                        value={fbrSellerNtn}
+                        onChange={(e) => setFbrSellerNtn(e.target.value.replace(/\D/g, '').slice(0, 13))}
+                        className="h-9 text-sm font-mono"
+                        placeholder="1234567"
+                      />
+                    </SetupField>
+                    <SetupField
+                      label="API token (Bearer)"
+                      htmlFor="fbrApiToken"
+                      hint="From FBR / PRAL portal — paste when the shop provides it"
+                      className="sm:col-span-2"
+                    >
+                      <PasswordInput
+                        id="fbrApiToken"
+                        value={fbrApiToken}
+                        onChange={(e) => setFbrApiToken(e.target.value)}
+                        className="h-9 text-sm font-mono"
+                        placeholder="Paste token"
+                        autoComplete="off"
+                      />
+                    </SetupField>
+                    <SetupField label="Seller province" htmlFor="fbrProvince">
+                      <Input
+                        id="fbrProvince"
+                        value={fbrProvince}
+                        onChange={(e) => setFbrProvince(e.target.value.slice(0, 40))}
+                        className="h-9 text-sm"
+                        placeholder="Punjab"
+                      />
+                    </SetupField>
+                    <SetupField
+                      label="Default HS code"
+                      htmlFor="fbrHs"
+                      hint="Used on lines until per-item HS codes exist"
+                    >
+                      <Input
+                        id="fbrHs"
+                        value={fbrDefaultHsCode}
+                        onChange={(e) => setFbrDefaultHsCode(e.target.value.slice(0, 20))}
+                        className="h-9 text-sm font-mono"
+                        placeholder="3004.9099"
+                      />
+                    </SetupField>
+                    {fbrEnvironment === 'sandbox' && (
+                      <SetupField
+                        label="Sandbox scenario ID"
+                        htmlFor="fbrScenario"
+                        hint="FBR sandbox scenario (e.g. SN001)"
+                        className="sm:col-span-2"
+                      >
+                        <Input
+                          id="fbrScenario"
+                          value={fbrScenarioId}
+                          onChange={(e) => setFbrScenarioId(e.target.value.slice(0, 20))}
+                          className="h-9 text-sm font-mono"
+                          placeholder="SN001"
+                        />
+                      </SetupField>
+                    )}
+                    <p className="text-[10px] text-muted-foreground sm:col-span-2">
+                      Bills always save locally. When FBR is on and token/NTN are filled, each sale is
+                      posted to FBR; the receipt prints the real FBR invoice number and QR. Retry from
+                      Sales if a post was pending or failed.
+                    </p>
+                  </div>
+                )}
+              </div>
 
               <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-border/60 pt-2.5">
                 <div className="min-w-0">

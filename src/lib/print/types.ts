@@ -6,6 +6,33 @@ export type { DiscountInputMode };
 
 export type ThermalPaperWidth = '58mm' | '80mm';
 
+/** FBR Digital Invoicing (real API) — credentials from shop Settings. */
+export interface FbrTemplateConfig {
+  enabled: boolean;
+  environment: 'sandbox' | 'production';
+  apiToken: string;
+  sellerNTNCNIC: string;
+  sellerProvince: string;
+  saleType: string;
+  defaultHsCode: string;
+  defaultUom: string;
+  scenarioId: string;
+  blockSaleOnFailure: boolean;
+}
+
+export const DEFAULT_FBR_TEMPLATE: FbrTemplateConfig = {
+  enabled: false,
+  environment: 'sandbox',
+  apiToken: '',
+  sellerNTNCNIC: '',
+  sellerProvince: 'Punjab',
+  saleType: 'Goods at standard rate (default)',
+  defaultHsCode: '3004.9099',
+  defaultUom: 'Numbers, pieces, units',
+  scenarioId: 'SN001',
+  blockSaleOnFailure: false,
+};
+
 export interface ThermalTemplateConfig {
   paperWidth: ThermalPaperWidth;
   receiptLabel: string;
@@ -90,6 +117,8 @@ export interface PrintTemplateConfig {
   expiryWarnDays: number;
   /** True when a manager override PIN is stored (hash never sent to client). */
   managerPinConfigured?: boolean;
+  /** FBR Digital Invoicing — off until shop pastes token + NTN. */
+  fbr: FbrTemplateConfig;
   thermal: ThermalTemplateConfig;
   a4: A4TemplateConfig;
 }
@@ -115,6 +144,7 @@ export const DEFAULT_PRINT_TEMPLATE: PrintTemplateConfig = {
   taxRatePercent: 0,
   taxLabel: 'VAT',
   expiryWarnDays: 30,
+  fbr: { ...DEFAULT_FBR_TEMPLATE },
   thermal: {
     paperWidth: '80mm',
     receiptLabel: 'SALE RECEIPT',
@@ -251,6 +281,23 @@ export function mergePrintTemplate(
     taxLabel: (partial.taxLabel || DEFAULT_PRINT_TEMPLATE.taxLabel).trim() || 'VAT',
     expiryWarnDays,
     managerPinConfigured: Boolean(partial.managerPinConfigured),
+    fbr: (() => {
+      const f = (partial.fbr || {}) as Partial<FbrTemplateConfig>;
+      const env = String(f.environment || DEFAULT_FBR_TEMPLATE.environment).toLowerCase();
+      return {
+        enabled: typeof f.enabled === 'boolean' ? f.enabled : DEFAULT_FBR_TEMPLATE.enabled,
+        environment: env === 'production' ? 'production' : 'sandbox',
+        apiToken: String(f.apiToken || '').trim(),
+        sellerNTNCNIC: String(f.sellerNTNCNIC || '').replace(/\D/g, ''),
+        sellerProvince:
+          String(f.sellerProvince || DEFAULT_FBR_TEMPLATE.sellerProvince).trim() || 'Punjab',
+        saleType: String(f.saleType || DEFAULT_FBR_TEMPLATE.saleType).trim(),
+        defaultHsCode: String(f.defaultHsCode || DEFAULT_FBR_TEMPLATE.defaultHsCode).trim(),
+        defaultUom: String(f.defaultUom || DEFAULT_FBR_TEMPLATE.defaultUom).trim(),
+        scenarioId: String(f.scenarioId || DEFAULT_FBR_TEMPLATE.scenarioId).trim(),
+        blockSaleOnFailure: Boolean(f.blockSaleOnFailure),
+      };
+    })(),
     thermal: {
       ...DEFAULT_PRINT_TEMPLATE.thermal,
       ...omitDeadThermalFields((partial.thermal || {}) as Partial<ThermalTemplateConfig> & Record<string, unknown>),

@@ -145,11 +145,19 @@ model invoices {
   jazzcash_amount  Float?     @default(0)
   easypaisa_amount Float?     @default(0)
   created_by       String?
+  /** FBR Digital Invoicing — tracking / invoice number from API */
+  fbr_invoice_number String?
+  /** skipped | pending | submitted | failed */
+  fbr_status         String?  @default("skipped")
+  fbr_submitted_at   String?
+  fbr_last_error     String?
+  fbr_response       String?
   customers        customers? @relation(fields: [customer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   returns          returns[]
 
   @@index([customer_id], map: "idx_invoices_customer_id")
   @@index([created_at(sort: Desc)], map: "idx_invoices_created_at")
+  @@index([fbr_status], map: "idx_invoices_fbr_status")
 }
 
 model product_batches {

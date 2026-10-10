@@ -41,6 +41,10 @@ export function createInvoiceMapper(authRepository) {
         createdByName: createdByName || undefined,
         createdAt: row.created_at,
         notes: row.notes,
+        fbrInvoiceNumber: row.fbr_invoice_number || undefined,
+        fbrStatus: row.fbr_status || undefined,
+        fbrSubmittedAt: row.fbr_submitted_at || undefined,
+        fbrLastError: row.fbr_last_error || undefined,
         ...(extras.returnCount != null ? { returnCount: Number(extras.returnCount) || 0 } : {}),
       },
       perms

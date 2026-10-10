@@ -265,6 +265,12 @@ export interface Invoice {
   returnCount?: number;
   /** Manager PIN supplied to authorize a policy override (non-FEFO batch, etc.) on this sale. */
   managerOverridePin?: string;
+  /** FBR Digital Invoicing tracking number (from API). */
+  fbrInvoiceNumber?: string;
+  /** skipped | pending | submitted | failed */
+  fbrStatus?: string;
+  fbrSubmittedAt?: string;
+  fbrLastError?: string;
 }
 
 export interface ReturnItem {

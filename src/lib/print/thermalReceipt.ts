@@ -9,6 +9,7 @@ import { formatSaleQtyLabel } from '@/lib/looseStock';
 import { saleTaxCaption } from '@/lib/tax';
 import { renderThermalItemBatchHtml } from './invoiceBatchPrint';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
+import { fbrInvoiceQrDataUrl } from './fbrQrDataUrl';
 
 export type ThermalReceiptOptions = {
   /** Saved-bill print (Sales / F11 reprint) — shows Reprint (n) + reprint time at the top. */
@@ -16,6 +17,8 @@ export type ThermalReceiptOptions = {
   /** Explicit copy number; otherwise incremented per invoice on this device. */
   reprintCount?: number;
   reprintedAt?: Date | string;
+  /** Pre-built QR data URL for FBR invoice number (async callers). */
+  fbrQrDataUrl?: string | null;
 };
 
 function compactQty(item: Invoice['items'][number]): string {
@@ -329,6 +332,37 @@ function thermalCss(paperWidth: '58mm' | '80mm') {
       word-break: break-word;
       max-width: 100%;
     }
+    .fbr-block {
+      text-align: center;
+      margin: 3px 0 2px;
+      padding: 3px 0;
+      border-top: 1px dashed #000;
+      border-bottom: 1px dashed #000;
+    }
+    .fbr-title {
+      font-weight: 700;
+      font-size: ${Math.max(9, small + 1)}px;
+      letter-spacing: 0.03em;
+      margin-bottom: 2px;
+    }
+    .fbr-meta {
+      font-size: ${small}px;
+      text-align: left;
+      margin: 1px 0;
+    }
+    .fbr-meta .h { font-weight: 700; }
+    .fbr-qr {
+      display: block;
+      margin: 3px auto 1px;
+      width: ${is58 ? '20mm' : '22mm'};
+      height: ${is58 ? '20mm' : '22mm'};
+      image-rendering: pixelated;
+    }
+    .fbr-pending {
+      font-size: ${Math.max(7, small - 1)}px;
+      color: #444;
+      margin-top: 2px;
+    }
       @media print {
       body { padding: 2mm 1mm 2.5mm; }
       @page { size: ${paperWidth} auto; margin: 0; }
@@ -490,6 +524,37 @@ export function renderThermalReceiptHtml(
     lines.push(`<div class="thank">${multilineHtml(settings.footerText.trim())}</div>`);
   }
 
+  const fbr = tpl.fbr;
+  if (fbr.enabled) {
+    const fbrNo = String(invoice.fbrInvoiceNumber || '').trim();
+    const ntn = String(fbr.sellerNTNCNIC || '').trim();
+    lines.push('<div class="fbr-block">');
+    lines.push('<div class="fbr-title">FBR Digital Invoicing</div>');
+    if (ntn) {
+      lines.push(
+        `<div class="fbr-meta"><span class="h">NTN/CNIC:</span> ${escapeHtml(ntn)}</div>`
+      );
+    }
+    if (fbrNo) {
+      lines.push(
+        `<div class="fbr-meta"><span class="h">FBR Invoice #:</span> ${escapeHtml(fbrNo)}</div>`
+      );
+      if (options?.fbrQrDataUrl) {
+        lines.push(
+          `<img class="fbr-qr" src="${escapeHtml(options.fbrQrDataUrl)}" alt="FBR QR" />`
+        );
+      }
+    } else {
+      const st = String(invoice.fbrStatus || 'pending');
+      lines.push(
+        `<div class="fbr-pending">FBR ${escapeHtml(st)}${
+          invoice.fbrLastError ? ` — ${escapeHtml(String(invoice.fbrLastError).slice(0, 80))}` : ''
+        }</div>`
+      );
+    }
+    lines.push('</div>');
+  }
+
   lines.push('<div class="divider"></div>');
   lines.push(`<div class="branding">${escapeHtml(getReceiptPromoLine(tpl.shopType, 'thermal'))}</div>`);
 
@@ -514,8 +579,19 @@ export async function printThermalReceipt(
   logoUrl?: string | null,
   options?: ThermalReceiptOptions
 ): Promise<PrintReceiptResult> {
-  const html = renderThermalReceiptHtml(invoice, settings, logoUrl, options);
   const tpl = mergePrintTemplate(settings.templateConfig);
+  let fbrQr = options?.fbrQrDataUrl ?? null;
+  if (
+    fbrQr == null &&
+    tpl.fbr.enabled &&
+    String(invoice.fbrInvoiceNumber || '').trim()
+  ) {
+    fbrQr = await fbrInvoiceQrDataUrl(String(invoice.fbrInvoiceNumber));
+  }
+  const html = renderThermalReceiptHtml(invoice, settings, logoUrl, {
+    ...options,
+    fbrQrDataUrl: fbrQr,
+  });
   const fileTitle = titleFromPrintHtml(html, `Receipt ${invoice.invoiceNumber}`);
   const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
   const useSilent = Boolean(api?.printHtmlSilent) && tpl.thermal.silentPrint !== false;

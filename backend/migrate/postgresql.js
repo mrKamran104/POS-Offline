@@ -264,6 +264,22 @@ async function migrationV10(prisma) {
   console.log('Migration v10: customers.credit_limit + purchases.supplier_invoice_no');
 }
 
+async function migrationV11(prisma) {
+  await executeRaw(prisma, 'ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fbr_invoice_number TEXT');
+  await executeRaw(
+    prisma,
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fbr_status TEXT DEFAULT 'skipped'"
+  );
+  await executeRaw(prisma, 'ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fbr_submitted_at TEXT');
+  await executeRaw(prisma, 'ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fbr_last_error TEXT');
+  await executeRaw(prisma, 'ALTER TABLE invoices ADD COLUMN IF NOT EXISTS fbr_response TEXT');
+  await executeRaw(
+    prisma,
+    'CREATE INDEX IF NOT EXISTS idx_invoices_fbr_status ON invoices (fbr_status)'
+  );
+  console.log('Migration v11: invoices FBR Digital Invoicing columns');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -275,6 +291,7 @@ const MIGRATIONS = {
   8: migrationV8,
   9: migrationV9,
   10: migrationV10,
+  11: migrationV11,
 };
 
 export async function runPostgresqlMigrations(prisma) {

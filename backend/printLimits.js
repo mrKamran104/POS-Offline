@@ -94,6 +94,23 @@ export function sanitizeTemplateConfig(raw) {
   if (tpl.taxInclusive !== undefined) {
     tpl.taxInclusive = Boolean(tpl.taxInclusive);
   }
+  if (tpl.fbr && typeof tpl.fbr === 'object') {
+    const f = tpl.fbr;
+    tpl.fbr = {
+      enabled: Boolean(f.enabled),
+      environment: String(f.environment || 'sandbox').toLowerCase() === 'production' ? 'production' : 'sandbox',
+      apiToken: String(f.apiToken ?? f.token ?? '').trim().slice(0, 200),
+      sellerNTNCNIC: String(f.sellerNTNCNIC ?? f.sellerNtn ?? '')
+        .replace(/\D/g, '')
+        .slice(0, 13),
+      sellerProvince: String(f.sellerProvince || 'Punjab').trim().slice(0, 40) || 'Punjab',
+      saleType: String(f.saleType || 'Goods at standard rate (default)').trim().slice(0, 120),
+      defaultHsCode: String(f.defaultHsCode || '3004.9099').trim().slice(0, 20),
+      defaultUom: String(f.defaultUom || 'Numbers, pieces, units').trim().slice(0, 80),
+      scenarioId: String(f.scenarioId || 'SN001').trim().slice(0, 20),
+      blockSaleOnFailure: Boolean(f.blockSaleOnFailure),
+    };
+  }
   if (tpl.discountMode !== undefined) {
     tpl.discountMode = tpl.discountMode === 'percent' ? 'percent' : 'amount';
   }
