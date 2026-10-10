@@ -500,15 +500,29 @@ export default function POS() {
   }, [priceMode]);
 
   // Lean lookup: server search/pagination — stock patched from context cache when present
+  const productsById = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) map.set(p.id, p);
+    return map;
+  }, [products]);
+
   const filteredProducts = useMemo(() => {
-    return lookupProducts.map((p) => products.find((x) => x.id === p.id) || p);
-  }, [lookupProducts, products]);
+    return lookupProducts.map((p) => productsById.get(p.id) || p);
+  }, [lookupProducts, productsById]);
 
   const displayProducts = useMemo(() => {
     let list = filteredProducts;
     if (cart.length > 0) {
+      // One pass over cart → reserved units by product (avoids O(cart) per lookup row)
+      const reservedById = new Map<string, number>();
+      for (const line of cart) {
+        const p = productsById.get(line.productId);
+        if (!p) continue;
+        const add = cartUnitsReserved([line], p);
+        reservedById.set(line.productId, (reservedById.get(line.productId) || 0) + add);
+      }
       list = list.map((p) => {
-        const reserved = cartUnitsReserved(cart, p);
+        const reserved = reservedById.get(p.id) || 0;
         return reserved > 0 ? productAfterCartReservation(p, reserved) : p;
       });
     }
@@ -531,7 +545,7 @@ export default function POS() {
       });
     }
     return sortPosLookupStockLast(list);
-  }, [filteredProducts, cart, pharmacyUx, searchTerm, genericOnly]);
+  }, [filteredProducts, cart, productsById, pharmacyUx, searchTerm, genericOnly]);
 
   useEffect(() => {
     setLookupCursor(displayProducts.length > 0 && searchTerm.trim() ? 0 : -1);
