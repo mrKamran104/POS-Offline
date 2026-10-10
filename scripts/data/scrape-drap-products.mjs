@@ -140,7 +140,6 @@ async function collectIds(page) {
   for (const L of letters) {
     const data = await page.evaluate(async (term) => {
       return await new Promise((resolve, reject) => {
-        // eslint-disable-next-line no-undef
         $.ajax({
           url: 'productView.php',
           dataType: 'json',
@@ -204,7 +203,6 @@ async function fetchDetails(page) {
         try {
           const html = await page.evaluate(async (webRegNo) => {
             return await new Promise((resolve, reject) => {
-              // eslint-disable-next-line no-undef
               $.post('productView.php', { webRegNo }, resolve).fail((_x, s, e) =>
                 reject(new Error(`${s} ${e}`))
               );
