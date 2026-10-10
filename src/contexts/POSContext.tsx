@@ -1,4 +1,4 @@
-import { getErrorMessage } from '@/lib/errors';
+import { getErrorMessage, isNetworkError } from '@/lib/errors';
 import React, { ReactNode, useState, useEffect, useCallback, useRef } from 'react';
 import { Product, Customer, Invoice, ProductReturn, Supplier, Purchase, PurchaseItem } from '@/types/pos';
 import { api } from '@/lib/api';
@@ -60,12 +60,101 @@ export function POSProvider({ children }: { children: ReactNode }) {
     setSyncMessage('');
   }, []);
 
+  const mergeProducts = useCallback((items: Product[], opts?: { overwriteStock?: boolean }) => {
+    if (!items.length) return;
+    setProducts((prev) => {
+      const map = new Map(prev.map((p) => [p.id, p]));
+      for (const item of items) {
+        const existing = map.get(item.id);
+        const keepStock =
+          !opts?.overwriteStock && existing && optimisticStockIdsRef.current.has(item.id);
+        if (keepStock) {
+          map.set(item.id, {
+            ...item,
+            stock: existing.stock,
+            looseQty: existing.looseQty ?? 0,
+          });
+        } else {
+          map.set(item.id, item);
+        }
+      }
+      return Array.from(map.values());
+    });
+    markLoaded('products');
+  }, []);
+
+  const refreshProductsByIds = useCallback(
+    async (ids: string[]) => {
+      const unique = [...new Set(ids.filter(Boolean))];
+      if (!unique.length) return;
+      try {
+        const refreshed = await Promise.all(
+          unique.map((id) => api.getProduct(id) as Promise<Product>)
+        );
+        mergeProducts(
+          refreshed.filter(Boolean),
+          { overwriteStock: true }
+        );
+      } catch {
+        // leave cache; next lookup will reconcile
+      }
+    },
+    [mergeProducts]
+  );
+
+  const refreshCustomerById = useCallback(async (customerId?: string | null) => {
+    if (!customerId) return;
+    try {
+      const row = (await api.getCustomer(customerId)) as Customer;
+      if (!row?.id) return;
+      setCustomers((prev) => {
+        const idx = prev.findIndex((c) => c.id === row.id);
+        if (idx < 0) return [...prev, row];
+        const next = prev.slice();
+        next[idx] = { ...prev[idx], ...row };
+        return next;
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const adjustCustomerDue = useCallback((customerId: string | undefined, delta: number) => {
+    if (!customerId || Math.abs(delta) < 0.001) return;
+    setCustomers((prev) =>
+      prev.map((c) =>
+        c.id === customerId
+          ? { ...c, due: Math.round(((Number(c.due) || 0) + delta) * 100) / 100 }
+          : c
+      )
+    );
+  }, []);
+
   const fetchProducts = useCallback(async () => {
     try {
-      setProducts((await api.getProducts()) as Product[]);
+      // Seed/refresh a page into the cache — never wipe search-merged SKUs.
+      const page = await api.getProductsPage({ limit: 200, offset: 0 });
+      const items = page.items as Product[];
+      setProducts((prev) => {
+        const map = new Map(prev.map((p) => [p.id, p]));
+        for (const item of items) {
+          const existing = map.get(item.id);
+          const keepStock = existing && optimisticStockIdsRef.current.has(item.id);
+          if (keepStock) {
+            map.set(item.id, {
+              ...item,
+              stock: existing.stock,
+              looseQty: existing.looseQty ?? 0,
+            });
+          } else {
+            map.set(item.id, item);
+          }
+        }
+        return Array.from(map.values());
+      });
       markLoaded('products');
     } catch {
-      setProducts([]);
+      // Keep previous products — a failed fetch must not wipe stock caps.
     }
   }, []);
 
@@ -74,7 +163,7 @@ export function POSProvider({ children }: { children: ReactNode }) {
       setCustomers((await api.getCustomers()) as Customer[]);
       markLoaded('customers');
     } catch {
-      setCustomers([]);
+      // Keep previous customers.
     }
   }, []);
 
@@ -83,16 +172,18 @@ export function POSProvider({ children }: { children: ReactNode }) {
       setSuppliers((await api.getSuppliers()) as Supplier[]);
       markLoaded('suppliers');
     } catch {
-      setSuppliers([]);
+      // Keep previous suppliers.
     }
   }, []);
 
   const fetchInvoices = useCallback(async () => {
     try {
-      setInvoices((await api.getInvoices()) as Invoice[]);
+      // Cap context cache — Sale Register pages use paged API themselves.
+      const page = await api.getInvoicesPage({ limit: 100, offset: 0 });
+      setInvoices(page.items as Invoice[]);
       markLoaded('invoices');
     } catch {
-      setInvoices([]);
+      // Keep previous invoices.
     }
   }, []);
 
@@ -101,17 +192,17 @@ export function POSProvider({ children }: { children: ReactNode }) {
       setReturns((await api.getReturns()) as ProductReturn[]);
       markLoaded('returns');
     } catch {
-      setReturns([]);
+      // Keep previous returns.
     }
   }, []);
 
   const fetchPurchases = useCallback(async () => {
     try {
-      const data = await api.getPurchases();
+      const data = await api.getPurchases({ limit: 100, offset: 0, paged: true });
       setPurchases((Array.isArray(data) ? data : data?.items ?? []) as Purchase[]);
       markLoaded('purchases');
     } catch {
-      setPurchases([]);
+      // Keep previous purchases.
     }
   }, []);
 
@@ -181,29 +272,6 @@ export function POSProvider({ children }: { children: ReactNode }) {
     window.addEventListener('pos-catalog-changed', onCatalogChanged);
     return () => window.removeEventListener('pos-catalog-changed', onCatalogChanged);
   }, [user, ensureLoaded]);
-
-  const mergeProducts = useCallback((items: Product[], opts?: { overwriteStock?: boolean }) => {
-    if (!items.length) return;
-    setProducts((prev) => {
-      const map = new Map(prev.map((p) => [p.id, p]));
-      for (const item of items) {
-        const existing = map.get(item.id);
-        const keepStock =
-          !opts?.overwriteStock && existing && optimisticStockIdsRef.current.has(item.id);
-        if (keepStock) {
-          map.set(item.id, {
-            ...item,
-            stock: existing.stock,
-            looseQty: existing.looseQty ?? 0,
-          });
-        } else {
-          map.set(item.id, item);
-        }
-      }
-      return Array.from(map.values());
-    });
-    markLoaded('products');
-  }, []);
 
   const applyInvoiceStockChange = useCallback(
     (items: Invoice['items'], mode: 'deduct' | 'restore') => {
@@ -420,7 +488,14 @@ export function POSProvider({ children }: { children: ReactNode }) {
 
   const addInvoice = async (
     invoice: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'>
-  ): Promise<{ invoiceNumber: string; id: string; items?: Invoice['items'] }> => {
+  ): Promise<{
+    invoiceNumber: string;
+    id: string;
+    items?: Invoice['items'];
+    fbrInvoiceNumber?: string;
+    fbrStatus?: string;
+    fbrLastError?: string;
+  }> => {
     const productIds = [...new Set(invoice.items.map((item) => item.productId).filter(Boolean))];
     for (const id of productIds) optimisticStockIdsRef.current.add(id);
 
@@ -468,18 +543,39 @@ export function POSProvider({ children }: { children: ReactNode }) {
           id: data.id,
           invoiceNumber: data.invoiceNumber,
           createdAt: new Date().toISOString(),
+          fbrInvoiceNumber: data.fbrInvoiceNumber,
+          fbrStatus: data.fbrStatus || data.fbr?.status,
+          fbrLastError: data.fbrLastError || data.fbr?.error,
         };
         setInvoices((prev) => [created, ...prev]);
       }
+
+      adjustCustomerDue(invoice.customerId, Math.max(0, Number(invoice.creditAmount) || 0));
 
       flashSaved(`Bill ${data.invoiceNumber} saved`);
       return {
         invoiceNumber: data.invoiceNumber,
         id: data.id,
         items: Array.isArray(data.items) ? data.items : undefined,
+        fbrInvoiceNumber: data.fbrInvoiceNumber || data.fbr?.fbrInvoiceNumber,
+        fbrStatus: data.fbrStatus || data.fbr?.status,
+        fbrLastError: data.fbrLastError || data.fbr?.error,
       };
     } catch (e) {
-      applyInvoiceStockChange(invoice.items, 'restore');
+      // Network/timeout after the server may have committed — do not resurrect stock.
+      // Refresh from server instead; only restore optimistic stock on clear client/server rejects.
+      if (isNetworkError(e)) {
+        try {
+          const refreshed = await Promise.all(
+            productIds.map((id) => api.getProduct(id) as Promise<Product>)
+          );
+          mergeProducts(refreshed.filter(Boolean), { overwriteStock: true });
+        } catch {
+          // leave optimistic deduct; next lookup will reconcile
+        }
+      } else {
+        applyInvoiceStockChange(invoice.items, 'restore');
+      }
       setSyncError(getErrorMessage(e, 'Bill save failed'));
       throw e;
     } finally {
@@ -491,11 +587,21 @@ export function POSProvider({ children }: { children: ReactNode }) {
     setSyncStatus('saving');
     setSyncMessage('Deleting bill…');
     try {
+      let creditAmt = 0;
+      let customerId: string | undefined;
+      try {
+        const inv = (await api.getInvoice(id)) as Invoice;
+        customerId = inv?.customerId;
+        creditAmt = Math.max(0, Number(inv?.creditAmount) || 0);
+      } catch {
+        // proceed with delete even if snapshot fails
+      }
       const result = (await api.deleteInvoice(id)) as { products?: Product[] };
       setInvoices((prev) => prev.filter((inv) => inv.id !== id));
       if (Array.isArray(result?.products) && result.products.length) {
         mergeProducts(result.products as Product[], { overwriteStock: true });
       }
+      adjustCustomerDue(customerId, -creditAmt);
       flashSaved('Bill deleted');
     } catch (e) {
       setSyncError(getErrorMessage(e, 'Delete failed'));
@@ -518,9 +624,17 @@ export function POSProvider({ children }: { children: ReactNode }) {
     setSyncMessage('Saving return…');
     try {
       const result = await api.createReturn(data);
-      const jobs: Promise<void>[] = [fetchReturns(), fetchProducts()];
+      const productIds = data.items.map((i) => i.productId);
+      const jobs: Promise<void>[] = [fetchReturns(), refreshProductsByIds(productIds)];
       if (loadedRef.current.has('invoices')) jobs.push(fetchInvoices());
       await Promise.all(jobs);
+      // Credit AR may drop when returning a credit sale — refresh customer if known.
+      try {
+        const inv = (await api.getInvoice(data.invoiceId)) as Invoice;
+        await refreshCustomerById(inv?.customerId);
+      } catch {
+        // ignore
+      }
       flashSaved(`Return ${result.returnNumber} saved`);
       return { returnNumber: result.returnNumber, id: result.id };
     } catch (e) {
@@ -530,8 +644,10 @@ export function POSProvider({ children }: { children: ReactNode }) {
   };
 
   const deleteReturn = async (id: string) => {
+    const existing = returns.find((r) => r.id === id);
     await api.deleteReturn(id);
-    await Promise.all([fetchReturns(), fetchProducts()]);
+    const productIds = (existing?.items || []).map((i) => i.productId).filter(Boolean);
+    await Promise.all([fetchReturns(), refreshProductsByIds(productIds)]);
   };
 
   const addPurchase = async (data: {
@@ -552,7 +668,12 @@ export function POSProvider({ children }: { children: ReactNode }) {
     setSyncMessage('Saving purchase…');
     try {
       const result = await api.createPurchase(data);
-      await Promise.all([fetchPurchases(), fetchProducts(), fetchSuppliers()]);
+      const productIds = data.items.map((i) => i.productId).filter(Boolean);
+      await Promise.all([
+        fetchPurchases(),
+        refreshProductsByIds(productIds),
+        fetchSuppliers(),
+      ]);
       flashSaved(`Purchase ${result.purchaseNumber} saved`);
       return { purchaseNumber: result.purchaseNumber, id: result.id };
     } catch (e) {
@@ -562,8 +683,14 @@ export function POSProvider({ children }: { children: ReactNode }) {
   };
 
   const deletePurchase = async (id: string) => {
+    const existing = purchases.find((p) => p.id === id);
     await api.deletePurchase(id);
-    await Promise.all([fetchPurchases(), fetchProducts(), fetchSuppliers()]);
+    const productIds = (existing?.items || []).map((i) => i.productId).filter(Boolean);
+    await Promise.all([
+      fetchPurchases(),
+      refreshProductsByIds(productIds),
+      fetchSuppliers(),
+    ]);
   };
 
   return (

@@ -16,8 +16,11 @@ describe('formatExpiryDateHyphen', () => {
 
 describe('posExpiryChip', () => {
   it('shows date and remaining days on two logical parts', () => {
-    const chip = posExpiryChip('2026-08-31', formatDate, 90);
-    expect(chip?.dateLabel).toBe('31-Aug-2026');
+    // Relative future date — absolute dates go stale and falsely show (exp).
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() + 45);
+    const iso = d.toISOString().slice(0, 10);
+    const chip = posExpiryChip(iso, formatDate, 90);
     expect(chip?.daysLabel).toMatch(/^\(\d+d\)$/);
     expect(chip?.label).toBe(`${chip?.dateLabel} ${chip?.daysLabel}`);
   });

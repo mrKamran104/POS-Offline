@@ -123,8 +123,8 @@ export function quotationItemsToCartLines(
 
 /** Strip POS-only fields before saving a final invoice. */
 export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
-  return lines.map(
-    ({
+  return lines.map((line) => {
+    const {
       productId,
       productName,
       quantity,
@@ -135,12 +135,15 @@ export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
       discountPercent,
       sku,
       selectedBatchId,
+      batchId,
       expiryOverride,
       saleUnit,
       unitsPerPack,
       taxRatePercent,
       tax,
-    }) => ({
+    } = line;
+    const resolvedBatchId = selectedBatchId || batchId;
+    return {
       productId,
       productName,
       quantity,
@@ -150,7 +153,7 @@ export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
       ...(Number(discount) > 0 ? { discount: Number(discount) } : {}),
       ...(Number(discountPercent) > 0 ? { discountPercent: Number(discountPercent) } : {}),
       ...(sku ? { sku } : {}),
-      ...(selectedBatchId ? { batchId: selectedBatchId } : {}),
+      ...(resolvedBatchId ? { batchId: resolvedBatchId } : {}),
       ...(expiryOverride ? { expiryOverride: true } : {}),
       ...(saleUnit ? { saleUnit } : {}),
       ...(unitsPerPack ? { unitsPerPack } : {}),
@@ -158,6 +161,6 @@ export function toInvoiceItems(lines: CartLine[]): InvoiceItem[] {
         ? { taxRatePercent: Number(taxRatePercent) }
         : {}),
       ...(Number(tax) > 0 ? { tax: Number(tax) } : {}),
-    })
-  );
+    };
+  });
 }

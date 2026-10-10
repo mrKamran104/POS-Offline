@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
+const crypto = require('crypto');
 const { loadLicenseEnv } = require('./loadEnv.cjs');
 const {
   getEditionProductName,
@@ -39,6 +40,19 @@ function resolveEditionId() {
 const EDITION_ID = resolveEditionId();
 const PRODUCT_NAME = getEditionProductName(EDITION_ID);
 const WINDOW_TITLE = getEditionWindowTitle(EDITION_ID);
+
+function getOrCreateBackupKey(userDataDir) {
+  const keyPath = path.join(userDataDir, '.backup-key');
+  try {
+    const existing = String(fs.readFileSync(keyPath, 'utf8') || '').trim();
+    if (existing.length >= 16) return existing;
+  } catch {
+    // create below
+  }
+  const key = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(keyPath, key, { encoding: 'utf8', mode: 0o600 });
+  return key;
+}
 
 // Must run before any app.getPath('userData') — separate Pharmacy vs Retail data.
 app.setName(PRODUCT_NAME);
@@ -254,6 +268,7 @@ function startBackend() {
     }
 
     const deviceInfo = license.getDeviceInfo(userData);
+    const backupKey = getOrCreateBackupKey(userData);
     const backendEnv = {
       ...process.env,
       POS_DATA_DIR: userData,
@@ -262,6 +277,7 @@ function startBackend() {
       HOST: lan.lanShare ? '0.0.0.0' : '127.0.0.1',
       POS_DEVICE_ID: deviceInfo?.deviceId || '',
       POS_DEVICE_LABEL: os.hostname(),
+      POS_BACKUP_KEY: backupKey,
       APP_VERSION,
       IS_DESKTOP: '1',
       DIST_PATH: distDir,
@@ -712,9 +728,15 @@ ipcMain.handle('backup-database', async () => {
         : [{ name: 'SQLite database', extensions: ['db'] }],
     });
     if (canceled || !filePath) return { ok: false, cancelled: true };
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    const body = JSON.stringify({ destPath: filePath });
+    // Backend only writes under <userData>/backups — then we copy to the user path.
+    const stagingDir = path.join(getUserDataDir(), 'backups');
+    fs.mkdirSync(stagingDir, { recursive: true });
+    const stagingName = path.basename(filePath);
+    const stagingPath = path.join(stagingDir, stagingName);
+    if (fs.existsSync(stagingPath)) fs.unlinkSync(stagingPath);
+    const body = JSON.stringify({ destPath: stagingPath });
     const backupPath = isPg ? '/api/system/backup-postgres' : '/api/system/backup-sqlite';
+    const backupKey = getOrCreateBackupKey(getUserDataDir());
     const result = await new Promise((resolve, reject) => {
       const u = new URL(`${backendBaseUrl()}${backupPath}`);
       const req = http.request(
@@ -723,7 +745,11 @@ ipcMain.handle('backup-database', async () => {
           port: u.port || 80,
           path: u.pathname,
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(body),
+            'X-Pos-Backup-Key': backupKey,
+          },
         },
         (res) => {
           let data = '';
@@ -743,6 +769,11 @@ ipcMain.handle('backup-database', async () => {
     });
     if (result.status !== 200 || !result.json?.ok) {
       return { ok: false, error: result.json?.error || 'Backup failed' };
+    }
+    const produced = result.json.path || stagingPath;
+    if (path.resolve(produced) !== path.resolve(filePath)) {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      fs.copyFileSync(produced, filePath);
     }
     return { ok: true, path: filePath };
   } catch (e) {

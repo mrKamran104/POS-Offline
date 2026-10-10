@@ -482,10 +482,13 @@ export function registerPurchaseReturnRoutes(app, {
           } else if (pack > 1) {
             await ops.deductTabletsFromProduct(product, needTabs, pack);
           } else {
-            await tx.products.update({
-              where: { id: item.productId },
-              data: { stock: (Number(product.stock) || 0) - qty, updated_at: nowSqlText() },
+            const stockResult = await tx.products.updateMany({
+              where: { id: item.productId, stock: { gte: qty } },
+              data: { stock: { decrement: qty }, updated_at: nowSqlText() },
             });
+            if (!stockResult.count) {
+              throw new Error(`Insufficient stock for ${product.name}`);
+            }
           }
         }
 

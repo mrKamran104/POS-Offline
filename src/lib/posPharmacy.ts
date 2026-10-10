@@ -6,11 +6,6 @@ import {
   type SaleUnit,
 } from '@/lib/looseStock';
 
-/** POS cart toggle label (legacy; Pack/Loose toggle removed from POS UI). */
-export function posSaleUnitToggleLabel(saleUnit: SaleUnit): string {
-  return saleUnit === 'loose' ? 'Loose' : 'Pack';
-}
-
 /** POS toast / add-to-cart qty — pieces. */
 export function formatPosSaleQtyLabel(qty: number, saleUnit: SaleUnit, pack: number): string {
   if (saleUnit === 'loose' && pack > 1) {

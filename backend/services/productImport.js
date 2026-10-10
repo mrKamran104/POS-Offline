@@ -51,10 +51,45 @@ const HEADER_ALIASES = {
 
 function normalizeHeader(h) {
   return String(h || '')
+    .replace(/^\uFEFF/, '')
     .trim()
     .toLowerCase()
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ');
+}
+
+/** Decode common HTML entities from scraped catalogs (e.g. DRAP). */
+function decodeHtmlEntities(value) {
+  return String(value || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, n) => {
+      const code = Number(n);
+      return Number.isFinite(code) ? String.fromCharCode(code) : _;
+    });
+}
+
+/** Drop junk barcodes that collide across thousands of rows (0, 00, …). */
+function sanitizeBarcode(raw) {
+  const code = String(raw || '').trim();
+  if (!code) return '';
+  if (/^0+$/.test(code)) return '';
+  return code;
+}
+
+async function takeUniqueBarcode(client, barcode, excludeId) {
+  const code = sanitizeBarcode(barcode);
+  if (!code) return '';
+  try {
+    await assertBarcodeUnique(client, code, excludeId);
+    return code;
+  } catch {
+    return '';
+  }
 }
 
 function mapHeaders(headers) {
@@ -170,17 +205,17 @@ export function rowsFromCsvText(text) {
     const packRaw = pickCell(cells, colMap.unitsPerPack);
     rows.push({
       rowNum: r + 1,
-      name: pickCell(cells, colMap.name),
+      name: decodeHtmlEntities(pickCell(cells, colMap.name)),
       sku: pickCell(cells, colMap.sku),
-      barcode: pickCell(cells, colMap.barcode),
-      barcodeAlt: pickCell(cells, colMap.barcodeAlt),
-      genericName: pickCell(cells, colMap.genericName),
-      company: pickCell(cells, colMap.company),
-      packSize: pickCell(cells, colMap.packSize),
+      barcode: sanitizeBarcode(pickCell(cells, colMap.barcode)),
+      barcodeAlt: sanitizeBarcode(pickCell(cells, colMap.barcodeAlt)),
+      genericName: decodeHtmlEntities(pickCell(cells, colMap.genericName)),
+      company: decodeHtmlEntities(pickCell(cells, colMap.company)),
+      packSize: decodeHtmlEntities(pickCell(cells, colMap.packSize)),
       // Raw cell value only (blank stays blank) — callers decide the 'Pcs' default
       // at point of use so a blank cell on an upsert can be told apart from "Pcs".
       unit: pickCell(cells, colMap.unit),
-      category: pickCell(cells, colMap.category),
+      category: decodeHtmlEntities(pickCell(cells, colMap.category)),
       location: pickCell(cells, colMap.location),
       costPrice: has('costPrice') ? parseOptionalNumber(costRaw) : null,
       sellingPrice: has('sellingPrice') ? parseOptionalNumber(sellRaw) : null,
@@ -314,16 +349,15 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           }
         }
 
-        await assertBarcodeUnique(
-          client,
-          row.barcode ? row.barcode : existing.barcode,
-          existing.id
-        );
-        await assertBarcodeUnique(
-          client,
-          row.barcodeAlt ? row.barcodeAlt : existing.barcode_alt,
-          existing.id
-        );
+        const nextBarcode = row.barcode
+          ? (await takeUniqueBarcode(client, row.barcode, existing.id)) || existing.barcode || ''
+          : existing.barcode || '';
+        // Prefer keeping existing alt when the CSV alt collides (shared DRAP reg #s across packs).
+        let nextBarcodeAlt = existing.barcode_alt || '';
+        if (row.barcodeAlt) {
+          const uniqueAlt = await takeUniqueBarcode(client, row.barcodeAlt, existing.id);
+          if (uniqueAlt) nextBarcodeAlt = uniqueAlt;
+        }
 
         const packToStore =
           hasBatches || onHand
@@ -347,8 +381,8 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           where: { id: existing.id },
           data: {
             name: row.name,
-            barcode: mergeText(row.barcode, existing.barcode),
-            barcode_alt: mergeText(row.barcodeAlt, existing.barcode_alt),
+            barcode: nextBarcode || '',
+            barcode_alt: nextBarcodeAlt || '',
             unit: hasBatches || onHand ? existing.unit : unit,
             company: mergeText(row.company, existing.company),
             generic_name: mergeText(row.genericName, existing.generic_name),
@@ -385,8 +419,8 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
       if (!isStripLikeUnit(unit)) unitsPerPack = 0;
 
       const id = uuidv4();
-      await assertBarcodeUnique(client, row.barcode);
-      await assertBarcodeUnique(client, row.barcodeAlt);
+      const barcode = await takeUniqueBarcode(client, row.barcode);
+      const barcodeAlt = await takeUniqueBarcode(client, row.barcodeAlt);
 
       let packSize = row.packSize || '';
       if (unitsPerPack > 1 && !packSize) packSize = `${unitsPerPack}'s`;
@@ -400,8 +434,8 @@ export async function importProductsFromRows(ops, parsedRows, { mode = 'upsert',
           id,
           name: row.name,
           sku,
-          barcode: row.barcode || '',
-          barcode_alt: row.barcodeAlt || '',
+          barcode: barcode || '',
+          barcode_alt: barcodeAlt || '',
           unit: unit || 'Pcs',
           company: row.company || '',
           generic_name: row.genericName || '',
@@ -454,7 +488,8 @@ export async function importProductsCsv(stockService, csvText, opts) {
     return { created: 0, updated: 0, skipped: 0, errors: [{ rowNum: 0, message: 'No data rows found' }] };
   }
   const defaultReorder = opts.defaultReorder ?? 10;
-  const timeout = Math.min(300000, Math.max(30000, rows.length * 200));
+  // Large medicine masters (100k+ rows) need a long interactive TX window.
+  const timeout = Math.min(1_800_000, Math.max(60_000, rows.length * 50));
   return stockService.transaction(
     (ops) => importProductsFromRows(ops, rows, { ...opts, defaultReorder }),
     { timeout }

@@ -55,12 +55,3 @@ export function setCachedShopBrand(next: ShopBrandState | null | undefined) {
   cached = next && typeof next === 'object' ? next : EMPTY_SHOP_BRAND;
 }
 
-/** JWT present → field is locked when non-empty. Production has no editor; Brand Studio (dev) ignores this. */
-export function isLockedShopField(
-  shop: LockedShopFields | null | undefined,
-  key: keyof LockedShopFields
-): boolean {
-  if (!shop?.name) return false;
-  if (key === 'name') return true;
-  return Boolean(String(shop[key] || '').trim());
-}

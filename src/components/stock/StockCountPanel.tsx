@@ -197,10 +197,6 @@ export function StockCountPanel({ onPosted, hideDayBanner = false, active = true
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, physicalStrips: value } : r)));
   };
 
-  const setPhysicalLoose = (id: string, value: string) => {
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, physicalLoose: value } : r)));
-  };
-
   const setSurplusExpiry = (id: string, value: string) => {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, surplusExpiry: value } : r)));
   };

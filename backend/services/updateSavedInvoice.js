@@ -2,10 +2,7 @@
  * Modify a saved invoice (printed bill edit).
  * Restores old stock, applies new lines, keeps invoice # and created_at.
  */
-import {
-  canPerformAction,
-  stripProduct,
-} from '../permissions.js';
+import { stripProduct } from '../permissions.js';
 import { invoiceCreditPortion } from '../services/customerCredit.js';
 import { invoiceLineCogs, invoiceLineNetRevenue, applyShopSaleTax, productSaleTaxRate } from '../reportHelpers.js';
 import { resolveLineDiscount, sumLineDiscounts } from '../lineDiscount.js';
@@ -20,6 +17,13 @@ import {
   restoreInvoiceItemsStock,
   deductAndStoreInvoiceItems,
 } from './invoiceStockOps.js';
+import { resolveAndValidatePaymentSplit } from './paymentSplit.js';
+import { createCustomersRepository } from '../repositories/customersRepository.js';
+import { createCustomerCreditService } from './customerCredit.js';
+import {
+  assertNonFefoBatchPins,
+  pinRequiredResponse,
+} from './saleBatchOverride.js';
 
 export function registerInvoiceUpdateRoute(app, deps) {
   const {
@@ -99,6 +103,18 @@ export function registerInvoiceUpdateRoute(app, deps) {
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'At least one item is required' });
       }
+      const badItem = items.find((it) => {
+        if (!it.productId) return true;
+        const qty = Number(it.quantity);
+        if (!(qty > 0) || !Number.isFinite(qty)) return true;
+        if (Math.abs(qty - Math.round(qty)) > 1e-9) return true;
+        return false;
+      });
+      if (badItem) {
+        return res.status(400).json({
+          error: `Invalid quantity for ${badItem.productName || 'item'} (whole numbers only)`,
+        });
+      }
 
       const canOverridePrice =
         req.user.role === 'admin' || req.perms.actions.includes('discount.apply');
@@ -137,14 +153,11 @@ export function registerInvoiceUpdateRoute(app, deps) {
           return res.status(403).json({ error: 'Discount not allowed for this account' });
         }
         expectedSubtotal += lineGross;
-        const productRate = productSaleTaxRate(productRow);
-        const sentRate = item.taxRatePercent;
-        const lineRate =
-          sentRate != null && Number.isFinite(Number(sentRate))
-            ? Number(sentRate)
-            : productRate;
+        // Tax rate is server-owned (product → shop default). Never trust client taxRatePercent.
+        const lineRate = productSaleTaxRate(productRow);
+        const { taxRatePercent: _clientTaxRate, ...itemRest } = item;
         normalizedItems.push({
-          ...item,
+          ...itemRest,
           sellingPrice: sentPrice,
           total: lineGross,
           discount: lineDisc,
@@ -188,54 +201,40 @@ export function registerInvoiceUpdateRoute(app, deps) {
       }
       normalizedItems.splice(0, normalizedItems.length, ...taxResult.items);
 
-      const allowedMethods = [
-        'cash',
-        'card',
-        'credit',
-        'bank',
-        'cheque',
-        'jazzcash',
-        'easypaisa',
-        'mixed',
-      ];
-      const method = allowedMethods.includes(paymentMethod) ? paymentMethod : existing.payment_method || 'cash';
       const billTotal = clientTotal;
-
-      let cash = Math.max(0, Number(cashAmount) || 0);
-      let card = Math.max(0, Number(cardAmount) || 0);
-      let credit = Math.max(0, Number(creditAmount) || 0);
-      let bank = Math.max(0, Number(bankAmount) || 0);
-      let cheque = Math.max(0, Number(chequeAmount) || 0);
-      let jazzcash = Math.max(0, Number(jazzcashAmount) || 0);
-      let easypaisa = Math.max(0, Number(easypaisaAmount) || 0);
-
-      if (cash + card + credit + bank + cheque + jazzcash + easypaisa <= 0) {
-        if (method === 'card') card = billTotal;
-        else if (method === 'credit') credit = billTotal;
-        else if (method === 'bank') bank = billTotal;
-        else if (method === 'cheque') cheque = billTotal;
-        else if (method === 'jazzcash') jazzcash = billTotal;
-        else if (method === 'easypaisa') easypaisa = billTotal;
-        else cash = billTotal;
+      const pay = resolveAndValidatePaymentSplit({
+        paymentMethod,
+        billTotal,
+        cashAmount,
+        cardAmount,
+        creditAmount,
+        bankAmount,
+        chequeAmount,
+        jazzcashAmount,
+        easypaisaAmount,
+        fallbackMethod: existing.payment_method || 'cash',
+      });
+      if (!pay.ok) {
+        return res.status(400).json({ error: pay.error });
       }
+      const method = pay.method;
+      let cash = pay.cash;
+      let card = pay.card;
+      let credit = pay.credit;
+      let bank = pay.bank;
+      let cheque = pay.cheque;
+      let jazzcash = pay.jazzcash;
+      let easypaisa = pay.easypaisa;
 
       if ((method === 'credit' || credit > 0) && !customerId) {
         return res.status(400).json({ error: 'Select a customer for credit sales' });
       }
 
-      {
-        const oldCredit = invoiceCreditPortion(existing);
-        const sameCustomer = customerId && customerId === existing.customer_id;
-        const creditDelta = sameCustomer
-          ? Math.round((credit - oldCredit) * 100) / 100
-          : Math.round(credit * 100) / 100;
-        if (creditDelta > 0.001 && customerId) {
-          const limitCheck = await customerCredit.assertCreditLimit(customerId, creditDelta);
-          if (!limitCheck.ok) {
-            return res.status(limitCheck.status || 400).json({ error: limitCheck.error });
-          }
-        }
-      }
+      const oldCredit = invoiceCreditPortion(existing);
+      const sameCustomer = customerId && customerId === existing.customer_id;
+      const creditDelta = sameCustomer
+        ? Math.round((credit - oldCredit) * 100) / 100
+        : Math.round(credit * 100) / 100;
 
       const tpl = await getTemplateConfig();
       const batchMode = Boolean(tpl.showBatchExpiry);
@@ -271,9 +270,25 @@ export function registerInvoiceUpdateRoute(app, deps) {
             }
           }
           if (!overrideAuthorized) {
-            return res.status(400).json({ error: check.error });
+            return res.status(400).json(pinRequiredResponse(check.error));
           }
           overrideLines.push(item);
+        }
+      }
+
+      {
+        const fefo = await assertNonFefoBatchPins({
+          items: normalizedItems,
+          batchMode,
+          isAdminUser,
+          stockService,
+          productsRepository,
+          authorizeManagerOverride,
+        });
+        if (!fefo.ok) {
+          return res.status(fefo.status || 400).json(
+            pinRequiredResponse(fefo.error, { needsPin: Boolean(fefo.needsPin), code: fefo.code })
+          );
         }
       }
 
@@ -282,6 +297,15 @@ export function registerInvoiceUpdateRoute(app, deps) {
 
       const invoice = await stockService.transaction(async (ops) => {
         const tx = ops.client;
+        if (creditDelta > 0.001 && customerId) {
+          const txCredit = createCustomerCreditService(createCustomersRepository(tx));
+          const limitCheck = await txCredit.assertCreditLimit(customerId, creditDelta);
+          if (!limitCheck.ok) {
+            const err = new Error(limitCheck.error || 'Credit limit exceeded');
+            err.statusCode = limitCheck.status || 400;
+            throw err;
+          }
+        }
         const txSalesRepository = createSalesRepository(tx);
         await restoreInvoiceItemsStock(oldItems, ops, batchMode, tx);
         const storedItems = await deductAndStoreInvoiceItems({
@@ -376,11 +400,13 @@ export function registerInvoiceUpdateRoute(app, deps) {
         products,
       });
     } catch (error) {
-      const status = /insufficient stock|expired|not found|does not match|cannot exceed|closed business day/i.test(
-        error.message
-      )
-        ? 400
-        : 500;
+      const status =
+        error.statusCode ||
+        (/insufficient stock|expired|not found|does not match|cannot exceed|closed business day|credit limit|payment split|cash received|cash payment cannot/i.test(
+          error.message
+        )
+          ? 400
+          : 500);
       res.status(status).json({ error: error.message });
     }
   });

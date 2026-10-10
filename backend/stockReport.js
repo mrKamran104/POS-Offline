@@ -2,7 +2,7 @@ import { toExpiryKey, isMissingExpiry } from './expiry.js';
 import { shopTodayKey, calendarDateKey, toDateKeyInTz } from './utils/dateKey.js';
 import { getDefaultReorderLevel, isProductLowStock, resolveReorderLevel } from './stockAlerts.js';
 import { isBatchInventoryEnabledFromTemplate } from './templateConfig.js';
-import { resolveUnitsPerPack, productTabletsAvailable, fromBaseQty } from './looseStock.js';
+import { resolveUnitsPerPack, fromBaseQty } from './looseStock.js';
 import { queryRaw } from './utils/rawSql.js';
 
 function daysBetweenKeys(fromKey, toKey) {

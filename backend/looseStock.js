@@ -14,10 +14,6 @@ export function resolveUnitsPerPack(product) {
   return Number.isFinite(n) && n > 1 ? Math.floor(n) : 0;
 }
 
-export function isLooseCapableProduct(product) {
-  return resolveUnitsPerPack(product) > 1;
-}
-
 /** Packs + loose pieces → base units (Pcs / tablets). */
 export function toBaseQty(strips, loose, pack) {
   const p = Math.max(0, Math.floor(Number(pack) || 0));

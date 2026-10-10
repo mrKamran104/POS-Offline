@@ -30,6 +30,14 @@ import { registerInvoiceUpdateRoute } from '../services/updateSavedInvoice.js';
 import {
   restoreInvoiceItemsStock,
 } from '../services/invoiceStockOps.js';
+import { resolveAndValidatePaymentSplit } from '../services/paymentSplit.js';
+import { createCustomersRepository } from '../repositories/customersRepository.js';
+import { createCustomerCreditService } from '../services/customerCredit.js';
+import {
+  assertNonFefoBatchPins,
+  pinRequiredResponse,
+} from '../services/saleBatchOverride.js';
+import { createFbrSubmitSale } from '../services/fbrSubmitSale.js';
 
 export function registerInvoiceRoutes(app, {
   attachUser,
@@ -46,8 +54,18 @@ export function registerInvoiceRoutes(app, {
   getShopTimezone,
   isBusinessDateClosed,
   toDateKeyInTz,
+  prisma,
+  settingsRepository,
 }) {
   const mapInvoice = createInvoiceMapper(authRepository);
+  const fbrSubmit =
+    prisma && settingsRepository
+      ? createFbrSubmitSale({
+          prisma,
+          getTemplateConfig,
+          getInvoiceSettings: () => settingsRepository.getInvoiceSettings(),
+        })
+      : null;
 
   /** Batch return counts for a page of invoices (avoids N+1). */
   function returnCountsByInvoiceIds(ids) {
@@ -314,9 +332,18 @@ export function registerInvoiceRoutes(app, {
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'At least one item is required' });
       }
-      const badItem = items.find((it) => !it.productId || !(Number(it.quantity) > 0));
+      const badItem = items.find((it) => {
+        if (!it.productId) return true;
+        const qty = Number(it.quantity);
+        if (!(qty > 0) || !Number.isFinite(qty)) return true;
+        // Whole pieces only — fractional sale qty drifts Int stock / Float batches.
+        if (Math.abs(qty - Math.round(qty)) > 1e-9) return true;
+        return false;
+      });
       if (badItem) {
-        return res.status(400).json({ error: `Invalid quantity for ${badItem.productName || 'item'}` });
+        return res.status(400).json({
+          error: `Invalid quantity for ${badItem.productName || 'item'} (whole numbers only)`,
+        });
       }
 
       // Defense-in-depth: don't just trust the client's line prices / subtotal / total.
@@ -356,14 +383,11 @@ export function registerInvoiceRoutes(app, {
           return res.status(403).json({ error: 'Discount not allowed for this account' });
         }
         expectedSubtotal += lineGross;
-        const productRate = productSaleTaxRate(productRow);
-        const sentRate = item.taxRatePercent;
-        const lineRate =
-          sentRate != null && Number.isFinite(Number(sentRate))
-            ? Number(sentRate)
-            : productRate;
+        // Tax rate is server-owned (product → shop default). Never trust client taxRatePercent.
+        const lineRate = productSaleTaxRate(productRow);
+        const { taxRatePercent: _clientTaxRate, ...itemRest } = item;
         normalizedItems.push({
-          ...item,
+          ...itemRest,
           sellingPrice: sentPrice,
           total: lineGross,
           discount: lineDisc,
@@ -419,76 +443,32 @@ export function registerInvoiceRoutes(app, {
         });
       }
 
-      const allowedMethods = [
-        'cash',
-        'card',
-        'credit',
-        'bank',
-        'cheque',
-        'jazzcash',
-        'easypaisa',
-        'mixed',
-      ];
-      const method = allowedMethods.includes(paymentMethod) ? paymentMethod : 'cash';
-
       const billTotal = Number(total) || 0;
-      let cash = Math.max(0, Number(cashAmount) || 0);
-      let card = Math.max(0, Number(cardAmount) || 0);
-      let credit = Math.max(0, Number(creditAmount) || 0);
-      let bank = Math.max(0, Number(bankAmount) || 0);
-      let cheque = Math.max(0, Number(chequeAmount) || 0);
-      let jazzcash = Math.max(0, Number(jazzcashAmount) || 0);
-      let easypaisa = Math.max(0, Number(easypaisaAmount) || 0);
-
-      if (cash + card + credit + bank + cheque + jazzcash + easypaisa <= 0) {
-        if (method === 'card') card = billTotal;
-        else if (method === 'credit') credit = billTotal;
-        else if (method === 'bank') bank = billTotal;
-        else if (method === 'cheque') cheque = billTotal;
-        else if (method === 'jazzcash') jazzcash = billTotal;
-        else if (method === 'easypaisa') easypaisa = billTotal;
-        else if (method === 'mixed') {
-          return res.status(400).json({
-            error: 'Mixed payment requires cash/card/credit (etc.) amounts that sum to the bill total',
-          });
-        }
-        else cash = billTotal;
+      const pay = resolveAndValidatePaymentSplit({
+        paymentMethod,
+        billTotal,
+        cashAmount,
+        cardAmount,
+        creditAmount,
+        bankAmount,
+        chequeAmount,
+        jazzcashAmount,
+        easypaisaAmount,
+      });
+      if (!pay.ok) {
+        return res.status(400).json({ error: pay.error });
       }
-
-      const allocated =
-        (method === 'cash' ? Math.min(cash, billTotal) : cash) +
-        card +
-        credit +
-        bank +
-        cheque +
-        jazzcash +
-        easypaisa;
-      if (method === 'cash') {
-        if (cash + 0.001 < billTotal) {
-          return res.status(400).json({ error: 'Cash received is less than bill total' });
-        }
-        // Cash bills must not sneak credit/card/etc. amounts onto the invoice (fake AR).
-        const otherTenders = card + credit + bank + cheque + jazzcash + easypaisa;
-        if (otherTenders > 0.001) {
-          return res.status(400).json({
-            error: 'Cash payment cannot include other tender amounts. Use Mixed payment.',
-          });
-        }
-      } else if (Math.abs(allocated - billTotal) > 0.02) {
-        return res.status(400).json({
-          error: `Payment split (${allocated.toFixed(2)}) must equal bill total (${billTotal.toFixed(2)})`,
-        });
-      }
+      const method = pay.method;
+      let cash = pay.cash;
+      let card = pay.card;
+      let credit = pay.credit;
+      let bank = pay.bank;
+      let cheque = pay.cheque;
+      let jazzcash = pay.jazzcash;
+      let easypaisa = pay.easypaisa;
 
       if ((method === 'credit' || credit > 0) && !customerId) {
         return res.status(400).json({ error: 'Select a customer for credit sales' });
-      }
-
-      if (credit > 0.001 && customerId) {
-        const limitCheck = await customerCredit.assertCreditLimit(customerId, credit);
-        if (!limitCheck.ok) {
-          return res.status(limitCheck.status || 400).json({ error: limitCheck.error });
-        }
       }
 
       if (!Array.isArray(items) || items.length === 0) {
@@ -551,37 +531,28 @@ export function registerInvoiceRoutes(app, {
             }
           }
           if (!overrideAuthorized) {
-            return res.status(400).json({ error: check.error });
+            return res.status(400).json(pinRequiredResponse(check.error));
           }
           overrideLines.push(item);
         }
       }
 
       // Manual batch pick that skips FEFO/sellable head requires manager PIN (or admin).
-      if (batchMode) {
-        for (const item of items) {
-          const pid = item?.productId;
-          const pickedId = item?.batchId ? String(item.batchId) : '';
-          if (!pid || !pickedId) continue;
-          const head =
-            (await stockService.getSellableHeadBatch(pid)) || (await stockService.getFefoHeadBatch(pid));
-          if (!head?.id || head.id === pickedId) continue;
-          if (isAdminUser) {
-            overrideAuthorized = true;
-            continue;
-          }
-          const auth = await authorizeManagerOverride();
-          if (!auth.ok && !auth.needsPin) {
-            return res.status(auth.status).json({ error: auth.error });
-          }
-          if (!overrideAuthorized) {
-            const product = await productsRepository.getById(pid);
-            const name = product?.name || item.productName || 'item';
-            return res.status(400).json({
-              error: `Non-FEFO batch for ${name}: manager PIN required to sell a later batch`,
-            });
-          }
+      {
+        const fefo = await assertNonFefoBatchPins({
+          items,
+          batchMode,
+          isAdminUser,
+          stockService,
+          productsRepository,
+          authorizeManagerOverride,
+        });
+        if (!fefo.ok) {
+          return res.status(fefo.status || 400).json(
+            pinRequiredResponse(fefo.error, { needsPin: Boolean(fefo.needsPin), code: fefo.code })
+          );
         }
+        if (isAdminUser && batchMode) overrideAuthorized = true;
       }
 
       const id = uuidv4();
@@ -589,6 +560,16 @@ export function registerInvoiceRoutes(app, {
 
       const { invoice, invoiceNumber } = await stockService.transaction(async (ops) => {
         const tx = ops.client;
+        // Re-check credit limit inside the write TX (same pattern as credit payments).
+        if (credit > 0.001 && customerId) {
+          const txCredit = createCustomerCreditService(createCustomersRepository(tx));
+          const limitCheck = await txCredit.assertCreditLimit(customerId, credit);
+          if (!limitCheck.ok) {
+            const err = new Error(limitCheck.error || 'Credit limit exceeded');
+            err.statusCode = limitCheck.status || 400;
+            throw err;
+          }
+        }
         const txSalesRepository = createSalesRepository(tx);
         const invoiceNumber = await txSalesRepository.nextInvoiceNumber();
 
@@ -786,16 +767,76 @@ export function registerInvoiceRoutes(app, {
           },
         });
       }
-      res.status(201).json(await mapInvoice(invoice, req.perms));
+      let rowForResponse = invoice;
+      let fbrMeta = null;
+      if (fbrSubmit) {
+        try {
+          const submitted = await fbrSubmit.submitInvoiceToFbr(invoice);
+          rowForResponse = submitted.invoice || invoice;
+          fbrMeta = submitted.fbr || null;
+        } catch (fbrErr) {
+          console.warn('FBR submit after sale:', fbrErr?.message || fbrErr);
+          fbrMeta = { ok: false, status: 'failed', error: String(fbrErr?.message || fbrErr) };
+        }
+      }
+      const mapped = await mapInvoice(rowForResponse, req.perms);
+      res.status(201).json({
+        ...mapped,
+        fbr: fbrMeta
+          ? {
+              status: fbrMeta.status,
+              ok: Boolean(fbrMeta.ok),
+              fbrInvoiceNumber: fbrMeta.fbrInvoiceNumber || mapped.fbrInvoiceNumber,
+              error: fbrMeta.error || undefined,
+            }
+          : undefined,
+      });
     } catch (error) {
-      const status = /insufficient stock|expired|not found|does not match|cannot exceed|closed business day/i.test(
-        error.message
-      )
-        ? 400
-        : 500;
+      const status =
+        error.statusCode ||
+        (/insufficient stock|expired|not found|does not match|cannot exceed|closed business day|credit limit|payment split|cash received|cash payment cannot/i.test(
+          error.message
+        )
+          ? 400
+          : 500);
       res.status(status).json({ error: error.message });
     }
   });
+
+  /** Retry / first-time FBR post for an existing sale (token filled later). */
+  app.post(
+    '/api/invoices/:id/fbr-submit',
+    attachUser,
+    requireAction('invoices.create'),
+    async (req, res) => {
+      try {
+        if (!fbrSubmit) {
+          return res.status(503).json({ error: 'FBR service unavailable' });
+        }
+        const row = await salesRepository.getInvoice(req.params.id);
+        if (!row) return res.status(404).json({ error: 'Invoice not found' });
+        if (row.fbr_status === 'submitted' && row.fbr_invoice_number) {
+          return res.json({
+            ...(await mapInvoice(row, req.perms)),
+            fbr: { ok: true, status: 'submitted', fbrInvoiceNumber: row.fbr_invoice_number },
+          });
+        }
+        const submitted = await fbrSubmit.submitInvoiceToFbr(row);
+        const mapped = await mapInvoice(submitted.invoice || row, req.perms);
+        res.json({
+          ...mapped,
+          fbr: {
+            status: submitted.fbr?.status,
+            ok: Boolean(submitted.fbr?.ok),
+            fbrInvoiceNumber: submitted.fbr?.fbrInvoiceNumber || mapped.fbrInvoiceNumber,
+            error: submitted.fbr?.error || undefined,
+          },
+        });
+      } catch (error) {
+        res.status(500).json({ error: error.message });
+      }
+    }
+  );
 
   // Delete invoice
   registerInvoiceUpdateRoute(app, {

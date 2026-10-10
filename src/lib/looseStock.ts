@@ -87,12 +87,6 @@ export function isProductOutOfStock(
   return (Number(product.stock) || 0) < 1;
 }
 
-export function isLooseCapableProduct(
-  product: Pick<Product, 'unit' | 'packSize' | 'unitsPerPack'> | undefined
-): boolean {
-  return resolvePackQty(product) != null;
-}
-
 /** Display on-hand as base units (packs×size + loose). */
 export function formatLooseStockDisplay(
   strips: number,

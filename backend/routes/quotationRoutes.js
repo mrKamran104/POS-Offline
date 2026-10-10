@@ -12,6 +12,14 @@ import { collectChanges, withChangesMeta, changesSummarySuffix } from '../auditD
 import { nowSqlText } from '../utils/nowSqlText.js';
 import { shopRangeUtcSql, shopTodayKey } from '../utils/dateKey.js';
 import { applyShopSaleTax, productSaleTaxRate } from '../reportHelpers.js';
+import { resolveAndValidatePaymentSplit } from '../services/paymentSplit.js';
+import { createCustomersRepository } from '../repositories/customersRepository.js';
+import { createCustomerCreditService } from '../services/customerCredit.js';
+import {
+  assertNonFefoBatchPins,
+  pinRequiredResponse,
+} from '../services/saleBatchOverride.js';
+import { createFbrSubmitSale } from '../services/fbrSubmitSale.js';
 
 export function registerQuotationRoutes(app, {
   attachUser,
@@ -20,13 +28,23 @@ export function registerQuotationRoutes(app, {
   commercialRepository,
   productsRepository,
   stockService,
-  customerCredit,
+  salesRepository,
   writeAudit,
   getTemplateConfig,
   getShopTimezone,
   isBusinessDateClosed,
   mapInvoice,
+  prisma,
+  settingsRepository,
 }) {
+  const fbrSubmit =
+    prisma && settingsRepository
+      ? createFbrSubmitSale({
+          prisma,
+          getTemplateConfig,
+          getInvoiceSettings: () => settingsRepository.getInvoiceSettings(),
+        })
+      : null;
 
   async function blockIfDateClosed(dateKey, req) {
     if ((await isBusinessDateClosed(dateKey)) && req.user?.role !== 'admin') {
@@ -90,7 +108,7 @@ export function registerQuotationRoutes(app, {
     };
   }
 
-  async function assertQuotationTaxTotals({ items, sub, disc, clientTax, clientTotal }) {
+  async function assertQuotationTaxTotals({ items, disc, clientTax, clientTotal }) {
     const tpl = await getTemplateConfig();
     const taxResult = applyShopSaleTax(items || [], tpl, disc);
     const taxAmt = taxResult.tax;
@@ -185,12 +203,8 @@ export function registerQuotationRoutes(app, {
           : Math.round(qty * sell * 100) / 100;
       const lineDisc = Math.max(0, Number(raw.discount) || 0);
       const lineDiscPct = Math.max(0, Number(raw.discountPercent) || 0);
-      const productRate = productSaleTaxRate(product);
-      const sentRate = raw.taxRatePercent;
-      const lineRate =
-        sentRate != null && Number.isFinite(Number(sentRate))
-          ? Number(sentRate)
-          : productRate;
+      // Tax rate is server-owned (product → shop default). Never trust client taxRatePercent.
+      const lineRate = productSaleTaxRate(product);
       items.push({
         productId,
         productName: raw.productName || product.name,
@@ -402,6 +416,12 @@ export function registerQuotationRoutes(app, {
 
       if (req.body?.status === 'converted' && req.body?.convertedInvoiceId) {
         const invoiceId = String(req.body.convertedInvoiceId);
+        const inv = salesRepository?.getInvoice
+          ? await salesRepository.getInvoice(invoiceId)
+          : null;
+        if (!inv) {
+          return res.status(400).json({ error: 'Converted invoice not found' });
+        }
         const linked = await commercialRepository.updateQuotation(req.params.id, {
           status: 'converted',
           converted_invoice_id: invoiceId,
@@ -574,66 +594,36 @@ export function registerQuotationRoutes(app, {
         'easypaisa',
         'mixed',
       ];
-      const paymentMethod = allowedMethods.includes(req.body?.paymentMethod)
+      let paymentMethod = allowedMethods.includes(req.body?.paymentMethod)
         ? req.body.paymentMethod
         : 'cash';
 
-      let cash = Math.max(0, Number(req.body?.cashAmount) || 0);
-      let card = Math.max(0, Number(req.body?.cardAmount) || 0);
-      let credit = Math.max(0, Number(req.body?.creditAmount) || 0);
-      let bank = Math.max(0, Number(req.body?.bankAmount) || 0);
-      let cheque = Math.max(0, Number(req.body?.chequeAmount) || 0);
-      let jazzcash = Math.max(0, Number(req.body?.jazzcashAmount) || 0);
-      let easypaisa = Math.max(0, Number(req.body?.easypaisaAmount) || 0);
-
-      if (cash + card + credit + bank + cheque + jazzcash + easypaisa <= 0) {
-        if (paymentMethod === 'card') card = total;
-        else if (paymentMethod === 'credit') credit = total;
-        else if (paymentMethod === 'bank') bank = total;
-        else if (paymentMethod === 'cheque') cheque = total;
-        else if (paymentMethod === 'jazzcash') jazzcash = total;
-        else if (paymentMethod === 'easypaisa') easypaisa = total;
-        else if (paymentMethod === 'mixed') {
-          return res.status(400).json({
-            error: 'Mixed payment requires cash/card/credit (etc.) amounts that sum to the bill total',
-          });
-        } else cash = total;
+      const pay = resolveAndValidatePaymentSplit({
+        paymentMethod,
+        billTotal: total,
+        cashAmount: req.body?.cashAmount,
+        cardAmount: req.body?.cardAmount,
+        creditAmount: req.body?.creditAmount,
+        bankAmount: req.body?.bankAmount,
+        chequeAmount: req.body?.chequeAmount,
+        jazzcashAmount: req.body?.jazzcashAmount,
+        easypaisaAmount: req.body?.easypaisaAmount,
+      });
+      if (!pay.ok) {
+        return res.status(400).json({ error: pay.error });
       }
-
-      const allocated =
-        (paymentMethod === 'cash' ? Math.min(cash, total) : cash) +
-        card +
-        credit +
-        bank +
-        cheque +
-        jazzcash +
-        easypaisa;
-      if (paymentMethod === 'cash') {
-        if (cash + 0.001 < total) {
-          return res.status(400).json({ error: 'Cash received is less than bill total' });
-        }
-        const otherTenders = card + credit + bank + cheque + jazzcash + easypaisa;
-        if (otherTenders > 0.001) {
-          return res.status(400).json({
-            error: 'Cash payment cannot include other tender amounts. Use Mixed payment.',
-          });
-        }
-      } else if (Math.abs(allocated - total) > 0.02) {
-        return res.status(400).json({
-          error: `Payment split (${allocated.toFixed(2)}) must equal bill total (${total.toFixed(2)})`,
-        });
-      }
+      paymentMethod = pay.method;
+      let cash = pay.cash;
+      let card = pay.card;
+      let credit = pay.credit;
+      let bank = pay.bank;
+      let cheque = pay.cheque;
+      let jazzcash = pay.jazzcash;
+      let easypaisa = pay.easypaisa;
 
       const customerId = existing.customer_id || null;
       if ((paymentMethod === 'credit' || credit > 0) && !customerId) {
         return res.status(400).json({ error: 'Select a customer for credit sales' });
-      }
-
-      if (credit > 0.001 && customerId && customerCredit?.assertCreditLimit) {
-        const limitCheck = await customerCredit.assertCreditLimit(customerId, credit);
-        if (!limitCheck.ok) {
-          return res.status(limitCheck.status || 400).json({ error: limitCheck.error });
-        }
       }
 
       const batchMode = Boolean(tpl.showBatchExpiry);
@@ -670,9 +660,25 @@ export function registerQuotationRoutes(app, {
             }
           }
           if (!overrideAuthorized) {
-            return res.status(400).json({ error: check.error });
+            return res.status(400).json(pinRequiredResponse(check.error));
           }
           overrideLines.push(item);
+        }
+      }
+
+      {
+        const fefo = await assertNonFefoBatchPins({
+          items: billedItems,
+          batchMode,
+          isAdminUser,
+          stockService,
+          productsRepository,
+          authorizeManagerOverride,
+        });
+        if (!fefo.ok) {
+          return res.status(fefo.status || 400).json(
+            pinRequiredResponse(fefo.error, { needsPin: Boolean(fefo.needsPin), code: fefo.code })
+          );
         }
       }
 
@@ -681,6 +687,15 @@ export function registerQuotationRoutes(app, {
       const saleNotes = quoteNotes ? `${quoteNotes} · ${convertNote}` : convertNote;
 
       const { invoice, invoiceNumber, id } = await stockService.transaction(async (ops) => {
+        if (credit > 0.001 && customerId) {
+          const txCredit = createCustomerCreditService(createCustomersRepository(ops.client));
+          const limitCheck = await txCredit.assertCreditLimit(customerId, credit);
+          if (!limitCheck.ok) {
+            const err = new Error(limitCheck.error || 'Credit limit exceeded');
+            err.statusCode = limitCheck.status || 400;
+            throw err;
+          }
+        }
         const sale = await createSaleWithStock(ops, {
           uuidv4,
           items: billedItems,
@@ -748,8 +763,18 @@ export function registerQuotationRoutes(app, {
         },
       });
 
+      let invoiceRow = invoice;
+      if (fbrSubmit) {
+        try {
+          const submitted = await fbrSubmit.submitInvoiceToFbr(invoice);
+          invoiceRow = submitted.invoice || invoice;
+        } catch (fbrErr) {
+          console.warn('FBR submit after quote convert:', fbrErr?.message || fbrErr);
+        }
+      }
+
       res.status(201).json({
-        invoice: await mapInvoice(invoice, req.perms),
+        invoice: await mapInvoice(invoiceRow, req.perms),
         quotation: mapQuotation(refreshed, req.perms),
       });
     } catch (error) {

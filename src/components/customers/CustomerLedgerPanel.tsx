@@ -42,6 +42,7 @@ import { renderJsreportHtml, simpleA4ToJsreport } from '@/lib/reportJsreport';
 import type { CreditLedger, CreditPaymentMethod } from '@/types/pos';
 import { getErrorMessage } from '@/lib/errors';
 import { reportShopChrome } from '@/lib/reportColumns';
+import { usePOS } from '@/contexts/POSContext';
 
 type CustomerLedgerPanelProps = {
   customerId: string;
@@ -57,6 +58,7 @@ export function CustomerLedgerPanel({
   onBalanceChange,
 }: CustomerLedgerPanelProps) {
   const { can, isAdmin } = usePermissions();
+  const { ensureLoaded } = usePOS();
   const { formatAmount, formatDate, dateKey, timezone, shopType } = useShopLocale();
   const { dayClosed, enableDayClose } = useDayClosedStatus();
   const { settings, logoUrl } = usePrintAssets();
@@ -198,7 +200,7 @@ export function CustomerLedgerPanel({
       toast({ title: 'Payment collected' });
       setPayAmount('');
       setPayNotes('');
-      await loadLedger();
+      await Promise.all([loadLedger(), ensureLoaded(['customers'], true)]);
     } catch (error: unknown) {
       toast({
         title: 'Collection failed',
@@ -240,7 +242,7 @@ export function CustomerLedgerPanel({
     try {
       await api.deleteCreditPayment(deletePaymentId);
       toast({ title: 'Payment deleted' });
-      await loadLedger();
+      await Promise.all([loadLedger(), ensureLoaded(['customers'], true)]);
     } catch (error: unknown) {
       toast({
         title: 'Delete failed',

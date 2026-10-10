@@ -95,6 +95,8 @@ export function registerRoutes(app, ctx, meta) {
     getShopTimezone,
     isBusinessDateClosed,
     toDateKeyInTz,
+    prisma,
+    settingsRepository,
   });
 
   registerProductRoutes(app, {
@@ -224,6 +226,8 @@ export function registerRoutes(app, ctx, meta) {
     mapInvoice,
     toDateKeyInTz,
     isBusinessDateClosed,
+    prisma,
+    settingsRepository,
   };
 
   registerPurchaseReturnRoutes(app, sharedCommercial);

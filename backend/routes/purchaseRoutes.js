@@ -355,7 +355,7 @@ export function registerPurchaseRoutes(app, {
             await tx.products.update({
               where: { id: item.productId },
               data: {
-                stock: (Number(product.stock) || 0) + addPcs,
+                stock: { increment: addPcs },
                 loose_qty: 0,
                 cost_price: nextCost,
                 batch_no: batchNo || '',
@@ -652,10 +652,15 @@ export function registerPurchaseRoutes(app, {
                 `Cannot reverse ${product.name}: stock short (need ${qty}, have ${stock})`
               );
             }
-            await tx.products.update({
-              where: { id: item.productId },
-              data: { stock: stock - qty, updated_at: nowSqlText() },
+            const stockResult = await tx.products.updateMany({
+              where: { id: item.productId, stock: { gte: qty } },
+              data: { stock: { decrement: qty }, updated_at: nowSqlText() },
             });
+            if (!stockResult.count) {
+              throw new Error(
+                `Cannot reverse ${product.name}: stock short (need ${qty}, have ${stock})`
+              );
+            }
           }
         }
         await txCommercialRepository.deletePurchase(id);

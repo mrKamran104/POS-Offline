@@ -29,6 +29,39 @@ function writeTills(dataDir, tills) {
   fs.writeFileSync(tillsPath(dataDir), `${JSON.stringify({ tills }, null, 2)}\n`, 'utf8');
 }
 
+/** Exclusive create lock so concurrent till registration cannot bypass maxTills. */
+function withTillsLock(dataDir, fn) {
+  const lockPath = path.join(dataDir, 'lan-tills.lock');
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx');
+      try {
+        return fn();
+      } finally {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore
+        }
+        try {
+          fs.unlinkSync(lockPath);
+        } catch {
+          // ignore
+        }
+      }
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      const waitUntil = Date.now() + 25;
+      while (Date.now() < waitUntil) {
+        /* spin */
+      }
+    }
+  }
+  // Last resort: proceed without lock (still re-reads inside).
+  return fn();
+}
+
 function normalizeDeviceId(raw) {
   const id = String(raw || '').trim();
   if (!id || id.length > 120) return '';
@@ -50,36 +83,38 @@ export function seedMainTill(dataDir, deviceId, meta = {}) {
 }
 
 function touchTill(dataDir, deviceId, meta, maxTills) {
-  const { tills } = readTills(dataDir);
-  const now = new Date().toISOString();
-  const idx = tills.findIndex((t) => t.deviceId === deviceId);
-  if (idx >= 0) {
-    tills[idx] = {
-      ...tills[idx],
+  return withTillsLock(dataDir, () => {
+    const now = new Date().toISOString();
+    const fresh = readTills(dataDir).tills;
+    const idx = fresh.findIndex((t) => t.deviceId === deviceId);
+    if (idx >= 0) {
+      fresh[idx] = {
+        ...fresh[idx],
+        lastSeenAt: now,
+        hostname: meta.hostname || fresh[idx].hostname,
+      };
+      writeTills(dataDir, fresh);
+      return { ok: true, tills: fresh };
+    }
+    if (fresh.length >= maxTills) {
+      return {
+        ok: false,
+        error: `This license allows ${maxTills} PC(s). Contact your provider to add another till.`,
+        code: 'TILL_LIMIT',
+        used: fresh.length,
+        maxTills,
+      };
+    }
+    fresh.push({
+      deviceId,
+      hostname: meta.hostname || '',
+      role: meta.role || 'till',
+      firstSeenAt: now,
       lastSeenAt: now,
-      hostname: meta.hostname || tills[idx].hostname,
-    };
-    writeTills(dataDir, tills);
-    return { ok: true, tills };
-  }
-  if (tills.length >= maxTills) {
-    return {
-      ok: false,
-      error: `This license allows ${maxTills} PC(s). Contact your provider to add another till.`,
-      code: 'TILL_LIMIT',
-      used: tills.length,
-      maxTills,
-    };
-  }
-  tills.push({
-    deviceId,
-    hostname: meta.hostname || '',
-    role: meta.role || 'till',
-    firstSeenAt: now,
-    lastSeenAt: now,
+    });
+    writeTills(dataDir, fresh);
+    return { ok: true, tills: fresh };
   });
-  writeTills(dataDir, tills);
-  return { ok: true, tills };
 }
 
 /**
@@ -131,6 +166,3 @@ export function createTillLimitMiddleware(dataDir, getMaxTills) {
   };
 }
 
-export function listLanTills(dataDir) {
-  return readTills(dataDir);
-}

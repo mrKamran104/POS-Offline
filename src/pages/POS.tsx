@@ -247,6 +247,7 @@ export default function POS() {
     loading: posLoading,
     mergeProducts,
     clearSyncStatus,
+    ensureLoaded,
   } = usePOS();
   const { user, isAdmin, acceptSession } = useAuth();
   /** Stamped on invoice from signed-in user (not shown on POS — sidebar already shows who is logged in). */
@@ -379,6 +380,40 @@ export default function POS() {
   const resolveCartBatch = useCallback((productId: string, batchId?: string | null) => {
     if (!batchId) return undefined;
     return batchesByProductRef.current.get(productId)?.find((b) => b.id === batchId);
+  }, []);
+
+  /** Prefetch batches for cart lines so qty caps use batch on-hand (not full product stock). */
+  const ensureBatchesForLines = useCallback(
+    async (lines: CartLine[], { force = false }: { force?: boolean } = {}) => {
+      if (!showBatchExpiry) return;
+      const ids = [
+        ...new Set(
+          lines
+            .map((l) => l.productId)
+            .filter(
+              (id): id is string =>
+                Boolean(id) && (force || !batchesByProductRef.current.has(id))
+            )
+        ),
+      ];
+      await Promise.all(
+        ids.map(async (productId) => {
+          try {
+            const rows = sortFefoBatches((await api.getProductBatches(productId)) as ProductBatch[]);
+            rememberBatches(productId, rows);
+          } catch {
+            // stock caps fall back to product stock until next fetch
+          }
+        })
+      );
+    },
+    [showBatchExpiry, rememberBatches]
+  );
+
+  const invalidateBatchCache = useCallback((productIds: string[]) => {
+    for (const id of productIds) {
+      if (id) batchesByProductRef.current.delete(id);
+    }
   }, []);
 
   const refreshHeldBills = useCallback(async () => {
@@ -1440,10 +1475,11 @@ export default function POS() {
         checkoutPinRef.current = undefined;
         confirmedSalesmanRef.current = undefined;
         const invoiceNumber = data.invoiceNumber || editingInvoiceNumber || '';
-        const id = data.id || editingInvoiceId;
         if (Array.isArray(data.products) && data.products.length) {
           mergeProducts(data.products, { overwriteStock: true });
         }
+        invalidateBatchCache(invoiceItems.map((i) => i.productId));
+        await ensureLoaded(['customers'], true);
         clearBill();
         setEditingInvoiceId(null);
         setEditingInvoiceNumber(null);
@@ -1455,7 +1491,14 @@ export default function POS() {
         return;
       }
 
-      const { invoiceNumber, id, items: savedItems } = await addInvoice({
+      const {
+        invoiceNumber,
+        id,
+        items: savedItems,
+        fbrInvoiceNumber,
+        fbrStatus,
+        fbrLastError,
+      } = await addInvoice({
         customerId: selectedCustomer !== 'walk-in' ? selectedCustomer : undefined,
         customerName,
         items: invoiceItems,
@@ -1489,10 +1532,14 @@ export default function POS() {
         createdByName: salesmanName || undefined,
         createdAt: new Date().toISOString(),
         notes,
+        fbrInvoiceNumber,
+        fbrStatus,
+        fbrLastError,
       };
 
       saveLastInvoice(invoiceForPrint);
       setLastInvoice(invoiceForPrint);
+      invalidateBatchCache(invoiceItems.map((i) => i.productId));
       const quoteIdToConvert = sellingQuoteId;
       clearBill();
 
@@ -1606,7 +1653,7 @@ export default function POS() {
     toast({ title: `Reprinted ${inv.invoiceNumber}` });
   };
 
-  const handleDuplicateLast = () => {
+  const handleDuplicateLast = async () => {
     const inv = lastInvoice || loadLastInvoice();
     if (!inv?.items?.length) {
       toast({ title: 'No last bill to duplicate', variant: 'destructive' });
@@ -1620,11 +1667,23 @@ export default function POS() {
       return;
     }
     setLastInvoice(inv);
-    const lines: CartLine[] = inv.items.map((item) => ({
-      ...item,
-      lineId: newCartLineId(),
-      rateLocked: true,
-    }));
+    const lines: CartLine[] = inv.items.map((item) => {
+      const batchId = item.batchId || item.batchAllocations?.[0]?.batchId;
+      return {
+        ...item,
+        lineId: newCartLineId(),
+        rateLocked: true,
+        ...(batchId
+          ? {
+              batchId,
+              selectedBatchId: batchId,
+              selectedBatchNo: item.batchAllocations?.[0]?.batchNo,
+              lineExpiryDate: item.batchAllocations?.[0]?.expiryDate || undefined,
+            }
+          : {}),
+      };
+    });
+    await ensureBatchesForLines(lines);
     const blockedLines = findBlockedCartLines(lines, resolveProductById, showBatchExpiry, todayKey());
     const blockedKeys = new Set(
       blockedLines.map((l) => l.lineId || `${l.productId}|${l.selectedBatchId || l.batchId || ''}`)
@@ -1824,22 +1883,33 @@ export default function POS() {
           });
           return;
         }
-        const lines: CartLine[] = raw.items.map((item) => ({
-          productId: item.productId,
-          productName: item.productName,
-          quantity: item.quantity,
-          sellingPrice: item.sellingPrice,
-          costPrice: Number(item.costPrice) || 0,
-          total: item.total,
-          discount: item.discount,
-          discountPercent: item.discountPercent,
-          saleUnit: item.saleUnit,
-          unitsPerPack: item.unitsPerPack,
-          batchId: item.batchId,
-          lineId: item.lineId || newCartLineId(),
-          rateLocked: true,
-          ...(item.taxRatePercent != null ? { taxRatePercent: item.taxRatePercent } : {}),
-        }));
+        const lines: CartLine[] = raw.items.map((item) => {
+          const batchId = item.batchId || item.batchAllocations?.[0]?.batchId;
+          return {
+            productId: item.productId,
+            productName: item.productName,
+            quantity: item.quantity,
+            sellingPrice: item.sellingPrice,
+            costPrice: Number(item.costPrice) || 0,
+            total: item.total,
+            discount: item.discount,
+            discountPercent: item.discountPercent,
+            saleUnit: item.saleUnit,
+            unitsPerPack: item.unitsPerPack,
+            lineId: item.lineId || newCartLineId(),
+            rateLocked: true,
+            ...(batchId
+              ? {
+                  batchId,
+                  selectedBatchId: batchId,
+                  selectedBatchNo: item.batchAllocations?.[0]?.batchNo,
+                  lineExpiryDate: item.batchAllocations?.[0]?.expiryDate || undefined,
+                }
+              : {}),
+            ...(item.taxRatePercent != null ? { taxRatePercent: item.taxRatePercent } : {}),
+          };
+        });
+        await ensureBatchesForLines(lines);
         setCart(hydrateLineDiscounts(lines, raw.discount || 0, discountMode, canApplyDiscount));
         setEditingInvoiceId(raw.id);
         setEditingInvoiceNumber(raw.invoiceNumber);
@@ -1888,6 +1958,14 @@ export default function POS() {
     if (holdingRef.current || checkingOutRef.current) return;
     if (cart.length === 0) {
       toast({ title: 'Nothing to hold', variant: 'destructive' });
+      return;
+    }
+    if (editingInvoiceId) {
+      toast({
+        title: 'Finish or cancel invoice edit first',
+        description: 'Holding a bill while modifying an invoice would abandon the edit.',
+        variant: 'destructive',
+      });
       return;
     }
     // Prefer typed hold label; else customer name — never block with window.prompt
@@ -1994,6 +2072,8 @@ export default function POS() {
       return;
     }
     try {
+      await ensureBatchesForLines(bill.items || []);
+      let qtyClamped = 0;
       const recalled: CartLine[] = (bill.items || []).map((item) => {
           const product =
             products.find((p) => p.id === item.productId) ||
@@ -2004,6 +2084,7 @@ export default function POS() {
           const rateLocked = Boolean(item.rateLocked);
           let sellingPrice = Number(item.sellingPrice) || 0;
           let quantity = Number(item.quantity) || 0;
+          const batchId = item.selectedBatchId || item.batchId;
           // Model B: always sell in pieces — convert legacy strip lines.
           if (product && pack && pack > 1 && saleUnit === 'strip') {
             quantity = Math.round(quantity * pack * 100) / 100;
@@ -2021,12 +2102,13 @@ export default function POS() {
           if (product) {
             const stockCap = stockCapForLine(
               product,
-              resolveCartBatch(item.productId, item.selectedBatchId),
+              resolveCartBatch(item.productId, batchId),
               pack
             );
             const maxQ = maxQtyForSaleUnit(stockCap, saleUnit === 'loose' ? 'loose' : 'strip', pack);
             if (quantity > maxQ + 0.001) {
               quantity = Math.max(minLineQty(saleUnit, pack), maxQ);
+              qtyClamped += 1;
             }
           }
           const total = Math.round(quantity * sellingPrice * 100) / 100;
@@ -2038,6 +2120,7 @@ export default function POS() {
             total,
             rateLocked,
             lineId: item.lineId || newCartLineId(),
+            ...(batchId ? { batchId, selectedBatchId: batchId } : {}),
           };
         });
       const blockedLines = findBlockedCartLines(recalled, resolveProductById, showBatchExpiry, todayKey());
@@ -2090,12 +2173,15 @@ export default function POS() {
       setHoldLabel(bill.label || '');
       await refreshHeldBills();
       setHeldOpen(false);
+      const notes = [
+        blockedLines.length > 0
+          ? `${blockedLines.length} blocked line(s) removed (expired or no expiry)`
+          : '',
+        qtyClamped > 0 ? `${qtyClamped} line(s) qty reduced to available stock` : '',
+      ].filter(Boolean);
       toast({
         title: 'Bill recalled',
-        description:
-          blockedLines.length > 0
-            ? `${blockedLines.length} blocked line(s) removed (expired or no expiry)`
-            : undefined,
+        description: notes.length ? notes.join(' · ') : undefined,
       });
       searchRef.current?.focus();
     } catch (err) {
@@ -2247,7 +2333,7 @@ export default function POS() {
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
         e.preventDefault();
-        handleDuplicateLast();
+        void handleDuplicateLast();
         return;
       }
       if (e.key === 'Delete' && !inInput && activeLineId) {

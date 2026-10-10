@@ -1,5 +1,4 @@
-import { useRef, useState } from 'react';
-import { usePOS } from '@/contexts/POSContext';
+import { useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -288,6 +287,7 @@ type PreviewRow = Record<string, string | number>;
 
 function normalizeHeader(h: string) {
   return h
+    .replace(/^\uFEFF/, '')
     .trim()
     .toLowerCase()
     .replace(/[_-]+/g, ' ')
@@ -309,7 +309,13 @@ function gridToPreviewRows(grid: string[][]): PreviewRow[] {
     genericName: idx(['generic name', 'generic', 'salt']),
     company: idx(['manufacturer', 'company', 'mfg']),
     packSize: idx(['pack size', 'pack']),
-    unitsPerPack: idx(['tablets per strip', 'units per pack', 'tabs per strip', 'pack qty']),
+    unitsPerPack: idx([
+      'pieces per pack',
+      'tablets per strip',
+      'units per pack',
+      'tabs per strip',
+      'pack qty',
+    ]),
     unit: idx(['unit', 'uom']),
     sku: idx(['sku', 'item code', 'code']),
     barcode: idx(['barcode']),
@@ -350,7 +356,6 @@ function importEdition(shopType: string): 'pharmacy' | 'general' {
 }
 
 export function ProductImportPanel() {
-  const { refreshData } = usePOS();
   const { shopType } = useShopLocale();
   const edition = importEdition(shopType);
   const isPharmacy = edition === 'pharmacy';
@@ -369,9 +374,10 @@ export function ProductImportPanel() {
 
   const columns = templateColumns(edition);
   const starterRows = isPharmacy ? PHARMACY_STARTER_ROWS : GENERAL_STARTER_ROWS;
-  const previewRows = csvText
-    ? gridToPreviewRows(parseCsvText(csvText.replace(/^\uFEFF/, '')))
-    : [];
+  const previewRows = useMemo(
+    () => (csvText ? gridToPreviewRows(parseCsvText(csvText.replace(/^\uFEFF/, ''))) : []),
+    [csvText]
+  );
 
   const handleFile = async (file: File) => {
     const text = await file.text();
@@ -407,7 +413,7 @@ export function ProductImportPanel() {
         errors: { rowNum: number; message: string }[];
       };
       setLastResult(result);
-      await refreshData();
+      // Do not reload the full catalog into React context (large CSVs OOM the UI).
       const errCount = result.errors?.length || 0;
       toast({
         title: errCount ? 'Import finished with errors' : 'Import complete',

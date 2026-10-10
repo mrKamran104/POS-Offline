@@ -162,6 +162,41 @@ async function findMatchingBatch(client, productId, batchNo, expiryDate) {
   });
 }
 
+async function listMatchingBatches(client, productId, batchNo, expiryDate) {
+  const { batchNo: bn, expiryDate: exp } = normalizeBatchKey(batchNo, expiryDate);
+  if (exp) {
+    return client.product_batches.findMany({
+      where: { product_id: productId, batch_no: bn, expiry_date: exp },
+      orderBy: { created_at: 'asc' },
+    });
+  }
+  return client.product_batches.findMany({
+    where: { product_id: productId, batch_no: bn, OR: [{ expiry_date: null }, { expiry_date: '' }] },
+    orderBy: { created_at: 'asc' },
+  });
+}
+
+/** Collapse concurrent-create duplicates into the oldest row. */
+async function consolidateMatchingBatches(client, productId, batchNo, expiryDate) {
+  const rows = await listMatchingBatches(client, productId, batchNo, expiryDate);
+  if (rows.length <= 1) return rows[0] || null;
+  const [keep, ...extras] = rows;
+  let qty = Number(keep.quantity) || 0;
+  let costSum = qty * (Number(keep.cost_price) || 0);
+  for (const extra of extras) {
+    const q = Number(extra.quantity) || 0;
+    qty += q;
+    costSum += q * (Number(extra.cost_price) || 0);
+    await client.product_batches.delete({ where: { id: extra.id } });
+  }
+  const blended = qty > 0 ? Math.round((costSum / qty) * 10000) / 10000 : Number(keep.cost_price) || 0;
+  await client.product_batches.update({
+    where: { id: keep.id },
+    data: { quantity: qty, loose_qty: 0, cost_price: blended, updated_at: nowSqlText() },
+  });
+  return { ...keep, quantity: qty, cost_price: blended };
+}
+
 // ---------------------------------------------------------------------------
 // Batch mutations
 // ---------------------------------------------------------------------------
@@ -203,23 +238,33 @@ async function syncProductFromBatches(client, productId) {
 }
 
 async function ensureBatchesFromProduct(client, productId) {
-  const count = await client.product_batches.count({ where: { product_id: productId } });
-  if (count > 0) return;
+  const existing = await client.product_batches.findFirst({
+    where: { product_id: productId },
+    select: { id: true },
+  });
+  if (existing) return;
   const product = await client.products.findUnique({ where: { id: productId } });
   if (!product) return;
   const stock = Number(product.stock) || 0;
   if (stock <= 0) return;
-  await client.product_batches.create({
-    data: {
-      id: uuidv4(),
-      product_id: productId,
-      batch_no: product.batch_no || '',
-      expiry_date: product.expiry_date || null,
-      quantity: stock,
-      loose_qty: 0,
-      cost_price: product.cost_price || 0,
-    },
-  });
+  // Atomic seed: only insert when no batch rows exist (prevents dual-till stock inflation).
+  const id = uuidv4();
+  const now = nowSqlText();
+  await executeRaw(
+    client,
+    `INSERT INTO product_batches (id, product_id, batch_no, expiry_date, quantity, loose_qty, cost_price, created_at, updated_at)
+     SELECT ?, ?, ?, ?, ?, 0, ?, ?, ?
+     WHERE NOT EXISTS (SELECT 1 FROM product_batches WHERE product_id = ? LIMIT 1)`,
+    id,
+    productId,
+    product.batch_no || '',
+    product.expiry_date || null,
+    stock,
+    product.cost_price || 0,
+    now,
+    now,
+    productId
+  );
 }
 
 /** Add stock to a batch (merge same batch_no + expiry). Returns batch id. */
@@ -243,10 +288,11 @@ async function addBatchStock(client, { productId, batchNo, expiryDate, quantity,
             (((existingUnits * existingCost + addPcs * newCost) / (existingUnits + addPcs)) || newCost) * 10000
           ) / 10000
         : newCost;
+    // Increment qty atomically so concurrent GRNs into the same batch do not lose units.
     await client.product_batches.update({
       where: { id: existing.id },
       data: {
-        quantity: existingUnits + addPcs,
+        quantity: { increment: addPcs },
         loose_qty: 0,
         cost_price: blendedCost,
         updated_at: nowSqlText(),
@@ -267,8 +313,10 @@ async function addBatchStock(client, { productId, batchNo, expiryDate, quantity,
       cost_price: cost,
     },
   });
+  // Concurrent GRNs can race past findMatchingBatch — fold duplicates into one row.
+  const consolidated = await consolidateMatchingBatches(client, productId, bn, exp);
   await syncProductFromBatches(client, productId);
-  return id;
+  return consolidated?.id || id;
 }
 
 async function reduceBatchStock(client, batchId, quantity, { exact = false } = {}) {
@@ -519,15 +567,15 @@ async function restoreSaleReturn(client, soldItem, returnQty, alreadyReturnedQty
 
   const allocations = Array.isArray(soldItem.batchAllocations) ? soldItem.batchAllocations : [];
   if (allocations.length === 0) {
-    if (pack > 1) {
-      await restoreTabletsToProduct(client, soldItem.productId, tablets, pack);
-    } else {
-      const fresh = await client.products.findUnique({ where: { id: soldItem.productId } });
-      await client.products.update({
-        where: { id: soldItem.productId },
-        data: { stock: (Number(fresh?.stock) || 0) + qty, updated_at: nowSqlText() },
-      });
-    }
+    // Always land on a batch so batch-mode sync does not wipe the restore.
+    await addBatchStock(client, {
+      productId: soldItem.productId,
+      batchNo: String(soldItem.batchNo || 'RTN').trim() || 'RTN',
+      expiryDate: soldItem.expiryDate || null,
+      quantity: pack > 1 ? 0 : qty,
+      looseQty: pack > 1 ? tablets : 0,
+      costPrice: Number(soldItem.costPrice) || 0,
+    });
     return [];
   }
 
@@ -602,14 +650,13 @@ async function deductStoredAllocations(client, allocations, fallbackProductId = 
     if (pack > 1 && saleUnit === 'loose') {
       await deductTabletsFromBatch(client, batch.id, qty, pack);
     } else {
-      const available = Number(batch.quantity) || 0;
-      if (available < qty) {
+      const updated = await client.product_batches.updateMany({
+        where: { id: batch.id, quantity: { gte: qty } },
+        data: { quantity: { decrement: qty }, updated_at: nowSqlText() },
+      });
+      if (!updated.count) {
         throw new Error(`Insufficient stock to reverse return for batch ${batch.batch_no || batch.id}`);
       }
-      await client.product_batches.update({
-        where: { id: batch.id },
-        data: { quantity: available - qty, updated_at: nowSqlText() },
-      });
     }
     touched.add(batch.product_id);
   }
@@ -829,18 +876,26 @@ async function consolidateSyntheticBatches(client, productId = null) {
 // Loose tablet (strip + open tablet) ops
 // ---------------------------------------------------------------------------
 
-/** Deduct tablets from one batch row (opens strips when needed). Returns tablets taken. */
-async function deductTabletsFromBatchRow(client, batch, pack, tabletsNeeded) {
-  let need = Math.max(0, Number(tabletsNeeded) || 0);
-  if (need <= 0) return 0;
-  const available = Number(batch.quantity) || 0;
-  const take = Math.min(need, available);
-  if (take <= 0) return 0;
-  await client.product_batches.update({
-    where: { id: batch.id },
-    data: { quantity: available - take, loose_qty: 0, updated_at: nowSqlText() },
-  });
-  return take;
+/** Deduct tablets from one batch row (CAS). Returns tablets taken. */
+async function deductTabletsFromBatchRow(client, batch, _pack, tabletsNeeded) {
+  const need = Math.max(0, Number(tabletsNeeded) || 0);
+  if (need <= 0 || !batch?.id) return 0;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const fresh =
+      attempt === 0
+        ? batch
+        : await client.product_batches.findUnique({ where: { id: batch.id } });
+    if (!fresh) return 0;
+    const available = Number(fresh.quantity) || 0;
+    const take = Math.min(need, available);
+    if (take <= 0) return 0;
+    const updated = await client.product_batches.updateMany({
+      where: { id: batch.id, quantity: { gte: take } },
+      data: { quantity: { decrement: take }, loose_qty: 0, updated_at: nowSqlText() },
+    });
+    if (updated.count > 0) return take;
+  }
+  return 0;
 }
 
 async function deductTabletsFromBatch(client, batchId, tabletsNeeded, pack) {
@@ -960,7 +1015,7 @@ async function deductTabletsFromProduct(client, product, tabletsNeeded, pack) {
   throw new Error('Insufficient stock for sale');
 }
 
-async function restoreTabletsToBatch(client, batchId, tablets, pack) {
+async function restoreTabletsToBatch(client, batchId, tablets, _pack) {
   const qty = Math.max(0, Number(tablets) || 0);
   if (qty <= 0 || !batchId) return;
   const batch = await client.product_batches.findUnique({ where: { id: batchId } });
@@ -972,7 +1027,7 @@ async function restoreTabletsToBatch(client, batchId, tablets, pack) {
   });
 }
 
-async function restoreTabletsToProduct(client, productId, tablets, pack) {
+async function restoreTabletsToProduct(client, productId, tablets, _pack) {
   const qty = Math.max(0, Number(tablets) || 0);
   if (qty <= 0) return;
   const product = await client.products.findUnique({ where: { id: productId } });
@@ -994,11 +1049,16 @@ async function syncProductLooseFromBatches(client, productId, pack) {
   for (const r of rows) {
     pcs += Number(r.quantity) || 0;
   }
+  // products.stock is Int — round so loose/tablet fractions do not truncate silently.
+  const stockPcs = Math.max(0, Math.round(pcs));
   await client.products.update({
     where: { id: productId },
-    data: { stock: Math.max(0, pcs), loose_qty: 0, updated_at: nowSqlText() },
+    data: { stock: stockPcs, loose_qty: 0, updated_at: nowSqlText() },
   });
-  const split = pack > 1 ? { strips: Math.floor(pcs / pack), loose: pcs % pack } : { strips: pcs, loose: 0 };
+  const split =
+    pack > 1
+      ? { strips: Math.floor(stockPcs / pack), loose: stockPcs % pack }
+      : { strips: stockPcs, loose: 0 };
   return split;
 }
 

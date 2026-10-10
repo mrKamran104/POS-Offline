@@ -5,7 +5,7 @@ import { isSupplierRefundAlloc } from '../services/supplierPayables.js';
 
 export function registerVoucherRoutes(app, {
   attachUser,
-  requirePage,
+  requirePage: _requirePage,
   suppliersRepository,
   customersRepository,
 }) {

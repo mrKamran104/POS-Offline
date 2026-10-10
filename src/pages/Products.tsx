@@ -606,10 +606,6 @@ export default function Products() {
   const retail = parseFloat(form.sellingPrice) || 0;
   const gp = retail > 0 ? ((retail - trade) / retail) * 100 : 0;
   const stripMode = isPackSaleUnit(form.unit);
-  const stripPackPreview = useMemo(() => {
-    const parsed = parseInt(form.unitsPerPack, 10);
-    return Number.isFinite(parsed) && parsed > 1 ? parsed : 0;
-  }, [form.unitsPerPack]);
   const reorderCounter = getLowStockCounterProps(form.reorderLevel);
 
   useEffect(() => {

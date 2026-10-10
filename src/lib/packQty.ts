@@ -7,19 +7,6 @@ export function tabletsFromStripQty(qty: number, packQty: number): number {
   return Math.round(qty * packQty * 100) / 100;
 }
 
-export function formatStripQtyHint(
-  qty: number,
-  packQty: number,
-  saleUnit: 'strip' | 'loose' = 'loose'
-): string {
-  if (saleUnit === 'strip') return `${qty} pack · ${tabletsFromStripQty(qty, packQty)} loose`;
-  const tabs = Math.round(qty * 100) / 100;
-  const strEq = stripQtyFromTablets(tabs, packQty);
-  if (strEq > 0 && strEq < 1) return `${tabs} loose · ≈${strEq} pack`;
-  if (strEq >= 1) return `${tabs} loose · ${strEq} pack`;
-  return `${tabs} loose`;
-}
-
 export function normalizePosQty(
   nextQty: number,
   /** When packQty > 1 this is always total tablets available (strips*pack + loose). */
