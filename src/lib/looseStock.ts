@@ -175,10 +175,20 @@ export type ReceiptLineQtyPrice = {
 /**
  * Qty shown on receipts: pieces when pack-aware (strip → pieces), else raw qty.
  * Must stay paired with {@link receiptDisplayRate} so Qty × Rate matches line total.
+ *
+ * @param opts.qtyAlreadyBaseUnits — batch allocations already store tablet/base qty;
+ *   do not multiply strip sale units by pack again.
  */
-export function receiptDisplayQty(item: ReceiptLineQtyPrice, rawQty?: number): number {
+export function receiptDisplayQty(
+  item: ReceiptLineQtyPrice,
+  rawQty?: number,
+  opts?: { qtyAlreadyBaseUnits?: boolean }
+): number {
   const qty = rawQty != null ? Number(rawQty) || 0 : Number(item.quantity) || 0;
   const pack = Number(item.unitsPerPack) || 0;
+  if (opts?.qtyAlreadyBaseUnits) {
+    return Math.round(qty * 1000) / 1000;
+  }
   if (item.saleUnit && pack > 1) {
     return Math.round(saleQtyToTablets(qty, item.saleUnit, pack) * 1000) / 1000;
   }
@@ -198,8 +208,12 @@ export function receiptDisplayRate(item: ReceiptLineQtyPrice): number {
   return price;
 }
 
-export function formatReceiptQtyLabel(item: ReceiptLineQtyPrice, rawQty?: number): string {
-  const q = receiptDisplayQty(item, rawQty);
+export function formatReceiptQtyLabel(
+  item: ReceiptLineQtyPrice,
+  rawQty?: number,
+  opts?: { qtyAlreadyBaseUnits?: boolean }
+): string {
+  const q = receiptDisplayQty(item, rawQty, opts);
   return Number.isInteger(q) ? String(q) : String(q);
 }
 

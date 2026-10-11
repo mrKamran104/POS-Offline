@@ -64,12 +64,13 @@ const SAMPLE_INVOICE_GENERAL: Invoice = {
   items: [
     { productId: '1', productName: 'Premium Basmati Rice 5kg', quantity: 2, costPrice: 800, sellingPrice: 950, total: 1900, discountPercent: 3, discount: 57 },
     { productId: '2', productName: 'Cooking Oil 1L', quantity: 1, costPrice: 420, sellingPrice: 480, total: 480, discountPercent: 5, discount: 24 },
-    { productId: '3', productName: 'Tea Pack', quantity: 3, costPrice: 120, sellingPrice: 150, total: 450, discountPercent: 11, discount: 49 },
+    { productId: '3', productName: 'Tea Pack', quantity: 3, costPrice: 120, sellingPrice: 150, total: 450, discountPercent: 11, discount: 49.5 },
   ],
   subtotal: 2830,
-  discount: 130,
-  total: 2700,
-  profit: 510,
+  discount: 130.5,
+  total: 2699.5,
+  // (1900-57-1600)+(480-24-420)+(450-49.5-360) = 243+36+40.5 = 319.5
+  profit: 319.5,
   paymentMethod: 'cash',
   cashAmount: 3000,
   salesman: 'Cashier 1',
@@ -121,7 +122,8 @@ const SAMPLE_INVOICE_PHARMACY: Invoice = {
   subtotal: 335,
   discount: 25,
   total: 310,
-  profit: 117,
+  // (80-4-28*2) + (140-14-22*5) + (115-7-85) ≈ 16+16+23 = 55
+  profit: 55,
   paymentMethod: 'cash',
   cashAmount: 350,
   salesman: 'Cashier 1',
@@ -405,22 +407,30 @@ function BrandStudioPage() {
         ...sample,
         tax: billed.tax,
         total: billed.total,
-        cashAmount: billed.total,
+        // Keep a change-due demo (received > total).
+        cashAmount: Math.round((billed.total + 40) * 100) / 100,
       };
     };
     const base = taxBase();
     const showBatchPreview = templateForm.a4.showBatchExpiry || templateForm.shopType === 'pharmacy';
     if (!showBatchPreview) return base;
+    const allocQty = (item: (typeof base.items)[number]) => {
+      const pack = Number(item.unitsPerPack) || 0;
+      if (item.saleUnit === 'strip' && pack > 1) {
+        return Math.round((Number(item.quantity) || 0) * pack * 1000) / 1000;
+      }
+      return Number(item.quantity) || 0;
+    };
     return {
       ...base,
       items: base.items.map((item, i) => ({
         ...item,
         batchAllocations:
           i === 0
-            ? [{ batchId: 'b1', batchNo: 'B2401', expiryDate: '2026-08-15', qty: item.quantity, costPrice: item.costPrice }]
+            ? [{ batchId: 'b1', batchNo: 'B2401', expiryDate: '2026-08-15', qty: allocQty(item), costPrice: item.costPrice }]
             : i === 1
-              ? [{ batchId: 'b2', batchNo: 'LOT-88', expiryDate: '2026-12-01', qty: item.quantity, costPrice: item.costPrice }]
-              : [{ batchId: 'b3', batchNo: 'CP-03', expiryDate: '2027-03-20', qty: item.quantity, costPrice: item.costPrice }],
+              ? [{ batchId: 'b2', batchNo: 'LOT-88', expiryDate: '2026-12-01', qty: allocQty(item), costPrice: item.costPrice }]
+              : [{ batchId: 'b3', batchNo: 'CP-03', expiryDate: '2027-03-20', qty: allocQty(item), costPrice: item.costPrice }],
       })),
     };
   }, [

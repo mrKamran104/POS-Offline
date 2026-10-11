@@ -139,6 +139,7 @@ export function registerSettingsRoutes(app, {
     'taxRatePercent',
     'taxLabel',
     'expiryWarnDays',
+    'fbr',
     'managerPin',
     'clearManagerPin',
   ];
@@ -185,6 +186,19 @@ export function registerSettingsRoutes(app, {
               }
             : {}
         );
+        // Keep stored FBR token when client sends blank (token is redacted on GET).
+        if (canEditSettings && sanitized.fbr && typeof sanitized.fbr === 'object') {
+          const prevFbr =
+            existingTpl.fbr && typeof existingTpl.fbr === 'object' ? existingTpl.fbr : {};
+          const incomingToken = String(sanitized.fbr.apiToken ?? '').trim();
+          const keepToken = incomingToken || String(prevFbr.apiToken ?? prevFbr.token ?? '').trim();
+          merged.fbr = mergeFbrConfig({
+            ...prevFbr,
+            ...sanitized.fbr,
+            apiToken: keepToken,
+          });
+          delete merged.fbr.apiTokenConfigured;
+        }
         if (!canEditSettings) {
           for (const field of SETTINGS_ONLY_TEMPLATE_FIELDS) {
             if (Object.prototype.hasOwnProperty.call(existingTpl, field)) {

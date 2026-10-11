@@ -256,6 +256,23 @@ export function isTaxInvoice(taxAmount?: number | null, taxEnabled?: boolean): b
 }
 
 /** Share of invoice tax for returned item lines (gross, before bill discount). */
+/** True when bill total already includes tax (MRP-inclusive), not added on top. */
+export function invoiceLooksInclusive(invoice: {
+  tax?: number | null;
+  subtotal?: number | null;
+  discount?: number | null;
+  total?: number | null;
+} | null | undefined): boolean {
+  const tax = Number(invoice?.tax) || 0;
+  if (!(tax > 0.001)) return false;
+  const sub = Math.max(0, Number(invoice?.subtotal) || 0);
+  const disc = Math.max(0, Number(invoice?.discount) || 0);
+  const total = Number(invoice?.total) || 0;
+  const taxable = Math.max(0, Math.round((sub - disc) * 100) / 100);
+  const exclusiveTotal = Math.round((taxable + tax) * 100) / 100;
+  return Math.abs(total - taxable) < 0.06 && Math.abs(total - exclusiveTotal) > 0.05;
+}
+
 export function proportionalReturnTax(
   invoice: { subtotal?: number; discount?: number; tax?: number | null },
   refundItemsTotal: number

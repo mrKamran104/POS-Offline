@@ -30,6 +30,7 @@ describe('fbrDigitalInvoice', () => {
         subtotal: 1000,
         discount: 0,
         tax: 180,
+        total: 1180, // exclusive: tax added on top
       },
       items: [
         {
@@ -60,6 +61,43 @@ describe('fbrDigitalInvoice', () => {
     expect(payload.sellerNTNCNIC).toBe('1234567');
     expect(payload.items).toHaveLength(1);
     expect(payload.items[0].productDescription).toBe('Panadol');
+    // Exclusive: line total is already ex-tax — do not subtract tax again.
+    expect(payload.items[0].valueSalesExcludingST).toBe(1000);
+    expect(payload.items[0].salesTaxApplicable).toBe(180);
+  });
+
+  it('buildFbrSalePayload extracts tax from inclusive MRP totals', () => {
+    const payload = buildFbrSalePayload({
+      invoice: {
+        invoice_number: 'INV-2',
+        customer_name: 'Walk-in',
+        created_at: '2026-04-01 10:00:00',
+        subtotal: 1180,
+        discount: 0,
+        tax: 180,
+        total: 1180, // inclusive: total == taxable
+      },
+      items: [
+        {
+          productName: 'Panadol',
+          quantity: 1,
+          sellingPrice: 1180,
+          total: 1180,
+          tax: 180,
+          discount: 0,
+        },
+      ],
+      settings: { companyName: 'Test Pharmacy', address: 'Lahore' },
+      fbr: {
+        enabled: true,
+        environment: 'sandbox',
+        apiToken: 'tok',
+        sellerNTNCNIC: '1234567',
+      },
+      taxRatePercent: 18,
+    });
+    expect(payload.items[0].valueSalesExcludingST).toBe(1000);
+    expect(payload.items[0].salesTaxApplicable).toBe(180);
   });
 
   it('extractFbrInvoiceNumber reads common keys', () => {

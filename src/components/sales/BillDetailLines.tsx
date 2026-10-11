@@ -7,7 +7,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { formatSaleQtyLabel } from '@/lib/looseStock';
+import { formatReceiptQtyLabel, receiptDisplayRate } from '@/lib/looseStock';
 import { lineGrossAmount, lineNetAmount, resolveLineDiscount } from '@/lib/discount';
 import { cn } from '@/lib/utils';
 
@@ -103,12 +103,10 @@ export function BillDetailLines({
                     {renderItemExtra?.(item, idx)}
                   </TableCell>
                   <TableCell className="py-1 text-center tabular-nums">
-                    {item.saleUnit && item.unitsPerPack
-                      ? formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
-                      : item.quantity}
+                    {formatReceiptQtyLabel(item)}
                   </TableCell>
                   <TableCell className="py-1 text-right tabular-nums whitespace-nowrap">
-                    {formatAmount(item.sellingPrice)}
+                    {formatAmount(receiptDisplayRate(item))}
                   </TableCell>
                   <TableCell className="py-1 text-right tabular-nums text-xs whitespace-nowrap">
                     {discPct > 0 ? `${discPct.toFixed(2)}%` : (

@@ -598,7 +598,12 @@ export default function SettingsPage() {
                     <SetupField
                       label="API token (Bearer)"
                       htmlFor="fbrApiToken"
-                      hint="From FBR / PRAL portal — paste when the shop provides it"
+                      hint={
+                        mergePrintTemplate(invoiceSettings.templateConfig).fbr.apiTokenConfigured &&
+                        !fbrApiToken.trim()
+                          ? 'Token saved on server — leave blank to keep, or paste a new one'
+                          : 'From FBR / PRAL portal — paste when the shop provides it'
+                      }
                       className="sm:col-span-2"
                     >
                       <PasswordInput
@@ -606,7 +611,11 @@ export default function SettingsPage() {
                         value={fbrApiToken}
                         onChange={(e) => setFbrApiToken(e.target.value)}
                         className="h-9 text-sm font-mono"
-                        placeholder="Paste token"
+                        placeholder={
+                          mergePrintTemplate(invoiceSettings.templateConfig).fbr.apiTokenConfigured
+                            ? '•••••••• (saved)'
+                            : 'Paste token'
+                        }
                         autoComplete="off"
                       />
                     </SetupField>
@@ -656,7 +665,9 @@ export default function SettingsPage() {
                         className="h-8 text-xs"
                         disabled={
                           fbrTesting ||
-                          !fbrApiToken.trim() ||
+                          (!fbrApiToken.trim() &&
+                            !mergePrintTemplate(invoiceSettings.templateConfig).fbr
+                              .apiTokenConfigured) ||
                           fbrSellerNtn.replace(/\D/g, '').length < 7
                         }
                         onClick={() => {

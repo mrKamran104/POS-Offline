@@ -11,6 +11,7 @@ import {
   proportionalReturnTax,
   invoiceLineCogs,
   invoiceLineNetRevenue,
+  invoiceLooksInclusive,
   prorateBillDiscount,
   proportionalLineDiscount,
 } from '../reportHelpers.js';
@@ -345,7 +346,11 @@ export function registerReturnRoutes(app, {
           ? Math.min(lineDiscSum, remainingBillDisc, subtotal)
           : prorateBillDiscount(invoice.subtotal, invoice.discount, subtotal, priorDisc);
         const tax = proportionalReturnTax(invoice, subtotal);
-        const total = Math.round((subtotal - discount + tax) * 100) / 100;
+        // Inclusive MRP bills: tax is extracted from the price, not added on top.
+        const inclusive = invoiceLooksInclusive(invoice);
+        const total = inclusive
+          ? Math.round((subtotal - discount) * 100) / 100
+          : Math.round((subtotal - discount + tax) * 100) / 100;
         // Per-line profit reversal (matches item-profit report), not a whole-invoice
         // proportional shortcut — a mixed-margin basket returning its low-margin line
         // must not reverse a high-margin share of profit it never actually had.

@@ -56,7 +56,8 @@ export function buildA4InvoiceTableRows(
         itemName: idx === 0 ? item.productName : '',
         batch: a.batchNo?.trim() || '—',
         expiry: formatExpiryDateOnly(a.expiryDate, timezone),
-        qty: formatReceiptQtyLabel(item, q),
+        // Allocations store tablet/base units — do not re-apply strip×pack.
+        qty: formatReceiptQtyLabel(item, q, { qtyAlreadyBaseUnits: true }),
         price: receiptDisplayRate(item),
         amount,
         discPercent: idx === 0 && discPercent > 0 ? discPercent : undefined,

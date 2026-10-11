@@ -36,7 +36,12 @@ import { Invoice, InvoiceItem, ProductReturn, ReturnItem } from '@/types/pos';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { useDayClosedStatus } from '@/hooks/useDayClosedStatus';
 import { assertRecordDateOpen } from '@/lib/assertRecordDateOpen';
-import { proportionalReturnTax, prorateBillDiscount, proportionalLineDiscount } from '@/lib/tax';
+import {
+  proportionalReturnTax,
+  prorateBillDiscount,
+  proportionalLineDiscount,
+  invoiceLooksInclusive,
+} from '@/lib/tax';
 import { formatSaleQtyLabel } from '@/lib/looseStock';
 import { applyQtyAdjustKey } from '@/lib/qtyKeyboard';
 import {
@@ -366,7 +371,10 @@ export function SaleReturnsPanel({
     ? proportionalReturnTax(selectedInvoice, refundItemsGross)
     : 0;
   const refundNet = Math.max(0, Math.round((refundItemsGross - refundDiscount) * 100) / 100);
-  const refundWithTaxHint = refundNet + returnTaxEstimate;
+  const refundWithTaxHint =
+    selectedInvoice && invoiceLooksInclusive(selectedInvoice)
+      ? refundNet
+      : refundNet + returnTaxEstimate;
 
   const resetCreateForm = () => {
     seededInitialIdRef.current = initialInvoice?.id ?? seededInitialIdRef.current;

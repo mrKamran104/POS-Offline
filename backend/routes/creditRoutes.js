@@ -39,39 +39,7 @@ export function registerCreditRoutes(app, {
 
   app.get('/api/credit/balances', attachUser, requirePage('credit'), async (req, res) => {
     try {
-      const customers = await customersRepository.listOrderedByName();
-      const rows = (
-        await Promise.all(
-          customers.map(async (c) => {
-            const opening = Number(c.opening_balance) || 0;
-            const creditSales = await customerCredit.customerCreditSales(c.id);
-            const creditReturns = await customerCredit.customerCreditReturns(c.id);
-            const payments = await customersRepository.sumCreditPayments(c.id);
-            const balance = Math.round((opening + creditSales - creditReturns - payments) * 100) / 100;
-            return {
-              customerId: c.id,
-              customerName: c.name,
-              phone: c.phone,
-              email: c.email || undefined,
-              address: c.address || undefined,
-              openingBalance: opening,
-              creditSales,
-              creditReturns,
-              payments,
-              balance,
-            };
-          })
-        )
-      )
-        .filter(
-          (r) =>
-            r.creditSales > 0 ||
-            r.payments > 0 ||
-            r.openingBalance > 0 ||
-            Math.abs(r.balance) > 0.001
-        )
-        .sort((a, b) => b.balance - a.balance || a.customerName.localeCompare(b.customerName));
-
+      const rows = await customerCredit.listCreditBalances();
       res.json(rows);
     } catch (error) {
       res.status(500).json({ error: error.message });

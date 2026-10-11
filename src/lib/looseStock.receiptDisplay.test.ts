@@ -39,4 +39,15 @@ describe('receipt display qty/rate pairing', () => {
     ];
     expect(formatTotalReceiptQtyLabel(items)).toBe('26');
   });
+
+  it('batch alloc qty already in base units is not multiplied again', () => {
+    const item = {
+      quantity: 2,
+      sellingPrice: 40,
+      saleUnit: 'strip' as const,
+      unitsPerPack: 10,
+    };
+    expect(receiptDisplayQty(item, 20, { qtyAlreadyBaseUnits: true })).toBe(20);
+    expect(formatReceiptQtyLabel(item, 20, { qtyAlreadyBaseUnits: true })).toBe('20');
+  });
 });

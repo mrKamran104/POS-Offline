@@ -11,6 +11,8 @@ export interface FbrTemplateConfig {
   enabled: boolean;
   environment: 'sandbox' | 'production';
   apiToken: string;
+  /** True when a token is stored server-side (token itself is never sent to clients). */
+  apiTokenConfigured?: boolean;
   sellerNTNCNIC: string;
   sellerProvince: string;
   saleType: string;
@@ -36,7 +38,8 @@ export const DEFAULT_FBR_TEMPLATE: FbrTemplateConfig = {
 /** True when FBR is on and token + NTN are set (same rule as backend isFbrReady). */
 export function isFbrReady(fbr?: Partial<FbrTemplateConfig> | null): boolean {
   if (!fbr?.enabled) return false;
-  const token = String(fbr.apiToken || '').trim();
+  const token =
+    String(fbr.apiToken || '').trim() || (fbr.apiTokenConfigured ? 'configured' : '');
   const ntn = String(fbr.sellerNTNCNIC || '').replace(/\D/g, '');
   return Boolean(token && ntn.length >= 7);
 }
@@ -296,6 +299,7 @@ export function mergePrintTemplate(
         enabled: typeof f.enabled === 'boolean' ? f.enabled : DEFAULT_FBR_TEMPLATE.enabled,
         environment: env === 'production' ? 'production' : 'sandbox',
         apiToken: String(f.apiToken || '').trim(),
+        apiTokenConfigured: Boolean(f.apiTokenConfigured),
         sellerNTNCNIC: String(f.sellerNTNCNIC || '').replace(/\D/g, ''),
         sellerProvince:
           String(f.sellerProvince || DEFAULT_FBR_TEMPLATE.sellerProvince).trim() || 'Punjab',

@@ -2,6 +2,7 @@ import { canPerformAction } from '../permissions.js';
 import {
   saleReturnGross,
   invoiceLineNetRevenue,
+  invoiceSalesExTax,
 } from '../reportHelpers.js';
 import { shopRangeUtcSql } from '../utils/dateKey.js';
 import {
@@ -243,7 +244,8 @@ export function registerReportSalesRoutes(app, {
         reportingRepository.listPurchaseReturns({ startSql, endSql }),
       ]);
 
-      const salesTotal = invoices.reduce((s, i) => s + (i.total || 0), 0);
+      // Ex-tax sales (same basis as Profit & Loss) so reports agree.
+      const salesTotal = invoices.reduce((s, i) => s + invoiceSalesExTax(i), 0);
       const discountsTotal = Math.round(
         invoices.reduce((s, i) => s + (Number(i.discount) || 0), 0) * 100
       ) / 100;
@@ -267,7 +269,7 @@ export function registerReportSalesRoutes(app, {
       };
       for (const i of invoices) {
         const day = toDateKeyInTz(i.created_at, tz);
-        bump(day, 'sales', i.total || 0);
+        bump(day, 'sales', invoiceSalesExTax(i));
         bump(day, 'discounts', Number(i.discount) || 0);
       }
       for (const r of saleReturns) {
@@ -348,7 +350,7 @@ export function registerReportSalesRoutes(app, {
         let invoiceProfit = 0;
         let itemsSold = 0;
         for (const inv of invoiceRows) {
-          grossRevenue += Number(inv.total) || 0;
+          grossRevenue += invoiceSalesExTax(inv);
           invoiceProfit += Number(inv.profit) || 0;
           for (const item of parseItems(inv)) {
             const product = analyticsProductById[item.productId];

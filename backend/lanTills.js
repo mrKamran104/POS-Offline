@@ -58,8 +58,8 @@ function withTillsLock(dataDir, fn) {
       }
     }
   }
-  // Last resort: proceed without lock (still re-reads inside).
-  return fn();
+  // Fail closed — concurrent till registration must not race without a lock.
+  throw new Error('Till registry is busy — try again');
 }
 
 function normalizeDeviceId(raw) {
@@ -150,10 +150,18 @@ export function createTillLimitMiddleware(dataDir, getMaxTills) {
       });
     }
     const maxTills = getMaxTills();
-    const result = touchTill(dataDir, deviceId, {
-      hostname: String(req.headers['x-pos-device-label'] || '').slice(0, 80),
-      role: 'till',
-    }, maxTills);
+    let result;
+    try {
+      result = touchTill(dataDir, deviceId, {
+        hostname: String(req.headers['x-pos-device-label'] || '').slice(0, 80),
+        role: 'till',
+      }, maxTills);
+    } catch {
+      return res.status(503).json({
+        error: 'Till registry is busy — try again',
+        code: 'TILL_BUSY',
+      });
+    }
     if (!result.ok) {
       return res.status(403).json({
         error: result.error,

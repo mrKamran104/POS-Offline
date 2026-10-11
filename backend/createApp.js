@@ -66,8 +66,9 @@ export async function createApp(opts = {}) {
       },
     })
   );
-  app.use(express.json({ limit: '100mb' }));
-  app.use(express.urlencoded({ extended: false, limit: '100mb' }));
+  // Logo uploads use a dedicated route with its own size check; keep API bodies modest.
+  app.use(express.json({ limit: '2mb' }));
+  app.use(express.urlencoded({ extended: false, limit: '2mb' }));
   app.use('/api', createLicenseMiddleware(dataDir));
   app.use(
     '/api',

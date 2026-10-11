@@ -166,6 +166,16 @@ export function publicTemplateConfig(tpl) {
   delete out.managerPin;
   delete out.clearManagerPin;
   out.managerPinConfigured = Boolean(readPinSecrets(tpl));
+  // Never send FBR Bearer token to the browser — cashiers load invoice settings too.
+  if (out.fbr && typeof out.fbr === 'object') {
+    const token = String(out.fbr.apiToken ?? out.fbr.token ?? '').trim();
+    out.fbr = {
+      ...out.fbr,
+      apiToken: '',
+      apiTokenConfigured: Boolean(token),
+    };
+    delete out.fbr.token;
+  }
   return out;
 }
 

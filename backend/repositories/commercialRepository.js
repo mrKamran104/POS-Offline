@@ -310,6 +310,22 @@ export function createCommercialRepository(prisma) {
       return Number(rows[0]?.t) || 0;
     },
 
+    async purchaseReturnCreditsByPurchaseIds(ids) {
+      const unique = [...new Set((ids || []).filter(Boolean))];
+      const map = new Map();
+      if (!unique.length) return map;
+      const ph = unique.map(() => '?').join(',');
+      const rows = await queryRaw(
+        prisma,
+        `SELECT purchase_id AS pid, COALESCE(SUM(total), 0) AS t
+         FROM purchase_returns WHERE purchase_id IN (${ph})
+         GROUP BY purchase_id`,
+        ...unique
+      );
+      for (const r of rows) map.set(r.pid, Number(r.t) || 0);
+      return map;
+    },
+
     async countPurchaseReturns(purchaseId) {
       if (!purchaseId) return 0;
       return prisma.purchase_returns.count({ where: { purchase_id: purchaseId } });

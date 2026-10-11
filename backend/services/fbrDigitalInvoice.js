@@ -97,20 +97,27 @@ export function buildFbrSalePayload({
   const invoiceSubtotal = round2(invoice.subtotal);
   const rateLabel = taxRateLabel(taxRatePercent);
 
+  // Exclusive: line `total` is already ex-tax. Inclusive: tax is inside gross → extract.
+  const looksInclusive =
+    invoiceTax > 0.001 &&
+    Math.abs(round2(invoice.total) - round2(Math.max(0, invoiceSubtotal - invoiceDiscount))) < 0.06;
+
   const fbrItems = lines.map((item) => {
     const qty = Math.max(0.0001, Number(item.quantity) || 0);
     const gross = round2(item.total ?? qty * (Number(item.sellingPrice) || 0));
     const lineDisc = round2(item.discount);
     const lineTax = round2(item.tax);
-    const excl =
-      invoiceTax > 0 && lineTax > 0
-        ? round2(Math.max(0, gross - lineDisc - lineTax))
-        : round2(Math.max(0, gross - lineDisc));
+    const netAfterDisc = round2(Math.max(0, gross - lineDisc));
+    const excl = looksInclusive
+      ? round2(Math.max(0, netAfterDisc - lineTax))
+      : netAfterDisc;
+    const lineRate =
+      Number(item.taxRatePercent) > 0 ? taxRateLabel(item.taxRatePercent) : rateLabel;
     const hs = String(item.hsCode || item.hs_code || cfg.defaultHsCode).trim() || cfg.defaultHsCode;
     return {
       hsCode: hs.includes('.') ? hs : hs.length === 8 ? `${hs.slice(0, 4)}.${hs.slice(4)}` : hs,
       productDescription: String(item.productName || item.product_name || 'Item').slice(0, 200),
-      rate: rateLabel,
+      rate: lineRate,
       uoM: cfg.defaultUom,
       quantity: round2(qty),
       totalValues: 0,
@@ -131,9 +138,10 @@ export function buildFbrSalePayload({
   // If line tax missing but bill has tax, put tax on first line for FBR shape.
   if (invoiceTax > 0.001 && fbrItems.length && fbrItems.every((i) => !i.salesTaxApplicable)) {
     fbrItems[0].salesTaxApplicable = invoiceTax;
-    fbrItems[0].valueSalesExcludingST = round2(
-      Math.max(0, invoiceSubtotal - invoiceDiscount - invoiceTax)
-    );
+    const billNet = round2(Math.max(0, invoiceSubtotal - invoiceDiscount));
+    fbrItems[0].valueSalesExcludingST = looksInclusive
+      ? round2(Math.max(0, billNet - invoiceTax))
+      : billNet;
   }
 
   const payload = {

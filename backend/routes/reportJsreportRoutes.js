@@ -106,7 +106,16 @@ export function registerReportJsreportRoutes(app, { attachUser }) {
         shopAddress: data.shopAddress ? String(data.shopAddress).trim() : '',
         shopPhone: data.shopPhone ? String(data.shopPhone).trim() : '',
         shopEmail: data.shopEmail ? String(data.shopEmail).trim() : '',
-        logoUrl: data.logoUrl ? String(data.logoUrl) : '',
+        // Only allow same-origin uploaded logo or safe data URLs (block SSRF via chrome-pdf).
+        logoUrl: (() => {
+          const raw = data.logoUrl ? String(data.logoUrl).trim() : '';
+          if (!raw) return '';
+          if (raw.startsWith('data:image/')) return raw.slice(0, 800_000);
+          if (raw === '/api/settings/about/logo' || raw.startsWith('/api/settings/about/logo?')) {
+            return raw.split('?')[0];
+          }
+          return '';
+        })(),
         promo: data.promo ? String(data.promo) : '',
         printedAt: data.printedAt ? String(data.printedAt) : '',
         tableTitle: data.tableTitle ? String(data.tableTitle) : '',

@@ -65,19 +65,34 @@ export function registerPayableRoutes(app, {
           ? toDateKeyInTz(new Date(), shopTz)
           : new Date().toISOString().slice(0, 10);
       const suppliers = await suppliersRepository.listOrderedByName();
-      const rows = [];
+      const ids = suppliers.map((s) => s.id);
+      const [balanceMap, unpaidRows, returnRows, payRows, aggRows] = await Promise.all([
+        supplierPayables.payableBalancesForIds(suppliers),
+        suppliersRepository.unpaidBySupplierIds(ids),
+        suppliersRepository.returnsSumBySupplierIds(ids),
+        suppliersRepository.listPaymentAmountRowsForIds(ids),
+        suppliersRepository.purchaseAggForIds(ids),
+      ]);
+      const unpaidMap = new Map(unpaidRows.map((r) => [r.sid, Number(r.t) || 0]));
+      const returnsMap = new Map(returnRows.map((r) => [r.sid, Number(r.t) || 0]));
+      const aggMap = new Map(aggRows.map((r) => [r.sid, r]));
+      const payBySid = new Map();
+      for (const row of payRows) {
+        if (!payBySid.has(row.sid)) payBySid.set(row.sid, []);
+        payBySid.get(row.sid).push(row);
+      }
+
+      const candidates = [];
       for (const s of suppliers) {
-        const purchasesGross = await suppliersRepository.sumPurchasesGross(s.id);
-        const purchasesUnpaid = await suppliersRepository.sumPurchasesUnpaid(s.id);
-        const returnsGross = await suppliersRepository.sumPurchaseReturns(s.id);
-        const returnCredit = await supplierPayables.supplierReturnCredit(s.id);
-        const payments = await suppliersRepository.sumPayments(s.id);
         const opening = Number(s.opening_balance) || 0;
-        const balance = await supplierPayables.supplierPayableBalance(s.id);
-        const aging = await supplierPayables.supplierAgingBuckets(s.id, todayKey, {
-          shopTz,
-          toDateKeyInTz,
-        });
+        const balance = Number(balanceMap.get(s.id)) || 0;
+        const purchasesGross = Number(aggMap.get(s.id)?.amount) || 0;
+        const purchasesUnpaid = unpaidMap.get(s.id) || 0;
+        const returnsGross = Math.round((returnsMap.get(s.id) || 0) * 100) / 100;
+        const payList = payBySid.get(s.id) || [];
+        const payments = Math.round(
+          payList.reduce((sum, row) => sum + (Number(row.amount) || 0), 0) * 100
+        ) / 100;
         if (
           purchasesGross > 0 ||
           returnsGross > 0 ||
@@ -85,24 +100,35 @@ export function registerPayableRoutes(app, {
           opening > 0 ||
           Math.abs(balance) > 0.001
         ) {
-          // Keep supplier credits (negative) visible when "with balance" is on
           if (withBalanceOnly && Math.abs(balance) <= 0.001) continue;
-          rows.push({
+          candidates.push({
             supplierId: s.id,
             supplierName: s.name,
             phone: s.phone || '',
             purchases: purchasesGross,
             purchasesUnpaid,
             returns: returnsGross,
-            returnCredit,
+            returnCredit: returnsGross,
             payments,
             openingBalance: opening,
             balance,
-            overdue: aging.overdue,
-            aging,
           });
         }
       }
+
+      const agingList = await Promise.all(
+        candidates.map((row) =>
+          supplierPayables.supplierAgingBuckets(row.supplierId, todayKey, {
+            shopTz,
+            toDateKeyInTz,
+          })
+        )
+      );
+      const rows = candidates.map((row, i) => ({
+        ...row,
+        overdue: agingList[i]?.overdue || 0,
+        aging: agingList[i],
+      }));
       rows.sort((a, b) => b.balance - a.balance);
       res.json(rows);
     } catch (error) {

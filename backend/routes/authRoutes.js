@@ -18,6 +18,12 @@ import {
   getEditionProductName,
 } from '../shopType.js';
 import { attemptManagerPin, hashDigitsPin, verifyDigitsPin } from '../managerPin.js';
+import {
+  authAttemptStatus,
+  authLockMessage,
+  clearAuthFailures,
+  recordAuthFailure,
+} from '../authRateLimit.js';
 
 export function registerAuthRoutes(app, {
   attachUser,
@@ -231,11 +237,21 @@ app.get('/api/auth/admin-exists', async (req, res) => {
 app.post('/api/auth/login', async (req, res) => {
   try {
     const { email, password } = req.body;
+    const loginKey = String(email || '').trim() || 'unknown';
+    const lock = authAttemptStatus('login', loginKey);
+    if (lock.locked) {
+      return res.status(429).json({ error: authLockMessage(lock.remainingMs) });
+    }
     const auth = await authenticateWithPassword(email, password);
     if (!auth.ok) {
+      const fail = recordAuthFailure('login', loginKey);
+      if (fail.locked) {
+        return res.status(429).json({ error: authLockMessage(fail.remainingMs) });
+      }
       return res.status(401).json({ error: auth.error });
     }
     const user = auth.user;
+    clearAuthFailures('login', loginKey);
 
     const session = await createSession(user.id);
     await writeAudit({ user }, {
@@ -293,18 +309,34 @@ app.post('/api/auth/confirm-cashier', attachUser, async (req, res) => {
   try {
     const userId = String(req.body?.userId || req.body?.email || '').trim();
     const pin = req.body?.pin ?? req.body?.password;
+    const pinKey = userId || 'unknown';
+    const lock = authAttemptStatus('billPin', pinKey);
+    if (lock.locked) {
+      return res.status(429).json({ error: authLockMessage(lock.remainingMs) });
+    }
     const auth = await authenticateWithBillPin(userId, pin);
     if (!auth.ok) {
+      const fail = recordAuthFailure('billPin', pinKey);
       await writeAudit(req, {
         action: 'auth.confirm_cashier_fail',
         entity: 'auth',
         entityId: req.user?.id || 'anon',
         summary: 'Failed bill cashier confirmation',
-        meta: { userId: userId || null },
+        meta: { userId: userId || null, locked: fail.locked },
       });
+      if (fail.locked) {
+        return res.status(429).json({ error: authLockMessage(fail.remainingMs) });
+      }
       return res.status(auth.status || 401).json({ error: auth.error });
     }
     const user = auth.user;
+    // Prevent privilege escalation: cashiers cannot mint an admin session via bill PIN.
+    if (user.role === 'admin' && String(req.user?.id || '') !== String(user.id)) {
+      return res.status(403).json({
+        error: 'Cannot switch to an admin account with bill PIN',
+      });
+    }
+    clearAuthFailures('billPin', pinKey);
     const session = await createSession(user.id);
     await writeAudit(req, {
       action: 'auth.confirm_cashier',

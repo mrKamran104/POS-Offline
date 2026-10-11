@@ -225,11 +225,72 @@ export function createCustomerCreditService(customersRepository) {
     return { ok: true };
   }
 
+  /**
+   * All customer AR balances in a few queries (replaces N×3 per-customer lookups).
+   */
+  async function listCreditBalances() {
+    const [customers, invoices, returns, paymentRows] = await Promise.all([
+      customersRepository.listOrderedByName(),
+      customersRepository.listAllInvoices(),
+      customersRepository.listAllCreditReturnRows(),
+      customersRepository.sumPaymentsGrouped(),
+    ]);
+    const invoicesByCustomer = new Map();
+    for (const inv of invoices || []) {
+      const cid = inv.customer_id;
+      if (!cid) continue;
+      if (!invoicesByCustomer.has(cid)) invoicesByCustomer.set(cid, []);
+      invoicesByCustomer.get(cid).push(inv);
+    }
+    const returnsByCustomer = new Map();
+    for (const r of returns || []) {
+      const cid = r.customer_id;
+      if (!cid) continue;
+      if (!returnsByCustomer.has(cid)) returnsByCustomer.set(cid, []);
+      returnsByCustomer.get(cid).push(r);
+    }
+    const paymentsByCustomer = new Map(
+      (paymentRows || []).map((r) => [r.customer_id, Number(r.total) || 0])
+    );
+
+    const rows = [];
+    for (const c of customers) {
+      const opening = Number(c.opening_balance) || 0;
+      const custInvs = invoicesByCustomer.get(c.id) || [];
+      const creditSalesAmt = custInvs.reduce((s, inv) => s + invoiceCreditPortion(inv), 0);
+      const creditReturnsAmt = creditReturnsFromRows(returnsByCustomer.get(c.id) || []);
+      const payments = paymentsByCustomer.get(c.id) || 0;
+      const balance = Math.round((opening + creditSalesAmt - creditReturnsAmt - payments) * 100) / 100;
+      if (
+        creditSalesAmt > 0 ||
+        payments > 0 ||
+        opening > 0 ||
+        Math.abs(balance) > 0.001
+      ) {
+        rows.push({
+          customerId: c.id,
+          customerName: c.name,
+          phone: c.phone,
+          email: c.email || undefined,
+          address: c.address || undefined,
+          openingBalance: opening,
+          creditSales: Math.round(creditSalesAmt * 100) / 100,
+          creditReturns: Math.round(creditReturnsAmt * 100) / 100,
+          payments: Math.round(payments * 100) / 100,
+          balance,
+        });
+      }
+    }
+    rows.sort((a, b) => b.balance - a.balance || a.customerName.localeCompare(b.customerName));
+    return rows;
+  }
+
   return {
     customerCreditSales: creditSales,
     customerCreditReturns: creditReturns,
     customerCreditBalance: creditBalance,
     assertCreditLimit,
+    listCreditBalances,
     customerHasLedgerActivity(customerId) {
       return customersRepository.hasLedgerActivity(customerId);
     },

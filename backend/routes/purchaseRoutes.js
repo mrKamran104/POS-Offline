@@ -88,8 +88,12 @@ export function registerPurchaseRoutes(app, {
       const { startSql, endSql } = shopRangeUtcSql(from || null, to || null, shopTz);
       let rows = await commercialRepository.listPurchasesInRange({ startSql, endSql });
       if (status === 'paid' || status === 'partial' || status === 'unpaid') {
+        const creditMap = await commercialRepository.purchaseReturnCreditsByPurchaseIds(
+          rows.map((r) => r.id)
+        );
         rows = rows.filter((r) => {
-          const st = r.status || purchasePayStatus(r.paid_amount, r.total);
+          const ret = creditMap.get(r.id) || 0;
+          const st = purchasePayStatus(r.paid_amount, r.total, ret);
           return st === status;
         });
       }

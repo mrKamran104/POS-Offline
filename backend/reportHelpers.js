@@ -262,6 +262,8 @@ export function saleReturnGross(_unused, ret, invoiceHint = null) {
   // Legacy: total == subtotal (items only). If total > netItems, assume tax already baked in.
   const rawTotal = Number(ret.total) || 0;
   if (rawTotal > netItems + 0.001) return rawTotal;
+  // Inclusive original bills: return total is net of tax extraction (do not add tax again).
+  if (inv && invoiceLooksInclusive(inv)) return netItems;
   return Math.round((netItems + tax) * 100) / 100;
 }
 
@@ -293,17 +295,28 @@ export function invoiceLineCogs(item) {
 export function invoiceLineNetRevenue(item, invoice) {
   const lineRev = Number(item.total) || 0;
   const lineDisc = Number(item.discount);
+  const invSub = Number(invoice?.subtotal) || 0;
+  const invDisc = Math.max(0, Number(invoice?.discount) || 0);
+  // Sum of line discounts on the bill (when available) — if ~0 but bill has
+  // discount, prorate bill discount (line.discount: 0 is common after normalize).
+  let useBillProration = !(Number.isFinite(lineDisc) && lineDisc > 0.001);
+  if (useBillProration && invDisc > 0.001 && invSub > 0.001) {
+    const items = Array.isArray(invoice?.items) ? invoice.items : null;
+    if (items?.length) {
+      const lineDiscSum = items.reduce((s, it) => s + (Math.max(0, Number(it.discount) || 0)), 0);
+      useBillProration = lineDiscSum < 0.01;
+    }
+  }
   let net;
-  if (Number.isFinite(lineDisc) && lineDisc >= 0) {
+  if (!useBillProration && Number.isFinite(lineDisc) && lineDisc >= 0) {
+    net = Math.max(0, Math.round((lineRev - lineDisc) * 100) / 100);
+  } else if (invSub > 0 && invDisc > 0) {
+    const share = (lineRev / invSub) * invDisc;
+    net = Math.round((lineRev - share) * 100) / 100;
+  } else if (Number.isFinite(lineDisc) && lineDisc >= 0) {
     net = Math.max(0, Math.round((lineRev - lineDisc) * 100) / 100);
   } else {
-    const invSub = Number(invoice?.subtotal) || 0;
-    const invDisc = Math.max(0, Number(invoice?.discount) || 0);
-    if (invSub <= 0 || invDisc <= 0) net = lineRev;
-    else {
-      const share = (lineRev / invSub) * invDisc;
-      net = Math.round((lineRev - share) * 100) / 100;
-    }
+    net = lineRev;
   }
   const lineTax = Number(item.tax) || 0;
   if (lineTax > 0.001 && invoiceLooksInclusive(invoice)) {
