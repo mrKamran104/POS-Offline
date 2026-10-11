@@ -5,7 +5,7 @@ import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { isDesktopApp } from '@/lib/isDesktop';
-import { Network } from 'lucide-react';
+import { Network, Loader2 } from 'lucide-react';
 
 type LanConfig = {
   role: 'server' | 'client';
@@ -23,6 +23,7 @@ export function NetworkPcCard() {
   const [lanShare, setLanShare] = useState(false);
   const [serverUrl, setServerUrl] = useState('');
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
 
   useEffect(() => {
     if (!isDesktop || !window.electronAPI?.getLanConfig) return;
@@ -130,6 +131,55 @@ export function NetworkPcCard() {
           <Button type="button" size="sm" className="h-7 text-xs" disabled={saving} onClick={() => void handleSave()}>
             Save
           </Button>
+          {role === 'client' && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs"
+              disabled={testing || !serverUrl.trim()}
+              onClick={() => {
+                void (async () => {
+                  setTesting(true);
+                  try {
+                    const base = serverUrl.trim().replace(/\/$/, '');
+                    const ctrl = new AbortController();
+                    const kill = window.setTimeout(() => ctrl.abort(), 4000);
+                    const res = await fetch(`${base}/api/health`, {
+                      method: 'GET',
+                      signal: ctrl.signal,
+                      cache: 'no-store',
+                    });
+                    window.clearTimeout(kill);
+                    if (!res.ok) {
+                      toast({
+                        title: 'Main PC not ready',
+                        description: `Health check returned HTTP ${res.status}. Is Share on LAN enabled on the main PC?`,
+                        variant: 'destructive',
+                      });
+                      return;
+                    }
+                    toast({
+                      title: 'Main PC reachable',
+                      description: `${base} responded. Save and restart this till to use it.`,
+                    });
+                  } catch {
+                    toast({
+                      title: 'Cannot reach main PC',
+                      description:
+                        'Check the address, that the main PC is on, and Windows Firewall allows port 3001.',
+                      variant: 'destructive',
+                    });
+                  } finally {
+                    setTesting(false);
+                  }
+                })();
+              }}
+            >
+              {testing ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+              Check main PC
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"

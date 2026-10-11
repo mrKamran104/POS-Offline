@@ -12,7 +12,7 @@ const INVOICE_PAY_METHODS = new Set([
   'mixed',
 ]);
 
-function buildInvoiceFilter({ q = '', startSql = null, endSql = null, pay = '' } = {}) {
+function buildInvoiceFilter({ q = '', startSql = null, endSql = null, pay = '', fbr = '' } = {}) {
   const where = [];
   const params = [];
   if (q) {
@@ -26,6 +26,13 @@ function buildInvoiceFilter({ q = '', startSql = null, endSql = null, pay = '' }
   if (INVOICE_PAY_METHODS.has(method)) {
     where.push(`LOWER(COALESCE(payment_method, 'cash')) = ?`);
     params.push(method);
+  }
+  const fbrStatus = String(fbr || '').trim().toLowerCase();
+  if (fbrStatus === 'needs_attention' || fbrStatus === 'retry') {
+    where.push(`LOWER(COALESCE(fbr_status, '')) IN ('pending', 'failed')`);
+  } else if (fbrStatus === 'pending' || fbrStatus === 'failed' || fbrStatus === 'submitted') {
+    where.push(`LOWER(COALESCE(fbr_status, '')) = ?`);
+    params.push(fbrStatus);
   }
   if (startSql) {
     where.push('created_at >= ?');
@@ -80,10 +87,11 @@ export function createSalesRepository(prisma) {
       startSql = null,
       endSql = null,
       pay = '',
+      fbr = '',
       limit = 5000,
       offset = 0,
     } = {}) {
-      const { whereSql, params } = buildInvoiceFilter({ q, startSql, endSql, pay });
+      const { whereSql, params } = buildInvoiceFilter({ q, startSql, endSql, pay, fbr });
       return queryRaw(
         prisma,
         `SELECT * FROM invoices ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
@@ -93,8 +101,8 @@ export function createSalesRepository(prisma) {
       );
     },
 
-    async invoiceAggregates({ q = '', startSql = null, endSql = null, pay = '' } = {}) {
-      const { whereSql, params } = buildInvoiceFilter({ q, startSql, endSql, pay });
+    async invoiceAggregates({ q = '', startSql = null, endSql = null, pay = '', fbr = '' } = {}) {
+      const { whereSql, params } = buildInvoiceFilter({ q, startSql, endSql, pay, fbr });
       const returnWhere = [];
       const returnParams = [];
       if (startSql) {

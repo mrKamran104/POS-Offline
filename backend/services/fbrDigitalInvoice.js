@@ -285,3 +285,76 @@ export async function postFbrInvoice({ fbr, payload, fetchImpl = fetch }) {
     httpStatus: response.status,
   };
 }
+
+/**
+ * Probe FBR DI gateway with current token/NTN (does not create a sale).
+ * 401/403 → bad token; any other HTTP response → gateway reachable + auth accepted.
+ * @param {object} opts
+ * @param {typeof DEFAULT_FBR_CONFIG | object} opts.fbr
+ * @param {typeof fetch} [opts.fetchImpl]
+ */
+export async function testFbrConnection({ fbr, fetchImpl = fetch }) {
+  const cfg = mergeFbrConfig(fbr);
+  if (!cfg.apiToken) {
+    return { ok: false, error: 'API token required' };
+  }
+  if (cfg.sellerNTNCNIC.length < 7) {
+    return { ok: false, error: 'Seller NTN/CNIC required (min 7 digits)' };
+  }
+
+  const url = FBR_URLS[cfg.environment] || FBR_URLS.sandbox;
+  const probe = {
+    invoiceType: 'Sale Invoice',
+    invoiceDate: new Date().toISOString().slice(0, 10),
+    sellerNTNCNIC: cfg.sellerNTNCNIC,
+    sellerBusinessName: 'CONNECTION TEST',
+    sellerProvince: cfg.sellerProvince,
+    sellerAddress: 'Test',
+    buyerBusinessName: 'Walk-in Customer',
+    buyerProvince: cfg.sellerProvince,
+    buyerAddress: 'Pakistan',
+    invoiceRefNo: '',
+    items: [],
+  };
+  if (cfg.environment === 'sandbox') {
+    probe.scenarioId = cfg.scenarioId;
+  }
+
+  let response;
+  let text = '';
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.apiToken}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(probe),
+    });
+    text = await response.text();
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Cannot reach FBR: ${err?.message || err}`,
+      environment: cfg.environment,
+    };
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    return {
+      ok: false,
+      error: 'Token rejected by FBR (unauthorized). Check the API token.',
+      httpStatus: response.status,
+      environment: cfg.environment,
+    };
+  }
+
+  return {
+    ok: true,
+    message: `FBR ${cfg.environment} reachable (HTTP ${response.status}). Token accepted by gateway.`,
+    httpStatus: response.status,
+    environment: cfg.environment,
+    detail: String(text || '').slice(0, 200),
+  };
+}

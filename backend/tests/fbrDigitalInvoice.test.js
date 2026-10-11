@@ -5,6 +5,7 @@ import {
   isFbrReady,
   mergeFbrConfig,
   postFbrInvoice,
+  testFbrConnection,
 } from '../services/fbrDigitalInvoice.js';
 
 describe('fbrDigitalInvoice', () => {
@@ -96,5 +97,35 @@ describe('fbrDigitalInvoice', () => {
     expect(result.ok).toBe(true);
     expect(result.fbrInvoiceNumber).toBe('FBR-TEST-001');
     expect(result.status).toBe('submitted');
+  });
+
+  it('testFbrConnection rejects missing token', async () => {
+    const result = await testFbrConnection({
+      fbr: { apiToken: '', sellerNTNCNIC: '1234567' },
+      fetchImpl: async () => {
+        throw new Error('should not fetch');
+      },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/token/i);
+  });
+
+  it('testFbrConnection reports unauthorized token', async () => {
+    const result = await testFbrConnection({
+      fbr: { apiToken: 'bad', sellerNTNCNIC: '1234567', environment: 'sandbox' },
+      fetchImpl: async () => new Response('unauthorized', { status: 401 }),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/unauthorized|token/i);
+  });
+
+  it('testFbrConnection ok when gateway responds non-auth error', async () => {
+    const result = await testFbrConnection({
+      fbr: { apiToken: 'tok', sellerNTNCNIC: '1234567', environment: 'sandbox' },
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ message: 'validation' }), { status: 400 }),
+    });
+    expect(result.ok).toBe(true);
+    expect(result.message).toMatch(/reachable/i);
   });
 });

@@ -100,6 +100,8 @@ export default function Invoices() {
   const [searchTerm, setSearchTerm] = useState('');
   const [datePreset, setDatePreset] = useState<DateRange>('today');
   const [payFilter, setPayFilter] = useState<string>('all');
+  const [fbrFilter, setFbrFilter] = useState<string>('all');
+  const [fbrRetrying, setFbrRetrying] = useState(false);
   const [fromDate, setFromDate] = useState(() => subDaysFromKey(todayKey(), 30));
   const [toDate, setToDate] = useState(() => todayKey());
   const [page, setPage] = useState(0);
@@ -311,7 +313,8 @@ export default function Invoices() {
       from?: string,
       to?: string,
       tz?: string,
-      pay?: string
+      pay?: string,
+      fbr?: string
     ) => {
       const reqId = ++requestIdRef.current;
       setListLoading(true);
@@ -323,6 +326,7 @@ export default function Invoices() {
           to,
           tz,
           pay: pay && pay !== 'all' ? pay : undefined,
+          fbr: fbr && fbr !== 'all' ? fbr : undefined,
           limit: PAGE_SIZE,
           offset: nextPage * PAGE_SIZE,
         });
@@ -356,7 +360,7 @@ export default function Invoices() {
     if (returnMode || !showRegister) return;
     const delay = searchTerm.trim() ? 250 : 0;
     const handle = window.setTimeout(() => {
-      void loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter);
+      void loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter, fbrFilter);
     }, delay);
     return () => window.clearTimeout(handle);
   }, [
@@ -368,6 +372,7 @@ export default function Invoices() {
     dateRange.to,
     timezone,
     payFilter,
+    fbrFilter,
     loadPage,
   ]);
 
@@ -442,7 +447,7 @@ export default function Invoices() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter);
+      await loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter, fbrFilter);
       toast({ title: 'Sale register refreshed' });
     } finally {
       setRefreshing(false);
@@ -468,7 +473,7 @@ export default function Invoices() {
         setSelectedInvoice(null);
       }
       closeDeleteDialog();
-      await loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter);
+      await loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter, fbrFilter);
     } catch {
       toast({ title: 'Failed to delete invoice', variant: 'destructive' });
     } finally {
@@ -604,7 +609,7 @@ export default function Invoices() {
 
       {/* Filters */}
       <div className="shrink-0 rounded-md border bg-card p-2.5">
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-7">
           <div className="col-span-2 space-y-1">
             <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
               Search
@@ -670,6 +675,31 @@ export default function Invoices() {
               </SelectContent>
             </Select>
           </div>
+          {printTpl.fbr.enabled && (
+            <div className="space-y-1">
+              <Label className="text-[11px] font-semibold uppercase text-muted-foreground">
+                FBR
+              </Label>
+              <Select
+                value={fbrFilter}
+                onValueChange={(v) => {
+                  setFbrFilter(v);
+                  setPage(0);
+                }}
+              >
+                <SelectTrigger className="h-9 w-full">
+                  <SelectValue placeholder="FBR" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All</SelectItem>
+                  <SelectItem value="needs_attention">Needs retry</SelectItem>
+                  <SelectItem value="pending">Pending</SelectItem>
+                  <SelectItem value="failed">Failed</SelectItem>
+                  <SelectItem value="submitted">Submitted</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           {datePreset === 'custom' && (
             <>
               <div className="space-y-1">
@@ -733,7 +763,15 @@ export default function Invoices() {
         <ListErrorBanner
           message={listError}
           onRetry={() =>
-            void loadPage(page, searchTerm, dateRange.from, dateRange.to, timezone, payFilter)
+            void loadPage(
+              page,
+              searchTerm,
+              dateRange.from,
+              dateRange.to,
+              timezone,
+              payFilter,
+              fbrFilter
+            )
           }
         />
       )}
@@ -794,7 +832,7 @@ export default function Invoices() {
                       )}
                     >
                       <TableCell className="py-1.5 font-mono text-xs font-semibold">
-                        <span className="inline-flex items-center gap-1">
+                        <span className="inline-flex items-center gap-1 flex-wrap">
                           {invoice.invoiceNumber}
                           {(invoice.returnCount || 0) > 0 ? (
                             <Badge
@@ -804,6 +842,28 @@ export default function Invoices() {
                             >
                               <RotateCcw className="h-2.5 w-2.5" />
                               {invoice.returnCount}
+                            </Badge>
+                          ) : null}
+                          {printTpl.fbr.enabled &&
+                          invoice.fbrStatus &&
+                          invoice.fbrStatus !== 'skipped' ? (
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                'h-5 px-1.5 text-[10px] font-semibold capitalize',
+                                invoice.fbrStatus === 'submitted' &&
+                                  'border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
+                                (invoice.fbrStatus === 'pending' ||
+                                  invoice.fbrStatus === 'failed') &&
+                                  'border-amber-500/50 text-amber-800 dark:text-amber-300'
+                              )}
+                              title={
+                                invoice.fbrInvoiceNumber ||
+                                invoice.fbrLastError ||
+                                invoice.fbrStatus
+                              }
+                            >
+                              FBR {invoice.fbrStatus}
                             </Badge>
                           ) : null}
                         </span>
@@ -949,31 +1009,49 @@ export default function Invoices() {
                         size="sm"
                         variant="outline"
                         className="h-8"
+                        disabled={fbrRetrying}
                         onClick={() => {
                           void (async () => {
+                            setFbrRetrying(true);
                             try {
                               const updated = (await api.submitInvoiceToFbr(selected.id)) as Invoice;
                               setSelectedInvoice(updated);
+                              setPageItems((prev) =>
+                                prev.map((row) => (row.id === updated.id ? { ...row, ...updated } : row))
+                              );
                               toast({
-                                title: updated.fbrStatus === 'submitted' ? 'FBR submitted' : 'FBR update',
+                                title:
+                                  updated.fbrStatus === 'submitted'
+                                    ? 'FBR submitted'
+                                    : 'FBR still pending',
                                 description:
-                                  updated.fbrInvoiceNumber ||
-                                  updated.fbrLastError ||
-                                  updated.fbrStatus ||
-                                  '',
+                                  updated.fbrStatus === 'submitted'
+                                    ? updated.fbrInvoiceNumber || 'Invoice posted to FBR'
+                                    : updated.fbrLastError ||
+                                      'Sale is saved locally — try again or check Settings token/NTN',
                                 variant:
                                   updated.fbrStatus === 'submitted' ? undefined : 'destructive',
                               });
                             } catch (err) {
                               toast({
                                 title: 'FBR submit failed',
-                                description: getErrorMessage(err, 'Try again'),
+                                description: getErrorMessage(
+                                  err,
+                                  'Sale stays local — check connection and Settings'
+                                ),
                                 variant: 'destructive',
                               });
+                            } finally {
+                              setFbrRetrying(false);
                             }
                           })();
                         }}
                       >
+                        {fbrRetrying ? (
+                          <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="mr-1 h-3.5 w-3.5" />
+                        )}
                         Retry FBR
                       </Button>
                     )}

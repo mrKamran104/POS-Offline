@@ -86,6 +86,7 @@ export function registerInvoiceRoutes(app, {
       const from = String(req.query.from || '').trim();
       const to = String(req.query.to || '').trim();
       const pay = String(req.query.pay || '').trim().toLowerCase();
+      const fbr = String(req.query.fbr || '').trim().toLowerCase();
       const timeZone =
         typeof req.query.tz === 'string' && req.query.tz.trim()
           ? req.query.tz.trim()
@@ -109,6 +110,7 @@ export function registerInvoiceRoutes(app, {
           startSql,
           endSql,
           pay,
+          fbr,
           limit: UNPAGED_CAP,
         });
         const counts = await returnCountsByInvoiceIds(invoices.map((i) => i.id));
@@ -120,12 +122,13 @@ export function registerInvoiceRoutes(app, {
       }
 
       const [aggregates, invoices] = await Promise.all([
-        salesRepository.invoiceAggregates({ q, startSql, endSql, pay }),
+        salesRepository.invoiceAggregates({ q, startSql, endSql, pay, fbr }),
         salesRepository.listInvoices({
           q,
           startSql,
           endSql,
           pay,
+          fbr,
           limit: limit || 100,
           offset,
         }),

@@ -42,6 +42,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { BrandHeader } from '@/components/BrandLogo';
+import { ServerConnectionBanner } from '@/components/ServerConnectionBanner';
 import { useEditionBrand } from '@/hooks/useEditionBrand';
 import {
   readSidebarCollapsed,
@@ -601,6 +602,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
         {/* Main column */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-200 ease-out md:ml-[var(--app-sidebar-w,220px)]">
+          <ServerConnectionBanner />
           <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-gradient-to-br from-background via-background to-primary/[0.03]">
             {children}
           </main>

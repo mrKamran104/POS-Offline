@@ -11,11 +11,13 @@ import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
-import { Save, Loader2, Settings, LayoutTemplate } from 'lucide-react';
+import { Save, Loader2, Settings, LayoutTemplate, PlugZap } from 'lucide-react';
 import { LicenseInfoCard } from '@/components/LicenseInfoCard';
 import { SoftwareInfoCard } from '@/components/SoftwareInfoCard';
 import { NetworkPcCard } from '@/components/NetworkPcCard';
 import { SetupPanel, SetupField, SetupToggleRow } from '@/components/setup/SetupForm';
+import { api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/errors';
 import {
   SETTINGS_FIELD_LIMITS,
   clampSettingsText,
@@ -61,6 +63,7 @@ export default function SettingsPage() {
   const [fbrProvince, setFbrProvince] = useState('Punjab');
   const [fbrScenarioId, setFbrScenarioId] = useState('SN001');
   const [fbrDefaultHsCode, setFbrDefaultHsCode] = useState('3004.9099');
+  const [fbrTesting, setFbrTesting] = useState(false);
   const [managerPin, setManagerPin] = useState('');
   const [clearManagerPin, setClearManagerPin] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -645,6 +648,57 @@ export default function SettingsPage() {
                         />
                       </SetupField>
                     )}
+                    <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 text-xs"
+                        disabled={
+                          fbrTesting ||
+                          !fbrApiToken.trim() ||
+                          fbrSellerNtn.replace(/\D/g, '').length < 7
+                        }
+                        onClick={() => {
+                          void (async () => {
+                            setFbrTesting(true);
+                            try {
+                              const result = await api.testFbrConnection({
+                                environment: fbrEnvironment,
+                                apiToken: fbrApiToken.trim(),
+                                sellerNTNCNIC: fbrSellerNtn.replace(/\D/g, ''),
+                                sellerProvince: fbrProvince.trim() || 'Punjab',
+                                scenarioId: fbrScenarioId.trim() || 'SN001',
+                              });
+                              toast({
+                                title: 'FBR connection OK',
+                                description:
+                                  result.message ||
+                                  `Gateway reachable (${result.environment || fbrEnvironment}).`,
+                              });
+                            } catch (err) {
+                              toast({
+                                title: 'FBR connection failed',
+                                description: getErrorMessage(err, 'Check token, NTN, and internet'),
+                                variant: 'destructive',
+                              });
+                            } finally {
+                              setFbrTesting(false);
+                            }
+                          })();
+                        }}
+                      >
+                        {fbrTesting ? (
+                          <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <PlugZap className="mr-1 h-3.5 w-3.5" />
+                        )}
+                        Test connection
+                      </Button>
+                      <p className="text-[10px] text-muted-foreground">
+                        Uses the token/NTN above (save not required). Does not create a sale.
+                      </p>
+                    </div>
                     <p className="text-[10px] text-muted-foreground sm:col-span-2">
                       Bills always save locally. When FBR is on and token/NTN are filled, each sale is
                       posted to FBR; the receipt prints the real FBR invoice number and QR. Retry from

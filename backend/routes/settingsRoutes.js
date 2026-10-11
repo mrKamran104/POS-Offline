@@ -30,6 +30,7 @@ import {
   changesSummarySuffix,
 } from '../auditDiff.js';
 import { canAccessPage } from '../permissions.js';
+import { mergeFbrConfig, testFbrConnection } from '../services/fbrDigitalInvoice.js';
 
 export function registerSettingsRoutes(app, {
   attachUser,
@@ -432,6 +433,51 @@ export function registerSettingsRoutes(app, {
       res.json({ logoUrl: null });
     } catch (error) {
       res.status(500).json({ error: error.message });
+    }
+  });
+
+  /** Probe FBR DI gateway with form values or saved Settings token/NTN. */
+  app.post('/api/settings/fbr-test', attachUser, requirePage('settings'), async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      let savedFbr = {};
+      const settings = await settingsRepository.getInvoiceSettings();
+      if (settings?.template_config) {
+        try {
+          const tpl = JSON.parse(settings.template_config);
+          savedFbr = tpl?.fbr && typeof tpl.fbr === 'object' ? tpl.fbr : {};
+        } catch {
+          savedFbr = {};
+        }
+      }
+      const fbr = mergeFbrConfig({
+        ...savedFbr,
+        enabled: true,
+        ...(body.environment != null ? { environment: body.environment } : {}),
+        ...(body.apiToken != null ? { apiToken: body.apiToken } : {}),
+        ...(body.sellerNTNCNIC != null || body.sellerNtn != null
+          ? { sellerNTNCNIC: body.sellerNTNCNIC ?? body.sellerNtn }
+          : {}),
+        ...(body.sellerProvince != null ? { sellerProvince: body.sellerProvince } : {}),
+        ...(body.scenarioId != null ? { scenarioId: body.scenarioId } : {}),
+      });
+      const result = await testFbrConnection({ fbr });
+      if (!result.ok) {
+        return res.status(400).json({
+          ok: false,
+          error: result.error || 'FBR connection failed',
+          httpStatus: result.httpStatus,
+          environment: result.environment,
+        });
+      }
+      res.json({
+        ok: true,
+        message: result.message,
+        httpStatus: result.httpStatus,
+        environment: result.environment,
+      });
+    } catch (error) {
+      res.status(500).json({ error: error.message || 'FBR test failed' });
     }
   });
 

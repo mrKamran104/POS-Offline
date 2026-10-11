@@ -36,6 +36,7 @@ export const invoicesApi = {
     to?: string;
     tz?: string;
     pay?: string;
+    fbr?: string;
     limit?: number;
     offset?: number;
   }): Promise<{
@@ -56,6 +57,7 @@ export const invoicesApi = {
     if (params?.to) qs.set('to', params.to);
     if (params?.tz) qs.set('tz', params.tz);
     if (params?.pay) qs.set('pay', params.pay);
+    if (params?.fbr) qs.set('fbr', params.fbr);
     qs.set('limit', String(params?.limit ?? 50));
     qs.set('offset', String(params?.offset ?? 0));
     const data = await fetchAPI(`/invoices?${qs.toString()}`);

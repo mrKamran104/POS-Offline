@@ -53,6 +53,20 @@ export const settingsApi = {
     }) as Promise<{ logoUrl: null }>;
   },
 
+  /** Probe FBR DI gateway with draft Settings fields (or saved token/NTN). */
+  async testFbrConnection(body?: {
+    environment?: 'sandbox' | 'production';
+    apiToken?: string;
+    sellerNTNCNIC?: string;
+    sellerProvince?: string;
+    scenarioId?: string;
+  }) {
+    return fetchAPI('/settings/fbr-test', {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }) as Promise<{ ok: boolean; message?: string; environment?: string; httpStatus?: number }>;
+  },
+
   async fetchShopLogoBlob(): Promise<Blob> {
     const url = `${getApiBaseUrl()}/settings/about/logo`;
     const response = await fetch(url, { headers: getAuthHeaders() });

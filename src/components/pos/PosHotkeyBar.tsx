@@ -57,8 +57,10 @@ export function PosHotkeyBar({
     { keys: 'Esc / F2', label: 'Back to search' },
     { keys: 'F3', label: 'New customer' },
     ...(enableQuotations && !hideQuoteHotkey ? [{ keys: 'F4', label: 'Save cart as quotation' }] : []),
+    { keys: 'F5', label: 'Hold bill' },
     { keys: 'F6', label: 'Recall held bill' },
     { keys: 'F7', label: 'Customer picker' },
+    { keys: 'F8', label: 'Clear bill' },
     { keys: 'F9', label: 'Save bill (no print)' },
     { keys: 'F10', label: 'Print & save bill' },
     { keys: 'F11', label: 'Reprint last bill' },
@@ -85,24 +87,25 @@ export function PosHotkeyBar({
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              className="h-4 w-4 shrink-0 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
-              title="All keyboard shortcuts"
+              size="sm"
+              className="h-5 shrink-0 gap-0.5 px-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 hover:bg-slate-800 hover:text-amber-300"
+              title="All keyboard shortcuts (cheatsheet)"
               aria-label="Keyboard shortcuts help"
             >
               <Info className="!size-3" />
+              Keys
             </Button>
           </PopoverTrigger>
           <PopoverContent
             side="top"
             align="end"
             sideOffset={10}
-            className="w-[min(100vw-1.5rem,320px)] p-3 space-y-3"
+            className="w-[min(100vw-1.5rem,340px)] max-h-[min(70vh,420px)] overflow-y-auto p-3 space-y-3"
           >
             <div>
               <p className="text-sm font-semibold">Keyboard shortcuts</p>
               <p className="text-[11px] text-muted-foreground mt-0.5">
-                Daily keys are shown in the bar below. Extra shortcuts:
+                Daily keys are on the bar. Full list:
               </p>
             </div>
             <HelpSection title="Bill & customer" items={billItems} />

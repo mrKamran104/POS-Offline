@@ -85,7 +85,7 @@ export async function fetchAPI(endpoint: string, options: RequestInit = {}) {
     });
   } catch {
     throw new ApiError(
-      'Cannot reach the server. Make sure the backend is running and try again.',
+      'Cannot reach the server. If this is an extra till, check that the main PC is on and the LAN address is correct. Otherwise start the app/backend and try again.',
       0,
       'NETWORK',
     );

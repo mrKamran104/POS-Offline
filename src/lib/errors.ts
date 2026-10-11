@@ -13,7 +13,7 @@ export class ApiError extends Error {
 }
 
 const NETWORK_HINT =
-  'Cannot reach the server. Make sure the backend is running and try again.';
+  'Cannot reach the server. If this is an extra till, check that the main PC is on and the LAN address is correct. Otherwise start the app/backend and try again.';
 
 export function isNetworkError(error: unknown): boolean {
   if (error instanceof ApiError) return error.status === 0 || error.code === 'NETWORK';

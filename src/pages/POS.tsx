@@ -523,6 +523,24 @@ export default function POS() {
     return map;
   }, [products]);
 
+  /** Exact barcode / alt / SKU → product (scanner path O(1)). */
+  const productsByCode = useMemo(() => {
+    const map = new Map<string, Product>();
+    const index = (list: Product[]) => {
+      for (const p of list) {
+        const barcode = (p.barcode || '').trim().toLowerCase();
+        const alt = (p.barcodeAlt || '').trim().toLowerCase();
+        const sku = (p.sku || '').trim().toLowerCase();
+        if (barcode) map.set(barcode, p);
+        if (alt) map.set(alt, p);
+        if (sku) map.set(sku, p);
+      }
+    };
+    index(products);
+    index(lookupProducts);
+    return map;
+  }, [products, lookupProducts]);
+
   const filteredProducts = useMemo(() => {
     return lookupProducts.map((p) => productsById.get(p.id) || p);
   }, [lookupProducts, productsById]);
@@ -649,13 +667,12 @@ export default function POS() {
     async (term: string): Promise<Product | undefined> => {
       const q = term.trim().toLowerCase();
       if (!q) return undefined;
+      const byCode = productsByCode.get(q);
+      if (byCode) return productsById.get(byCode.id) || byCode;
       const fromCache = (list: Product[]) => {
         if (pharmacyUx) {
           return (
             list.find((p) => (p.genericName || '').toLowerCase() === q) ||
-            list.find((p) => (p.barcode || '').toLowerCase() === q) ||
-            list.find((p) => (p.barcodeAlt || '').toLowerCase() === q) ||
-            list.find((p) => p.sku.toLowerCase() === q) ||
             list.find((p) => p.name.toLowerCase() === q) ||
             list.find((p) => (p.genericName || '').toLowerCase().includes(q)) ||
             list.find(
@@ -668,9 +685,6 @@ export default function POS() {
           );
         }
         return (
-          list.find((p) => (p.barcode || '').toLowerCase() === q) ||
-          list.find((p) => (p.barcodeAlt || '').toLowerCase() === q) ||
-          list.find((p) => p.sku.toLowerCase() === q) ||
           list.find((p) => p.name.toLowerCase() === q) ||
           list.find((p) => (p.genericName || '').toLowerCase() === q) ||
           list.find(
@@ -684,22 +698,28 @@ export default function POS() {
         );
       };
       const local = fromCache(lookupProducts) || fromCache(products);
-      if (local) return local;
+      if (local) return productsById.get(local.id) || local;
       try {
         const hits = (await api.getProducts({ q: term.trim(), limit: 8 })) as Product[];
         mergeProducts(hits);
-        return fromCache(hits);
+        const exact = hits.find(
+          (p) =>
+            (p.barcode || '').toLowerCase() === q ||
+            (p.barcodeAlt || '').toLowerCase() === q ||
+            p.sku.toLowerCase() === q
+        );
+        return exact || fromCache(hits);
       } catch {
         return undefined;
       }
     },
-    [lookupProducts, products, mergeProducts, pharmacyUx]
+    [lookupProducts, products, productsByCode, productsById, mergeProducts, pharmacyUx]
   );
 
   const resolveProductById = useCallback(
     (productId: string) =>
-      products.find((p) => p.id === productId) || lookupProducts.find((p) => p.id === productId),
-    [products, lookupProducts]
+      productsById.get(productId) || lookupProducts.find((p) => p.id === productId),
+    [productsById, lookupProducts]
   );
 
   const commitAddToCart = useCallback(
@@ -980,7 +1000,9 @@ export default function POS() {
       scanBusyRef.current = true;
       try {
         // Exact barcode/SKU → add immediately (scanner path)
+        const codeHit = productsByCode.get(term.toLowerCase());
         const exactLocal =
+          (codeHit && (productsById.get(codeHit.id) || codeHit)) ||
           displayProducts.find((p) => isExactProductCode(p, term)) ||
           products.find((p) => isExactProductCode(p, term)) ||
           lookupProducts.find((p) => isExactProductCode(p, term));
@@ -1614,13 +1636,28 @@ export default function POS() {
         }
       }
 
+      const fbrNeedsAttention =
+        fbrStatus === 'pending' || fbrStatus === 'failed';
       toast({
         title: `Saved ${invoiceNumber}`,
         description:
-          change > 0
-            ? `Change: ${formatMoney(change)} · Ready for next bill`
-            : 'Ready for next bill',
+          fbrStatus === 'submitted' && fbrInvoiceNumber
+            ? `FBR ${fbrInvoiceNumber}${
+                change > 0 ? ` · Change: ${formatMoney(change)}` : ''
+              }`
+            : change > 0
+              ? `Change: ${formatMoney(change)} · Ready for next bill`
+              : 'Ready for next bill',
       });
+      if (fbrNeedsAttention) {
+        toast({
+          title: 'Sale saved — FBR not submitted',
+          description:
+            fbrLastError ||
+            'Bill is local. Open Sales → filter “Needs retry” to post to FBR.',
+          variant: 'destructive',
+        });
+      }
       searchRef.current?.focus();
     } catch (error) {
       toast({
