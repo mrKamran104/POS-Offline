@@ -31,7 +31,12 @@ import { PageShell } from '@/components/PageShell';
 import { PageTitleBar } from '@/components/PageTitleBar';
 import { useShopLocale } from '@/hooks/useShopLocale';
 import { usePrintAssets } from '@/hooks/usePrintAssets';
-import { htmlFromPreview, titleFromPrintHtml, type PrintPageOrientation } from '@/lib/print';
+import {
+  htmlFromPreview,
+  titleFromPrintHtml,
+  type PrintPageOrientation,
+} from '@/lib/print';
+import { isFbrReady, mergePrintTemplate } from '@/lib/print/types';
 import { simpleA4ToJsreport, type JsreportTablePayload } from '@/lib/reportJsreport';
 import { useJsreportHtml } from '@/hooks/useJsreportHtml';
 import { openPrintDocument } from '@/lib/print/utils';
@@ -180,10 +185,12 @@ export default function ProfitLoss() {
   const { toast } = useToast();
   const period = useReportPeriodRange();
   const { from, to } = period;
+  const fbrReady = isFbrReady(mergePrintTemplate(settings?.templateConfig).fbr);
 
   const [data, setData] = useState<ProfitLossData | null>(null);
   const [taxData, setTaxData] = useState<TaxRegisterData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [fbrExporting, setFbrExporting] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string[]>([]);
   const [visibleExpenseCols, setVisibleExpenseCols] = useState<ExpenseColKey[]>(() => [
     ...DEFAULT_EXPENSE_COLS,
@@ -598,6 +605,32 @@ export default function ProfitLoss() {
     }
   }, [reportHtml, toast, isTax]);
 
+  const exportFbrSummary = useCallback(async () => {
+    if (!fbrReady) return;
+    setFbrExporting(true);
+    try {
+      const result = await api.downloadFbrSummaryCsv({ from, to, tz: timezone });
+      const url = URL.createObjectURL(result.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = result.filename.endsWith('.csv') ? result.filename : `${result.filename}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast({
+        title: 'FBR summary exported',
+        description: `${result.count} bill(s) · submitted ${result.submitted} · pending ${result.pending} · failed ${result.failed}`,
+      });
+    } catch (error: unknown) {
+      toast({
+        title: 'FBR export failed',
+        description: getErrorMessage(error, 'Check Settings → FBR token/NTN'),
+        variant: 'destructive',
+      });
+    } finally {
+      setFbrExporting(false);
+    }
+  }, [fbrReady, from, to, timezone, toast]);
+
   const exportCsv = useCallback(() => {
     if (isTax && taxData) {
       const sm = taxData.summary;
@@ -846,7 +879,10 @@ export default function ProfitLoss() {
                       <span className="hidden sm:inline">Export</span>
                     </Button>
                   </PopoverTrigger>
-                  <PopoverContent align="end" className="w-44 p-1">
+                  <PopoverContent
+                    align="end"
+                    className={cn('p-1', isTax && fbrReady ? 'w-56' : 'w-44')}
+                  >
                     <button
                       type="button"
                       className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-muted disabled:opacity-50"
@@ -857,11 +893,30 @@ export default function ProfitLoss() {
                       }}
                     >
                       <Download className="h-3.5 w-3.5" />
-                      CSV spreadsheet
+                      {isTax ? 'Tax register CSV' : 'CSV spreadsheet'}
                     </button>
+                    {isTax && fbrReady ? (
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-muted disabled:opacity-50"
+                        disabled={fbrExporting || !taxData}
+                        onClick={() => {
+                          void exportFbrSummary().then(() => setExportOpen(false));
+                        }}
+                      >
+                        {fbrExporting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Download className="h-3.5 w-3.5" />
+                        )}
+                        FBR summary CSV
+                      </button>
+                    ) : null}
                     <p className="px-2 pb-1.5 pt-1 text-[10px] leading-snug text-muted-foreground">
                       {isTax
-                        ? 'Day-wise tax. For PDF use Print → Save as PDF'
+                        ? fbrReady
+                          ? 'Day-wise tax, or bill list with FBR # / status for the same period.'
+                          : 'Day-wise tax. For PDF use Print → Save as PDF'
                         : 'Summary + expenses files. For PDF use Print → Save as PDF'}
                     </p>
                   </PopoverContent>

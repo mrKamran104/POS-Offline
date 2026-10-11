@@ -33,6 +33,14 @@ export const DEFAULT_FBR_TEMPLATE: FbrTemplateConfig = {
   blockSaleOnFailure: false,
 };
 
+/** True when FBR is on and token + NTN are set (same rule as backend isFbrReady). */
+export function isFbrReady(fbr?: Partial<FbrTemplateConfig> | null): boolean {
+  if (!fbr?.enabled) return false;
+  const token = String(fbr.apiToken || '').trim();
+  const ntn = String(fbr.sellerNTNCNIC || '').replace(/\D/g, '');
+  return Boolean(token && ntn.length >= 7);
+}
+
 export interface ThermalTemplateConfig {
   paperWidth: ThermalPaperWidth;
   receiptLabel: string;

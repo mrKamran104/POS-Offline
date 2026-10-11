@@ -1,4 +1,5 @@
-import { fetchAPI } from './client';
+import { ApiError, messageForHttpStatus } from '@/lib/errors';
+import { fetchAPI, getApiBaseUrl, getAuthHeaders, handleAuthLicenseStatus } from './client';
 
 export const reportsApi = {
   async getStockReport(filter: string = 'all', deadDays?: number, expiryDays?: number) {
@@ -94,6 +95,72 @@ export const reportsApi = {
     if (params?.tz) q.set('tz', params.tz);
     const s = q.toString();
     return fetchAPI(`/reports/tax-register${s ? `?${s}` : ''}`);
+  },
+
+  /**
+   * FBR period bill dump (CSV). Server rejects unless Settings FBR is ready.
+   * Same date range as Tax Register.
+   */
+  async downloadFbrSummaryCsv(params?: { from?: string; to?: string; tz?: string }): Promise<{
+    blob: Blob;
+    filename: string;
+    count: number;
+    submitted: number;
+    pending: number;
+    failed: number;
+    skipped: number;
+    saleTax: number;
+    salesTotal: number;
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.tz) qs.set('tz', params.tz);
+    const q = qs.toString();
+    const response = await fetch(
+      `${getApiBaseUrl()}/reports/fbr-summary/export${q ? `?${q}` : ''}`,
+      {
+        headers: {
+          ...getAuthHeaders(),
+        },
+      }
+    );
+
+    handleAuthLicenseStatus(response, '/reports/fbr-summary/export');
+
+    if (!response.ok) {
+      let message = 'FBR export failed';
+      try {
+        const data = await response.json();
+        message = data.error || message;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(messageForHttpStatus(response.status, message), response.status);
+    }
+
+    const filename =
+      response.headers.get('X-Export-Filename') ||
+      `fbr-summary-${new Date().toISOString().slice(0, 10)}.csv`;
+    const count = Number(response.headers.get('X-Export-Count')) || 0;
+    const submitted = Number(response.headers.get('X-Fbr-Submitted')) || 0;
+    const pending = Number(response.headers.get('X-Fbr-Pending')) || 0;
+    const failed = Number(response.headers.get('X-Fbr-Failed')) || 0;
+    const skipped = Number(response.headers.get('X-Fbr-Skipped')) || 0;
+    const saleTax = Number(response.headers.get('X-Fbr-Sale-Tax')) || 0;
+    const salesTotal = Number(response.headers.get('X-Fbr-Sales-Total')) || 0;
+    const blob = await response.blob();
+    return {
+      blob,
+      filename,
+      count,
+      submitted,
+      pending,
+      failed,
+      skipped,
+      saleTax,
+      salesTotal,
+    };
   },
 
   async getAuditReport(params?: {

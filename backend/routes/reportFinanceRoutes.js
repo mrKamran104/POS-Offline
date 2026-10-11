@@ -17,6 +17,13 @@ import {
   pickSaleUnit,
 } from '../looseStock.js';
 import { createReportHelpers } from './reportShared.js';
+import { fbrConfigFromTemplate, isFbrReady } from '../services/fbrDigitalInvoice.js';
+
+function escapeCsvCell(value) {
+  const s = value == null ? '' : String(value);
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
 
 export function registerReportFinanceRoutes(app, {
   attachUser,
@@ -27,6 +34,7 @@ export function registerReportFinanceRoutes(app, {
   salesRepository,
   productsRepository,
   getShopTimezone,
+  getTemplateConfig,
   toDateKeyInTz,
 }) {
   const { reportTz } = createReportHelpers({
@@ -217,6 +225,108 @@ export function registerReportFinanceRoutes(app, {
         },
         days,
       });
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  /**
+   * FBR monthly / period bill dump for accountants — only when Settings FBR is ready.
+   * Same date range as Tax Register. CSV download.
+   */
+  app.get('/api/reports/fbr-summary/export', attachUser, requirePage('profitLoss'), async (req, res) => {
+    try {
+      if (!reportingRepository) {
+        return res.status(500).json({ error: 'Reporting service unavailable' });
+      }
+      if (typeof getTemplateConfig !== 'function') {
+        return res.status(500).json({ error: 'Template config unavailable' });
+      }
+      const tpl = await getTemplateConfig();
+      const fbr = fbrConfigFromTemplate(tpl);
+      if (!isFbrReady(fbr)) {
+        return res.status(400).json({
+          error: 'FBR is not enabled or API token / NTN is missing in Settings',
+        });
+      }
+
+      const from = String(req.query.from || '').trim() || null;
+      const to = String(req.query.to || '').trim() || null;
+      const tz = reportTz(req);
+      const { startSql, endSql } = shopRangeUtcSql(from, to, tz);
+      const EXPORT_CAP = 10000;
+      const invoices = await reportingRepository.listInvoices({
+        startSql,
+        endSql,
+        descending: true,
+      });
+      const rows = invoices.slice(0, EXPORT_CAP);
+
+      const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+      let submitted = 0;
+      let pending = 0;
+      let failed = 0;
+      let skipped = 0;
+      let saleTax = 0;
+      let salesTotal = 0;
+
+      const headers = [
+        'businessDate',
+        'createdAt',
+        'invoiceNumber',
+        'customer',
+        'subtotal',
+        'discount',
+        'tax',
+        'total',
+        'fbrStatus',
+        'fbrInvoiceNumber',
+        'fbrSubmittedAt',
+        'fbrLastError',
+      ];
+      const lines = [headers.join(',')];
+
+      for (const inv of rows) {
+        const status = String(inv.fbr_status || 'skipped').toLowerCase();
+        if (status === 'submitted') submitted += 1;
+        else if (status === 'pending') pending += 1;
+        else if (status === 'failed') failed += 1;
+        else skipped += 1;
+        const tax = invoiceTaxAmount(inv);
+        saleTax = round2(saleTax + tax);
+        salesTotal = round2(salesTotal + (Number(inv.total) || 0));
+        lines.push(
+          [
+            escapeCsvCell(toDateKeyInTz(inv.created_at, tz)),
+            escapeCsvCell(inv.created_at),
+            escapeCsvCell(inv.invoice_number),
+            escapeCsvCell(inv.customer_name),
+            escapeCsvCell(inv.subtotal),
+            escapeCsvCell(inv.discount),
+            escapeCsvCell(tax),
+            escapeCsvCell(inv.total),
+            escapeCsvCell(status),
+            escapeCsvCell(inv.fbr_invoice_number || ''),
+            escapeCsvCell(inv.fbr_submitted_at || ''),
+            escapeCsvCell(String(inv.fbr_last_error || '').slice(0, 200)),
+          ].join(',')
+        );
+      }
+
+      const rangeHint =
+        from && to ? `${from}_to_${to}` : from ? `from_${from}` : to ? `to_${to}` : 'all';
+      const filename = `fbr-summary-${rangeHint}.csv`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('X-Export-Count', String(rows.length));
+      res.setHeader('X-Export-Filename', filename);
+      res.setHeader('X-Fbr-Submitted', String(submitted));
+      res.setHeader('X-Fbr-Pending', String(pending));
+      res.setHeader('X-Fbr-Failed', String(failed));
+      res.setHeader('X-Fbr-Skipped', String(skipped));
+      res.setHeader('X-Fbr-Sale-Tax', String(saleTax));
+      res.setHeader('X-Fbr-Sales-Total', String(salesTotal));
+      res.send('\uFEFF' + lines.join('\n'));
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
