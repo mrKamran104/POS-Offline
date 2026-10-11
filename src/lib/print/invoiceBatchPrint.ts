@@ -1,6 +1,6 @@
 import type { InvoiceItem } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
-import { formatSaleQtyLabel } from '@/lib/looseStock';
+import { formatReceiptQtyLabel, receiptDisplayRate } from '@/lib/looseStock';
 import { escapeHtml } from './utils';
 
 function formatExpiryDateOnly(expiryDate: string | null | undefined, timezone: string): string {
@@ -21,13 +21,6 @@ export type A4InvoiceTableRow = {
   /** Discount amount shown on first visual row */
   discAmount?: number;
 };
-
-function qtyLabel(item: InvoiceItem, rawQty: number): string {
-  if (item.saleUnit && item.unitsPerPack) {
-    return formatSaleQtyLabel(rawQty, item.saleUnit, item.unitsPerPack);
-  }
-  return String(rawQty);
-}
 
 function lineDiscountMeta(item: InvoiceItem) {
   const lineGross = Math.max(0, Number(item.total) || 0);
@@ -63,8 +56,8 @@ export function buildA4InvoiceTableRows(
         itemName: idx === 0 ? item.productName : '',
         batch: a.batchNo?.trim() || '—',
         expiry: formatExpiryDateOnly(a.expiryDate, timezone),
-        qty: qtyLabel(item, q),
-        price: item.sellingPrice,
+        qty: formatReceiptQtyLabel(item, q),
+        price: receiptDisplayRate(item),
         amount,
         discPercent: idx === 0 && discPercent > 0 ? discPercent : undefined,
         discAmount: idx === 0 && lineDisc > 0.001 ? lineDisc : undefined,
@@ -76,8 +69,8 @@ export function buildA4InvoiceTableRows(
       itemName: item.productName,
       batch: '—',
       expiry: '—',
-      qty: qtyLabel(item, item.quantity),
-      price: item.sellingPrice,
+      qty: formatReceiptQtyLabel(item),
+      price: receiptDisplayRate(item),
       amount: lineNet,
       discPercent: discPercent > 0 ? discPercent : undefined,
       discAmount: lineDisc > 0.001 ? lineDisc : undefined,

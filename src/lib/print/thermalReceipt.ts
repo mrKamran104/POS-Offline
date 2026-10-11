@@ -5,7 +5,7 @@ import { stripSaleNoteMeta } from '@/lib/paymentSplit';
 import { paymentRowsHtml } from './paymentLines';
 import { mergePrintTemplate } from './types';
 import { escapeHtml, formatPlainAmount, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
-import { formatSaleQtyLabel } from '@/lib/looseStock';
+import { formatReceiptQtyLabel, formatTotalReceiptQtyLabel, receiptDisplayRate } from '@/lib/looseStock';
 import { saleTaxCaption } from '@/lib/tax';
 import { renderThermalItemBatchHtml } from './invoiceBatchPrint';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
@@ -20,20 +20,6 @@ export type ThermalReceiptOptions = {
   /** Pre-built QR data URL for FBR invoice number (async callers). */
   fbrQrDataUrl?: string | null;
 };
-
-function compactQty(item: Invoice['items'][number]): string {
-  if (item.saleUnit && item.unitsPerPack && item.unitsPerPack > 1) {
-    return formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack);
-  }
-  const q = Math.round(item.quantity * 100) / 100;
-  return Number.isInteger(q) ? String(q) : q.toFixed(2);
-}
-
-function totalQtyLabel(items: Invoice['items']): string {
-  const sum = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
-  const rounded = Math.round(sum * 1000) / 1000;
-  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
-}
 
 function formatReceiptDateTime(date: Date | string, timeZone: string): string {
   const d = date instanceof Date ? date : parseStoredTimestamp(date);
@@ -470,8 +456,8 @@ export function renderThermalReceiptHtml(
     lines.push('<tr>');
     lines.push(`<td class="col-sn num">${idx + 1}</td>`);
     lines.push(`<td class="col-name">${escapeHtml(item.productName)}</td>`);
-    lines.push(`<td class="col-qty num">${escapeHtml(compactQty(item))}</td>`);
-    lines.push(`<td class="col-rate num">${formatPlainAmount(item.sellingPrice)}</td>`);
+    lines.push(`<td class="col-qty num">${escapeHtml(formatReceiptQtyLabel(item))}</td>`);
+    lines.push(`<td class="col-rate num">${formatPlainAmount(receiptDisplayRate(item))}</td>`);
     lines.push(`<td class="col-disc num">${discCell}</td>`);
     lines.push(`<td class="col-amt num">${formatPlainAmount(lineNet)}</td>`);
     lines.push('</tr>');
@@ -491,7 +477,7 @@ export function renderThermalReceiptHtml(
   lines.push('</tbody></table>');
   lines.push('<div class="divider"></div>');
   lines.push(
-    `<div class="qty-sub"><span>Total Qty: ${escapeHtml(totalQtyLabel(invoice.items))}</span><span class="sub-right"><span>Sub Total:</span><span>${formatPlainAmount(invoice.subtotal)}</span></span></div>`
+    `<div class="qty-sub"><span>Total Qty: ${escapeHtml(formatTotalReceiptQtyLabel(invoice.items))}</span><span class="sub-right"><span>Sub Total:</span><span>${formatPlainAmount(invoice.subtotal)}</span></span></div>`
   );
   lines.push('<div class="totals">');
   if (invoice.discount > 0.001) {

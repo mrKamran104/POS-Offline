@@ -1,5 +1,6 @@
 import { Invoice, InvoiceSettings } from '@/types/pos';
 import { formatShopDate } from '@/lib/shopLocale';
+import { formatTotalReceiptQtyLabel } from '@/lib/looseStock';
 import { paymentRowsHtml } from './paymentLines';
 import { a4FooterPromoMetaHtml } from './brandingFooter';
 import { mergePrintTemplate } from './types';
@@ -256,7 +257,7 @@ export function renderA4InvoiceHtml(
       </table>
 
       <div class="bottom">
-        <div class="qty-total">Total Qty: ${escapeHtml(totalQtyLabel(invoice.items))}</div>
+        <div class="qty-total">Total Qty: ${escapeHtml(formatTotalReceiptQtyLabel(invoice.items))}</div>
         <div class="totals">
           <div class="totals-row subtotal"><span>Subtotal</span><span>${formatPlainAmount(invoice.subtotal)}</span></div>
           ${
@@ -294,12 +295,6 @@ export function renderA4InvoiceHtml(
   });
 
   return wrapPrintDocument(fileTitle, body, A4_INVOICE_CSS);
-}
-
-function totalQtyLabel(items: Invoice['items']): string {
-  const sum = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
-  const rounded = Math.round(sum * 1000) / 1000;
-  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
 }
 
 export function printA4Invoice(

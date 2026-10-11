@@ -116,6 +116,34 @@ describe('thermal receipt layout', () => {
     expect(html).not.toMatch(/\.reprint \.val \{[^}]*font-weight:\s*600/);
   });
 
+  it('strip line shows piece qty + piece rate so Qty×Rate matches line total', () => {
+    const stripInvoice: Invoice = {
+      ...invoice,
+      items: [
+        {
+          productId: '1',
+          productName: 'Panadol 500mg',
+          quantity: 2,
+          costPrice: 28,
+          sellingPrice: 40,
+          total: 80,
+          discount: 4,
+          saleUnit: 'strip',
+          unitsPerPack: 10,
+        },
+      ],
+      subtotal: 80,
+      discount: 4,
+      total: 76,
+    };
+    const html = renderThermalReceiptHtml(stripInvoice, settings);
+    // 2 strips × 10 = 20 pieces; rate 40/10 = 4.00; net 76
+    expect(html).toMatch(/col-qty num">20</);
+    expect(html).toMatch(/col-rate num">4\.00</);
+    expect(html).toMatch(/col-amt num">76\.00</);
+    expect(html).toContain('Total Qty: 20');
+  });
+
   it('omits qty on the batch line', () => {
     const html = renderThermalReceiptHtml(invoice, settings);
     expect(html).toContain('B2401 · Exp');

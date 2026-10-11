@@ -165,6 +165,55 @@ export function formatSaleQtyLabel(qty: number, saleUnit: SaleUnit, pack: number
   return Number.isInteger(q) ? String(q) : q.toFixed(2);
 }
 
+export type ReceiptLineQtyPrice = {
+  quantity?: number;
+  sellingPrice?: number;
+  saleUnit?: SaleUnit;
+  unitsPerPack?: number | null;
+};
+
+/**
+ * Qty shown on receipts: pieces when pack-aware (strip → pieces), else raw qty.
+ * Must stay paired with {@link receiptDisplayRate} so Qty × Rate matches line total.
+ */
+export function receiptDisplayQty(item: ReceiptLineQtyPrice, rawQty?: number): number {
+  const qty = rawQty != null ? Number(rawQty) || 0 : Number(item.quantity) || 0;
+  const pack = Number(item.unitsPerPack) || 0;
+  if (item.saleUnit && pack > 1) {
+    return Math.round(saleQtyToTablets(qty, item.saleUnit, pack) * 1000) / 1000;
+  }
+  return Math.round(qty * 1000) / 1000;
+}
+
+/**
+ * Rate that matches {@link receiptDisplayQty}.
+ * Strip lines store strip price but show piece qty → show per-piece rate.
+ */
+export function receiptDisplayRate(item: ReceiptLineQtyPrice): number {
+  const price = Number(item.sellingPrice) || 0;
+  const pack = Number(item.unitsPerPack) || 0;
+  if (item.saleUnit === 'strip' && pack > 1) {
+    return stripPriceToTabletPrice(price, pack);
+  }
+  return price;
+}
+
+export function formatReceiptQtyLabel(item: ReceiptLineQtyPrice, rawQty?: number): string {
+  const q = receiptDisplayQty(item, rawQty);
+  return Number.isInteger(q) ? String(q) : String(q);
+}
+
+/** Sum of receipt-display qty (pieces when pack-aware) for Total Qty. */
+export function totalReceiptDisplayQty(items: ReceiptLineQtyPrice[]): number {
+  const sum = items.reduce((s, it) => s + receiptDisplayQty(it), 0);
+  return Math.round(sum * 1000) / 1000;
+}
+
+export function formatTotalReceiptQtyLabel(items: ReceiptLineQtyPrice[]): string {
+  const rounded = totalReceiptDisplayQty(items);
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
 export function stripPriceToTabletPrice(stripPrice: number, pack: number): number {
   if (pack <= 0) return stripPrice;
   return Math.round((stripPrice / pack) * 10000) / 10000;

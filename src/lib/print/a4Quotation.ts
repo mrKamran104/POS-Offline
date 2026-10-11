@@ -6,8 +6,8 @@ import { A4_INVOICE_CSS } from './a4Invoice';
 import { escapeHtml, formatPlainAmount, multilineHtml, openPrintDocument, wrapPrintDocument } from './utils';
 import { saleTaxCaption } from '@/lib/tax';
 import { productLineLabel } from '@/lib/shopType';
-import { formatSaleQtyLabel } from '@/lib/looseStock';
-import { formatPosSaleQtyLabel, isPharmacyPos } from '@/lib/posPharmacy';
+import { formatReceiptQtyLabel, receiptDisplayRate } from '@/lib/looseStock';
+import { lineGrossAmount, lineNetAmount, resolveLineDiscount } from '@/lib/discount';
 import { stripSaleNoteMeta } from '@/lib/paymentSplit';
 import { buildPrintFileTitle, titleFromPrintHtml } from './printFileTitle';
 
@@ -20,7 +20,6 @@ export function renderA4QuotationHtml(
   const a4 = tpl.a4;
   const taxAmt = Number(quote.tax) || 0;
   const taxLabel = tpl.taxLabel || 'VAT';
-  const pharmacyUx = isPharmacyPos(tpl.shopType);
   const lineLabel = productLineLabel(tpl.shopType);
   const notes = stripSaleNoteMeta(quote.notes).trim();
 
@@ -40,17 +39,11 @@ export function renderA4QuotationHtml(
         : lineGross > 0 && lineDisc > 0.001
           ? Math.round((lineDisc / lineGross) * 10000) / 100
           : 0;
-    const qty =
-      item.saleUnit && item.unitsPerPack
-        ? pharmacyUx
-          ? formatPosSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
-          : formatSaleQtyLabel(item.quantity, item.saleUnit, item.unitsPerPack)
-        : String(item.quantity);
     return {
       index: index + 1,
       name: `${item.productName || '—'}`,
-      qty,
-      price: item.sellingPrice,
+      qty: formatReceiptQtyLabel(item),
+      price: receiptDisplayRate(item),
       discPct,
       discAmt: lineDisc,
       amount: lineNetAmount(item),
