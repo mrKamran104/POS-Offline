@@ -138,11 +138,16 @@ export function createSupplier(agent, token, overrides = {}) {
   return agent.post('/api/suppliers').set(authHeaders(token)).send(payload);
 }
 
-/** Fully-paid purchase that receives stock for a product. */
-export function createPurchase(agent, token, { supplier, product, quantity = 5, tradePrice } = {}) {
+/** Purchase that receives stock. Defaults to fully paid; pass paidAmount for credit/partial. */
+export function createPurchase(
+  agent,
+  token,
+  { supplier, product, quantity = 5, tradePrice, paidAmount } = {}
+) {
   const qty = Number(quantity) || 1;
   const tp = tradePrice != null ? Number(tradePrice) : Number(product.costPrice) || 50;
   const lineTotal = Math.round(qty * tp * 100) / 100;
+  const paid = paidAmount != null ? Number(paidAmount) : lineTotal;
   return agent
     .post('/api/purchases')
     .set(authHeaders(token))
@@ -162,7 +167,7 @@ export function createPurchase(agent, token, { supplier, product, quantity = 5, 
         },
       ],
       discount: 0,
-      paidAmount: lineTotal,
+      paidAmount: paid,
       payMethod: 'cash',
     });
 }

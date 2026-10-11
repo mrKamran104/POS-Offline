@@ -797,7 +797,7 @@ export function registerInvoiceRoutes(app, {
     } catch (error) {
       const status =
         error.statusCode ||
-        (/insufficient stock|expired|not found|does not match|cannot exceed|closed business day|credit limit|payment split|cash received|cash payment cannot/i.test(
+        (/insufficient[\s\w-]*stock|expired|not found|does not match|cannot exceed|closed business day|credit limit|payment split|cash received|cash payment cannot/i.test(
           error.message
         )
           ? 400

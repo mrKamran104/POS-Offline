@@ -135,6 +135,8 @@ export interface ElectronAPI {
     print?: import('@/lib/applyBrandPrint').ShopBrandPrint | null;
   }>;
   getDeviceInfo: () => Promise<DeviceInfo>;
+  /** HMAC till identity headers (computed in Electron main — pepper stays out of renderer). */
+  getTillProofHeaders?: () => Promise<Record<string, string> | null>;
   activateLicense: (licenseKey: string, deviceLabel?: string) => Promise<LicenseStatus>;
   validateLicenseOnline: () => Promise<LicenseStatus>;
   /** Validate online; device remove/block → local lock. Does not throw for expected errors. */

@@ -90,6 +90,106 @@ function buildQuotationFilter({
  * batch/loose-stock side-effects).
  */
 export function createCommercialRepository(prisma) {
+  async function listPurchasesSearch({
+    q = '',
+    status = '',
+    startSql = null,
+    endSql = null,
+    limit = 50,
+    offset = 0,
+    paged = false,
+    cap = 5000,
+  } = {}) {
+    const where = [];
+    const params = [];
+    if (startSql) {
+      where.push('p.created_at >= ?');
+      params.push(startSql);
+    }
+    if (endSql) {
+      where.push('p.created_at < ?');
+      params.push(endSql);
+    }
+    const needle = String(q || '').trim().toLowerCase();
+    if (needle) {
+      where.push(`(
+        LOWER(COALESCE(p.purchase_number,'')) LIKE ? OR
+        LOWER(COALESCE(p.supplier_name,'')) LIKE ? OR
+        LOWER(COALESCE(p.items,'')) LIKE ?
+      )`);
+      const like = `%${needle}%`;
+      params.push(like, like, like);
+    }
+
+    // Mirror purchasePayStatus(paid, total, returnCredit):
+    //   netDue = max(0, total - returnCredit)
+    //   paid    if netDue <= 0.001 OR paid + 0.001 >= netDue
+    //   unpaid  if paid <= 0 AND netDue > 0.001
+    //   partial otherwise (paid > 0 AND paid + 0.001 < netDue)
+    const netDueSql = `CASE
+      WHEN (COALESCE(p.total, 0) - COALESCE(rc.credit, 0)) > 0
+      THEN (COALESCE(p.total, 0) - COALESCE(rc.credit, 0))
+      ELSE 0
+    END`;
+    const st = String(status || '').trim().toLowerCase();
+    if (st === 'paid') {
+      where.push(
+        `(${netDueSql} <= 0.001 OR COALESCE(p.paid_amount, 0) + 0.001 >= ${netDueSql})`
+      );
+    } else if (st === 'unpaid') {
+      where.push(`COALESCE(p.paid_amount, 0) <= 0 AND ${netDueSql} > 0.001`);
+    } else if (st === 'partial') {
+      where.push(
+        `COALESCE(p.paid_amount, 0) > 0 AND COALESCE(p.paid_amount, 0) + 0.001 < ${netDueSql}`
+      );
+    }
+
+    const joinSql = `LEFT JOIN (
+      SELECT purchase_id, COALESCE(SUM(total), 0) AS credit
+      FROM purchase_returns
+      GROUP BY purchase_id
+    ) rc ON rc.purchase_id = p.id`;
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const orderSql = 'ORDER BY p.created_at DESC';
+    const selectFrom = `SELECT p.*, COALESCE(rc.credit, 0) AS return_credit
+       FROM purchases p
+       ${joinSql}
+       ${whereSql}`;
+
+    if (!paged) {
+      const pageCap = Math.min(Math.max(1, Number(cap) || 5000), 5000);
+      const skip = Math.max(0, Number(offset) || 0);
+      const rows = await queryRaw(
+        prisma,
+        `${selectFrom} ${orderSql} LIMIT ? OFFSET ?`,
+        ...params,
+        pageCap,
+        skip
+      );
+      return { rows, total: rows.length };
+    }
+
+    const pageLimit = Math.min(500, Math.max(1, Number(limit) || 50));
+    const skip = Math.max(0, Number(offset) || 0);
+    const countRows = await queryRaw(
+      prisma,
+      `SELECT COUNT(*) AS c
+       FROM purchases p
+       ${joinSql}
+       ${whereSql}`,
+      ...params
+    );
+    const total = Number(countRows[0]?.c) || 0;
+    const rows = await queryRaw(
+      prisma,
+      `${selectFrom} ${orderSql} LIMIT ? OFFSET ?`,
+      ...params,
+      pageLimit,
+      skip
+    );
+    return { rows, total };
+  }
+
   return {
     // ---------- Expenses ----------
     async listExpenses({
@@ -270,23 +370,17 @@ export function createCommercialRepository(prisma) {
     },
 
     // ---------- Purchases (read) ----------
+    listPurchasesSearch,
+
+    /** Date-range helper (no q/status). Prefer listPurchasesSearch for list APIs. */
     async listPurchasesInRange({ startSql = null, endSql = null } = {}) {
-      const dateClauses = [];
-      const dateParams = [];
-      if (startSql) {
-        dateClauses.push('created_at >= ?');
-        dateParams.push(startSql);
-      }
-      if (endSql) {
-        dateClauses.push('created_at < ?');
-        dateParams.push(endSql);
-      }
-      const dateWhereSql = dateClauses.length ? `WHERE ${dateClauses.join(' AND ')}` : '';
-      return queryRaw(
-        prisma,
-        `SELECT * FROM purchases ${dateWhereSql} ORDER BY created_at DESC`,
-        ...dateParams
-      );
+      const { rows } = await listPurchasesSearch({
+        startSql,
+        endSql,
+        paged: false,
+        cap: 5000,
+      });
+      return rows;
     },
 
     getPurchase(id) {

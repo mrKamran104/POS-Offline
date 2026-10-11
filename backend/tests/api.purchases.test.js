@@ -210,4 +210,95 @@ describe('API purchases & suppliers', () => {
     expect(Number(res.body.tax)).toBe(22);
     expect(Number(res.body.total)).toBe(522);
   });
+
+  it('lists purchases with SQL paging, q, and pay-status filters', async () => {
+    const unpaid = await t
+      .request()
+      .post('/api/purchases')
+      .set(authHeaders(token))
+      .send({
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        items: [
+          {
+            productId: product.id,
+            productName: product.name,
+            quantity: 3,
+            receivedQty: 3,
+            tradePrice: 40,
+            total: 120,
+            batchNo: 'UNP1',
+            expiryDate: '2031-06-30',
+          },
+        ],
+        discount: 0,
+        paidAmount: 0,
+        payMethod: 'cash',
+      });
+    expect(unpaid.status).toBe(201);
+    expect(unpaid.body.status).toBe('unpaid');
+
+    const partial = await t
+      .request()
+      .post('/api/purchases')
+      .set(authHeaders(token))
+      .send({
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        items: [
+          {
+            productId: product.id,
+            productName: product.name,
+            quantity: 4,
+            receivedQty: 4,
+            tradePrice: 40,
+            total: 160,
+            batchNo: 'PAR1',
+            expiryDate: '2031-06-30',
+          },
+        ],
+        discount: 0,
+        paidAmount: 50,
+        payMethod: 'cash',
+      });
+    expect(partial.status).toBe(201);
+    expect(partial.body.status).toBe('partial');
+
+    const byStatus = await t
+      .request()
+      .get('/api/purchases?status=unpaid&paged=1&limit=50')
+      .set(authHeaders(token));
+    expect(byStatus.status).toBe(200);
+    expect(Array.isArray(byStatus.body.items)).toBe(true);
+    expect(byStatus.body.total).toBeGreaterThanOrEqual(1);
+    expect(byStatus.body.items.every((p) => p.status === 'unpaid')).toBe(true);
+    expect(byStatus.body.items.some((p) => p.id === unpaid.body.id)).toBe(true);
+
+    const byPartial = await t
+      .request()
+      .get('/api/purchases?status=partial&paged=1&limit=50')
+      .set(authHeaders(token));
+    expect(byPartial.status).toBe(200);
+    expect(byPartial.body.items.every((p) => p.status === 'partial')).toBe(true);
+    expect(byPartial.body.items.some((p) => p.id === partial.body.id)).toBe(true);
+
+    const byQ = await t
+      .request()
+      .get(`/api/purchases?q=${encodeURIComponent(supplier.name)}&paged=1&limit=20`)
+      .set(authHeaders(token));
+    expect(byQ.status).toBe(200);
+    expect(byQ.body.items.length).toBeGreaterThanOrEqual(1);
+    expect(byQ.body.items.every((p) => String(p.supplierName || '').includes(supplier.name))).toBe(
+      true
+    );
+
+    const page = await t
+      .request()
+      .get('/api/purchases?paged=1&limit=1&offset=0')
+      .set(authHeaders(token));
+    expect(page.status).toBe(200);
+    expect(page.body.items).toHaveLength(1);
+    expect(page.body.total).toBeGreaterThanOrEqual(2);
+    expect(page.body.limit).toBe(1);
+  });
 });

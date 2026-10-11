@@ -1,10 +1,12 @@
 /**
  * Shop till seats vs license maxDevices (PCs allowed on this shop).
- * Extra LAN tills send X-Pos-Device-Id; the main PC is seeded via POS_DEVICE_ID.
+ * Extra LAN tills send X-Pos-Device-Id (+ HMAC proof when packaged);
+ * the main PC is seeded via POS_DEVICE_ID.
  */
 import fs from 'fs';
 import path from 'path';
 import { isLanListenEnabled, isLoopbackRequest } from './lanAccess.js';
+import { tillProofRequired, verifyTillProofHeaders } from './tillProof.js';
 
 const FILE = 'lan-tills.json';
 const HEADER = 'x-pos-device-id';
@@ -79,7 +81,16 @@ export function maxTillsFromGate(gate) {
 export function seedMainTill(dataDir, deviceId, meta = {}) {
   const id = normalizeDeviceId(deviceId);
   if (!id) return;
-  touchTill(dataDir, id, { hostname: meta.hostname || 'main-pc', role: 'server' }, 50);
+  touchTill(
+    dataDir,
+    id,
+    {
+      hostname: meta.hostname || 'main-pc',
+      role: 'server',
+      fingerprintHash: meta.fingerprintHash || '',
+    },
+    50
+  );
 }
 
 function touchTill(dataDir, deviceId, meta, maxTills) {
@@ -87,11 +98,26 @@ function touchTill(dataDir, deviceId, meta, maxTills) {
     const now = new Date().toISOString();
     const fresh = readTills(dataDir).tills;
     const idx = fresh.findIndex((t) => t.deviceId === deviceId);
+    const incomingFp = String(meta.fingerprintHash || '')
+      .trim()
+      .toLowerCase();
     if (idx >= 0) {
+      const bound = String(fresh[idx].fingerprintHash || '')
+        .trim()
+        .toLowerCase();
+      // Same deviceId with a different machine fingerprint = spoof / cloned id file.
+      if (bound && incomingFp && bound !== incomingFp) {
+        return {
+          ok: false,
+          error: 'This till identity does not match the registered PC. Reinstall or contact support.',
+          code: 'TILL_IDENTITY',
+        };
+      }
       fresh[idx] = {
         ...fresh[idx],
         lastSeenAt: now,
         hostname: meta.hostname || fresh[idx].hostname,
+        ...(bound ? {} : incomingFp ? { fingerprintHash: incomingFp } : {}),
       };
       writeTills(dataDir, fresh);
       return { ok: true, tills: fresh };
@@ -109,6 +135,7 @@ function touchTill(dataDir, deviceId, meta, maxTills) {
       deviceId,
       hostname: meta.hostname || '',
       role: meta.role || 'till',
+      fingerprintHash: incomingFp || undefined,
       firstSeenAt: now,
       lastSeenAt: now,
     });
@@ -149,13 +176,43 @@ export function createTillLimitMiddleware(dataDir, getMaxTills) {
         code: 'TILL_REQUIRED',
       });
     }
+
+    let fingerprintHash = '';
+    if (tillProofRequired()) {
+      const proof = verifyTillProofHeaders(req.headers, deviceId);
+      if (!proof.ok) {
+        return res.status(403).json({
+          error: 'This till failed identity check. Restart the app on this PC.',
+          code: 'TILL_PROOF',
+          reason: proof.reason,
+        });
+      }
+      fingerprintHash = proof.fingerprintHash;
+    } else {
+      // Dev / unpackaged: accept optional proof when present; still bind fp if sent.
+      const optional = verifyTillProofHeaders(req.headers, deviceId);
+      if (optional.ok) {
+        fingerprintHash = optional.fingerprintHash;
+      } else {
+        fingerprintHash = String(req.headers['x-pos-device-fp'] || '')
+          .trim()
+          .toLowerCase();
+      }
+    }
+
     const maxTills = getMaxTills();
     let result;
     try {
-      result = touchTill(dataDir, deviceId, {
-        hostname: String(req.headers['x-pos-device-label'] || '').slice(0, 80),
-        role: 'till',
-      }, maxTills);
+      result = touchTill(
+        dataDir,
+        deviceId,
+        {
+          hostname: String(req.headers['x-pos-device-label'] || '').slice(0, 80),
+          role: 'till',
+          fingerprintHash,
+        },
+        maxTills
+      );
     } catch {
       return res.status(503).json({
         error: 'Till registry is busy — try again',
@@ -173,4 +230,3 @@ export function createTillLimitMiddleware(dataDir, getMaxTills) {
     return next();
   };
 }
-

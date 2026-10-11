@@ -6,10 +6,46 @@ const AUTH_STORAGE_KEY = 'pos_auth_user';
 
 let tillDeviceId = '';
 let tillDeviceLabel = '';
+/** Cached Electron-signed till proof headers (pepper never enters the renderer). */
+let tillProofHeaders: Record<string, string> = {};
+let tillProofFetchedAt = 0;
+let tillProofInflight: Promise<void> | null = null;
+const TILL_PROOF_TTL_MS = 60_000;
 
 export function setTillIdentity(deviceId?: string | null, label?: string | null) {
   tillDeviceId = String(deviceId || '').trim();
   tillDeviceLabel = String(label || '').trim().slice(0, 80);
+}
+
+export async function refreshTillProofHeaders(force = false): Promise<void> {
+  const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+  if (!api?.getTillProofHeaders) return;
+  const age = Date.now() - tillProofFetchedAt;
+  if (!force && tillProofFetchedAt && age < TILL_PROOF_TTL_MS) return;
+  if (tillProofInflight) {
+    await tillProofInflight;
+    return;
+  }
+  tillProofInflight = (async () => {
+    try {
+      const headers = await api.getTillProofHeaders();
+      if (headers && typeof headers === 'object') {
+        tillProofHeaders = headers as Record<string, string>;
+        tillProofFetchedAt = Date.now();
+        if (headers['X-Pos-Device-Id']) {
+          tillDeviceId = String(headers['X-Pos-Device-Id']);
+        }
+        if (headers['X-Pos-Device-Label']) {
+          tillDeviceLabel = String(headers['X-Pos-Device-Label']).slice(0, 80);
+        }
+      }
+    } catch {
+      // Keep last good proof; bare device id still sent as fallback.
+    } finally {
+      tillProofInflight = null;
+    }
+  })();
+  await tillProofInflight;
 }
 
 export function getApiBaseUrl(): string {
@@ -32,8 +68,12 @@ export function getAuthHeaders(): HeadersInit {
   const headers: Record<string, string> = {};
   const token = getSessionToken();
   if (token) headers['X-Session-Token'] = token;
-  if (tillDeviceId) headers['X-Pos-Device-Id'] = tillDeviceId;
-  if (tillDeviceLabel) headers['X-Pos-Device-Label'] = tillDeviceLabel;
+  if (Object.keys(tillProofHeaders).length) {
+    Object.assign(headers, tillProofHeaders);
+  } else {
+    if (tillDeviceId) headers['X-Pos-Device-Id'] = tillDeviceId;
+    if (tillDeviceLabel) headers['X-Pos-Device-Label'] = tillDeviceLabel;
+  }
   return headers;
 }
 
@@ -72,6 +112,7 @@ export function handleAuthLicenseStatus(response: Response, endpoint: string) {
 
 export async function fetchAPI(endpoint: string, options: RequestInit = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
+  await refreshTillProofHeaders();
 
   let response: Response;
   try {

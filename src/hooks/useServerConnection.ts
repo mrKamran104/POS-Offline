@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getApiBaseUrl, getAuthHeaders } from '@/lib/api/client';
+import { getApiBaseUrl, getAuthHeaders, refreshTillProofHeaders } from '@/lib/api/client';
 
 export type ServerConnectionState = {
   /** false after a failed health check; true when last check succeeded. */
@@ -30,6 +30,7 @@ export function useServerConnection(enabled = true): ServerConnectionState {
     try {
       const ctrl = new AbortController();
       const kill = window.setTimeout(() => ctrl.abort(), 4000);
+      await refreshTillProofHeaders();
       const res = await fetch(`${getApiBaseUrl()}/health`, {
         method: 'GET',
         headers: { ...getAuthHeaders() },

@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getLicenseStatus: () => ipcRenderer.invoke('get-license-status'),
   getShopBrand: () => ipcRenderer.invoke('get-shop-brand'),
   getDeviceInfo: () => ipcRenderer.invoke('get-device-info'),
+  getTillProofHeaders: () => ipcRenderer.invoke('get-till-proof-headers'),
   activateLicense: (licenseKey, deviceLabel) =>
     ipcRenderer.invoke('activate-license', licenseKey, deviceLabel),
   validateLicenseOnline: () => ipcRenderer.invoke('validate-license-online'),

@@ -58,8 +58,8 @@ import { Badge } from '@/components/ui/badge';
 import { ListEmptyRow, ListLoadingOverlay } from '@/components/list';
 import {
   PurchaseDetailLines,
-  purchaseLineQtyLabel,
 } from '@/components/purchases/PurchaseDetailLines';
+import { purchaseLineQtyLabel } from '@/components/purchases/purchaseLineLabels';
 
 const PAGE_SIZE = 50;
 

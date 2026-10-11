@@ -11,7 +11,7 @@ import type { DeviceInfo, LicenseStatus } from '@/types/electron';
 import { isDesktopApp } from '@/lib/isDesktop';
 import { LICENSE_REQUIRED_EVENT, notifyLicenseUnlocked } from '@/lib/licenseEvents';
 import { maskLicenseKey } from '@/lib/licenseDisplay';
-import { setTillIdentity } from '@/lib/api/client';
+import { refreshTillProofHeaders, setTillIdentity } from '@/lib/api/client';
 
 export interface LicenseContextValue {
   status: LicenseStatus | null;
@@ -91,6 +91,7 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
             ? deviceInfo.fingerprintMeta.hostname
             : undefined
         );
+        await refreshTillProofHeaders(true);
       } catch {
         // Fail closed — never treat a broken IPC read as unlocked.
         applyStatus(LOCKED_ERROR_STATUS);

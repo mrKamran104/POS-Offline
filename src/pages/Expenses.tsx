@@ -170,14 +170,14 @@ export default function Expenses() {
     fillForm(null);
   }, [fillForm]);
 
-  const closeFormDialog = () => {
+  const closeFormDialog = useCallback(() => {
     // Close first; clear fields after dialog exit animation so values don't flash empty.
     formOpenRef.current = false;
     setFormOpen(false);
     window.setTimeout(() => {
       if (!formOpenRef.current) resetForm();
     }, 220);
-  };
+  }, [resetForm]);
 
   const openNewExpense = () => {
     resetForm();
@@ -321,11 +321,9 @@ export default function Expenses() {
     from,
     to,
     page,
-    period.setCustomStart,
-    period.setCustomEnd,
-    period.setPreset,
+    period,
+    closeFormDialog,
     toast,
-    resetForm,
     load,
   ]);
 

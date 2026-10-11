@@ -32,10 +32,15 @@ export function registerPurchaseRoutes(app, {
 }) {
   // ===================== PURCHASE ROUTES =====================
 
-  async function mapPurchaseAsync(row, perms) {
+  async function mapPurchaseAsync(row, perms, returnCreditOverride) {
     const paidAmount = row.paid_amount ?? 0;
     const total = row.total || 0;
-    const returnCredit = Number(await commercialRepository.purchaseReturnCredit(row.id)) || 0;
+    const returnCredit =
+      returnCreditOverride != null
+        ? Number(returnCreditOverride) || 0
+        : row.return_credit != null
+          ? Number(row.return_credit) || 0
+          : Number(await commercialRepository.purchaseReturnCredit(row.id)) || 0;
     const status = purchasePayStatus(paidAmount, total, returnCredit);
     const netDue = Math.max(0, Math.round((total - paidAmount - returnCredit) * 100) / 100);
     let items = JSON.parse(row.items || '[]');
@@ -86,40 +91,33 @@ export function registerPurchaseRoutes(app, {
 
       const shopTz = resolveReportTz(req.query.timeZone || req.query.tz, getShopTimezone());
       const { startSql, endSql } = shopRangeUtcSql(from || null, to || null, shopTz);
-      let rows = await commercialRepository.listPurchasesInRange({ startSql, endSql });
-      if (status === 'paid' || status === 'partial' || status === 'unpaid') {
-        const creditMap = await commercialRepository.purchaseReturnCreditsByPurchaseIds(
-          rows.map((r) => r.id)
-        );
-        rows = rows.filter((r) => {
-          const ret = creditMap.get(r.id) || 0;
-          const st = purchasePayStatus(r.paid_amount, r.total, ret);
-          return st === status;
-        });
-      }
-      if (q) {
-        rows = rows.filter((r) => {
-          const items = r.items || '';
-          const hay = `${r.purchase_number || ''} ${r.supplier_name || ''} ${items}`.toLowerCase();
-          return hay.includes(q);
-        });
-      }
+      const statusFilter =
+        status === 'paid' || status === 'partial' || status === 'unpaid' ? status : '';
 
       if (!paged) {
-        // Same defensive cap as /api/invoices — filters above run in JS on the full
-        // table, so this bounds only the final response payload, not the DB scan.
-        const UNPAGED_CAP = 5000;
-        return res.json(
-          await Promise.all(
-            rows.slice(0, UNPAGED_CAP).map((r) => mapPurchaseAsync(r, req.perms))
-          )
-        );
+        const { rows } = await commercialRepository.listPurchasesSearch({
+          q,
+          status: statusFilter,
+          startSql,
+          endSql,
+          paged: false,
+          cap: 5000,
+        });
+        return res.json(await Promise.all(rows.map((r) => mapPurchaseAsync(r, req.perms))));
       }
-      const total = rows.length;
+
       const pageLimit = limit || 50;
-      const slice = rows.slice(offset, offset + pageLimit);
+      const { rows, total } = await commercialRepository.listPurchasesSearch({
+        q,
+        status: statusFilter,
+        startSql,
+        endSql,
+        limit: pageLimit,
+        offset,
+        paged: true,
+      });
       res.json({
-        items: await Promise.all(slice.map((r) => mapPurchaseAsync(r, req.perms))),
+        items: await Promise.all(rows.map((r) => mapPurchaseAsync(r, req.perms))),
         total,
         limit: pageLimit,
         offset,

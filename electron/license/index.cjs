@@ -6,6 +6,7 @@ const { getOrCreateDeviceId } = require('./fingerprint.cjs');
 const { loadLicense, saveLicense } = require('./storage.cjs');
 const { verifyToken, evaluateLicense, tokenEpochOf } = require('./validator.cjs');
 const { writeGateStatus } = require('./gateStatus.cjs');
+const { buildTillProofHeaders } = require('./tillProof.cjs');
 
 /** While online, re-check the license server so admin block/deactivate locks soon. */
 const OPPORTUNISTIC_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes
@@ -157,9 +158,13 @@ function apiUrl(path) {
   return `${config.licenseServerUrl.replace(/\/$/, '')}/api/v1${path}`;
 }
 
-function publishGate(userDataDir, status) {
+function publishGate(userDataDir, status, deviceInfo = null) {
   try {
-    writeGateStatus(userDataDir, status);
+    const deviceId =
+      String(deviceInfo?.deviceId || status?.deviceId || '').trim() ||
+      getOrCreateDeviceId(userDataDir)?.deviceId ||
+      '';
+    writeGateStatus(userDataDir, status, deviceId);
   } catch (err) {
     console.error('[license] failed to write gate status:', err.message || err);
   }
@@ -455,6 +460,12 @@ function getDeviceInfo(userDataDir) {
   return getOrCreateDeviceId(userDataDir);
 }
 
+/** LAN request headers proving this till owns its deviceId + fingerprint. */
+function getTillProofHeaders(userDataDir) {
+  const deviceInfo = getOrCreateDeviceId(userDataDir);
+  return buildTillProofHeaders(deviceInfo);
+}
+
 /** True when POS data APIs / privileged IPC should be allowed. */
 function isLicenseUnlocked(status) {
   return Boolean(status?.valid) && !status?.locked;
@@ -470,6 +481,7 @@ module.exports = {
   stopOpportunisticValidation,
   revokeLocalLicense,
   getDeviceInfo,
+  getTillProofHeaders,
   isLicenseUnlocked,
   config,
 };

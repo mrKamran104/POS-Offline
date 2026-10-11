@@ -13,7 +13,7 @@ import { LicenseGate } from "./components/LicenseGate";
 import { Layout } from "./components/Layout";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { isDesktopApp } from "./lib/isDesktop";
-import { setTillIdentity } from "@/lib/api/client";
+import { refreshTillProofHeaders, setTillIdentity } from "@/lib/api/client";
 import { getDefaultRoute } from "./lib/permissions";
 import { useShopLocale } from "@/hooks/useShopLocale";
 import { BRAND } from "@/lib/branding";
@@ -52,12 +52,13 @@ const isDesktop = isDesktopApp();
 function TillIdentityPrime() {
   useEffect(() => {
     if (!isDesktop || !window.electronAPI?.getDeviceInfo) return;
-    void window.electronAPI.getDeviceInfo().then((info) => {
+    void window.electronAPI.getDeviceInfo().then(async (info) => {
       const host =
         typeof info?.fingerprintMeta?.hostname === 'string'
           ? info.fingerprintMeta.hostname
           : undefined;
       setTillIdentity(info?.deviceId, host);
+      await refreshTillProofHeaders(true);
     });
   }, []);
   return null;

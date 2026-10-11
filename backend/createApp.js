@@ -76,6 +76,7 @@ export async function createApp(opts = {}) {
   );
   seedMainTill(dataDir, process.env.POS_DEVICE_ID, {
     hostname: process.env.POS_DEVICE_LABEL || os.hostname(),
+    fingerprintHash: process.env.POS_DEVICE_FP || '',
   });
 
   const dbProvider = resolveRuntimeDbProvider();

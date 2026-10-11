@@ -23,7 +23,7 @@ export function ReportItemProductFilter({ value, onChange, periodOptions = [] }:
 
   useEffect(() => {
     if (value) setQuery(value.name);
-  }, [value?.id, value?.name]);
+  }, [value]);
 
   useEffect(() => {
     if (value) {

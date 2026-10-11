@@ -71,9 +71,11 @@ import {
 import { PurchaseOrdersPanel } from '@/components/purchases/PurchaseOrdersPanel';
 import {
   PurchaseDetailLines,
+} from '@/components/purchases/PurchaseDetailLines';
+import {
   purchaseLineQtyLabel,
   purchaseLineTaxLabel,
-} from '@/components/purchases/PurchaseDetailLines';
+} from '@/components/purchases/purchaseLineLabels';
 import { paymentMethodLabel } from '@/lib/paymentSplit';
 import { SectionPanel } from '@/components/SectionPanel';
 import { useShopLocale } from '@/hooks/useShopLocale';

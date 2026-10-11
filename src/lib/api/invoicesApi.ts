@@ -1,6 +1,12 @@
 import { ApiError, messageForHttpStatus } from '@/lib/errors';
 import type { InvoiceItem } from '@/types/pos';
-import { fetchAPI, getApiBaseUrl, getAuthHeaders, handleAuthLicenseStatus } from './client';
+import {
+  fetchAPI,
+  getApiBaseUrl,
+  getAuthHeaders,
+  handleAuthLicenseStatus,
+  refreshTillProofHeaders,
+} from './client';
 
 export const invoicesApi = {
   async getInvoices(params?: {
@@ -86,6 +92,7 @@ export const invoicesApi = {
     if (params?.tz) qs.set('tz', params.tz);
     if (params?.pay) qs.set('pay', params.pay);
     const q = qs.toString();
+    await refreshTillProofHeaders();
     const response = await fetch(`${getApiBaseUrl()}/invoices/export${q ? `?${q}` : ''}`, {
       headers: {
         ...getAuthHeaders(),

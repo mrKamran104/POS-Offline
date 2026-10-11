@@ -369,7 +369,6 @@ export default function POS() {
     open: batchPickOpen,
     ask: askBatchPick,
     close: closeBatchPick,
-    onOpenChange: onBatchPickOpenChange,
   } = useConfirmTarget<{ product: Product; qty: number; batches: ProductBatch[] }>();
   const {
     target: addOverride,
@@ -648,7 +647,7 @@ export default function POS() {
     closeCustomerDialog();
     setCustomerQuery('');
     setPaymentMethod((m) => (m === 'credit' ? 'cash' : m));
-  }, [enableCustomers]);
+  }, [enableCustomers, closeCustomerDialog]);
 
   const filteredCustomers = useMemo(() => {
     const q = customerQuery.trim().toLowerCase();
@@ -970,6 +969,8 @@ export default function POS() {
       managerPinConfigured,
       commitAddToCart,
       rememberBatches,
+      askAddOverride,
+      askBatchPick,
     ]
   );
 

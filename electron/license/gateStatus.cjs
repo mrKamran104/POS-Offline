@@ -16,23 +16,29 @@ function signingSecret() {
   return `${config.appPepper}${licenseGateSecretSuffix()}`;
 }
 
-function signPayload(payload) {
+function signPayload(payload, { legacy = false } = {}) {
   const maxTills = Number(payload.maxTills ?? payload.maxDevices) || 0;
-  const body = [
+  const parts = [
     payload.valid ? '1' : '0',
     payload.locked ? '1' : '0',
     payload.status || '',
     payload.nextValidationAt || '',
     payload.checkedAt || '',
     String(maxTills),
-  ].join('|');
-  return crypto.createHmac('sha256', signingSecret()).update(body).digest('hex');
+  ];
+  if (!legacy) {
+    parts.push(String(payload.deviceId || '').trim());
+  }
+  return crypto.createHmac('sha256', signingSecret()).update(parts.join('|')).digest('hex');
 }
 
 /**
  * Publish license gate status for the local Express backend to enforce.
+ * @param {string} userDataDir
+ * @param {object} status
+ * @param {string} [deviceId] bound into HMAC so gate files cannot be copied across PCs
  */
-function writeGateStatus(userDataDir, status) {
+function writeGateStatus(userDataDir, status, deviceId) {
   const checkedAt = new Date().toISOString();
   const payload = {
     valid: Boolean(status?.valid) && !status?.locked,
@@ -44,6 +50,7 @@ function writeGateStatus(userDataDir, status) {
     maxTills: Number(status?.maxTills || status?.maxDevices) > 0
       ? Math.floor(Number(status.maxTills || status.maxDevices))
       : 1,
+    deviceId: String(deviceId || status?.deviceId || '').trim(),
   };
   payload.sig = signPayload(payload);
 

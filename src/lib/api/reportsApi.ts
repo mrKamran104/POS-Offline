@@ -1,5 +1,11 @@
 import { ApiError, messageForHttpStatus } from '@/lib/errors';
-import { fetchAPI, getApiBaseUrl, getAuthHeaders, handleAuthLicenseStatus } from './client';
+import {
+  fetchAPI,
+  getApiBaseUrl,
+  getAuthHeaders,
+  handleAuthLicenseStatus,
+  refreshTillProofHeaders,
+} from './client';
 
 export const reportsApi = {
   async getStockReport(filter: string = 'all', deadDays?: number, expiryDays?: number) {
@@ -117,6 +123,7 @@ export const reportsApi = {
     if (params?.to) qs.set('to', params.to);
     if (params?.tz) qs.set('tz', params.tz);
     const q = qs.toString();
+    await refreshTillProofHeaders();
     const response = await fetch(
       `${getApiBaseUrl()}/reports/fbr-summary/export${q ? `?${q}` : ''}`,
       {

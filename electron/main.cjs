@@ -276,6 +276,7 @@ function startBackend() {
       POS_LAN_LISTEN: lan.lanShare ? '1' : '0',
       HOST: lan.lanShare ? '0.0.0.0' : '127.0.0.1',
       POS_DEVICE_ID: deviceInfo?.deviceId || '',
+      POS_DEVICE_FP: deviceInfo?.fingerprintHash || '',
       POS_DEVICE_LABEL: os.hostname(),
       POS_BACKUP_KEY: backupKey,
       APP_VERSION,
@@ -817,6 +818,10 @@ ipcMain.handle('get-shop-brand', async () => {
 
 ipcMain.handle('get-device-info', async () => {
   return license.getDeviceInfo(getUserDataDir());
+});
+
+ipcMain.handle('get-till-proof-headers', async () => {
+  return license.getTillProofHeaders(getUserDataDir());
 });
 
 ipcMain.handle('activate-license', async (_event, licenseKey, deviceLabel) => {

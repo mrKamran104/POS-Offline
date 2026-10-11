@@ -1,5 +1,11 @@
 import { ApiError, messageForHttpStatus } from '@/lib/errors';
-import { fetchAPI, getApiBaseUrl, getAuthHeaders, handleAuthLicenseStatus } from './client';
+import {
+  fetchAPI,
+  getApiBaseUrl,
+  getAuthHeaders,
+  handleAuthLicenseStatus,
+  refreshTillProofHeaders,
+} from './client';
 
 export const settingsApi = {
   async getAppInfo() {
@@ -69,6 +75,7 @@ export const settingsApi = {
 
   async fetchShopLogoBlob(): Promise<Blob> {
     const url = `${getApiBaseUrl()}/settings/about/logo`;
+    await refreshTillProofHeaders();
     const response = await fetch(url, { headers: getAuthHeaders() });
     handleAuthLicenseStatus(response, '/settings/about/logo');
     if (!response.ok) {

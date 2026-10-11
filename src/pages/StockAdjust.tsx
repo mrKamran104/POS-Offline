@@ -160,8 +160,6 @@ export default function StockAdjust() {
   const requestIdRef = useRef(0);
 
   const packQty = selectedProduct ? resolvePackQty(selectedProduct) : null;
-  // Model B: count / adjust in base units only (no Pack+Loose split UI).
-  const stripMode = false;
   const canCreate = can('stockAdjust.create');
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE) || 1);
 
@@ -414,9 +412,9 @@ export default function StockAdjust() {
     canCreate,
     selectedProduct,
     hasAnyDelta,
-    stripMode,
     stripDeltaVal,
     looseDeltaVal,
+    packQty,
     needsBatchPick,
     batchId,
     showBatchPicker,
