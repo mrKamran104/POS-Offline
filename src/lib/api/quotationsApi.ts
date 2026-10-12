@@ -38,7 +38,7 @@ export const quotationsApi = {
     if (params?.tz) qs.set('tz', params.tz);
     if (params?.status && params.status !== 'all') qs.set('status', params.status);
     qs.set('paged', '1');
-    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('limit', String(params?.limit ?? 100));
     qs.set('offset', String(params?.offset ?? 0));
     const data = await fetchAPI(`/quotations?${qs.toString()}`);
     if (Array.isArray(data)) {

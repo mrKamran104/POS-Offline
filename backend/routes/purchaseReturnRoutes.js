@@ -74,14 +74,12 @@ export function registerPurchaseReturnRoutes(app, {
       const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
       const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
       const paged = limit > 0 || String(req.query.paged || '') === '1';
-      const cap = Math.min(5000, Math.max(1, Number(req.query.limit) || 2000));
       const { rows, total } = await commercialRepository.listPurchaseReturnsSearch({
         q: purchaseId ? '' : q,
         purchaseId,
-        limit: paged ? limit || 50 : cap,
+        limit: paged ? limit || 100 : undefined,
         offset,
         paged,
-        cap,
       });
       if (!paged) {
         return res.json(rows.map((r) => mapPurchaseReturn(r, req.perms)));
@@ -89,7 +87,7 @@ export function registerPurchaseReturnRoutes(app, {
       res.json({
         items: rows.map((r) => mapPurchaseReturn(r, req.perms)),
         total,
-        limit: limit || 50,
+        limit: limit || 100,
         offset,
       });
     } catch (error) {

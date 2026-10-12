@@ -89,16 +89,24 @@ export function createSalesRepository(prisma) {
       endSql = null,
       pay = '',
       fbr = '',
-      limit = 5000,
+      limit = null,
       offset = 0,
     } = {}) {
       const { whereSql, params } = buildInvoiceFilter({ q, startSql, endSql, pay, fbr });
+      const orderSql = 'ORDER BY created_at DESC';
+      if (limit == null) {
+        return queryRaw(
+          prisma,
+          `SELECT * FROM invoices ${whereSql} ${orderSql}`,
+          ...params
+        );
+      }
       return queryRaw(
         prisma,
-        `SELECT * FROM invoices ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        `SELECT * FROM invoices ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
         ...params,
-        limit,
-        offset
+        Math.max(1, Number(limit) || 100),
+        Math.max(0, Number(offset) || 0)
       );
     },
 
@@ -187,16 +195,20 @@ export function createSalesRepository(prisma) {
       invoiceId = '',
       startSql = null,
       endSql = null,
-      limit = 2000,
+      limit = null,
       offset = 0,
     } = {}) {
       const { whereSql, params } = buildReturnFilter({ q, invoiceId, startSql, endSql });
+      const orderSql = 'ORDER BY created_at DESC';
+      if (limit == null) {
+        return queryRaw(prisma, `SELECT * FROM returns ${whereSql} ${orderSql}`, ...params);
+      }
       return queryRaw(
         prisma,
-        `SELECT * FROM returns ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        `SELECT * FROM returns ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
         ...params,
-        limit,
-        offset
+        Math.max(1, Number(limit) || 100),
+        Math.max(0, Number(offset) || 0)
       );
     },
 

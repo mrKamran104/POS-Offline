@@ -18,7 +18,7 @@ export const dayCloseApi = {
     total: number;
   }> {
     const qs = new URLSearchParams();
-    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('limit', String(params?.limit ?? 100));
     qs.set('offset', String(params?.offset ?? 0));
     const data = await fetchAPI(`/day-closes?${qs.toString()}`);
     if (Array.isArray(data)) {

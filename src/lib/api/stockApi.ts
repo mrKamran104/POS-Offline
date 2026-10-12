@@ -38,7 +38,7 @@ export const stockApi = {
     if (params?.from) qs.set('from', params.from);
     if (params?.to) qs.set('to', params.to);
     qs.set('paged', '1');
-    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('limit', String(params?.limit ?? 100));
     qs.set('offset', String(params?.offset ?? 0));
     const data = await fetchAPI(`/stock-adjustments?${qs.toString()}`);
     if (Array.isArray(data)) {

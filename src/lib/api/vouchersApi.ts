@@ -10,7 +10,7 @@ export const vouchersApi = {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.type) qs.set('type', params.type);
-    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('limit', String(params?.limit ?? 100));
     qs.set('offset', String(params?.offset ?? 0));
     return fetchAPI(`/vouchers?${qs.toString()}`);
   },

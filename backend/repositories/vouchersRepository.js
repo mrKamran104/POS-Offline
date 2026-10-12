@@ -20,8 +20,8 @@ export function createVouchersRepository(prisma) {
      *   offset?: number,
      * }} opts
      */
-    async listPage({ q = '', type = '', limit = 50, offset = 0 } = {}) {
-      const pageLimit = Math.min(500, Math.max(1, Number(limit) || 50));
+    async listPage({ q = '', type = '', limit = 100, offset = 0 } = {}) {
+      const pageLimit = Math.min(500, Math.max(1, Number(limit) || 100));
       const skip = Math.max(0, Number(offset) || 0);
       const needle = String(q || '').trim().toLowerCase();
       const typeNorm = String(type || '').trim().toLowerCase();

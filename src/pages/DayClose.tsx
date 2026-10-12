@@ -157,7 +157,7 @@ function formatDayKey(key: string | undefined) {
   return month ? `${m[3]}-${month}-${m[1]}` : key || '—';
 }
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 
 export default function DayClosePage() {
   const { can, canViewProfit } = usePermissions();

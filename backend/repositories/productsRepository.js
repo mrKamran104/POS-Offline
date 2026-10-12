@@ -89,11 +89,7 @@ export function createProductsRepository(prisma) {
       const { whereSql, params } = buildProductSearch({ q, category });
       const orderSql = 'ORDER BY created_at DESC';
       if (limit == null) {
-        return queryRaw(
-          prisma,
-          `SELECT * FROM products ${whereSql} ${orderSql} LIMIT 5000`,
-          ...params
-        );
+        return queryRaw(prisma, `SELECT * FROM products ${whereSql} ${orderSql}`, ...params);
       }
       return queryRaw(
         prisma,

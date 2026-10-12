@@ -224,12 +224,11 @@ export function registerDayCloseRoutes(app, {
       const paged = limit > 0 || String(req.query.paged || '') === '1';
 
       if (!paged) {
-        const UNPAGED_CAP = 500;
-        const rows = await salesRepository.listDayCloses({ limit: UNPAGED_CAP, offset: 0 });
+        const rows = await salesRepository.listDayCloses({ limit: null, offset: 0 });
         return res.json(rows.map(mapDayClose));
       }
 
-      const pageLimit = limit || 50;
+      const pageLimit = limit || 100;
       const [rows, total] = await Promise.all([
         salesRepository.listDayCloses({ limit: pageLimit, offset }),
         salesRepository.countDayCloses(),

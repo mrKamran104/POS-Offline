@@ -61,7 +61,7 @@ import {
 } from '@/components/purchases/PurchaseDetailLines';
 import { purchaseLineQtyLabel } from '@/components/purchases/purchaseLineLabels';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 
 type Line = PurchaseItem & {
   key: string;

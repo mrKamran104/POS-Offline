@@ -79,14 +79,14 @@ export function registerExpenseRoutes(app, {
       const q = String(req.query.q || '').trim();
       const limitRaw = parseInt(String(req.query.limit || ''), 10);
       const offsetRaw = parseInt(String(req.query.offset || ''), 10);
-      const EXPENSE_MAX_LIMIT = 1000;
+      const EXPENSE_MAX_LIMIT = 500;
       const limit = Number.isFinite(limitRaw)
         ? Math.min(EXPENSE_MAX_LIMIT, Math.max(1, limitRaw))
         : 0;
       const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
       const paged = limit > 0 || String(req.query.paged || '') === '1';
       const filter = { from, to, category, method, q };
-      const pageLimit = paged ? limit || 50 : EXPENSE_MAX_LIMIT;
+      const pageLimit = paged ? limit || 100 : EXPENSE_MAX_LIMIT;
 
       const [pageRows, totals] = await Promise.all([
         commercialRepository.listExpenses({

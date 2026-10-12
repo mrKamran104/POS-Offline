@@ -61,7 +61,7 @@ export const purchasesApi = {
   }): Promise<{ items: unknown[]; total: number; limit: number; offset: number }> {
     const data = await getPurchases({
       ...params,
-      limit: params?.limit ?? 50,
+      limit: params?.limit ?? 100,
       offset: params?.offset ?? 0,
       paged: true,
     });
@@ -116,7 +116,7 @@ export const purchasesApi = {
   }): Promise<{ items: unknown[]; total: number }> {
     const data = await getPurchaseOrders({
       ...params,
-      limit: params?.limit ?? 50,
+      limit: params?.limit ?? 100,
       offset: params?.offset ?? 0,
       paged: true,
     });
@@ -196,7 +196,7 @@ export const purchasesApi = {
     if (params?.q) qs.set('q', params.q);
     if (params?.purchaseId) qs.set('purchaseId', params.purchaseId);
     qs.set('paged', '1');
-    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('limit', String(params?.limit ?? 100));
     qs.set('offset', String(params?.offset ?? 0));
     const data = await fetchAPI(`/purchase-returns?${qs.toString()}`);
     if (Array.isArray(data)) {
@@ -226,8 +226,13 @@ export const purchasesApi = {
     return fetchAPI(`/payables/ledger/${supplierId}`);
   },
 
-  async getSupplierPayments() {
-    return fetchAPI('/payables/payments');
+  async getSupplierPayments(params?: { limit?: number; offset?: number; paged?: boolean }) {
+    const qs = new URLSearchParams();
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    if (params?.paged) qs.set('paged', '1');
+    const q = qs.toString();
+    return fetchAPI(`/payables/payments${q ? `?${q}` : ''}`);
   },
 
   async createSupplierPayment(data: {

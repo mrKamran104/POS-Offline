@@ -275,7 +275,7 @@ export function registerQuotationRoutes(app, {
         return res.json(rows.map((row) => mapQuotation(row, req.perms)));
       }
 
-      const pageLimit = limit || 50;
+      const pageLimit = limit || 100;
       const listFilter = {
         q,
         startSql: listStartSql,

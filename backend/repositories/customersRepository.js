@@ -56,11 +56,7 @@ export function createCustomersRepository(prisma) {
       const { whereSql, params } = buildCustomerSearch(q);
       const orderSql = 'ORDER BY created_at DESC';
       if (limit == null) {
-        return queryRaw(
-          prisma,
-          `SELECT * FROM customers ${whereSql} ${orderSql} LIMIT 5000`,
-          ...params
-        );
+        return queryRaw(prisma, `SELECT * FROM customers ${whereSql} ${orderSql}`, ...params);
       }
       return queryRaw(
         prisma,
@@ -299,10 +295,12 @@ export function createCustomersRepository(prisma) {
       });
     },
 
-    listRecentCreditPayments(limit = 500) {
+    listRecentCreditPayments(limit = null, offset = 0) {
       return prisma.credit_payments.findMany({
         orderBy: { created_at: 'desc' },
-        take: limit,
+        ...(limit != null
+          ? { take: Math.max(1, Number(limit) || 100), skip: Math.max(0, Number(offset) || 0) }
+          : {}),
       });
     },
 

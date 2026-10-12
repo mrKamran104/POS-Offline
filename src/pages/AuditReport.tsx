@@ -53,9 +53,9 @@ import {
   humanizeKey,
   itemRowLabel,
 } from '@/lib/auditDetail';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 
-const PAGE_SIZE = 50;
-const PREVIEW_CAP = 1000;
+const PAGE_SIZE = 100;
 
 type AuditRow = {
   id: string;
@@ -323,20 +323,26 @@ export default function AuditReport() {
     if (!data) return;
     setPreviewLoading(true);
     try {
-      const result = (await api.getAuditReport({
-        from: from || undefined,
-        to: to || undefined,
-        entity: entity || undefined,
-        action: action || undefined,
-        userName: userFilter || undefined,
-        q: q.trim() || undefined,
-        limit: PREVIEW_CAP,
-        offset: 0,
-        tz: timezone,
-      })) as AuditData;
-
-      const previewRows = result.rows || [];
-      const previewTotal = typeof result.total === 'number' ? result.total : previewRows.length;
+      const { items: previewRows, total: previewTotal } = await fetchAllPages<AuditRow>({
+        pageSize: 500,
+        fetchPage: async (offset, limit) => {
+          const result = (await api.getAuditReport({
+            from: from || undefined,
+            to: to || undefined,
+            entity: entity || undefined,
+            action: action || undefined,
+            userName: userFilter || undefined,
+            q: q.trim() || undefined,
+            limit,
+            offset,
+            tz: timezone,
+          })) as AuditData;
+          return {
+            items: result.rows || [],
+            total: typeof result.total === 'number' ? result.total : result.rows?.length || 0,
+          };
+        },
+      });
 
       if (!previewRows.length) {
         toast({
@@ -345,13 +351,6 @@ export default function AuditReport() {
           variant: 'destructive',
         });
         return;
-      }
-
-      if (previewTotal > previewRows.length) {
-        toast({
-          title: 'Preview limited',
-          description: `Showing first ${previewRows.length} of ${previewTotal} events. Narrow the period or filters.`,
-        });
       }
 
       setPreviewOrientation('portrait');

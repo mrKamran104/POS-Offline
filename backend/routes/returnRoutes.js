@@ -197,15 +197,14 @@ export function registerReturnRoutes(app, {
       const paged = limit > 0 || String(req.query.paged || '') === '1';
 
       if (!paged) {
-        // Legacy shape for POSContext preload — capped so history can't unbounded-load.
-        const UNPAGED_CAP = Math.min(5000, Math.max(1, Number(req.query.limit) || 2000));
+        // Legacy array shape — full filtered set (no artificial row ceiling).
         const rows = await salesRepository.listReturns({
           q,
           invoiceId,
           startSql,
           endSql,
-          limit: UNPAGED_CAP,
-          offset,
+          limit: null,
+          offset: 0,
         });
         return res.json(rows.map((r) => formatReturn(r, req.perms)));
       }
@@ -217,7 +216,7 @@ export function registerReturnRoutes(app, {
           invoiceId,
           startSql,
           endSql,
-          limit: limit || 50,
+          limit: limit || 100,
           offset,
         }),
       ]);
@@ -225,7 +224,7 @@ export function registerReturnRoutes(app, {
       res.json({
         items,
         total: Number(aggregates.count) || 0,
-        limit: limit || 50,
+        limit: limit || 100,
         offset,
         summary: {
           count: Number(aggregates.count) || 0,

@@ -24,7 +24,7 @@ export const suppliersApi = {
   }> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
-    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('limit', String(params?.limit ?? 100));
     qs.set('offset', String(params?.offset ?? 0));
     qs.set('stats', '1');
     const data = await fetchAPI(`/suppliers?${qs.toString()}`);

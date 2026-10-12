@@ -242,8 +242,29 @@ export function registerPayableRoutes(app, {
       if (!suppliersRepository) {
         return res.status(500).json({ error: 'Payables service unavailable' });
       }
-      const rows = await suppliersRepository.listRecentPayments(500);
-      res.json(rows.map(mapSupplierPayment));
+      const limitRaw = parseInt(String(req.query.limit || ''), 10);
+      const offsetRaw = parseInt(String(req.query.offset || ''), 10);
+      const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 0;
+      const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+      const paged = limit > 0 || String(req.query.paged || '') === '1';
+
+      if (!paged) {
+        // Legacy array — full history (no hard 500 ceiling).
+        const rows = await suppliersRepository.listRecentPayments(null);
+        return res.json(rows.map(mapSupplierPayment));
+      }
+
+      const pageLimit = limit || 100;
+      const [rows, total] = await Promise.all([
+        suppliersRepository.listRecentPayments(pageLimit, offset),
+        suppliersRepository.countPayments(),
+      ]);
+      res.json({
+        items: rows.map(mapSupplierPayment),
+        total: Number(total) || 0,
+        limit: pageLimit,
+        offset,
+      });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }

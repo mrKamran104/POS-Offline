@@ -69,7 +69,7 @@ import { sanitizeDecimalTyping, parseDecimalTyping, roundDecimal } from '@/lib/d
 import { cn } from '@/lib/utils';
 import { PurchaseOrderProjectionDialog } from '@/components/purchases/PurchaseOrderProjectionDialog';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 
 type Line = PurchaseOrderItem & { key: string };
 

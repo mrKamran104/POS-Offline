@@ -101,17 +101,14 @@ export function registerInvoiceRoutes(app, {
       const { startSql, endSql } = shopRangeUtcSql(from, to, timeZone);
 
       if (!paged) {
-        // Defensive cap even for the legacy "give me everything" shape — a shop with
-        // years of history could otherwise load its entire invoice table (and every
-        // line-item JSON blob) into memory on a single unbounded request.
-        const UNPAGED_CAP = 5000;
+        // Legacy array shape — full filtered set (no artificial row ceiling).
         const invoices = await salesRepository.listInvoices({
           q,
           startSql,
           endSql,
           pay,
           fbr,
-          limit: UNPAGED_CAP,
+          limit: null,
         });
         const counts = await returnCountsByInvoiceIds(invoices.map((i) => i.id));
         return res.json(
@@ -198,19 +195,15 @@ export function registerInvoiceRoutes(app, {
           : getShopTimezone();
 
       const { startSql, endSql } = shopRangeUtcSql(from, to, timeZone);
-      // Cap unbounded exports so a full-history dump cannot OOM the process.
-      const EXPORT_CAP = 10000;
+      // Full filtered register — no artificial export ceiling.
       const invoiceRows = await salesRepository.listInvoices({
         q,
         startSql,
         endSql,
         pay,
-        limit: EXPORT_CAP,
+        limit: null,
       });
       const rows = await Promise.all(invoiceRows.map((i) => mapInvoice(i, req.perms)));
-      if (rows.length >= EXPORT_CAP && !from && !to) {
-        // Prefer a date range for large histories — still return the newest N rows.
-      }
 
       const includeProfit = canPerformAction(req.perms, 'view.profit');
       const headers = [

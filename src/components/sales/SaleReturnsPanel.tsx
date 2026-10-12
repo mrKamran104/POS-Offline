@@ -65,7 +65,7 @@ import { ListEmptyRow, ListErrorBanner, ListLoadingOverlay } from '@/components/
 import { Badge } from '@/components/ui/badge';
 import { BillDetailLines } from '@/components/sales/BillDetailLines';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 
 type ReturnLine = ReturnItem & {
   maxQuantity: number;

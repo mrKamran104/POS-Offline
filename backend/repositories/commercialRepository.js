@@ -95,10 +95,9 @@ export function createCommercialRepository(prisma) {
     status = '',
     startSql = null,
     endSql = null,
-    limit = 50,
+    limit = 100,
     offset = 0,
     paged = false,
-    cap = 5000,
   } = {}) {
     const where = [];
     const params = [];
@@ -157,19 +156,11 @@ export function createCommercialRepository(prisma) {
        ${whereSql}`;
 
     if (!paged) {
-      const pageCap = Math.min(Math.max(1, Number(cap) || 5000), 5000);
-      const skip = Math.max(0, Number(offset) || 0);
-      const rows = await queryRaw(
-        prisma,
-        `${selectFrom} ${orderSql} LIMIT ? OFFSET ?`,
-        ...params,
-        pageCap,
-        skip
-      );
+      const rows = await queryRaw(prisma, `${selectFrom} ${orderSql}`, ...params);
       return { rows, total: rows.length };
     }
 
-    const pageLimit = Math.min(500, Math.max(1, Number(limit) || 50));
+    const pageLimit = Math.min(500, Math.max(1, Number(limit) || 100));
     const skip = Math.max(0, Number(offset) || 0);
     const countRows = await queryRaw(
       prisma,
@@ -198,11 +189,11 @@ export function createCommercialRepository(prisma) {
       category = null,
       method = null,
       q = '',
-      limit = 1000,
+      limit = 500,
       offset = 0,
     } = {}) {
       const { whereSql, params } = buildExpenseFilter({ from, to, category, method, q });
-      const cap = Math.min(1000, Math.max(1, Number(limit) || 1000));
+      const cap = Math.min(500, Math.max(1, Number(limit) || 500));
       const skip = Math.max(0, Number(offset) || 0);
       return queryRaw(
         prisma,
@@ -293,11 +284,7 @@ export function createCommercialRepository(prisma) {
       const { whereSql, params } = buildQuotationFilter({ q, startSql, endSql, status });
       const orderSql = 'ORDER BY created_at DESC';
       if (limit == null) {
-        return queryRaw(
-          prisma,
-          `SELECT * FROM quotations ${whereSql} ${orderSql} LIMIT 5000`,
-          ...params
-        );
+        return queryRaw(prisma, `SELECT * FROM quotations ${whereSql} ${orderSql}`, ...params);
       }
       return queryRaw(
         prisma,
@@ -378,7 +365,6 @@ export function createCommercialRepository(prisma) {
         startSql,
         endSql,
         paged: false,
-        cap: 5000,
       });
       return rows;
     },
@@ -461,7 +447,7 @@ export function createCommercialRepository(prisma) {
       return nextPrefixed(prisma, 'purchase_returns', 'return_number', prefix);
     },
 
-    async listPurchaseReturnsSearch({ q = '', purchaseId = '', limit = 50, offset = 0, paged = false, cap = 2000 } = {}) {
+    async listPurchaseReturnsSearch({ q = '', purchaseId = '', limit = 100, offset = 0, paged = false } = {}) {
       const where = [];
       const params = [];
       if (purchaseId) {
@@ -479,10 +465,8 @@ export function createCommercialRepository(prisma) {
       if (!paged) {
         const rows = await queryRaw(
           prisma,
-          `SELECT * FROM purchase_returns ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
-          ...params,
-          cap,
-          offset
+          `SELECT * FROM purchase_returns ${whereSql} ${orderSql}`,
+          ...params
         );
         return { rows, total: rows.length };
       }
@@ -510,10 +494,9 @@ export function createCommercialRepository(prisma) {
     async listPurchaseOrdersSearch({
       q = '',
       status = '',
-      limit = 50,
+      limit = 100,
       offset = 0,
       paged = false,
-      cap = 2000,
     } = {}) {
       const where = [];
       const params = [];
@@ -533,10 +516,8 @@ export function createCommercialRepository(prisma) {
       if (!paged) {
         const rows = await queryRaw(
           prisma,
-          `SELECT * FROM purchase_orders ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
-          ...params,
-          cap,
-          offset
+          `SELECT * FROM purchase_orders ${whereSql} ${orderSql}`,
+          ...params
         );
         return { rows, total: rows.length };
       }

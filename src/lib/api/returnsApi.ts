@@ -26,7 +26,7 @@ export const returnsApi = {
     if (params?.to) qs.set('to', params.to);
     if (params?.tz) qs.set('tz', params.tz);
     qs.set('paged', '1');
-    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('limit', String(params?.limit ?? 100));
     qs.set('offset', String(params?.offset ?? 0));
     const data = await fetchAPI(`/returns?${qs.toString()}`);
     if (Array.isArray(data)) {

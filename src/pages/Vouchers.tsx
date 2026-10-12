@@ -44,7 +44,7 @@ type VoucherRow = {
   createdAt: string;
 };
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 
 export default function Vouchers() {
   const { canAccessPage } = usePermissions();

@@ -60,11 +60,11 @@ import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { SupplierPayablesPanel } from '@/pages/Payables';
 import { SupplierLedgerPanel } from '@/components/suppliers/SupplierLedgerPanel';
 
-const PAGE_SIZE = 50;
-const PREVIEW_CAP = 1000;
+const PAGE_SIZE = 100;
 
 type FormState = {
   name: string;
@@ -344,12 +344,20 @@ export default function Suppliers() {
 
   const handleExport = async () => {
     try {
-      const result = await api.getSuppliersPage({
-        q: searchTerm.trim() || undefined,
-        limit: PREVIEW_CAP,
-        offset: 0,
+      const { items } = await fetchAllPages<Supplier>({
+        pageSize: 500,
+        fetchPage: async (offset, limit) => {
+          const result = await api.getSuppliersPage({
+            q: searchTerm.trim() || undefined,
+            limit,
+            offset,
+          });
+          return {
+            items: (result.items || []) as Supplier[],
+            total: Number(result.total) || 0,
+          };
+        },
       });
-      const items = (result.items || []) as Supplier[];
       const n = downloadCsv(
         `suppliers-${todayCsvStamp()}.csv`,
         [
@@ -375,14 +383,7 @@ export default function Suppliers() {
           due: String(s.due ?? 0),
         }))
       );
-      if ((result.total || 0) > items.length) {
-        toast({
-          title: 'CSV limited',
-          description: `Exported first ${n} of ${result.total}. Narrow search for a full export.`,
-        });
-      } else {
-        toast({ title: 'CSV exported', description: `${n} supplier(s)` });
-      }
+      toast({ title: 'CSV exported', description: `${n} supplier(s)` });
     } catch (error: unknown) {
       toast({
         title: 'Export failed',

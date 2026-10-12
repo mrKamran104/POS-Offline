@@ -63,7 +63,7 @@ import { stripSaleNoteMeta } from '@/lib/paymentSplit';
 type DateRange = 'today' | 'yesterday' | 'week' | 'month' | 'custom';
 type QuoteStatusFilter = 'all' | 'open' | 'converted' | 'cancelled';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 
 export default function Quotations() {
   const navigate = useNavigate();

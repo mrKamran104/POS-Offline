@@ -101,12 +101,11 @@ export function registerPurchaseRoutes(app, {
           startSql,
           endSql,
           paged: false,
-          cap: 5000,
         });
         return res.json(await Promise.all(rows.map((r) => mapPurchaseAsync(r, req.perms))));
       }
 
-      const pageLimit = limit || 50;
+      const pageLimit = limit || 100;
       const { rows, total } = await commercialRepository.listPurchasesSearch({
         q,
         status: statusFilter,

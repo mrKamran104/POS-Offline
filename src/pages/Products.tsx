@@ -68,7 +68,7 @@ import { CreatableCombobox } from '@/components/CreatableCombobox';
 import { AppSelect } from '@/components/AppSelect';
 import { getLowStockCounterProps } from '@/lib/fieldLimits';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 
 type FormState = {
   name: string;

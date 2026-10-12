@@ -64,6 +64,7 @@ import type { CreditBalanceRow, Customer } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import { ListLoadingOverlay, ListEmptyRow, ListErrorBanner } from '@/components/list';
 
 type CustomerRow = Customer & {
@@ -77,8 +78,7 @@ type AgingInfo = {
   bucket: string;
 };
 
-const PAGE_SIZE = 50;
-const PREVIEW_CAP = 1000;
+const PAGE_SIZE = 100;
 
 type FormState = {
   name: string;
@@ -707,13 +707,12 @@ export default function Customers() {
   const handleExportCsv = async () => {
     try {
       if (usingBalanceFilter) {
-        const capped = filteredCreditList.slice(0, PREVIEW_CAP);
-        const ids = capped.map((r) => r.customerId);
+        const ids = filteredCreditList.map((r) => r.customerId);
         const master = ids.length ? await api.getCustomersByIds(ids) : { items: [] as unknown[] };
         const byId = new Map(
           ((master.items || []) as CustomerRow[]).map((c) => [c.id, c] as const)
         );
-        const source = capped.map((r) => {
+        const source = filteredCreditList.map((r) => {
           const c = byId.get(r.customerId);
           const aging = agingById[r.customerId];
           return {
@@ -746,23 +745,24 @@ export default function Customers() {
           { key: 'agingBucket', label: 'Aging Bucket' },
         ];
         const n = downloadCsv(`customers-due-${todayCsvStamp()}.csv`, cols, source);
-        if (filteredCreditList.length > capped.length) {
-          toast({
-            title: 'CSV limited',
-            description: `Exported first ${n} of ${filteredCreditList.length}. Narrow search for a full export.`,
-          });
-        } else {
-          toast({ title: 'CSV exported', description: `${n} customer(s)` });
-        }
+        toast({ title: 'CSV exported', description: `${n} customer(s)` });
         return;
       }
 
-      const result = await api.getCustomersPage({
-        q: searchTerm.trim() || undefined,
-        limit: PREVIEW_CAP,
-        offset: 0,
+      const { items } = await fetchAllPages<CustomerRow>({
+        pageSize: 500,
+        fetchPage: async (offset, limit) => {
+          const result = await api.getCustomersPage({
+            q: searchTerm.trim() || undefined,
+            limit,
+            offset,
+          });
+          return {
+            items: (result.items || []) as CustomerRow[],
+            total: Number(result.total) || 0,
+          };
+        },
       });
-      const items = (result.items || []) as CustomerRow[];
       const source = items.map((c) => ({
         name: c.name,
         phone: c.phone,
@@ -788,14 +788,7 @@ export default function Customers() {
         { key: 'lastSale', label: 'Last Sale' },
       ];
       const n = downloadCsv(`customers-${todayCsvStamp()}.csv`, cols, source);
-      if ((result.total || 0) > items.length) {
-        toast({
-          title: 'CSV limited',
-          description: `Exported first ${n} of ${result.total}. Narrow search for a full export.`,
-        });
-      } else {
-        toast({ title: 'CSV exported', description: `${n} customer(s)` });
-      }
+      toast({ title: 'CSV exported', description: `${n} customer(s)` });
     } catch (error: unknown) {
       toast({
         title: 'Export failed',

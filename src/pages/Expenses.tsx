@@ -58,10 +58,10 @@ import {
   reportShopChrome,
 } from '@/lib/reportColumns';
 import { downloadCsv, todayCsvStamp } from '@/lib/csvExport';
+import { fetchAllPages } from '@/lib/fetchAllPages';
 import type { Expense } from '@/types/pos';
 
-const PAGE_SIZE = 50;
-const PREVIEW_CAP = 1000;
+const PAGE_SIZE = 100;
 
 const CATEGORIES = [
   { value: 'rent', label: 'Rent' },
@@ -377,10 +377,17 @@ export default function Expenses() {
     setPreviewHtml('');
     setPreviewLoading(true);
     try {
-      const all = (await api.getExpensesPage(listParams(PREVIEW_CAP, 0))) as ExpenseListResponse;
-      const printRows = all.rows || [];
-      const printTotals = all.totals || totals;
-      const matchCount = Number(all.total) || printRows.length;
+      let printTotals = totals;
+      const { items: printRows, total: matchCount } = await fetchAllPages<Expense>({
+        pageSize: 500,
+        fetchPage: async (offset, limit) => {
+          const page = (await api.getExpensesPage(
+            listParams(limit, offset)
+          )) as ExpenseListResponse;
+          if (page.totals) printTotals = page.totals;
+          return { items: page.rows || [], total: Number(page.total) || 0 };
+        },
+      });
       if (!printRows.length) {
         setPreviewOpen(false);
         toast({
@@ -389,12 +396,6 @@ export default function Expenses() {
           variant: 'destructive',
         });
         return;
-      }
-      if (matchCount > printRows.length) {
-        toast({
-          title: 'Preview limited',
-          description: `Showing first ${printRows.length} of ${matchCount} expenses. Narrow the period or filters.`,
-        });
       }
       const entryCount = printTotals?.count ?? matchCount;
       const totalAmt =
@@ -491,9 +492,15 @@ export default function Expenses() {
 
   const handleCsv = async () => {
     try {
-      const all = (await api.getExpensesPage(listParams(PREVIEW_CAP, 0))) as ExpenseListResponse;
-      const exportRows = all.rows || [];
-      const matchCount = Number(all.total) || exportRows.length;
+      const { items: exportRows } = await fetchAllPages<Expense>({
+        pageSize: 500,
+        fetchPage: async (offset, limit) => {
+          const page = (await api.getExpensesPage(
+            listParams(limit, offset)
+          )) as ExpenseListResponse;
+          return { items: page.rows || [], total: Number(page.total) || 0 };
+        },
+      });
       if (!exportRows.length) {
         toast({
           title: 'Nothing to export',
@@ -501,12 +508,6 @@ export default function Expenses() {
           variant: 'destructive',
         });
         return;
-      }
-      if (matchCount > exportRows.length) {
-        toast({
-          title: 'CSV limited',
-          description: `Exported first ${exportRows.length} of ${matchCount} expenses. Narrow the period or filters.`,
-        });
       }
       const n = downloadCsv(
         `expenses-${from || 'all'}_to_${to || 'all'}-${todayCsvStamp()}.csv`,

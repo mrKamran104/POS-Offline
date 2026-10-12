@@ -21,7 +21,7 @@ export function registerVoucherRoutes(app, {
       const type = String(req.query.type || '').trim().toLowerCase();
       const limitRaw = parseInt(String(req.query.limit || ''), 10);
       const offsetRaw = parseInt(String(req.query.offset || ''), 10);
-      const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 50;
+      const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 100;
       const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
 
       const result = await vouchersRepository.listPage({

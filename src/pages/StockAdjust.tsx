@@ -82,7 +82,7 @@ const HISTORY_REASON_OPTIONS = [
   { value: 'expired', label: 'Expired disposal' },
 ];
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 
 type AdjustTab = 'adjust' | 'count' | 'expired';
 

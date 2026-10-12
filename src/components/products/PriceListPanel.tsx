@@ -22,7 +22,7 @@ import type { Product } from '@/types/pos';
 import { cn } from '@/lib/utils';
 import { getErrorMessage } from '@/lib/errors';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 
 type EditRow = {
   productId: string;

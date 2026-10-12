@@ -43,7 +43,7 @@ export const expensesApi = {
   }> {
     const data = (await getExpenses({
       ...params,
-      limit: params?.limit ?? 50,
+      limit: params?.limit ?? 100,
       offset: params?.offset ?? 0,
       paged: true,
     })) as {

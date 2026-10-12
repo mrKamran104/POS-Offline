@@ -55,11 +55,7 @@ export function createSuppliersRepository(prisma) {
       const { whereSql, params } = buildSupplierSearch(q);
       const orderSql = 'ORDER BY name ASC';
       if (limit == null) {
-        return queryRaw(
-          prisma,
-          `SELECT * FROM suppliers ${whereSql} ${orderSql} LIMIT 5000`,
-          ...params
-        );
+        return queryRaw(prisma, `SELECT * FROM suppliers ${whereSql} ${orderSql}`, ...params);
       }
       return queryRaw(
         prisma,
@@ -367,11 +363,17 @@ export function createSuppliersRepository(prisma) {
       });
     },
 
-    listRecentPayments(limit = 500) {
+    listRecentPayments(limit = null, offset = 0) {
       return prisma.supplier_payments.findMany({
         orderBy: { created_at: 'desc' },
-        take: limit,
+        ...(limit != null
+          ? { take: Math.max(1, Number(limit) || 100), skip: Math.max(0, Number(offset) || 0) }
+          : {}),
       });
+    },
+
+    countPayments() {
+      return prisma.supplier_payments.count();
     },
 
     getPayment(id) {

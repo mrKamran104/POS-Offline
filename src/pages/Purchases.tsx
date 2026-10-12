@@ -100,7 +100,7 @@ import {
 import { LooseTableHead } from '@/components/UnitQtyColumnHeaders';
 import { reportShopChrome } from '@/lib/reportColumns';
 
-const HISTORY_PAGE_SIZE = 50;
+const HISTORY_PAGE_SIZE = 100;
 
 type DateRange = 'today' | 'yesterday' | 'week' | 'month' | 'custom';
 

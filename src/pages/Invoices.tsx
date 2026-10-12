@@ -67,7 +67,7 @@ import { getErrorMessage } from '@/lib/errors';
 
 type DateRange = 'today' | 'yesterday' | 'week' | 'month' | 'custom';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 100;
 
 export default function Invoices() {
   const navigate = useNavigate();

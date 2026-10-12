@@ -26,7 +26,7 @@ export const customersApi = {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.ids?.length) qs.set('ids', params.ids.join(','));
-    qs.set('limit', String(params?.limit ?? 50));
+    qs.set('limit', String(params?.limit ?? 100));
     qs.set('offset', String(params?.offset ?? 0));
     qs.set('stats', '1');
     const data = await fetchAPI(`/customers?${qs.toString()}`);
@@ -41,9 +41,20 @@ export const customersApi = {
   },
 
   async getCustomersByIds(ids: string[]) {
-    const unique = [...new Set(ids.filter(Boolean))].slice(0, 500);
+    const unique = [...new Set(ids.filter(Boolean))];
     if (!unique.length) return { items: [] as unknown[], total: 0 };
-    return this.getCustomersPage({ ids: unique, limit: unique.length, offset: 0 });
+    const chunkSize = 500;
+    const items: unknown[] = [];
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const page = await this.getCustomersPage({
+        ids: chunk,
+        limit: chunk.length,
+        offset: 0,
+      });
+      items.push(...(page.items || []));
+    }
+    return { items, total: items.length };
   },
 
   async getCustomer(id: string) {
