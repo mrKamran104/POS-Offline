@@ -515,14 +515,42 @@ export function registerProductRoutes(app, {
   // Bulk import products from CSV (medicine master)
   app.post('/api/products/import', attachUser, async (req, res) => {
     try {
+      const isAdmin = req.user?.role === 'admin';
+      const canCreate = isAdmin || canPerformAction(req.perms, 'products.create');
+      const canEdit = isAdmin || canPerformAction(req.perms, 'products.edit');
+
+      // Chunked client imports write one audit after all chunks finish.
+      if (req.body?.auditOnly) {
+        if (!canCreate) {
+          return res.status(403).json({ error: 'Access denied' });
+        }
+        const finalize = req.body?.finalizeAudit;
+        if (
+          finalize &&
+          typeof finalize === 'object' &&
+          Number(finalize.created || 0) + Number(finalize.updated || 0) > 0
+        ) {
+          await writeAudit(req, {
+            action: 'import',
+            entity: 'product',
+            entityId: null,
+            summary: `Imported products: ${Number(finalize.created) || 0} created, ${Number(finalize.updated) || 0} updated`,
+            meta: {
+              created: Number(finalize.created) || 0,
+              updated: Number(finalize.updated) || 0,
+              skipped: Number(finalize.skipped) || 0,
+              chunked: true,
+            },
+          });
+        }
+        return res.json({ ok: true });
+      }
+
       const csv = String(req.body?.csv || '');
       if (!csv.trim()) {
         return res.status(400).json({ error: 'CSV content is required' });
       }
       const mode = req.body?.mode === 'create' ? 'create' : 'upsert';
-      const isAdmin = req.user?.role === 'admin';
-      const canCreate = isAdmin || canPerformAction(req.perms, 'products.create');
-      const canEdit = isAdmin || canPerformAction(req.perms, 'products.edit');
       if (mode === 'create' && !canCreate) {
         return res.status(403).json({ error: 'Access denied' });
       }
@@ -535,13 +563,16 @@ export function registerProductRoutes(app, {
         });
       }
       const defaultReorder = getDefaultReorderLevel(getCachedTemplateConfig());
+      const rowNumOffset = Math.max(0, Number(req.body?.rowNumOffset) || 0);
+      const chunked = Boolean(req.body?.chunked);
       const result = await importProductsCsv(stockService, csv, {
         mode,
         uuidv4,
         canViewCost: canPerformAction(req.perms, 'view.costPrice'),
         defaultReorder,
+        rowNumOffset,
       });
-      if (result.created + result.updated > 0) {
+      if (!chunked && result.created + result.updated > 0) {
         await writeAudit(req, {
           action: 'import',
           entity: 'product',
@@ -552,6 +583,36 @@ export function registerProductRoutes(app, {
       }
       res.json(result);
     } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Wipe product catalog (test shops only — blocked if any sales/purchases/stock)
+  app.post('/api/products/clear-catalog', attachUser, requireAction('products.delete'), async (req, res) => {
+    try {
+      if (req.user?.role !== 'admin') {
+        return res.status(403).json({ error: 'Admin only' });
+      }
+      if (String(req.body?.confirm || '').trim() !== 'CLEAR') {
+        return res.status(400).json({
+          error: 'Type confirm: "CLEAR" to delete the entire product catalog',
+        });
+      }
+      const result = await productsRepository.clearCatalogIfEmptyShop();
+      if (result.deleted > 0) {
+        await writeAudit(req, {
+          action: 'delete',
+          entity: 'product',
+          entityId: null,
+          summary: `Cleared product catalog (${result.deleted} items)`,
+          meta: { deleted: result.deleted },
+        });
+      }
+      res.json(result);
+    } catch (error) {
+      if (error?.code === 'CATALOG_NOT_EMPTY') {
+        return res.status(400).json({ error: error.message });
+      }
       res.status(500).json({ error: error.message });
     }
   });

@@ -191,5 +191,79 @@ export function createProductsRepository(prisma) {
     transaction(fn) {
       return prisma.$transaction(fn);
     },
+
+    /**
+     * Wipe the product catalog when the shop has no sales/purchases history
+     * and no on-hand stock (test import cleanup).
+     */
+    async clearCatalogIfEmptyShop() {
+      const countTable = async (table) => {
+        try {
+          const rows = await queryRaw(prisma, `SELECT COUNT(*) AS c FROM ${table}`);
+          return Number(rows[0]?.c) || 0;
+        } catch {
+          return 0;
+        }
+      };
+      const [
+        invoices,
+        returns,
+        purchases,
+        purchaseReturns,
+        quotations,
+        heldBills,
+        purchaseOrders,
+        withStock,
+        productCount,
+      ] = await Promise.all([
+        countTable('invoices'),
+        countTable('returns'),
+        countTable('purchases'),
+        countTable('purchase_returns'),
+        countTable('quotations'),
+        countTable('held_bills'),
+        countTable('purchase_orders'),
+        queryRaw(prisma, 'SELECT COUNT(*) AS c FROM products WHERE COALESCE(stock, 0) > 0').then(
+          (rows) => Number(rows[0]?.c) || 0
+        ),
+        queryRaw(prisma, 'SELECT COUNT(*) AS c FROM products').then(
+          (rows) => Number(rows[0]?.c) || 0
+        ),
+      ]);
+
+      const blockers = [];
+      if (invoices) blockers.push(`invoices=${invoices}`);
+      if (returns) blockers.push(`returns=${returns}`);
+      if (purchases) blockers.push(`purchases=${purchases}`);
+      if (purchaseReturns) blockers.push(`purchase_returns=${purchaseReturns}`);
+      if (quotations) blockers.push(`quotations=${quotations}`);
+      if (heldBills) blockers.push(`held_bills=${heldBills}`);
+      if (purchaseOrders) blockers.push(`purchase_orders=${purchaseOrders}`);
+      if (withStock) blockers.push(`products_with_stock=${withStock}`);
+
+      if (blockers.length) {
+        const err = new Error(
+          `Cannot clear catalog: shop is not empty (${blockers.join(', ')}). Delete history or zero stock first.`
+        );
+        err.code = 'CATALOG_NOT_EMPTY';
+        throw err;
+      }
+
+      if (!productCount) {
+        return { deleted: 0 };
+      }
+
+      // stock_adjustments FK is ON DELETE NO ACTION; batches cascade from products.
+      await prisma.$transaction(
+        async (tx) => {
+          await tx.stock_adjustments.deleteMany({});
+          await tx.product_batches.deleteMany({});
+          await tx.products.deleteMany({});
+        },
+        { timeout: 600_000 }
+      );
+
+      return { deleted: productCount };
+    },
   };
 }

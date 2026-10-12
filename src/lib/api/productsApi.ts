@@ -62,7 +62,16 @@ export const productsApi = {
     return Array.isArray(data) ? data : [];
   },
 
-  async importProducts(payload: { csv: string; mode?: 'upsert' | 'create' }) {
+  async importProducts(payload: {
+    csv?: string;
+    mode?: 'upsert' | 'create';
+    /** Absolute rowNum = local rowNum + offset (chunked imports). */
+    rowNumOffset?: number;
+    /** Skip per-chunk audit; use auditOnly + finalizeAudit after all chunks. */
+    chunked?: boolean;
+    auditOnly?: boolean;
+    finalizeAudit?: { created: number; updated: number; skipped: number };
+  }) {
     return fetchAPI('/products/import', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -123,5 +132,13 @@ export const productsApi = {
 
   async deleteProduct(id: string) {
     return fetchAPI(`/products/${id}`, { method: 'DELETE' });
+  },
+
+  /** Admin: wipe catalog when shop has no history/stock (test import cleanup). */
+  async clearProductCatalog() {
+    return fetchAPI('/products/clear-catalog', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: 'CLEAR' }),
+    }) as Promise<{ deleted: number }>;
   },
 };

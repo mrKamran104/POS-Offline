@@ -487,8 +487,15 @@ export async function importProductsCsv(stockService, csvText, opts) {
   if (!rows.length) {
     return { created: 0, updated: 0, skipped: 0, errors: [{ rowNum: 0, message: 'No data rows found' }] };
   }
+  // Client chunked import sends header+slice; offset restores absolute CSV row numbers.
+  const rowNumOffset = Math.max(0, Number(opts?.rowNumOffset) || 0);
+  if (rowNumOffset > 0) {
+    for (const row of rows) {
+      row.rowNum += rowNumOffset;
+    }
+  }
   const defaultReorder = opts.defaultReorder ?? 10;
-  // Large medicine masters (100k+ rows) need a long interactive TX window.
+  // Per-chunk TX (typical 2.5k rows) stays short; full-file import still gets a long window.
   const timeout = Math.min(1_800_000, Math.max(60_000, rows.length * 50));
   return stockService.transaction(
     (ops) => importProductsFromRows(ops, rows, { ...opts, defaultReorder }),

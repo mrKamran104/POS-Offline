@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
 import {
   Table,
   TableBody,
@@ -10,12 +11,29 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { AppSelect } from '@/components/AppSelect';
-import { Download, FileUp, Loader2, Upload } from 'lucide-react';
+import { Download, FileUp, Loader2, Trash2, Upload } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useShopLocale } from '@/hooks/useShopLocale';
+import { usePermissions } from '@/hooks/usePermissions';
 import { downloadCsv } from '@/lib/csvExport';
 import { parseCsvText } from '@/lib/csvParse';
+import {
+  buildCsvImportChunks,
+  countNonEmptyDataRows,
+  CSV_IMPORT_CHUNK_SIZE,
+} from '@/lib/csvImportChunks';
 import { getErrorMessage } from '@/lib/errors';
 
 const TEMPLATE_COLUMNS_BASE = [
@@ -360,17 +378,33 @@ export function ProductImportPanel() {
   const edition = importEdition(shopType);
   const isPharmacy = edition === 'pharmacy';
   const { toast } = useToast();
+  const { can, isAdmin } = usePermissions();
+  const canClearCatalog = isAdmin && can('products.delete');
   const fileRef = useRef<HTMLInputElement>(null);
   const [csvText, setCsvText] = useState('');
   const [fileName, setFileName] = useState('');
   const [mode, setMode] = useState<ImportMode>('upsert');
   const [importing, setImporting] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearConfirm, setClearConfirm] = useState('');
+  const [clearOpen, setClearOpen] = useState(false);
+  const [importProgress, setImportProgress] = useState<{
+    processed: number;
+    total: number;
+    chunk: number;
+    chunks: number;
+    created: number;
+    updated: number;
+    skipped: number;
+    errors: number;
+  } | null>(null);
   const [lastResult, setLastResult] = useState<{
     created: number;
     updated: number;
     skipped: number;
     errors: { rowNum: number; message: string }[];
   } | null>(null);
+  const cancelImportRef = useRef(false);
 
   const columns = templateColumns(edition);
   const starterRows = isPharmacy ? PHARMACY_STARTER_ROWS : GENERAL_STARTER_ROWS;
@@ -378,6 +412,17 @@ export function ProductImportPanel() {
     () => (csvText ? gridToPreviewRows(parseCsvText(csvText.replace(/^\uFEFF/, ''))) : []),
     [csvText]
   );
+  const dataRowCount = previewRows.length;
+
+  useEffect(() => {
+    if (!importing) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [importing]);
 
   const handleFile = async (file: File) => {
     const text = await file.text();
@@ -399,37 +444,150 @@ export function ProductImportPanel() {
     });
   };
 
+  const handleClearCatalog = async () => {
+    if (clearConfirm.trim() !== 'CLEAR') {
+      toast({ title: 'Type CLEAR to confirm', variant: 'destructive' });
+      return;
+    }
+    setClearing(true);
+    try {
+      const result = await api.clearProductCatalog();
+      toast({
+        title: 'Catalog cleared',
+        description: `${Number(result.deleted) || 0} products deleted. Reloading…`,
+      });
+      setClearOpen(false);
+      setClearConfirm('');
+      window.setTimeout(() => window.location.reload(), 600);
+    } catch (error: unknown) {
+      toast({
+        title: 'Could not clear catalog',
+        description: getErrorMessage(error),
+        variant: 'destructive',
+      });
+    } finally {
+      setClearing(false);
+    }
+  };
+
   const handleImport = async () => {
     if (!csvText.trim()) {
       toast({ title: 'Choose a CSV file first', variant: 'destructive' });
       return;
     }
+    const grid = parseCsvText(csvText.replace(/^\uFEFF/, ''));
+    const chunks = buildCsvImportChunks(grid, CSV_IMPORT_CHUNK_SIZE);
+    const total = countNonEmptyDataRows(grid);
+    if (!chunks.length || total === 0) {
+      toast({ title: 'No data rows found in CSV', variant: 'destructive' });
+      return;
+    }
+
+    cancelImportRef.current = false;
     setImporting(true);
+    setLastResult(null);
+    setImportProgress({
+      processed: 0,
+      total,
+      chunk: 0,
+      chunks: chunks.length,
+      created: 0,
+      updated: 0,
+      skipped: 0,
+      errors: 0,
+    });
+
+    const totals = {
+      created: 0,
+      updated: 0,
+      skipped: 0,
+      errors: [] as { rowNum: number; message: string }[],
+    };
+    let processed = 0;
+    let stoppedEarly = false;
+
     try {
-      const result = (await api.importProducts({ csv: csvText, mode })) as {
-        created: number;
-        updated: number;
-        skipped: number;
-        errors: { rowNum: number; message: string }[];
-      };
-      setLastResult(result);
-      // Do not reload the full catalog into React context (large CSVs OOM the UI).
-      const errCount = result.errors?.length || 0;
-      toast({
-        title: errCount ? 'Import finished with errors' : 'Import complete',
-        description: `${result.created} created · ${result.updated} updated · ${result.skipped} skipped${
-          errCount ? ` · ${errCount} error(s)` : ''
-        }`,
-        variant: errCount ? 'destructive' : undefined,
-      });
+      for (let i = 0; i < chunks.length; i += 1) {
+        if (cancelImportRef.current) {
+          stoppedEarly = true;
+          break;
+        }
+        const chunk = chunks[i];
+        const result = (await api.importProducts({
+          csv: chunk.csv,
+          mode,
+          rowNumOffset: chunk.rowNumOffset,
+          chunked: true,
+        })) as {
+          created: number;
+          updated: number;
+          skipped: number;
+          errors: { rowNum: number; message: string }[];
+        };
+
+        totals.created += Number(result.created) || 0;
+        totals.updated += Number(result.updated) || 0;
+        totals.skipped += Number(result.skipped) || 0;
+        if (Array.isArray(result.errors) && result.errors.length) {
+          const room = Math.max(0, 200 - totals.errors.length);
+          if (room > 0) totals.errors.push(...result.errors.slice(0, room));
+        }
+
+        for (let r = chunk.startIndex; r < chunk.endIndex; r += 1) {
+          if (grid[r]?.some((c) => String(c).trim() !== '')) processed += 1;
+        }
+
+        setImportProgress({
+          processed,
+          total,
+          chunk: i + 1,
+          chunks: chunks.length,
+          created: totals.created,
+          updated: totals.updated,
+          skipped: totals.skipped,
+          errors: totals.errors.length,
+        });
+      }
+
+      if (!stoppedEarly && (totals.created > 0 || totals.updated > 0)) {
+        await api.importProducts({
+          auditOnly: true,
+          finalizeAudit: {
+            created: totals.created,
+            updated: totals.updated,
+            skipped: totals.skipped,
+          },
+        });
+      }
+
+      setLastResult(totals);
+      const errCount = totals.errors.length;
+      if (stoppedEarly) {
+        toast({
+          title: 'Import stopped',
+          description: `${processed.toLocaleString()} / ${total.toLocaleString()} rows · ${totals.created} created · ${totals.updated} updated`,
+          variant: 'destructive',
+        });
+      } else {
+        toast({
+          title: errCount ? 'Import finished with errors' : 'Import complete',
+          description: `${totals.created} created · ${totals.updated} updated · ${totals.skipped} skipped${
+            errCount ? ` · ${errCount}+ error(s)` : ''
+          }`,
+          variant: errCount ? 'destructive' : undefined,
+        });
+      }
     } catch (error: unknown) {
+      setLastResult(totals);
       toast({
         title: 'Import failed',
-        description: getErrorMessage(error),
+        description: `${getErrorMessage(error)} · Progress saved up to ${processed.toLocaleString()} / ${total.toLocaleString()} rows (${totals.created} created · ${totals.updated} updated). You can re-import with “Update if SKU exists”.`,
         variant: 'destructive',
       });
     } finally {
       setImporting(false);
+      setImportProgress(null);
+      cancelImportRef.current = false;
     }
   };
 
@@ -457,6 +615,44 @@ export function ProductImportPanel() {
             ? 'Catalog only: Name, Generic, Manufacturer, Pack Size, Pieces per Pack, Unit, SKU, Barcode, Trade, Retail/MRP, Reorder. After import, add stock via Purchases or Stock Adjust (Opening). SKU auto-generated if empty.'
             : 'Catalog only: Name, Alt Name, Company, Pack Size, Unit, SKU, Barcode, Trade, Retail, Reorder. After import, add stock via Purchases or Stock Adjust (Opening). SKU auto-generated if empty.'}
         </p>
+        {dataRowCount >= 5000 && !importing && (
+          <p className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-950 dark:text-amber-100 leading-snug">
+            Large file (~{dataRowCount.toLocaleString()} rows). Import runs in batches with a live progress bar.
+            Keep this page open — don’t switch to POS or other screens until it finishes (database stays busy).
+          </p>
+        )}
+        {importing && importProgress && (
+          <div className="space-y-1.5 rounded border border-primary/30 bg-primary/5 px-2 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="font-medium">
+                Importing {importProgress.processed.toLocaleString()} / {importProgress.total.toLocaleString()}{' '}
+                ({importProgress.total ? Math.min(100, Math.round((importProgress.processed / importProgress.total) * 100)) : 0}
+                %)
+              </span>
+              <span className="text-muted-foreground">
+                Batch {importProgress.chunk}/{importProgress.chunks}
+              </span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-300"
+                style={{
+                  width: `${
+                    importProgress.total
+                      ? Math.min(100, (importProgress.processed / importProgress.total) * 100)
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {importProgress.created.toLocaleString()} created · {importProgress.updated.toLocaleString()} updated ·{' '}
+              {importProgress.skipped.toLocaleString()} skipped
+              {importProgress.errors > 0 ? ` · ${importProgress.errors} error(s)` : ''}
+              {' · '}Stay on this page — other screens may time out until import ends.
+            </p>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <input
             ref={fileRef}
@@ -469,13 +665,19 @@ export function ProductImportPanel() {
               e.target.value = '';
             }}
           />
-          <Button type="button" size="sm" className="h-7" onClick={() => fileRef.current?.click()}>
+          <Button
+            type="button"
+            size="sm"
+            className="h-7"
+            disabled={importing}
+            onClick={() => fileRef.current?.click()}
+          >
             <FileUp className="h-3.5 w-3.5 mr-1" />
             Choose CSV
           </Button>
           {fileName && (
             <Badge variant="secondary" className="font-normal">
-              {fileName} · {previewRows.length} row(s)
+              {fileName} · {dataRowCount.toLocaleString()} row(s)
             </Badge>
           )}
           <AppSelect
@@ -487,6 +689,7 @@ export function ProductImportPanel() {
             ]}
             size="sm"
             className="h-7 w-[12.5rem] shrink-0"
+            disabled={importing}
           />
           <Button
             type="button"
@@ -498,6 +701,67 @@ export function ProductImportPanel() {
             {importing ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Upload className="h-3.5 w-3.5 mr-1" />}
             Import
           </Button>
+          {importing && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7"
+              onClick={() => {
+                cancelImportRef.current = true;
+              }}
+            >
+              Stop after batch
+            </Button>
+          )}
+          {canClearCatalog && !importing && (
+            <AlertDialog
+              open={clearOpen}
+              onOpenChange={(open) => {
+                setClearOpen(open);
+                if (!open) setClearConfirm('');
+              }}
+            >
+              <AlertDialogTrigger asChild>
+                <Button type="button" size="sm" variant="destructive" className="h-7">
+                  <Trash2 className="h-3.5 w-3.5 mr-1" />
+                  Clear catalog
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Delete entire product catalog?</AlertDialogTitle>
+                  <AlertDialogDescription className="space-y-2">
+                    <span className="block">
+                      Only works on an empty test shop (no sales, purchases, quotations, or stock on hand).
+                    </span>
+                    <span className="block">Type <strong>CLEAR</strong> to confirm.</span>
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <Input
+                  value={clearConfirm}
+                  onChange={(e) => setClearConfirm(e.target.value)}
+                  placeholder="CLEAR"
+                  className="font-mono"
+                  autoComplete="off"
+                  disabled={clearing}
+                />
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={clearing}>Cancel</AlertDialogCancel>
+                  <AlertDialogAction
+                    disabled={clearing || clearConfirm.trim() !== 'CLEAR'}
+                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void handleClearCatalog();
+                    }}
+                  >
+                    {clearing ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Delete all products'}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
         </div>
         {lastResult && (
           <div className="text-[11px] flex flex-wrap gap-2 items-center">

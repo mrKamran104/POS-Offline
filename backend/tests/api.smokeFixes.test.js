@@ -235,6 +235,20 @@ describe('API smoke — priority fixes', () => {
     expect(String(over.body.error || '')).toMatch(/[Cc]redit limit/i);
   });
 
+  it('applies rowNumOffset so chunked import errors keep absolute CSV row numbers', async () => {
+    const csv = [
+      'Name,SKU,Barcode,Pieces per Pack,Unit,Retail / MRP,Category',
+      ',BAD-EMPTY,,10,Strip,10,Human',
+    ].join('\n');
+    const res = await t
+      .request()
+      .post('/api/products/import')
+      .set(authHeaders(token))
+      .send({ csv, mode: 'create', chunked: true, rowNumOffset: 5000 });
+    expect(res.status).toBe(200);
+    expect(res.body.errors?.[0]?.rowNum).toBe(5002);
+  });
+
   it('accepts product-import JSON bodies larger than the default 2mb API limit', async () => {
     // Human DRAP masters are ~20MB; default express.json is 2mb — import uses 40mb.
     const csv = [

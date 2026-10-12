@@ -143,3 +143,73 @@ describe('API products', () => {
     expect(seeded.body.stock).toBe(7);
   });
 });
+
+describe('API products — clear catalog (empty test shop)', () => {
+  let t;
+  let token;
+
+  beforeAll(async () => {
+    t = await createTestApp();
+    const { res } = await setupShop(t.request());
+    expect(res.status).toBe(201);
+    token = res.body.token;
+  }, 60_000);
+
+  afterAll(async () => {
+    await t?.cleanup();
+  });
+
+  it('requires confirm CLEAR', async () => {
+    const res = await t
+      .request()
+      .post('/api/products/clear-catalog')
+      .set(authHeaders(token))
+      .send({});
+    expect(res.status).toBe(400);
+    expect(String(res.body.error || '')).toMatch(/CLEAR/i);
+  });
+
+  it('wipes zero-stock catalog when shop has no history', async () => {
+    const created = await t
+      .request()
+      .post('/api/products')
+      .set(authHeaders(token))
+      .send({
+        name: 'Temp Import',
+        sku: 'TMP-CLEAR-1',
+        unit: 'Pcs',
+        sellingPrice: 10,
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.stock).toBe(0);
+
+    const res = await t
+      .request()
+      .post('/api/products/clear-catalog')
+      .set(authHeaders(token))
+      .send({ confirm: 'CLEAR' });
+    expect(res.status).toBe(200);
+    expect(res.body.deleted).toBeGreaterThanOrEqual(1);
+
+    const list = await t.request().get('/api/products').set(authHeaders(token));
+    expect(list.status).toBe(200);
+    expect(list.body).toEqual([]);
+  });
+
+  it('blocks clear when products have stock', async () => {
+    const seeded = await createProduct(t.request(), token, {
+      name: 'Has Stock',
+      sku: 'TMP-STOCK-1',
+      stock: 3,
+    });
+    expect(seeded.status).toBe(201);
+
+    const res = await t
+      .request()
+      .post('/api/products/clear-catalog')
+      .set(authHeaders(token))
+      .send({ confirm: 'CLEAR' });
+    expect(res.status).toBe(400);
+    expect(String(res.body.error || '')).toMatch(/not empty|stock/i);
+  });
+});
