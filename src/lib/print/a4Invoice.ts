@@ -10,6 +10,12 @@ import { buildA4InvoiceTableRows } from './invoiceBatchPrint';
 import { saleTaxCaption } from '@/lib/tax';
 import { productLineLabel } from '@/lib/shopType';
 import { buildPrintFileTitle, PRINT_FILE_STEMS, titleFromPrintHtml } from './printFileTitle';
+import { fbrInvoiceQrDataUrl } from './fbrQrDataUrl';
+
+export type A4InvoiceRenderOptions = {
+  fbrQrDataUrl?: string | null;
+};
+
 export const A4_INVOICE_CSS = `
   ${A4_BASE_CSS}
   .header {
@@ -142,12 +148,36 @@ export const A4_INVOICE_CSS = `
     line-height: 1.45;
     white-space: pre-line;
   }
+  .fbr-block {
+    margin-top: 16px;
+    padding: 12px 14px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    font-size: 12px;
+  }
+  .fbr-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 6px;
+  }
+  .fbr-meta { margin: 2px 0; color: #333; }
+  .fbr-meta .h { font-weight: 700; }
+  .fbr-qr {
+    display: block;
+    width: 96px;
+    height: 96px;
+    margin-top: 8px;
+  }
+  .fbr-pending { margin-top: 4px; color: #666; font-size: 11px; }
 `;
 
 export function renderA4InvoiceHtml(
   invoice: Invoice,
   settings: InvoiceSettings,
-  logoUrl?: string | null
+  logoUrl?: string | null,
+  options?: A4InvoiceRenderOptions
 ): string {
   const tpl = mergePrintTemplate(settings.templateConfig);
   const a4 = tpl.a4;
@@ -285,6 +315,39 @@ export function renderA4InvoiceHtml(
           ? `<div class="footer">${multilineHtml(settings.footerText.trim())}</div>`
           : ''
       }
+      ${(() => {
+        const fbr = tpl.fbr;
+        if (!fbr?.enabled) return '';
+        const fbrNo = String(invoice.fbrInvoiceNumber || '').trim();
+        const ntn = String(fbr.sellerNTNCNIC || '').trim();
+        const parts = ['<div class="fbr-block">', '<div class="fbr-title">FBR Digital Invoicing</div>'];
+        if (ntn) {
+          parts.push(
+            `<div class="fbr-meta"><span class="h">NTN/CNIC:</span> ${escapeHtml(ntn)}</div>`
+          );
+        }
+        if (fbrNo) {
+          parts.push(
+            `<div class="fbr-meta"><span class="h">FBR Invoice #:</span> ${escapeHtml(fbrNo)}</div>`
+          );
+          if (options?.fbrQrDataUrl) {
+            parts.push(
+              `<img class="fbr-qr" src="${escapeHtml(options.fbrQrDataUrl)}" alt="FBR QR" />`
+            );
+          }
+        } else {
+          const st = String(invoice.fbrStatus || 'pending');
+          parts.push(
+            `<div class="fbr-pending">FBR ${escapeHtml(st)}${
+              invoice.fbrLastError
+                ? ` — ${escapeHtml(String(invoice.fbrLastError).slice(0, 80))}`
+                : ''
+            }</div>`
+          );
+        }
+        parts.push('</div>');
+        return parts.join('');
+      })()}
     </div>
     ${a4FooterPromoMetaHtml(tpl.shopType, 'a4')}
   `;
@@ -300,8 +363,23 @@ export function renderA4InvoiceHtml(
 export function printA4Invoice(
   invoice: Invoice,
   settings: InvoiceSettings,
-  logoUrl?: string | null
+  logoUrl?: string | null,
+  options?: A4InvoiceRenderOptions
 ): boolean {
-  const html = renderA4InvoiceHtml(invoice, settings, logoUrl);
+  const html = renderA4InvoiceHtml(invoice, settings, logoUrl, options);
   return openPrintDocument(html, titleFromPrintHtml(html, `Invoice ${invoice.invoiceNumber}`));
+}
+
+/** Async helper: build FBR QR then print A4 (for Sales / POS). */
+export async function printA4InvoiceWithFbr(
+  invoice: Invoice,
+  settings: InvoiceSettings,
+  logoUrl?: string | null
+): Promise<boolean> {
+  let fbrQr: string | null = null;
+  const tpl = mergePrintTemplate(settings.templateConfig);
+  if (tpl.fbr?.enabled && invoice.fbrInvoiceNumber) {
+    fbrQr = await fbrInvoiceQrDataUrl(String(invoice.fbrInvoiceNumber));
+  }
+  return printA4Invoice(invoice, settings, logoUrl, { fbrQrDataUrl: fbrQr });
 }

@@ -100,6 +100,7 @@ export function registerCreditRoutes(app, {
           invoice_subtotal: ret.invoice_subtotal,
           invoice_discount: ret.invoice_discount,
           invoice_tax: ret.invoice_tax,
+          invoice_total: ret.invoice_total,
         });
         const creditRefund = Math.round(gross * Math.min(1, credit / invTotal) * 100) / 100;
         if (creditRefund <= 0) continue;

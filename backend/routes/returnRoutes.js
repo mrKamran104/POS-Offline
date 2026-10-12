@@ -333,8 +333,8 @@ export function registerReturnRoutes(app, {
 
         const subtotal = returnItems.reduce((sum, i) => sum + i.total, 0);
         const priorDisc = priorReturnRows.reduce((sum, r) => sum + (Number(r.discount) || 0), 0);
-        const invItems = Array.isArray(invoice.items) ? invoice.items : [];
-        const hasLineDisc = invItems.some((i) => (Number(i.discount) || 0) > 0.001);
+        // Prisma stores items as JSON text — use parsed soldItems, not invoice.items.
+        const hasLineDisc = soldItems.some((i) => (Number(i.discount) || 0) > 0.001);
         const lineDiscSum = Math.round(
           returnItems.reduce((sum, i) => sum + (Number(i.discount) || 0), 0) * 100
         ) / 100;

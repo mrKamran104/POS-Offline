@@ -246,22 +246,42 @@ export function invoiceTaxAmount(inv) {
 /** Gross refund amount including proportional invoice tax (legacy rows had items-only total). */
 export function saleReturnGross(_unused, ret, invoiceHint = null) {
   const netItems = saleReturnNetItems(ret);
-  const storedTax = Number(ret.tax);
-  if (Number.isFinite(storedTax) && storedTax >= 0 && ret.tax != null) {
-    return Math.round((netItems + storedTax) * 100) / 100;
-  }
   let inv = invoiceHint;
   if (!inv && ret && (ret.invoice_subtotal != null || ret.invoice_tax != null)) {
     inv = {
       subtotal: ret.invoice_subtotal,
       discount: ret.invoice_discount,
       tax: ret.invoice_tax,
+      // Needed for invoiceLooksInclusive (tax-in-MRP vs tax-on-top).
+      total: ret.invoice_total,
     };
   }
+
+  const storedTax = Number(ret.tax);
+  const hasStoredTax = Number.isFinite(storedTax) && storedTax >= 0 && ret.tax != null;
+  const rawTotal = Number(ret.total);
+  const hasStoredTotal = Number.isFinite(rawTotal) && ret.total != null && rawTotal >= 0;
+
+  // Production create writes the correct refund on `total` (inclusive omits adding tax)
+  // while still storing proportional `tax` for registers. Prefer that total when present.
+  if (hasStoredTotal && rawTotal > 0.001) {
+    if (hasStoredTax) {
+      const exclusiveGross = Math.round((netItems + storedTax) * 100) / 100;
+      if (Math.abs(rawTotal - exclusiveGross) < 0.06) return exclusiveGross;
+      if (Math.abs(rawTotal - netItems) < 0.06) return netItems;
+    }
+    if (rawTotal > netItems + 0.001) return Math.round(rawTotal * 100) / 100;
+  }
+
+  if (hasStoredTax) {
+    // Inclusive MRP bills: tax is inside the price — do not add stored tax again.
+    if (inv && invoiceLooksInclusive(inv)) return netItems;
+    return Math.round((netItems + storedTax) * 100) / 100;
+  }
+
   const tax = proportionalReturnTax(inv, Math.max(0, Number(ret.subtotal) || Number(ret.total) || 0));
   // Legacy: total == subtotal (items only). If total > netItems, assume tax already baked in.
-  const rawTotal = Number(ret.total) || 0;
-  if (rawTotal > netItems + 0.001) return rawTotal;
+  if (hasStoredTotal && rawTotal > netItems + 0.001) return Math.round(rawTotal * 100) / 100;
   // Inclusive original bills: return total is net of tax extraction (do not add tax again).
   if (inv && invoiceLooksInclusive(inv)) return netItems;
   return Math.round((netItems + tax) * 100) / 100;

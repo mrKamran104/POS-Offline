@@ -354,11 +354,40 @@ export default function Purchases() {
       setReturnPurchase(local);
       returnPurchaseIdRef.current = local.id;
       setReturnFocusHistory(true);
-    } else {
-      setReturnPurchase(null);
-      returnPurchaseIdRef.current = null;
-      setReturnFocusHistory(false);
+      return;
     }
+
+    // Older than context cache (last 100) — fetch by id for deep-link returns.
+    let cancelled = false;
+    returnPurchaseIdRef.current = purchaseId;
+    void api
+      .getPurchase(purchaseId)
+      .then((row) => {
+        if (cancelled) return;
+        const purchase = row as Purchase;
+        if (!purchase?.id) {
+          returnPurchaseIdRef.current = null;
+          setReturnPurchase(null);
+          setReturnFocusHistory(false);
+          return;
+        }
+        setReturnPurchase(purchase);
+        setReturnFocusHistory(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        returnPurchaseIdRef.current = null;
+        setReturnPurchase(null);
+        setReturnFocusHistory(false);
+        toast({
+          title: 'Purchase not found',
+          description: 'Could not open this purchase for return.',
+          variant: 'destructive',
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, showStockIn, showReturns, purchases]);
 

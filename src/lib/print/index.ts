@@ -5,7 +5,12 @@ export {
   type ThermalReceiptOptions,
 } from './thermalReceipt';
 export { renderVoucherSlipHtml, type VoucherSlip } from './voucherSlip';
-export { printA4Invoice, renderA4InvoiceHtml } from './a4Invoice';
+export {
+  printA4Invoice,
+  printA4InvoiceWithFbr,
+  renderA4InvoiceHtml,
+  type A4InvoiceRenderOptions,
+} from './a4Invoice';
 export { renderA4QuotationHtml } from './a4Quotation';
 export {
   buildThermalLabelsHtml,

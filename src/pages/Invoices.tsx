@@ -429,7 +429,7 @@ export default function Invoices() {
     setPreviewOpen(true);
   };
 
-  const handlePrintA4 = (invoice: Invoice) => {
+  const handlePrintA4 = async (invoice: Invoice) => {
     if (!settingsReady || !settings) {
       toast({
         title: 'Shop settings not loaded',
@@ -440,7 +440,12 @@ export default function Invoices() {
     }
     setPreviewTitle(`Invoice ${invoice.invoiceNumber}`);
     setPreviewVariant('a4');
-    setPreviewHtml(renderA4InvoiceHtml(invoice, settings, logoUrl));
+    const tpl = mergePrintTemplate(settings.templateConfig);
+    let fbrQr: string | null = null;
+    if (tpl.fbr.enabled && invoice.fbrInvoiceNumber) {
+      fbrQr = await fbrInvoiceQrDataUrl(invoice.fbrInvoiceNumber);
+    }
+    setPreviewHtml(renderA4InvoiceHtml(invoice, settings, logoUrl, { fbrQrDataUrl: fbrQr }));
     setPreviewOpen(true);
   };
 

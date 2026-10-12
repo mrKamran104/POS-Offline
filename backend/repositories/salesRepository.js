@@ -1,5 +1,6 @@
 import { nextPrefixed } from './nextPrefixed.js';
 import { queryRaw } from '../utils/rawSql.js';
+import { isPostgresqlProvider, resolveRuntimeDbProvider } from '../dbProvider.js';
 
 const INVOICE_PAY_METHODS = new Set([
   'cash',
@@ -318,7 +319,8 @@ export function createSalesRepository(prisma) {
             `SELECT r.*,
                     i.subtotal AS invoice_subtotal,
                     i.discount AS invoice_discount,
-                    i.tax AS invoice_tax
+                    i.tax AS invoice_tax,
+                    i.total AS invoice_total
              FROM returns r
              LEFT JOIN invoices i ON i.id = r.invoice_id
              ${returnWhere}`,
@@ -354,11 +356,42 @@ export function createSalesRepository(prisma) {
         dateParams.push(endSql);
       }
       const dateSql = dateClauses.length ? ` AND ${dateClauses.join(' AND ')}` : '';
+      const pg = isPostgresqlProvider(resolveRuntimeDbProvider());
+
+      // Invoice items are a JSON array of lines. SQLite uses json_each; Postgres jsonb.
+      const fromJoin = pg
+        ? `FROM invoices i
+           CROSS JOIN LATERAL jsonb_array_elements(
+             CASE
+               WHEN jsonb_typeof(i.items::jsonb) = 'array' THEN i.items::jsonb
+               ELSE '[]'::jsonb
+             END
+           ) AS j(value)`
+        : `FROM invoices i, json_each(i.items) AS j`;
+      const productPred = pg
+        ? `j.value->>'productId' = ?`
+        : `json_extract(j.value, '$.productId') = ?`;
+      const qtyExpr = pg
+        ? `COALESCE((j.value->>'quantity')::double precision, 0)`
+        : `CAST(json_extract(j.value, '$.quantity') AS REAL)`;
+      const priceExpr = pg
+        ? `COALESCE((j.value->>'sellingPrice')::double precision, 0)`
+        : `CAST(json_extract(j.value, '$.sellingPrice') AS REAL)`;
+      const totalExpr = pg
+        ? `COALESCE((j.value->>'total')::double precision, 0)`
+        : `CAST(json_extract(j.value, '$.total') AS REAL)`;
+      const discExpr = pg
+        ? `COALESCE((j.value->>'discount')::double precision, 0)`
+        : `CAST(json_extract(j.value, '$.discount') AS REAL)`;
+      const unitExpr = pg
+        ? `j.value->>'saleUnit'`
+        : `json_extract(j.value, '$.saleUnit')`;
+
       const countRows = await queryRaw(
         prisma,
         `SELECT COUNT(*) AS c
-         FROM invoices i, json_each(i.items) AS j
-         WHERE json_extract(j.value, '$.productId') = ?${dateSql}`,
+         ${fromJoin}
+         WHERE ${productPred}${dateSql}`,
         productId,
         ...dateParams
       );
@@ -369,13 +402,13 @@ export function createSalesRepository(prisma) {
                 i.invoice_number,
                 i.customer_name,
                 i.created_at,
-                CAST(json_extract(j.value, '$.quantity') AS REAL) AS quantity,
-                CAST(json_extract(j.value, '$.sellingPrice') AS REAL) AS selling_price,
-                CAST(json_extract(j.value, '$.total') AS REAL) AS line_total,
-                CAST(json_extract(j.value, '$.discount') AS REAL) AS line_discount,
-                json_extract(j.value, '$.saleUnit') AS sale_unit
-         FROM invoices i, json_each(i.items) AS j
-         WHERE json_extract(j.value, '$.productId') = ?${dateSql}
+                ${qtyExpr} AS quantity,
+                ${priceExpr} AS selling_price,
+                ${totalExpr} AS line_total,
+                ${discExpr} AS line_discount,
+                ${unitExpr} AS sale_unit
+         ${fromJoin}
+         WHERE ${productPred}${dateSql}
          ORDER BY i.created_at DESC
          LIMIT ? OFFSET ?`,
         productId,

@@ -130,6 +130,11 @@ export function POSProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const noteLoadFail = useCallback((label: string, err: unknown) => {
+    // Keep prior cache; surface once via sync badge so silent failures are visible.
+    setSyncError(getErrorMessage(err, `Could not load ${label}`));
+  }, []);
+
   const fetchProducts = useCallback(async () => {
     try {
       // Seed/refresh a page into the cache — never wipe search-merged SKUs.
@@ -153,28 +158,29 @@ export function POSProvider({ children }: { children: ReactNode }) {
         return Array.from(map.values());
       });
       markLoaded('products');
-    } catch {
+    } catch (e) {
       // Keep previous products — a failed fetch must not wipe stock caps.
+      noteLoadFail('products', e);
     }
-  }, []);
+  }, [noteLoadFail]);
 
   const fetchCustomers = useCallback(async () => {
     try {
       setCustomers((await api.getCustomers()) as Customer[]);
       markLoaded('customers');
-    } catch {
-      // Keep previous customers.
+    } catch (e) {
+      noteLoadFail('customers', e);
     }
-  }, []);
+  }, [noteLoadFail]);
 
   const fetchSuppliers = useCallback(async () => {
     try {
       setSuppliers((await api.getSuppliers()) as Supplier[]);
       markLoaded('suppliers');
-    } catch {
-      // Keep previous suppliers.
+    } catch (e) {
+      noteLoadFail('suppliers', e);
     }
-  }, []);
+  }, [noteLoadFail]);
 
   const fetchInvoices = useCallback(async () => {
     try {
@@ -182,29 +188,29 @@ export function POSProvider({ children }: { children: ReactNode }) {
       const page = await api.getInvoicesPage({ limit: 100, offset: 0 });
       setInvoices(page.items as Invoice[]);
       markLoaded('invoices');
-    } catch {
-      // Keep previous invoices.
+    } catch (e) {
+      noteLoadFail('invoices', e);
     }
-  }, []);
+  }, [noteLoadFail]);
 
   const fetchReturns = useCallback(async () => {
     try {
       setReturns((await api.getReturns()) as ProductReturn[]);
       markLoaded('returns');
-    } catch {
-      // Keep previous returns.
+    } catch (e) {
+      noteLoadFail('returns', e);
     }
-  }, []);
+  }, [noteLoadFail]);
 
   const fetchPurchases = useCallback(async () => {
     try {
       const data = await api.getPurchases({ limit: 100, offset: 0, paged: true });
       setPurchases((Array.isArray(data) ? data : data?.items ?? []) as Purchase[]);
       markLoaded('purchases');
-    } catch {
-      // Keep previous purchases.
+    } catch (e) {
+      noteLoadFail('purchases', e);
     }
-  }, []);
+  }, [noteLoadFail]);
 
   const loaders: Record<POSDataKey, () => Promise<void>> = {
     products: fetchProducts,
@@ -683,7 +689,14 @@ export function POSProvider({ children }: { children: ReactNode }) {
   };
 
   const deletePurchase = async (id: string) => {
-    const existing = purchases.find((p) => p.id === id);
+    let existing = purchases.find((p) => p.id === id) || null;
+    if (!existing) {
+      try {
+        existing = (await api.getPurchase(id)) as Purchase;
+      } catch {
+        existing = null;
+      }
+    }
     await api.deletePurchase(id);
     const productIds = (existing?.items || []).map((i) => i.productId).filter(Boolean);
     await Promise.all([

@@ -47,6 +47,7 @@ function creditReturnsFromRows(creditReturnRows) {
       invoice_subtotal: r.invoice_subtotal,
       invoice_discount: r.invoice_discount,
       invoice_tax: r.invoice_tax,
+      invoice_total: r.invoice_total,
     });
     return s + gross * Math.min(1, credit / invTotal);
   }, 0);
@@ -103,6 +104,7 @@ function buildAgingFromLoadedData({
         invoice_subtotal: r.invoice_subtotal,
         invoice_discount: r.invoice_discount,
         invoice_tax: r.invoice_tax,
+        invoice_total: r.invoice_total,
       });
       creditReturns += gross * Math.min(1, credit / invTotal);
     }

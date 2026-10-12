@@ -92,18 +92,19 @@ export function registerDayCloseRoutes(app, {
       discountsTotal += Number(inv.discount) || 0;
     }
 
+    // Drawer cash-out from returns = share of original invoice paid in cash (not full credit/card returns)
+    const invoiceById = new Map(dayInvoices.map((i) => [i.id, i]));
+
     let profitReversedTotal = 0;
     const returnsTotal = dayReturns.reduce((s, r) => {
       profitReversedTotal += Number(r.profit_reversed) || 0;
-      return s + saleReturnGross(null, r);
+      return s + saleReturnGross(null, r, invoiceById.get(r.invoice_id) || null);
     }, 0);
     profitTotal = Math.round((profitTotal - profitReversedTotal) * 100) / 100;
 
-    // Drawer cash-out from returns = share of original invoice paid in cash (not full credit/card returns)
-    const invoiceById = new Map(dayInvoices.map((i) => [i.id, i]));
     let returnsCashTotal = 0;
     for (const ret of dayReturns) {
-      const retTotal = saleReturnGross(null, ret);
+      const retTotal = saleReturnGross(null, ret, invoiceById.get(ret.invoice_id) || null);
       if (retTotal <= 0) continue;
       let inv = invoiceById.get(ret.invoice_id);
       if (!inv && ret.invoice_id) {

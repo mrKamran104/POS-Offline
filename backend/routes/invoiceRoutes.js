@@ -810,7 +810,8 @@ export function registerInvoiceRoutes(app, {
   app.post(
     '/api/invoices/:id/fbr-submit',
     attachUser,
-    requireAction('invoices.create'),
+    // Cashiers retry from Sales or POS (invoices.create is not a real action).
+    requirePage('pos', 'invoices'),
     async (req, res) => {
       try {
         if (!fbrSubmit) {
