@@ -6,6 +6,7 @@ import { createAuthRepository } from './repositories/authRepository.js';
 import { createSettingsRepository } from './repositories/settingsRepository.js';
 import { createCustomersRepository } from './repositories/customersRepository.js';
 import { createSuppliersRepository } from './repositories/suppliersRepository.js';
+import { createVouchersRepository } from './repositories/vouchersRepository.js';
 import { createProductsRepository } from './repositories/productsRepository.js';
 import { createCommercialRepository } from './repositories/commercialRepository.js';
 import { createSalesRepository } from './repositories/salesRepository.js';
@@ -40,6 +41,7 @@ export function createAppContext({ prisma, shopTypeMode, shopTypeLocked, dataDir
   const customersRepository = createCustomersRepository(prisma);
   const customerCredit = createCustomerCreditService(customersRepository);
   const suppliersRepository = createSuppliersRepository(prisma);
+  const vouchersRepository = createVouchersRepository(prisma);
   const supplierPayables = createSupplierPayablesService(suppliersRepository);
   const productsRepository = createProductsRepository(prisma);
   const commercialRepository = createCommercialRepository(prisma);
@@ -119,6 +121,7 @@ export function createAppContext({ prisma, shopTypeMode, shopTypeLocked, dataDir
     customersRepository,
     customerCredit,
     suppliersRepository,
+    vouchersRepository,
     supplierPayables,
     productsRepository,
     commercialRepository,

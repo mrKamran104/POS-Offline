@@ -27,12 +27,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Receipt, Search, ChevronLeft, ChevronRight, RefreshCw, Printer, FileText, Eye } from 'lucide-react';
+import { Receipt, Search, ChevronLeft, ChevronRight, RefreshCw, Printer, FileText } from 'lucide-react';
 import { paymentMethodLabel } from '@/lib/paymentSplit';
 import { mergePrintTemplate, renderVoucherSlipHtml } from '@/lib/print';
 import { renderJsreportHtml, simpleA4ToJsreport } from '@/lib/reportJsreport';
 import { reportShopChrome } from '@/lib/reportColumns';
-import { cn } from '@/lib/utils';
 
 type VoucherRow = {
   id: string;
@@ -58,7 +57,6 @@ export default function Vouchers() {
   const [items, setItems] = useState<VoucherRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [selected, setSelected] = useState<VoucherRow | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewHtml, setPreviewHtml] = useState('');
   const [previewTitle, setPreviewTitle] = useState('Voucher');
@@ -83,7 +81,6 @@ export default function Vouchers() {
       const next = Array.isArray(res.items) ? res.items : [];
       setItems(next);
       setTotal(Number(res.total) || 0);
-      setSelected((prev) => (prev ? next.find((r) => r.id === prev.id) || null : null));
     } catch (err) {
       if (req !== reqRef.current) return;
       toast({ title: 'Could not load vouchers', description: getErrorMessage(err), variant: 'destructive' });
@@ -96,7 +93,7 @@ export default function Vouchers() {
     void load();
   }, [load]);
 
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const needSettings = () => {
     if (!settingsReady || !settings) {
@@ -246,18 +243,15 @@ export default function Vouchers() {
                 <TableHead className="h-8 text-xs">Method</TableHead>
                 <TableHead className="h-8 text-right text-xs">Amount</TableHead>
                 <TableHead className="h-8 text-xs">Date</TableHead>
+                <TableHead className="h-8 w-[120px] text-xs text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {items.length === 0 && !loading ? (
-                <ListEmptyRow colSpan={6} message="No vouchers match your filters." />
+                <ListEmptyRow colSpan={7} message="No vouchers match your filters." />
               ) : (
                 items.map((row) => (
-                  <TableRow
-                    key={`${row.voucherType}-${row.id}`}
-                    className={cn('cursor-pointer', selected?.id === row.id && 'bg-primary/10 hover:bg-primary/15')}
-                    onClick={() => setSelected(row)}
-                  >
+                  <TableRow key={`${row.voucherType}-${row.id}`}>
                     <TableCell className="py-1.5 font-mono text-xs font-semibold">{row.voucherNumber}</TableCell>
                     <TableCell className="py-1.5">
                       <Badge
@@ -275,46 +269,67 @@ export default function Vouchers() {
                     <TableCell className="py-1.5 text-xs">{paymentMethodLabel(row.method)}</TableCell>
                     <TableCell className="py-1.5 text-right font-semibold tabular-nums">{formatAmount(row.amount)}</TableCell>
                     <TableCell className="py-1.5 text-xs whitespace-nowrap">{formatDate(row.createdAt, 'datetime')}</TableCell>
+                    <TableCell className="py-1.5">
+                      <div className="flex items-center justify-end gap-0.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => handlePrintSlip(row)}
+                          title="Print slip"
+                        >
+                          <Printer className="h-3.5 w-3.5 mr-1" />
+                          Slip
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => void handlePrintA4(row)}
+                          title="Print A4"
+                        >
+                          <FileText className="h-3.5 w-3.5 mr-1" />
+                          A4
+                        </Button>
+                      </div>
+                    </TableCell>
                   </TableRow>
                 ))
               )}
             </TableBody>
           </Table>
         </div>
-        {total > PAGE_SIZE && (
-          <div className="flex shrink-0 items-center justify-between border-t px-2 py-1 text-xs text-muted-foreground">
-            <span>
-              Page {page + 1} / {pageCount}
-            </span>
-            <div className="flex gap-1">
-              <Button type="button" size="icon" variant="ghost" className="h-7 w-7" disabled={page <= 0} onClick={() => setPage((p) => p - 1)}>
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </Button>
-              <Button type="button" size="icon" variant="ghost" className="h-7 w-7" disabled={page + 1 >= pageCount} onClick={() => setPage((p) => p + 1)}>
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          </div>
-        )}
-        {selected && (
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t bg-muted/30 p-3">
-            <span className="mr-auto font-mono text-xs font-semibold">{selected.voucherNumber}</span>
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => handlePrintSlip(selected)}>
-              <Printer className="h-3.5 w-3.5 mr-1" />
-              Slip
+        <div className="shrink-0 flex items-center justify-between gap-2 border-t bg-muted/40 px-2 py-1">
+          <span className="text-xs text-muted-foreground">
+            Page {page + 1} of {totalPages}
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7"
+              disabled={loading || page <= 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Prev
             </Button>
-            <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => void handlePrintA4(selected)}>
-              <FileText className="h-3.5 w-3.5 mr-1" />
-              A4
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7"
+              disabled={loading || page >= totalPages - 1}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              Next
+              <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
-        )}
-        {!selected && items.length > 0 && (
-          <div className="flex shrink-0 items-center gap-1.5 border-t bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-            <Eye className="h-3.5 w-3.5" />
-            Select a voucher to print a payment / receipt slip.
-          </div>
-        )}
+        </div>
       </div>
 
       <ReportPreviewDialog

@@ -55,6 +55,7 @@ export function registerRoutes(app, ctx, meta) {
     stockService,
     stockRepository,
     suppliersRepository,
+    vouchersRepository,
     supplierPayables,
     commercialRepository,
     customersRepository,
@@ -242,8 +243,7 @@ export function registerRoutes(app, ctx, meta) {
   registerVoucherRoutes(app, {
     attachUser,
     requirePage,
-    suppliersRepository,
-    customersRepository,
+    vouchersRepository,
   });
 
   registerHealthRoutes(app, {
