@@ -2,6 +2,18 @@
  * Loose tablet sales — strips + open tablets (Pakistan pharmacy counter).
  */
 
+/** Round to integer pcs (signed) — use for deltas that may be negative. */
+export function roundStockPcs(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return 0;
+  return Math.round(v);
+}
+
+/** On-hand products.stock — Int, never negative. Prisma rejects fractional writes. */
+export function asStockPcs(n) {
+  return Math.max(0, roundStockPcs(n));
+}
+
 export function resolveUnitsPerPack(product) {
   const explicit = Number(product?.units_per_pack ?? product?.unitsPerPack) || 0;
   if (explicit > 1) return Math.floor(explicit);
@@ -19,8 +31,8 @@ export function toBaseQty(strips, loose, pack) {
   const p = Math.max(0, Math.floor(Number(pack) || 0));
   const s = Number(strips) || 0;
   const l = Number(loose) || 0;
-  if (p <= 1) return s;
-  return s * p + l;
+  if (p <= 1) return asStockPcs(s);
+  return asStockPcs(s * p + l);
 }
 
 /** Base units → packs + leftover loose (for API / screens). */

@@ -146,11 +146,11 @@ export function VirtualProductLookup({
               <span className="min-w-0 py-0.5">
                 {pharmacyMode && product.genericName ? (
                   <>
-                    <span className="block font-semibold leading-tight truncate text-xs text-primary">
-                      {product.genericName}
-                    </span>
-                    <span className="block text-[10px] text-foreground/90 truncate leading-tight">
+                    <span className="block font-semibold leading-tight truncate text-xs">
                       {product.name}
+                    </span>
+                    <span className="block text-[10px] text-muted-foreground truncate leading-tight">
+                      {product.genericName}
                     </span>
                   </>
                 ) : (
@@ -159,7 +159,6 @@ export function VirtualProductLookup({
                 {pharmacyMode ? (
                   <span className="block text-[10px] text-muted-foreground truncate leading-tight">
                     {[product.company, product.packSize, product.location].filter(Boolean).join(' · ') ||
-                      product.genericName ||
                       '—'}
                   </span>
                 ) : (

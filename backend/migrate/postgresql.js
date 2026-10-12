@@ -280,6 +280,16 @@ async function migrationV11(prisma) {
   console.log('Migration v11: invoices FBR Digital Invoicing columns');
 }
 
+/** Heal fractional products.stock so Prisma Int writes do not throw BigInt errors. */
+async function migrationV12(prisma) {
+  await executeRaw(
+    prisma,
+    `UPDATE products SET stock = ROUND(COALESCE(stock, 0))::integer
+     WHERE stock IS NOT NULL AND stock <> ROUND(COALESCE(stock, 0))`
+  );
+  console.log('Migration v12: round fractional products.stock to integers');
+}
+
 const MIGRATIONS = {
   1: migrationV1,
   2: migrationV2,
@@ -292,6 +302,7 @@ const MIGRATIONS = {
   9: migrationV9,
   10: migrationV10,
   11: migrationV11,
+  12: migrationV12,
 };
 
 export async function runPostgresqlMigrations(prisma) {

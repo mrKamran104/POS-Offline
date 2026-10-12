@@ -235,6 +235,30 @@ describe('API smoke — priority fixes', () => {
     expect(String(over.body.error || '')).toMatch(/[Cc]redit limit/i);
   });
 
+  it('accepts product-import JSON bodies larger than the default 2mb API limit', async () => {
+    // Human DRAP masters are ~20MB; default express.json is 2mb — import uses 40mb.
+    const csv = [
+      'Name,SKU,Barcode,Pieces per Pack,Unit,Retail / MRP,Category',
+      'Large Body Item,LG-BODY-1,,10,Strip,10,Human',
+    ].join('\n');
+
+    const res = await t
+      .request()
+      .post('/api/products/import')
+      .set(authHeaders(token))
+      .send({
+        csv,
+        mode: 'create',
+        // Ignored by the route; only inflates the JSON body past 2mb.
+        _pad: 'x'.repeat(2.5 * 1024 * 1024),
+      });
+
+    expect(res.status).not.toBe(413);
+    expect(String(res.body?.error || '')).not.toMatch(/too large/i);
+    expect(res.status).toBe(200);
+    expect(res.body.created).toBeGreaterThanOrEqual(1);
+  });
+
   it('imports CSV packs sharing Barcode Alt without failing later packs', async () => {
     const csv = [
       'Name,SKU,Barcode,Barcode Alt,Pieces per Pack,Unit,Retail / MRP,Category',

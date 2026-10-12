@@ -136,3 +136,38 @@ export function filterGenericOnly<T extends { genericName?: string }>(
   if (!q) return products;
   return products.filter((p) => (p.genericName || '').toLowerCase().includes(q));
 }
+
+/**
+ * Pharmacy lookup relevance — brand-first (cashiers type brand names),
+ * then generic/salt. Lower score = better. Used before sortPosLookupStockLast.
+ */
+export function scorePharmacyLookupMatch(
+  product: Pick<Product, 'name' | 'genericName' | 'sku' | 'barcode' | 'barcodeAlt'>,
+  query: string
+): number {
+  const q = query.trim().toLowerCase();
+  if (!q) return 99;
+  const name = (product.name || '').toLowerCase();
+  const gen = (product.genericName || '').toLowerCase();
+  const sku = (product.sku || '').toLowerCase();
+  const barcode = (product.barcode || '').toLowerCase();
+  const alt = (product.barcodeAlt || '').toLowerCase();
+  if (barcode === q || alt === q || sku === q) return 0;
+  if (name === q) return 1;
+  if (name.startsWith(q)) return 2;
+  if (gen === q) return 3;
+  if (gen.startsWith(q)) return 4;
+  if (name.includes(q)) return 5;
+  if (gen.includes(q)) return 6;
+  if (sku.includes(q) || barcode.includes(q) || alt.includes(q)) return 7;
+  return 8;
+}
+
+/** Sort pharmacy lookup by brand-first relevance (stable aside from score). */
+export function sortPharmacyLookupByRelevance<T extends Product>(products: T[], query: string): T[] {
+  const q = query.trim();
+  if (!q) return products;
+  return [...products].sort(
+    (a, b) => scorePharmacyLookupMatch(a, q) - scorePharmacyLookupMatch(b, q)
+  );
+}

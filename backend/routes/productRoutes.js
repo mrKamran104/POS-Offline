@@ -366,7 +366,7 @@ export function registerProductRoutes(app, {
         /** Item master is catalog only — stock/batch via Purchases & Stock Adjust. */
         const batchNo = existing.batch_no;
         const expiryDate = existing.expiry_date;
-        const stockPcs = Number(existing.stock) || 0;
+        const stockPcs = Math.max(0, Math.round(Number(existing.stock) || 0));
 
         if (sku) {
           const existingSku = await txProductsRepository.getBySku(sku);

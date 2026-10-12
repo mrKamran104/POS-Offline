@@ -4,7 +4,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import { canPerformAction } from '../permissions.js';
 import { isMissingExpiry } from '../expiry.js';
-import { resolveUnitsPerPack, productTabletsAvailable } from '../looseStock.js';
+import { resolveUnitsPerPack, productTabletsAvailable, asStockPcs } from '../looseStock.js';
+import { executeRaw } from '../utils/rawSql.js';
 import { createCommercialRepository } from '../repositories/commercialRepository.js';
 import { linePurchaseAmount, purchasePayStatus } from '../services/supplierPayables.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
@@ -478,13 +479,19 @@ export function registerPurchaseReturnRoutes(app, {
               await ops.deductFefo(item.productId, qty);
             }
           } else if (pack > 1) {
-            await ops.deductTabletsFromProduct(product, needTabs, pack);
+            await ops.deductTabletsFromProduct(product, asStockPcs(needTabs), pack);
           } else {
-            const stockResult = await tx.products.updateMany({
-              where: { id: item.productId, stock: { gte: qty } },
-              data: { stock: { decrement: qty }, updated_at: nowSqlText() },
-            });
-            if (!stockResult.count) {
+            const deductQty = asStockPcs(qty);
+            const changed = await executeRaw(
+              tx,
+              `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) - ?, updated_at = ?
+               WHERE id = ? AND ROUND(COALESCE(stock, 0)) >= ?`,
+              deductQty,
+              nowSqlText(),
+              item.productId,
+              deductQty
+            );
+            if (!changed) {
               throw new Error(`Insufficient stock for ${product.name}`);
             }
           }
@@ -587,12 +594,19 @@ export function registerPurchaseReturnRoutes(app, {
             } else {
               const pack = resolveUnitsPerPack(product) || 0;
               if (pack > 1) {
-                await ops.restoreTabletsToProduct(item.productId, qty * pack + looseQty, pack);
+                await ops.restoreTabletsToProduct(
+                  item.productId,
+                  asStockPcs(qty * pack + looseQty),
+                  pack
+                );
               } else {
-                await tx.products.update({
-                  where: { id: item.productId },
-                  data: { stock: (Number(product.stock) || 0) + qty, updated_at: nowSqlText() },
-                });
+                await executeRaw(
+                  tx,
+                  `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) + ?, updated_at = ? WHERE id = ?`,
+                  asStockPcs(qty),
+                  nowSqlText(),
+                  item.productId
+                );
               }
             }
           }

@@ -18,8 +18,9 @@ import {
 import { returnAuditMeta, linesAuditMeta } from '../auditMeta.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
 import { shopRangeUtcSql } from '../utils/dateKey.js';
-import { resolveUnitsPerPack, pickSaleUnit, saleQtyToTablets } from '../looseStock.js';
+import { resolveUnitsPerPack, pickSaleUnit, saleQtyToTablets, asStockPcs } from '../looseStock.js';
 import { createSalesRepository } from '../repositories/salesRepository.js';
+import { executeRaw } from '../utils/rawSql.js';
 
 export function registerReturnRoutes(app, {
   attachUser,
@@ -373,13 +374,16 @@ export function registerReturnRoutes(app, {
             const pack = resolveUnitsPerPack(productRow) || Number(sold?.unitsPerPack) || 0;
             const saleUnit = pickSaleUnit(sold || item, productRow);
             if (pack > 1) {
-              const tablets = saleQtyToTablets(item.quantity, saleUnit, pack);
+              const tablets = asStockPcs(saleQtyToTablets(item.quantity, saleUnit, pack));
               await ops.restoreTabletsToProduct(item.productId, tablets, pack);
             } else {
-              await tx.products.update({
-                where: { id: item.productId },
-                data: { stock: { increment: item.quantity }, updated_at: nowSqlText() },
-              });
+              await executeRaw(
+                tx,
+                `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) + ?, updated_at = ? WHERE id = ?`,
+                asStockPcs(item.quantity),
+                nowSqlText(),
+                item.productId
+              );
             }
             item.batchAllocations = [];
           }
@@ -483,7 +487,7 @@ export function registerReturnRoutes(app, {
           }
 
           if (pack > 1) {
-            const tablets = saleQtyToTablets(item.quantity, saleUnit, pack);
+            const tablets = asStockPcs(saleQtyToTablets(item.quantity, saleUnit, pack));
             if (batchMode) {
               try {
                 await ops.deductTabletsFefo(item.productId, tablets, pack);
@@ -496,22 +500,34 @@ export function registerReturnRoutes(app, {
             }
           } else if (batchMode) {
             try {
-              await ops.deductFefo(item.productId, item.quantity);
+              await ops.deductFefo(item.productId, asStockPcs(item.quantity));
             } catch {
-              const result = await tx.products.updateMany({
-                where: { id: item.productId, stock: { gte: item.quantity } },
-                data: { stock: { decrement: item.quantity }, updated_at: nowSqlText() },
-              });
-              if (result.count === 0) {
+              const deductQty = asStockPcs(item.quantity);
+              const changed = await executeRaw(
+                tx,
+                `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) - ?, updated_at = ?
+                 WHERE id = ? AND ROUND(COALESCE(stock, 0)) >= ?`,
+                deductQty,
+                nowSqlText(),
+                item.productId,
+                deductQty
+              );
+              if (!changed) {
                 throw new Error(`Insufficient stock to reverse return for "${item.productName || item.productId}" — stock was reduced elsewhere since this return was made.`);
               }
             }
           } else {
-            const result = await tx.products.updateMany({
-              where: { id: item.productId, stock: { gte: item.quantity } },
-              data: { stock: { decrement: item.quantity }, updated_at: nowSqlText() },
-            });
-            if (result.count === 0) {
+            const deductQty = asStockPcs(item.quantity);
+            const changed = await executeRaw(
+              tx,
+              `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) - ?, updated_at = ?
+               WHERE id = ? AND ROUND(COALESCE(stock, 0)) >= ?`,
+              deductQty,
+              nowSqlText(),
+              item.productId,
+              deductQty
+            );
+            if (!changed) {
               throw new Error(`Insufficient stock to reverse return for "${item.productName || item.productId}" — stock was reduced elsewhere since this return was made.`);
             }
           }

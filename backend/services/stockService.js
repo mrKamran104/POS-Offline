@@ -16,7 +16,16 @@ import { v4 as uuidv4 } from 'uuid';
 import { sanitizeTemplateConfig } from '../printLimits.js';
 import { isExpiredProduct, isMissingExpiry } from '../expiry.js';
 import { normalizeBatchKey, mapBatchRow, sliceSaleAllocationsForReturn } from '../batchInventory.js';
-import { resolveUnitsPerPack, saleQtyToTablets, productTabletsAvailable, batchTabletsAvailable, toBaseQty, fromBaseQty } from '../looseStock.js';
+import {
+  resolveUnitsPerPack,
+  saleQtyToTablets,
+  productTabletsAvailable,
+  batchTabletsAvailable,
+  toBaseQty,
+  fromBaseQty,
+  asStockPcs,
+  roundStockPcs,
+} from '../looseStock.js';
 import { queryRaw, executeRaw } from '../utils/rawSql.js';
 
 const STOCK_ADJUST_REASONS = new Set(['damage', 'lost', 'opening', 'adjustment', 'expired', 'other']);
@@ -974,7 +983,7 @@ async function deductTabletsFefo(client, productId, tabletsNeeded, pack, { allow
  * writer won the race — same guard as the original sync version.
  */
 async function deductTabletsFromProduct(client, product, tabletsNeeded, pack) {
-  const need = Math.max(0, Number(tabletsNeeded) || 0);
+  const need = asStockPcs(tabletsNeeded);
   if (need <= 0) return;
 
   const productId = product?.id;
@@ -985,6 +994,13 @@ async function deductTabletsFromProduct(client, product, tabletsNeeded, pack) {
     throw new Error('deductTabletsFromProduct requires unitsPerPack > 1');
   }
 
+  // Heal legacy fractional stock so Prisma Int / CAS compares stay integer.
+  await executeRaw(
+    client,
+    `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) WHERE id = ?`,
+    productId
+  );
+
   const maxAttempts = 8;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const fresh = await client.products.findUnique({
@@ -993,19 +1009,20 @@ async function deductTabletsFromProduct(client, product, tabletsNeeded, pack) {
     });
     if (!fresh) throw new Error('Product not found');
 
-    if ((Number(fresh.stock) || 0) < need) {
+    const current = asStockPcs(fresh.stock);
+    if (current < need) {
       throw new Error('Insufficient stock for sale');
     }
 
-    const newStock = (Number(fresh.stock) || 0) - need;
+    const newStock = current - need;
 
     const changed = await executeRaw(
       client,
-      `UPDATE products SET stock = ?, loose_qty = 0, updated_at = ? WHERE id = ? AND stock = ?`,
+      `UPDATE products SET stock = ?, loose_qty = 0, updated_at = ? WHERE id = ? AND ROUND(COALESCE(stock, 0)) = ?`,
       newStock,
       nowSqlText(),
       productId,
-      Number(fresh.stock) || 0
+      current
     );
 
     if (changed) return;
@@ -1028,15 +1045,19 @@ async function restoreTabletsToBatch(client, batchId, tablets, _pack) {
 }
 
 async function restoreTabletsToProduct(client, productId, tablets, _pack) {
-  const qty = Math.max(0, Number(tablets) || 0);
+  const qty = asStockPcs(tablets);
   if (qty <= 0) return;
   const product = await client.products.findUnique({ where: { id: productId } });
   if (!product) return;
 
-  await client.products.update({
-    where: { id: productId },
-    data: { stock: (Number(product.stock) || 0) + qty, loose_qty: 0, updated_at: nowSqlText() },
-  });
+  const next = asStockPcs((Number(product.stock) || 0) + qty);
+  await executeRaw(
+    client,
+    `UPDATE products SET stock = ?, loose_qty = 0, updated_at = ? WHERE id = ?`,
+    next,
+    nowSqlText(),
+    productId
+  );
 }
 
 /** Sync product.stock (Pcs) from batches. */
@@ -1050,11 +1071,14 @@ async function syncProductLooseFromBatches(client, productId, pack) {
     pcs += Number(r.quantity) || 0;
   }
   // products.stock is Int — round so loose/tablet fractions do not truncate silently.
-  const stockPcs = Math.max(0, Math.round(pcs));
-  await client.products.update({
-    where: { id: productId },
-    data: { stock: stockPcs, loose_qty: 0, updated_at: nowSqlText() },
-  });
+  const stockPcs = asStockPcs(pcs);
+  await executeRaw(
+    client,
+    `UPDATE products SET stock = ?, loose_qty = 0, updated_at = ? WHERE id = ?`,
+    stockPcs,
+    nowSqlText(),
+    productId
+  );
   const split =
     pack > 1
       ? { strips: Math.floor(stockPcs / pack), loose: stockPcs % pack }
@@ -1365,19 +1389,25 @@ async function createStockAdjustmentImpl(client, body) {
     await consolidateSyntheticBatches(client, product.id);
   } else if (useLoose) {
     const deltaPcs = stripDelta * pack + effectiveLoose;
-    const next = productTabletsAvailable(product, pack) + deltaPcs;
+    const next = asStockPcs(productTabletsAvailable(product, pack) + deltaPcs);
     if (next < 0) throw new Error('Stock cannot go below zero');
-    await client.products.update({
-      where: { id: product.id },
-      data: { stock: next, loose_qty: 0, updated_at: nowSqlText() },
-    });
+    await executeRaw(
+      client,
+      `UPDATE products SET stock = ?, loose_qty = 0, updated_at = ? WHERE id = ?`,
+      next,
+      nowSqlText(),
+      product.id
+    );
   } else {
-    const nextStock = (product.stock || 0) + stripDelta;
+    const nextStock = asStockPcs((Number(product.stock) || 0) + stripDelta);
     if (nextStock < 0) throw new Error('Stock cannot go below zero');
-    await client.products.update({
-      where: { id: product.id },
-      data: { stock: nextStock, updated_at: nowSqlText() },
-    });
+    await executeRaw(
+      client,
+      `UPDATE products SET stock = ?, updated_at = ? WHERE id = ?`,
+      nextStock,
+      nowSqlText(),
+      product.id
+    );
   }
 
   const row = await client.stock_adjustments.findUnique({ where: { id } });
@@ -1482,24 +1512,32 @@ async function reverseStockAdjustmentImpl(client, row) {
 
     await consolidateSyntheticBatches(client, row.product_id);
   } else if (useLoose) {
-    const deltaPcs = delta * pack + looseDelta;
-    const stock = productTabletsAvailable(product, pack);
-    if (deltaPcs > 0 && stock + 0.001 < deltaPcs) {
+    // Delta may be negative (original adjust removed stock) — do not clamp to 0.
+    const deltaPcs = roundStockPcs(delta * pack + looseDelta);
+    const stock = asStockPcs(productTabletsAvailable(product, pack));
+    if (deltaPcs > 0 && stock < deltaPcs) {
       throw new Error(`Cannot reverse ${product.name}: stock short (need ${deltaPcs}, have ${stock})`);
     }
-    await client.products.update({
-      where: { id: row.product_id },
-      data: { stock: stock - deltaPcs, loose_qty: 0, updated_at: nowSqlText() },
-    });
+    await executeRaw(
+      client,
+      `UPDATE products SET stock = ?, loose_qty = 0, updated_at = ? WHERE id = ?`,
+      asStockPcs(stock - deltaPcs),
+      nowSqlText(),
+      row.product_id
+    );
   } else {
-    const stock = Number(product.stock) || 0;
-    if (delta > 0 && stock + 0.001 < delta) {
-      throw new Error(`Cannot reverse ${product.name}: stock short (need ${delta}, have ${stock})`);
+    const stock = asStockPcs(product.stock);
+    const d = roundStockPcs(delta);
+    if (d > 0 && stock < d) {
+      throw new Error(`Cannot reverse ${product.name}: stock short (need ${d}, have ${stock})`);
     }
-    await client.products.update({
-      where: { id: row.product_id },
-      data: { stock: stock - delta, updated_at: nowSqlText() },
-    });
+    await executeRaw(
+      client,
+      `UPDATE products SET stock = ?, updated_at = ? WHERE id = ?`,
+      asStockPcs(stock - d),
+      nowSqlText(),
+      row.product_id
+    );
   }
 
   await client.stock_adjustments.delete({ where: { id: row.id } });

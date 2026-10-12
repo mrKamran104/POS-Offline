@@ -7,8 +7,10 @@ import {
   resolveUnitsPerPack,
   pickSaleUnit,
   saleQtyToTablets,
+  asStockPcs,
 } from '../looseStock.js';
 import { invoiceLineCogs, invoiceLineNetRevenue } from '../reportHelpers.js';
+import { executeRaw } from '../utils/rawSql.js';
 
 function nowSqlText() {
   return new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -116,18 +118,24 @@ export async function createSaleWithStock(ops, {
         unitsPerPack: pack > 0 ? pack : undefined,
       };
       if (pack > 1) {
-        const tablets = saleQtyToTablets(qty, saleUnit, pack);
+        const tablets = asStockPcs(saleQtyToTablets(qty, saleUnit, pack));
         await ops.deductTabletsFromProduct(productRow, tablets, pack);
       } else {
-        const currentStock = Number(productRow?.stock) || 0;
-        if (currentStock < qty) {
+        const deductQty = asStockPcs(qty);
+        const currentStock = asStockPcs(productRow?.stock);
+        if (currentStock < deductQty) {
           throw new Error(`Insufficient stock for ${productRow?.name || item.productName || 'item'}`);
         }
-        const stockResult = await tx.products.updateMany({
-          where: { id: item.productId, stock: { gte: qty } },
-          data: { stock: { decrement: qty }, updated_at: nowSqlText() },
-        });
-        if (!stockResult.count) {
+        const changed = await executeRaw(
+          tx,
+          `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) - ?, updated_at = ?
+           WHERE id = ? AND ROUND(COALESCE(stock, 0)) >= ?`,
+          deductQty,
+          nowSqlText(),
+          item.productId,
+          deductQty
+        );
+        if (!changed) {
           throw new Error(
             `Insufficient stock for ${productRow?.name || item.productName || 'item'}`
           );

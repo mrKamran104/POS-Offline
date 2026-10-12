@@ -66,8 +66,17 @@ export async function createApp(opts = {}) {
       },
     })
   );
-  // Logo uploads use a dedicated route with its own size check; keep API bodies modest.
-  app.use(express.json({ limit: '2mb' }));
+  // Keep normal API bodies modest; medicine-master CSV import can be ~20–25MB
+  // (payilo-drap-human / drap-import) and is posted as JSON `{ csv }`.
+  const jsonDefault = express.json({ limit: '2mb' });
+  const jsonProductImport = express.json({ limit: '40mb' });
+  app.use((req, res, next) => {
+    const pathOnly = String(req.originalUrl || req.url || '').split('?')[0];
+    if (req.method === 'POST' && pathOnly === '/api/products/import') {
+      return jsonProductImport(req, res, next);
+    }
+    return jsonDefault(req, res, next);
+  });
   app.use(express.urlencoded({ extended: false, limit: '2mb' }));
   app.use('/api', createLicenseMiddleware(dataDir));
   app.use(
@@ -128,10 +137,16 @@ export async function createApp(opts = {}) {
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
     const status = Number(err?.statusCode || err?.status || 500);
-    const message =
+    let message =
       typeof err?.message === 'string' && err.message.trim()
         ? err.message
         : 'Internal server error';
+    if (status === 413 || err?.type === 'entity.too.large') {
+      message =
+        req.path === '/api/products/import'
+          ? 'CSV file is too large (max 40MB). Split the file or import a smaller master list.'
+          : 'Request body is too large.';
+    }
     if (status >= 500) {
       console.error('[api]', req.method, req.path, err);
     }

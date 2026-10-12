@@ -8,9 +8,10 @@ import { purchasePayStatus, linePurchaseAmount, normalizePurchasePayMethod } fro
 import { lineTaxSplit, exTaxUnitPrice } from '../reportHelpers.js';
 import { purchaseAuditMeta, linesAuditMeta } from '../auditMeta.js';
 import { isMissingExpiry } from '../expiry.js';
-import { resolveUnitsPerPack, productTabletsAvailable, toBaseQty } from '../looseStock.js';
+import { resolveUnitsPerPack, productTabletsAvailable, toBaseQty, asStockPcs } from '../looseStock.js';
 import { resolveReportTz, shopRangeUtcSql } from '../utils/dateKey.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
+import { executeRaw } from '../utils/rawSql.js';
 import {
   parsePoItems,
   applyReceiveToPoItems,
@@ -352,18 +353,19 @@ export function registerPurchaseRoutes(app, {
             }
             storedItems.push({ ...item, batchId, looseQty });
           } else {
-            const addPcs = pack > 1 ? toBaseQty(qty, looseQty, pack) : qty;
-            await tx.products.update({
-              where: { id: item.productId },
-              data: {
-                stock: { increment: addPcs },
-                loose_qty: 0,
-                cost_price: nextCost,
-                batch_no: batchNo || '',
-                expiry_date: expiryDate || null,
-                updated_at: nowSqlText(),
-              },
-            });
+            const addPcs = asStockPcs(pack > 1 ? toBaseQty(qty, looseQty, pack) : qty);
+            await executeRaw(
+              tx,
+              `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) + ?, loose_qty = 0,
+                 cost_price = ?, batch_no = ?, expiry_date = ?, updated_at = ?
+               WHERE id = ?`,
+              addPcs,
+              nextCost,
+              batchNo || '',
+              expiryDate || null,
+              nowSqlText(),
+              item.productId
+            );
             storedItems.push({ ...item, looseQty });
           }
         }
@@ -647,19 +649,25 @@ export function registerPurchaseRoutes(app, {
             }
             await ops.deductTabletsFromProduct(product, need, pack);
           } else {
-            const stock = Number(product.stock) || 0;
-            if (stock + 0.001 < qty) {
+            const deductQty = asStockPcs(qty);
+            const stock = asStockPcs(product.stock);
+            if (stock < deductQty) {
               throw new Error(
-                `Cannot reverse ${product.name}: stock short (need ${qty}, have ${stock})`
+                `Cannot reverse ${product.name}: stock short (need ${deductQty}, have ${stock})`
               );
             }
-            const stockResult = await tx.products.updateMany({
-              where: { id: item.productId, stock: { gte: qty } },
-              data: { stock: { decrement: qty }, updated_at: nowSqlText() },
-            });
-            if (!stockResult.count) {
+            const changed = await executeRaw(
+              tx,
+              `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) - ?, updated_at = ?
+               WHERE id = ? AND ROUND(COALESCE(stock, 0)) >= ?`,
+              deductQty,
+              nowSqlText(),
+              item.productId,
+              deductQty
+            );
+            if (!changed) {
               throw new Error(
-                `Cannot reverse ${product.name}: stock short (need ${qty}, have ${stock})`
+                `Cannot reverse ${product.name}: stock short (need ${deductQty}, have ${stock})`
               );
             }
           }

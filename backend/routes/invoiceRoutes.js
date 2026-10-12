@@ -19,11 +19,13 @@ import {
   resolveUnitsPerPack,
   saleQtyToTablets,
   pickSaleUnit,
+  asStockPcs,
 } from '../looseStock.js';
 import { attemptManagerPin } from '../managerPin.js';
 import { invoiceAuditMeta, linesAuditMeta } from '../auditMeta.js';
 import { createSalesRepository } from '../repositories/salesRepository.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
+import { executeRaw } from '../utils/rawSql.js';
 import { createInvoiceMapper } from '../mappers/invoiceMapper.js';
 import { mapProduct } from '../mappers/productMapper.js';
 import { registerInvoiceUpdateRoute } from '../services/updateSavedInvoice.js';
@@ -632,18 +634,24 @@ export function registerInvoiceRoutes(app, {
               unitsPerPack: pack > 0 ? pack : undefined,
             };
             if (pack > 1) {
-              const tablets = saleQtyToTablets(qty, saleUnit, pack);
+              const tablets = asStockPcs(saleQtyToTablets(qty, saleUnit, pack));
               await ops.deductTabletsFromProduct(productRow, tablets, pack);
             } else {
-              const currentStock = Number(productRow?.stock) || 0;
-              if (currentStock < qty) {
+              const deductQty = asStockPcs(qty);
+              const currentStock = asStockPcs(productRow?.stock);
+              if (currentStock < deductQty) {
                 throw new Error(`Insufficient stock for ${productRow?.name || item.productName || 'item'}`);
               }
-              const stockResult = await tx.products.updateMany({
-                where: { id: item.productId, stock: { gte: qty } },
-                data: { stock: { decrement: qty }, updated_at: nowSqlText() },
-              });
-              if (!stockResult.count) {
+              const changed = await executeRaw(
+                tx,
+                `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) - ?, updated_at = ?
+                 WHERE id = ? AND ROUND(COALESCE(stock, 0)) >= ?`,
+                deductQty,
+                nowSqlText(),
+                item.productId,
+                deductQty
+              );
+              if (!changed) {
                 throw new Error(
                   `Insufficient stock for ${productRow?.name || item.productName || 'item'}`
                 );

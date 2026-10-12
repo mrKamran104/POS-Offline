@@ -65,6 +65,8 @@ export function messageForHttpStatus(status: number, serverMessage?: string): st
       return 'Some fields are invalid. Please review and try again.';
     case 429:
       return 'Too many requests. Please wait a moment and try again.';
+    case 413:
+      return 'File or request is too large. Try a smaller CSV.';
     case 500:
     case 502:
     case 503:

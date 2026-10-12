@@ -14,7 +14,6 @@ import { mergePrintTemplate } from '@/lib/print/types';
 import { HeldBillsDialog } from '@/components/pos/HeldBillsDialog';
 import { PosCustomerDialog } from '@/components/pos/PosCustomerDialog';
 import { VirtualProductLookup } from '@/components/pos/VirtualProductLookup';
-import { QuickNewProductDialog } from '@/components/pos/QuickNewProductDialog';
 import { InventoryAlertMenu } from '@/components/pos/InventoryAlertMenu';
 import { BatchPickDialog } from '@/components/pos/BatchPickDialog';
 import { ManagerOverrideDialog } from '@/components/pos/ManagerOverrideDialog';
@@ -47,6 +46,7 @@ import {
   formatPosSaleQtyLabel,
   isPharmacyPos,
   pharmacySearchPlaceholder,
+  sortPharmacyLookupByRelevance,
   posExpiryChip,
   filterGenericOnly,
   sortPosLookupStockLast,
@@ -275,7 +275,6 @@ export default function POS() {
   const canWholesale = can('pos.wholesale') || isAdmin;
   const canCreateCustomer = can('customers.create');
   const canEditCustomer = can('customers.edit');
-  const canCreateProduct = can('products.create');
   const canCreateQuotation = can('quotations.create');
   const canEditQuotation = can('quotations.edit');
   const canConvertQuotation = can('quotations.convert');
@@ -312,7 +311,6 @@ export default function POS() {
     return { discountPercent: undefined, discount: n };
   }, [canApplyDiscount, discountDefault, discountMode]);
   const [searchTerm, setSearchTerm] = useState('');
-  const [quickNewOpen, setQuickNewOpen] = useState(false);
   /** Keyboard cursor in medicine lookup (−1 = none). */
   const [lookupCursor, setLookupCursor] = useState(-1);
   const [selectedCategory, setSelectedCategory] = useState('all');
@@ -564,19 +562,7 @@ export default function POS() {
       list = filterGenericOnly(list, searchTerm);
     }
     if (pharmacyUx && searchTerm.trim()) {
-      const q = searchTerm.trim().toLowerCase();
-      list = [...list].sort((a, b) => {
-        const score = (p: Product) => {
-          const gen = (p.genericName || '').toLowerCase();
-          const name = p.name.toLowerCase();
-          if (gen === q || name === q) return 0;
-          if (gen.startsWith(q)) return 1;
-          if (gen.includes(q)) return 2;
-          if (name.startsWith(q)) return 3;
-          return 4;
-        };
-        return score(a) - score(b);
-      });
+      list = sortPharmacyLookupByRelevance(list, searchTerm);
     }
     return sortPosLookupStockLast(list);
   }, [filteredProducts, cart, productsById, pharmacyUx, searchTerm, genericOnly]);
@@ -671,12 +657,14 @@ export default function POS() {
       const fromCache = (list: Product[]) => {
         if (pharmacyUx) {
           return (
-            list.find((p) => (p.genericName || '').toLowerCase() === q) ||
             list.find((p) => p.name.toLowerCase() === q) ||
+            list.find((p) => (p.genericName || '').toLowerCase() === q) ||
+            list.find((p) => p.name.toLowerCase().startsWith(q)) ||
+            list.find((p) => (p.genericName || '').toLowerCase().startsWith(q)) ||
+            list.find((p) => p.name.toLowerCase().includes(q)) ||
             list.find((p) => (p.genericName || '').toLowerCase().includes(q)) ||
             list.find(
               (p) =>
-                p.name.toLowerCase().includes(q) ||
                 p.sku.toLowerCase().includes(q) ||
                 (p.barcode || '').toLowerCase().includes(q) ||
                 (p.barcodeAlt || '').toLowerCase().includes(q)
@@ -870,7 +858,7 @@ export default function POS() {
             : `${Math.max(1, qty || 1)} × ${formatMoney(unitPrice)}`;
         detail.push(added);
         toast({
-          title: (product.genericName || product.name).slice(0, 48),
+          title: (product.name || product.genericName || '').slice(0, 48),
           description: detail.join(' · '),
           duration: 2200,
         });
@@ -2624,21 +2612,9 @@ export default function POS() {
                 }
               }}
               placeholder={pharmacySearchPlaceholder(pharmacyUx)}
-              className="h-10 pl-9 font-medium pr-20"
+              className="h-10 pl-9 font-medium pr-3"
               autoComplete="off"
             />
-            {canCreateProduct && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="absolute right-1 top-1/2 z-[1] h-8 -translate-y-1/2 px-2 text-xs"
-                onClick={() => setQuickNewOpen(true)}
-                title="New item (catalog only)"
-              >
-                New
-              </Button>
-            )}
           </div>
         </div>
         <div className="min-w-0 space-y-1">
@@ -2983,9 +2959,11 @@ export default function POS() {
                             <p className="font-medium text-xs leading-tight truncate" title={item.productName}>
                               {pharmacyUx && lineProduct?.genericName ? (
                                 <>
-                                  <span className="text-primary">{lineProduct.genericName}</span>
-                                  <span className="text-muted-foreground"> · </span>
                                   {item.productName}
+                                  <span className="text-muted-foreground"> · </span>
+                                  <span className="text-muted-foreground font-normal">
+                                    {lineProduct.genericName}
+                                  </span>
                                 </>
                               ) : (
                                 item.productName
@@ -3598,16 +3576,6 @@ export default function POS() {
             });
           }
           commitAddToCart(product, qty, { batch, batchFefoBypass });
-        }}
-      />
-
-      <QuickNewProductDialog
-        open={quickNewOpen}
-        onOpenChange={setQuickNewOpen}
-        isPharmacy={pharmacyUx}
-        onCreated={(product) => {
-          mergeProducts([product]);
-          void addToCart(product.id, 1, product);
         }}
       />
 

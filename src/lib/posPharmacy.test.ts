@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { formatExpiryDateHyphen, posExpiryChip } from '@/lib/posPharmacy';
+import {
+  formatExpiryDateHyphen,
+  posExpiryChip,
+  scorePharmacyLookupMatch,
+  sortPharmacyLookupByRelevance,
+} from '@/lib/posPharmacy';
+import type { Product } from '@/types/pos';
+
+function stub(partial: Partial<Product> & { id: string; name: string }): Product {
+  return {
+    sku: partial.sku || partial.id,
+    sellingPrice: 0,
+    costPrice: 0,
+    stock: 1,
+    category: '',
+    ...partial,
+  } as Product;
+}
 
 const formatDate = (v: string) => {
   // Mimic en-PK medium date without Intl variance in CI
@@ -7,6 +24,26 @@ const formatDate = (v: string) => {
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return `${String(d).padStart(2, '0')} ${months[m - 1]} ${y}`;
 };
+
+describe('scorePharmacyLookupMatch (brand-first)', () => {
+  it('ranks brand prefix above generic contains', () => {
+    const brand = stub({ id: '1', name: 'Panadol', genericName: 'Paracetamol' });
+    const saltHit = stub({ id: '2', name: 'Other Brand', genericName: 'Pantoprazole' });
+    expect(scorePharmacyLookupMatch(brand, 'pana')).toBeLessThan(
+      scorePharmacyLookupMatch(saltHit, 'pana')
+    );
+  });
+
+  it('sorts brand-first in lookup list', () => {
+    const list = [
+      stub({ id: 'a', name: 'Zyrtec', genericName: 'Cetirizine' }),
+      stub({ id: 'b', name: 'Panadol Extra', genericName: 'Paracetamol' }),
+      stub({ id: 'c', name: 'Other', genericName: 'Pantoprazole' }),
+    ];
+    const sorted = sortPharmacyLookupByRelevance(list, 'pan');
+    expect(sorted.map((p) => p.id)).toEqual(['b', 'c', 'a']);
+  });
+});
 
 describe('formatExpiryDateHyphen', () => {
   it('uses day-Mon-year with hyphens', () => {

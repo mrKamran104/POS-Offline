@@ -2,8 +2,9 @@
  * Shared stock restore / deduct helpers for invoice delete and modify.
  */
 import { v4 as uuidv4 } from 'uuid';
-import { resolveUnitsPerPack, saleQtyToTablets, pickSaleUnit } from '../looseStock.js';
+import { resolveUnitsPerPack, saleQtyToTablets, pickSaleUnit, asStockPcs } from '../looseStock.js';
 import { nowSqlText } from '../utils/nowSqlText.js';
+import { executeRaw } from '../utils/rawSql.js';
 
 export async function restoreInvoiceItemsStock(items, ops, batchMode, tx) {
   for (const item of items) {
@@ -17,13 +18,17 @@ export async function restoreInvoiceItemsStock(items, ops, batchMode, tx) {
       const pack = resolveUnitsPerPack(productRow) || Number(item.unitsPerPack) || 0;
       const saleUnit = pickSaleUnit(item, productRow);
       if (pack > 1) {
-        const tablets = saleQtyToTablets(item.quantity, saleUnit, pack);
+        const tablets = asStockPcs(saleQtyToTablets(item.quantity, saleUnit, pack));
         await ops.restoreTabletsToProduct(item.productId, tablets, pack);
       } else {
-        await tx.products.update({
-          where: { id: item.productId },
-          data: { stock: { increment: item.quantity }, updated_at: nowSqlText() },
-        });
+        const add = asStockPcs(item.quantity);
+        await executeRaw(
+          tx,
+          `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) + ?, updated_at = ? WHERE id = ?`,
+          add,
+          nowSqlText(),
+          item.productId
+        );
       }
     }
   }
@@ -98,18 +103,25 @@ export async function deductAndStoreInvoiceItems({
         unitsPerPack: pack > 0 ? pack : undefined,
       };
       if (pack > 1) {
-        const tablets = saleQtyToTablets(qty, saleUnit, pack);
+        const tablets = asStockPcs(saleQtyToTablets(qty, saleUnit, pack));
         await ops.deductTabletsFromProduct(productRow, tablets, pack);
       } else {
-        const currentStock = Number(productRow?.stock) || 0;
-        if (currentStock < qty) {
+        const deductQty = asStockPcs(qty);
+        const currentStock = asStockPcs(productRow?.stock);
+        if (currentStock < deductQty) {
           throw new Error(`Insufficient stock for ${productRow?.name || item.productName || 'item'}`);
         }
-        const stockResult = await tx.products.updateMany({
-          where: { id: item.productId, stock: { gte: qty } },
-          data: { stock: { decrement: qty }, updated_at: nowSqlText() },
-        });
-        if (!stockResult.count) {
+        // Raw update heals fractional legacy stock (Prisma Int rejects 262.5).
+        const changed = await executeRaw(
+          tx,
+          `UPDATE products SET stock = ROUND(COALESCE(stock, 0)) - ?, updated_at = ?
+           WHERE id = ? AND ROUND(COALESCE(stock, 0)) >= ?`,
+          deductQty,
+          nowSqlText(),
+          item.productId,
+          deductQty
+        );
+        if (!changed) {
           throw new Error(
             `Insufficient stock for ${productRow?.name || item.productName || 'item'}`
           );
